@@ -247,7 +247,7 @@ final nonisolated class MeetingAudioComparisonProbe: @unchecked Sendable {
                     try Self.write(report, to: self.directory)
                     if hasAllStages, Self.hasUsefulComparison(tracks) { self.onUsefulComparison() }
                 } catch {
-                    DebugLogger.shared.warning("Audio comparison probe report could not be saved: \(error)", source: "MeetingAudioComparisonProbe")
+                    DebugLogger.shared.warning("Audio comparison probe report could not be saved: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingAudioComparisonProbe")
                 }
             }
             self.finalization = task

@@ -11,6 +11,18 @@ extension SettingsStore {
         }
     }
 
+    #if os(macOS)
+    var meetingUseCallSpeakerNames: Bool {
+        get { self.defaults.bool(forKey: Keys.meetingUseCallSpeakerNames) }
+        set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingUseCallSpeakerNames) }
+    }
+
+    func applyCallObservation(to configuration: inout MeetingCaptureConfiguration) {
+        configuration.followCallMicrophone = self.meetingFollowCallMicrophone
+        configuration.useCallSpeakerNames = self.meetingUseCallSpeakerNames
+    }
+    #endif
+
     /// Profile-scoped future-capture policy. Existing manifests retain their own immutable requirement.
     var meetingEncryptLocalRecordings: Bool {
         get { self.defaults.bool(forKey: Keys.meetingEncryptLocalRecordings) }

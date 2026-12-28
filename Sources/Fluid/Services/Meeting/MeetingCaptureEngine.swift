@@ -28,6 +28,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var privacyGate: MeetingMicrophonePrivacyGate?
         var muteMonitor: MeetingCallMicrophoneObservation?
         var microphoneControl: MeetingMicrophoneRecordingControl?
+        var windowVideo: MeetingWindowVideoCapture?
     }
 
     private var activeCapture: ActiveCapture?
@@ -96,7 +97,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, pauseGate: pauseGate, onUsefulComparison: {
                 MeetingAudioComparisonProbe.completeRequest(expiration: expiration)
             })
-            DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed") at \(directory.path)", source: "MeetingCaptureEngine")
+            DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed")", source: "MeetingCaptureEngine")
         } else {
             comparisonProbe = nil
         }
@@ -117,6 +118,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         if let microphoneControl {
             muteMonitor = await Self.makeMuteMonitor(
                 configuration: configuration,
+                sessionID: session.id,
+                ownership: session.profileOwnership,
                 control: microphoneControl,
                 onStatus: { status in
                     switch status {
@@ -310,7 +313,13 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             comparisonProbe: comparisonProbe,
             privacyGate: privacyGate,
             muteMonitor: muteMonitor,
-            microphoneControl: microphoneControl
+            microphoneControl: microphoneControl,
+            windowVideo: MeetingWindowVideoCapture.begin(
+                session: session,
+                configuration: configuration,
+                directory: sessionDirectory,
+                origin: clockContexts[.applicationAudio]?.origin
+            )
         )
         // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
         let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
@@ -342,7 +351,9 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     }
 
     @MainActor
-    static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
+    static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, sessionID: MeetingSessionID? = nil,
+                                ownership: MeetingProfileOwnership? = nil,
+                                control: MeetingMicrophoneRecordingControl,
                                 service: MeetingCallObservationService = .shared,
                                 logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") },
                                 onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in })
@@ -356,7 +367,10 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var application = scope == .selectedApplication ? configuration.application : nil
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
-        return service.makeMicrophoneObservation(application: application, onStatus: onStatus, handler: control.observe)
+        let speakers = sessionID.flatMap {
+            MeetingCallSpeakerMonitor.enabled(for: configuration) ? MeetingCallSpeakerMonitor(sessionID: $0, ownership: ownership) : nil
+        }
+        return service.makeMicrophoneObservation(application: application, speakers: speakers, onStatus: onStatus, handler: control.observe)
     }
 
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {
@@ -377,6 +391,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             throw MeetingCaptureError.wrongActiveSession
         }
 
+        activeCapture.windowVideo?.input.stop(.completed)
         let task = Task<MeetingCaptureStopResult, Error> {
             // Freeze the last confirmed interval, then join approved delayed PCM while the
             // producing runtime and writers still exist. Uncertain tail audio is discarded.
@@ -408,6 +423,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)
             #endif
             let tracks = await Self.stopWriters(activeCapture.writers)
+            _ = await activeCapture.windowVideo?.finish()
             if let probe = activeCapture.comparisonProbe { await probe.stop() }
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseEnd, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)
@@ -417,7 +433,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             // Processing failure has its own recoverable event; both PCM writers already
             // closed successfully and must not be reported as a capture-stop failure.
             _ = try? await activeCapture.streamingTee?.finish()
-            let result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
+            var result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
                                                  stoppedHostTime: stoppedHostTime,
                                                  transcriptionDeferred: activeCapture.continuity.transcriptionDeferred,
                                                  liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete,
@@ -428,6 +444,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     partialResult: result
                 )
             }
+            result.nameCallSpeakers = activeCapture.muteMonitor?.speakers?.naming(for: activeCapture.sessionID)
             return result
         }
         self.stopTask = task
@@ -5751,7 +5768,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
         }
 
         DebugLogger.shared.log(
-            "Meeting AVCapture input rebind: \(oldComponent.deviceName) -> \(elected.identity.displayName) (\(detail))",
+            "Meeting AVCapture input rebind",
             source: "MeetingCaptureEngine"
         )
 
@@ -6143,7 +6160,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 }
             )
         } catch {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: error.localizedDescription)
+            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             return
         }
         if case .unavailable = outcome {
@@ -6488,7 +6505,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Voice processing could not restart: \(error.localizedDescription)"
+                detail: "Voice processing could not restart: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6585,7 +6603,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)"
+                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6633,7 +6652,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             return
         }
         DebugLogger.shared.log(
-            "Meeting microphone recovered voice processing on \(elected.identity.displayName).",
+            "Meeting microphone recovered voice processing.",
             source: "MeetingCaptureEngine"
         )
         self.startWatchdog()
@@ -6655,7 +6674,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
     private func restoreAVCaptureAfterRecoveryFailure(
         generation: UInt64,
         boundary: MeetingMediaTime?,
-        detail: String
+        detail: String,
+        error: Error? = nil
     ) async {
         guard self.ownsSafeRecovery(generation) else {
             self.finishTransition(generation)
@@ -6873,8 +6893,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.finishTransition(generation)
             return
         }
+        let errorCode = error.map { " errorCode=\(MeetingSessionFailure.diagnosticCode(for: $0))" } ?? ""
         DebugLogger.shared.warning(
-            "\(detail) Continued with fallback microphone capture.",
+            "Continued with fallback microphone capture.\(errorCode)",
             source: "MeetingCaptureEngine"
         )
         self.startAVCaptureWatchdog(generation: generation, component: component)

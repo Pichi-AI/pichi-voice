@@ -867,6 +867,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         menu.configure(meetingCoordinator: coordinator)
         let items = try XCTUnwrap(menu.menuForTesting)
 
+        // Bind a synthetic window to the recording without starting ScreenCaptureKit.
+        let video = MeetingWindowVideoInput()
+        let indicator = MeetingWindowVideoIndicator.shared
+        indicator.show(session: started.id, status: .recording, nearLimit: false, input: video)
+        defer { indicator.show(session: started.id, status: .completed, nearLimit: false, input: nil) }
+        XCTAssertNil(video.end)
         for dark in [false, true] {
             let host = PichiMeetingUIHost(MeetingRecordingPillContent(coordinator: coordinator),
                                           size: NSSize(width: 240, height: 120), dark: dark)
@@ -889,6 +895,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                 XCTAssertTrue(coordinator.isRecording)
                 XCTAssertEqual(coordinator.activeSession?.id, started.id)
                 XCTAssertEqual(capture.pauses.last, expected)
+                XCTAssertEqual(video.end?.0, .paused, "Resume must not reopen the selected window")
+                indicator.show(session: started.id, status: .paused, nearLimit: false, input: nil)
                 let status = AppLocalization.text(expected ? "Meeting recording paused" : "Meeting Recording in Progress")
                 let label = AppBrand.text(expected ? "FluidVoice, meeting recording paused" : "FluidVoice, meeting recording")
                 let updated = await host.settle(timeout: 2) {

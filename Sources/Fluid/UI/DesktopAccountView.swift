@@ -1,6 +1,22 @@
 import SwiftUI
 
-/// Desktop presentation of the composition-owned account service. No credentials or profile lifecycle live here.
+/// Form state belongs to one visible profile. Only the account service owns the session.
+struct DesktopAccountSignInFields {
+    var email = ""
+    var password = ""
+
+    var canSubmit: Bool {
+        !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    mutating func take() -> (email: String, password: String)? {
+        guard canSubmit else { return nil }
+        defer { self = Self() }
+        return (email.trimmingCharacters(in: .whitespacesAndNewlines), password)
+    }
+}
+
+/// Desktop presentation of the composition-owned account service. Session persistence and profile changes stay in the service.
 struct DesktopAccountView: View {
     @ObservedObject var account: AccountSessionService
     @ObservedObject var publication: PichiCloudPublicationService
@@ -14,9 +30,11 @@ struct DesktopAccountView: View {
     @State private var actionError: AccountError?
     @State private var actionErrorGeneration: UUID?
     @State private var cloudIsWorking = false
+    @State private var fields = DesktopAccountSignInFields()
 
     private enum Action {
         case signIn, signOut, switchPerson
+        case legacySignIn(email: String, password: String)
         case workspace(organizationID: String, workspaceID: String, context: AccountContext)
     }
 
@@ -63,14 +81,19 @@ struct DesktopAccountView: View {
         .accessibilityIdentifier("account.panel")
         .onChange(of: self.isWorking) { _, value in self.onActivityChanged(value) }
         .onChange(of: self.account.generation) { _, _ in
+            self.fields = .init()
             self.actionError = nil
             self.actionErrorGeneration = nil
         }
         .onChange(of: self.profiles.projectionRevision) { _, _ in
+            self.fields = .init()
             self.actionError = nil
             self.actionErrorGeneration = nil
         }
-        .onDisappear { self.onActivityChanged(false) }
+        .onDisappear {
+            self.fields = .init()
+            self.onActivityChanged(false)
+        }
     }
 
     @ViewBuilder
@@ -170,6 +193,20 @@ struct DesktopAccountView: View {
             .fluidAction()
             .disabled(self.isCancelling)
             .accessibilityIdentifier("account.cancel")
+        } else if let configuration = self.account.legacyConfiguration,
+                  self.account.state == .signedOut || self.account.state == .reauthenticationRequired {
+            if self.profiles.isPrivateDataVisible, !self.profiles.isTransitioning {
+                self.legacySignIn(configuration: configuration, generation: generation, projectionRevision: projectionRevision)
+                    .disabled(self.isWorking || !self.account.isSignInAvailable)
+            }
+            if self.account.state == .reauthenticationRequired || (self.account.presentationError != nil && !self.account.isSignInAvailable) {
+                Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
+                    self.perform(.signOut, generation: generation, projectionRevision: projectionRevision)
+                }
+                .fluidAction()
+                .disabled(self.isWorking)
+                .accessibilityIdentifier("account.sign-out")
+            }
         } else if self.account.state == .signedIn || self.account.state == .reauthenticationRequired {
             ViewThatFits(in: .horizontal) {
                 HStack { self.signedInActions(generation: generation, projectionRevision: projectionRevision) }
@@ -197,6 +234,36 @@ struct DesktopAccountView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func legacySignIn(configuration: LegacyAccountConfiguration, generation: UUID, projectionRevision: UUID) -> some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            Text(verbatim: configuration.apiBaseURL.absoluteString)
+                .font(self.theme.typography.captionStrong)
+                .accessibilityIdentifier("account.legacy.destination")
+            TextField(AppLocalization.text("account.legacy.email", defaultValue: "Email"), text: self.$fields.email)
+                .textContentType(.username)
+                .accessibilityIdentifier("account.legacy.email")
+            SecureField(AppLocalization.text("account.legacy.password", defaultValue: "Password"), text: self.$fields.password)
+                .textContentType(.password)
+                .accessibilityIdentifier("account.legacy.password")
+            Text(AppLocalization.text("account.legacy.sessionOnly"))
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(AppLocalization.text(self.account.state == .reauthenticationRequired
+                    ? "account.action.reauthenticate" : "account.action.signIn")) {
+                guard let values = self.fields.take() else { return }
+                self.perform(
+                    .legacySignIn(email: values.email, password: values.password),
+                    generation: generation,
+                    projectionRevision: projectionRevision
+                )
+            }
+            .fluidAction()
+            .disabled(!self.fields.canSubmit)
+            .accessibilityIdentifier("account.sign-in")
         }
     }
 
@@ -250,6 +317,12 @@ struct DesktopAccountView: View {
                     guard self.profiles.projectionRevision == projectionRevision, self.profiles.isPrivateDataVisible else { return }
                     try self.profiles.requireTransitionAdmission()
                     await self.account.signIn()
+                case let .legacySignIn(email, password):
+                    guard self.profiles.projectionRevision == projectionRevision, self.profiles.isPrivateDataVisible,
+                          self.account.isLegacySession, self.account.isSignInAvailable,
+                          self.account.state == .signedOut || self.account.state == .reauthenticationRequired else { return }
+                    try self.profiles.requireTransitionAdmission()
+                    await self.account.signIn(email: email, password: password)
                 case .switchPerson:
                     guard self.profiles.projectionRevision == projectionRevision, self.profiles.isPrivateDataVisible else { return }
                     try self.profiles.requireTransitionAdmission()

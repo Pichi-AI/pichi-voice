@@ -205,7 +205,7 @@ private nonisolated final class LegacyHTTPFixtureProtocol: URLProtocol, @uncheck
         case let path where extraWorkspaces.contains { path == "/api/workspaces/\($0)/user-permission" }: body = #"{"permission":"edit"}"#
         case "/api/workspaces/9/user-permission": body = "{\"permission\":\"" + permission + "\"}"
         case "/api/recordings/5": responseStatus = receiptStatus
-        case "/api/recordings/transcript": responseStatus = recordingStatus
+        case "/api/recordings/transcript", "/api/recording-shares/recipients": responseStatus = recordingStatus
         case "/api/auth/refresh": headers["Set-Cookie"] = cookie
         case "/api/auth/logout": headers["Set-Cookie"] = "auth_token=; Path=/; HttpOnly; Max-Age=0"
         default: break
@@ -244,6 +244,7 @@ extension AccountLegacySessionChecks {
         expect(requests.dropFirst().allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "auth_token=synthetic-cookie" }, "same isolated cookie used for fresh account ACL checks")
         expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil && $0.value(forHTTPHeaderField: "Origin") == nil && $0.value(forHTTPHeaderField: "Referer") == nil }, "no bearer or origin spoofing")
         let second = try transport()
+        do { _ = try await second.share(.recipients, owner: 41, workspace: 9); fatalError("anonymous share") } catch { expect(error as? AccountError == .reauthenticationRequired, "share requires a scoped cookie") }
         _ = try await second.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
         expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == nil, "second transport never shares a cookie")
         await second.shutdown()
@@ -251,6 +252,60 @@ extension AccountLegacySessionChecks {
         _ = try await first.perform(URLRequest(url: config.apiBaseURL.appendingPathComponent("api/auth/me")))
         expect(LegacyHTTPFixtureProtocol.requests.last?.value(forHTTPHeaderField: "Cookie") == nil, "logout clears local cookie")
         await first.shutdown()
+        let service = AccountSessionService(
+            configuration: nil,
+            browser: LegacyUnusedBrowser(),
+            transport: LegacyUnusedOIDC(),
+            credentials: LegacyUnusedCredentials(),
+            lifecycle: LegacyLifecycle(),
+            legacyConfiguration: config,
+            legacyTransport: try transport()
+        )
+        await service.signIn(email: "synthetic@example.invalid", password: "synthetic-only")
+        guard let scope = service.context else { fatalError("share account") }
+        let id = UUID(), grant = "grt_00123456789abcdefghijk", recording = "rec_00123456789abcdefghijk"
+        let path = "/api/recording-shares/" + grant
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("multipart")
+        try Data("synthetic".utf8).write(to: file)
+        for (operation, method, route) in [
+            (RecordingShareRequest.recipients, "GET", "/api/recording-shares/recipients?workspaceId=9"),
+            (.list(.grant), "GET", "/api/recording-shares?workspaceId=9"),
+            (.save(boundary: UUID(), body: .text(Data("synthetic".utf8))), "POST", "/api/saved-recordings"),
+            (.save(boundary: UUID(), body: .multipartFile(file, bytes: 9)), "POST", "/api/saved-recordings"),
+            (.list(.recording), "GET", "/api/saved-recordings?workspaceId=9"),
+            (.grant(id: id, recording: recording, recipient: 42, expires: Date(), transcript: true, audio: false, video: false), "POST", "/api/recording-shares"),
+            (.read(.grant, grant), "GET", path), (.delete(.grant, grant), "DELETE", path), (.cancel(.grant, id), "POST", "/api/recording-shares/cancel"),
+            (.read(.recording, recording), "GET", "/api/saved-recordings/" + recording),
+            (.delete(.recording, recording), "DELETE", "/api/saved-recordings/" + recording),
+            (.cancel(.recording, id), "POST", "/api/saved-recordings/cancel")
+        ] {
+            LegacyHTTPFixtureProtocol.configure()
+            _ = try await service.performRecordingShare(operation, for: scope)
+            let requests = LegacyHTTPFixtureProtocol.requests
+            expect(requests.dropLast().last?.url?.path == "/api/workspaces/9/user-permission", "share revalidates permission")
+            expect(requests.last?.httpMethod == method && requests.last?.url?.absoluteString == "https://legacy.example" + route, "only the typed share route")
+            expect(requests.last?.value(forHTTPHeaderField: "Cookie") == "auth_token=synthetic-cookie", "owned session")
+            do { _ = try await service.performAuthorizedLegacyRequest(for: scope, request: try operation.request(origin: config.apiBaseURL, owner: 41, workspace: 9))
+                fatalError("text channel admitted share") } catch { checks += 1 }
+        }
+        for invalid in [recording, grant + "?", "../" + grant, id.uuidString, "grt_00123456789abcdefghij/"] {
+            do { _ = try await service.performRecordingShare(.delete(.grant, invalid), for: scope)
+                fatalError("invalid access ID") } catch { expect(error as? AccountError == .invalidConfiguration, "grant ID confinement") }
+        }
+        LegacyHTTPFixtureProtocol.configure(recordingStatus: 403)
+        let denied = try await service.performRecordingShare(.recipients, for: scope)
+        expect(denied.status == 403 && service.isCurrent(scope), "unavailable feature leaves a valid login intact")
+        LegacyHTTPFixtureProtocol.configure(permission: "view")
+        do {
+            _ = try await service.performRecordingShare(.delete(.grant, grant), for: scope)
+            fatalError("lost edit permission")
+        } catch {
+            expect(!service.isCurrent(scope) && !LegacyHTTPFixtureProtocol.requests.contains { $0.httpMethod == "DELETE" }, "no legacy permission expansion")
+        }
+        await service.shutdown()
         for (status, body, expected) in [(429, "{\"requireCaptcha\":true}", AccountError.captchaRequired), (429, "{}", .rateLimited), (403, "{\"message\":\"error.auth.ciam_required\"}", .browserLoginRequired), (400, "{}", .credentialsRejected), (401, "{}", .credentialsRejected)] {
             LegacyHTTPFixtureProtocol.configure(status: status, body: body)
             let blocked = try transport()

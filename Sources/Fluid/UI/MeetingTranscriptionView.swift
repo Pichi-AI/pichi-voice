@@ -57,6 +57,16 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var autoDetectEnabled: Bool
     var browserDetectionEnabled: Bool
     var followCallMicrophone = true
+    var useCallSpeakerNames = false
+
+    func saveCallObservationChanges(from original: Self, to settings: SettingsStore) {
+        if self.followCallMicrophone != original.followCallMicrophone {
+            settings.meetingFollowCallMicrophone = self.followCallMicrophone
+        }
+        if self.useCallSpeakerNames != original.useCallSpeakerNames {
+            settings.meetingUseCallSpeakerNames = self.useCallSpeakerNames
+        }
+    }
 
     init(settings: SettingsStore = .shared) {
         self.init(
@@ -66,6 +76,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
             fallbackLanguageCode: PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "ru"
         )
         self.followCallMicrophone = settings.meetingFollowCallMicrophone
+        self.useCallSpeakerNames = settings.meetingUseCallSpeakerNames
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
@@ -313,6 +324,7 @@ struct MeetingTranscriptionView: View {
     @ObservedObject var asrService: ASRService
     @ObservedObject private var appServices = AppServices.shared
     @StateObject private var privateState = MeetingViewPrivateProjection()
+    @State private var windowVideo: MeetingVideoWindow?
     @ObservedObject private var profileService = PrivateProfileService.shared
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
@@ -793,6 +805,7 @@ struct MeetingTranscriptionView: View {
         let activeSessionID = self.coordinator.activeSession?.id
         return MeetingTranscriptionCanvas(
             setupDraft: self.$privateState.setupDraft,
+            windowVideo: self.$windowVideo,
             state: state,
             pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
             microphoneMuteState: self.coordinator.microphoneMuteState,
@@ -1243,6 +1256,7 @@ struct MeetingTranscriptionView: View {
             return
         }
         self.isStarting = true
+        self.windowVideo = nil
         self.privateState.actionErrorMessage = nil
         let defaultsBeforeStart = self.settings.meetingRecordingDefaults
 
@@ -1283,7 +1297,7 @@ struct MeetingTranscriptionView: View {
             )
         } catch { return nil }
 
-        let configuration = MeetingCaptureConfiguration(
+        var configuration = MeetingCaptureConfiguration(
             mode: self.privateState.setupDraft.mode,
             title: title,
             languageCode: self.privateState.setupDraft.languageCode,
@@ -1295,6 +1309,10 @@ struct MeetingTranscriptionView: View {
             microphone: microphone,
             timestampDefaultTitle: !self.privateState.setupDraft.titleWasEdited
         )
+        if configuration.mode == .onlineCall, self.settings.meetingSaveAudio, !self.settings.meetingEncryptLocalRecordings,
+           !self.settings.meetingMaskSavedVoices, !self.settings.meetingPIIRedactionEnabled {
+            configuration.windowVideo = self.windowVideo
+        }
         return self.settings.applyingMeetingRecordingPreferences(to: configuration)
     }
 
@@ -1763,6 +1781,7 @@ struct MeetingTranscriptionView: View {
             guard self.isCaptureIdle, self.startNewMeeting() else { return }
         }
         self.route = .newRecording
+        self.windowVideo = nil
     }
 
     /// Stopping and transcription go on without the page.
@@ -2031,9 +2050,7 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
         }
-        if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
-            settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
-        }
+        self.privateState.setupDraft.saveCallObservationChanges(from: self.privateState.setupDraftBeforeEditing, to: settings)
         settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
         NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
         if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {
@@ -2366,6 +2383,7 @@ extension MeetingHomeActions {
 
 struct MeetingTranscriptionCanvas: View {
     @Binding var setupDraft: MeetingTranscriptionSetupDraft
+    var windowVideo: Binding<MeetingVideoWindow?> = .constant(nil)
 
     let state: MeetingTranscriptionCanvasState
     var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
@@ -2465,6 +2483,7 @@ struct MeetingTranscriptionCanvas: View {
                 case let .setup(isStarting, recentSession):
                     MeetingSetupCanvas(
                         draft: self.$setupDraft,
+                        windowVideo: self.windowVideo,
                         applications: self.applications,
                         readiness: self.readiness,
                         isStarting: isStarting,
@@ -2649,6 +2668,8 @@ struct MeetingHeaderActions: Equatable {
 
 private struct MeetingSetupCanvas: View {
     @Binding var draft: MeetingTranscriptionSetupDraft
+    @Binding var windowVideo: MeetingVideoWindow?
+    @ObservedObject private var settings = SettingsStore.shared
 
     let applications: [MeetingApplicationOption]
     let readiness: MeetingSetupReadiness
@@ -2739,6 +2760,13 @@ private struct MeetingSetupCanvas: View {
             ThemedCard(style: .standard, padding: self.theme.metrics.spacing.xl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.plan
+                    if self.draft.mode == .onlineCall, self.settings.meetingSaveAudio,
+                       !self.settings.meetingMaskSavedVoices, !self.settings.meetingPIIRedactionEnabled,
+                       !self.settings.meetingEncryptLocalRecordings, !self.needsApplicationSelection {
+                        MeetingWindowVideoPicker(selected: self.$windowVideo, application: self.resolvedApplication?.identity)
+                            .disabled(self.isStarting)
+                            .onDisappear { self.windowVideo = nil }
+                    }
                     FluidGlassControlGroup {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: self.theme.metrics.spacing.md) { self.actions }

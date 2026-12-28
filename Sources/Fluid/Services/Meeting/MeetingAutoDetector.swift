@@ -82,6 +82,8 @@ final class MeetingAutoDetector {
     var onAutomaticTargetChanged: ((ResolvedTarget?) -> Void)?
     /// After a re-arm. The disarm dropped the end watch of a recording that may still be running.
     var onRearmed: (() -> Void)?
+    /// Wakes the existing scheduler without waiting for its next maintenance tick.
+    var onDetectionWakeup: (() -> Void)?
     /// The login session's state, read before a re-arm. Replaced by tests.
     var sessionInfo: () -> [String: Any] = { CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:] }
     private(set) var automaticTarget: ResolvedTarget?
@@ -109,6 +111,22 @@ final class MeetingAutoDetector {
         /// Last time a browser tab showed the explicit phase.
         var communicationCallStateReadAt: Date?
         var explicitCallEndedAt: Date?
+        var unregistered = false
+        var genericMatch: MeetingGenericCallMatch?
+        var verifiedBrowserWindowID: UInt32?
+        var previewSource: Preview?
+        var joinedFromPreview = false
+    }
+
+    private struct Preview {
+        let module: String
+        let host: String
+        let path: String
+        var awaitingToolbar = false
+
+        func matches(_ tab: BrowserTabURL) -> Bool {
+            host == tab.host && path == tab.path && (tab.communicationModuleID == nil || module == tab.communicationModuleID)
+        }
     }
 
     private enum AudioEvidenceSource: Equatable {
@@ -124,6 +142,8 @@ final class MeetingAutoDetector {
         var key: String
         var windowID: UInt32?
         var confirmedAt: Date
+        var browserWindowID: UInt32?
+        var setupOnly = false
         var consumed = false
         var duplicateEpisodeRejectionLogged = false
     }
@@ -156,6 +176,7 @@ final class MeetingAutoDetector {
     private let audioProcessActivity: any AudioProcessActivityProviding
     private let windowSnapshotProvider: any WindowSnapshotProviding
     private let browserTabReader: any BrowserTabReading
+    private var pageSignals: (any MeetingBrowserSignalListening)?
     private let activityGate: any DetectionActivityGate
     private let clock: any MeetingClockProviding
     private let isNativeDetectionEnabled: () -> Bool
@@ -188,6 +209,21 @@ final class MeetingAutoDetector {
     private var lastHealth: Health?
     private var audioQueryUnknown = false
     private var lastEndWatchStatus: String?
+    private var inputListening = false
+    private var disarmed = false
+    private var inputRevision: UInt64 = 0
+    private var sampledRevision: UInt64 = 0
+    private var committedRevision: UInt64?
+    private var ambiguousOwners: Set<Int32> = []
+    private var retryInput: Task<Void, Never>?
+    private var standaloneWakeup: Task<Void, Never>?
+    private var inputDirty = false
+    private var hasInputOwner = false
+    private var scanning = false
+    private var pendingConfirmations: [Int32: UInt64]?
+    private var pendingJoinPID: Int32?
+    private var retryJoin: Task<Void, Never>?
+    private var lastJoinWakeup: Date?
     /// When each app was last in front before a disarm cleared the records.
     private var frontmostBeforeDisarm: [Int32: (bundleIdentifier: String, at: Date)] = [:]
 
@@ -224,11 +260,25 @@ final class MeetingAutoDetector {
         self.externallyDriven = externallyDriven
         self.runGeneration &+= 1
         let runGeneration = self.runGeneration
-        self.workspaceEvents.onEvent = { [weak self] event in self?.handleWorkspaceEvent(event, at: self?.clock.now() ?? Date()) }
+        self.workspaceEvents.onEvent = { [weak self] event in
+            guard let self, !self.disarmed, self.runGeneration == runGeneration else { return }
+            self.handleWorkspaceEvent(event, at: self.clock.now())
+        }
         self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
             self?.handleBackfill(backfill)
         }
-        self.micActivity.onEdge = { [weak self] edge in self?.handleMicEdge(edge, at: self?.clock.now() ?? Date()) }
+        self.disarmed = false
+        self.reconcileInputListener()
+        self.micActivity.onEdge = { [weak self] edge in
+            guard let self, self.runGeneration == runGeneration, !self.disarmed else { return }
+            if self.inputListening {
+                // The device may already be busy, or have been opened by dictation.
+                // Never credit every recently foreground app with this microphone.
+                self.inputChanged()
+            } else if self.audioProcessActivity.inputEvents == nil {
+                self.handleMicEdge(edge, at: self.clock.now())
+            }
+        }
         self.micActivity.start()
         self.installTransientDisarmObservers()
 
@@ -243,6 +293,7 @@ final class MeetingAutoDetector {
     }
 
     func stop() {
+        self.stopInputListener()
         self.recordingStopped(reason: "detector-stopped")
         self.automaticTarget = nil
         self.onAutomaticTargetChanged?(nil)
@@ -257,28 +308,182 @@ final class MeetingAutoDetector {
         self.removeTransientDisarmObservers()
         self.lastLoggedRejectionByPID.removeAll()
         self.frontmostBeforeDisarm = [:]
+        self.records = [:]
+        self.episodesByKey = [:]
+        self.lastBrowserPollAt = [:]
+        self.activeConsumedEpisodeKey = nil
+    }
+
+    private func reconcileInputListener() {
+        guard let events = self.audioProcessActivity.inputEvents else { return }
+        let enabled = !self.disarmed && (self.isNativeDetectionEnabled() || self.isBrowserDetectionEnabled()
+            || self.watchedRecording != nil || self.recordingAwaitingCall != nil)
+        if enabled && self.isBrowserDetectionEnabled() {
+            if self.pageSignals == nil, let source = self.browserTabReader.signalSource {
+                self.pageSignals = source
+                let generation = self.runGeneration
+                source.start { [weak self] in
+                    guard let self, generation == self.runGeneration, self.inputListening,
+                          self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
+                    self.inputRevision &+= 1
+                    self.wakeForInput()
+                }
+            }
+        } else {
+            self.pageSignals?.stop()
+            self.pageSignals = nil
+        }
+        guard enabled != self.inputListening else { return }
+        guard enabled else { self.stopInputListener(); return }
+        self.inputListening = true
+        let generation = self.runGeneration
+        events.start { [weak self] in
+            guard let self, generation == self.runGeneration, self.inputListening else { return }
+            self.inputChanged()
+        }
+    }
+
+    private func stopInputListener() {
+        self.pageSignals?.stop()
+        self.pageSignals = nil
+        self.observePendingJoin(nil)
+        if self.inputListening { self.audioProcessActivity.inputEvents?.stop() }
+        self.inputListening = false
+        self.retryInput?.cancel()
+        self.retryInput = nil
+        self.standaloneWakeup?.cancel()
+        self.standaloneWakeup = nil
+        self.inputDirty = false
+        self.hasInputOwner = false
+        self.committedRevision = nil
+        self.ambiguousOwners.removeAll()
+        self.inputRevision &+= 1
+    }
+
+    private func inputChanged() {
+        guard self.inputListening, !self.disarmed else { return }
+        self.inputRevision &+= 1
+        self.wakeForInput()
+        // HAL can notify before the stream starts and before a toolbar is mounted.
+        // Bound the retry burst. There is no additional recurring timer.
+        self.retryInput?.cancel()
+        self.retryInput = Task { [weak self] in
+            for delay in [140, 420] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, self.inputListening, !Task.isCancelled else { return }
+                self.wakeForInput()
+            }
+        }
+    }
+
+    private func wakeForInput() {
+        self.inputDirty = true
+        if let onDetectionWakeup { onDetectionWakeup(); return }
+        guard self.standaloneWakeup == nil, !self.scanning else { return }
+        self.standaloneWakeup = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.standaloneWakeup = nil
+            await self.pollTick()
+        }
+    }
+
+    /// A preview can already own the same audio stream. Treat a change of focus
+    /// as a wakeup only. No focused element or value is used to infer a call.
+    private func observePendingJoin(_ pid: Int32?) {
+        guard self.pendingJoinPID != pid else { return }
+        self.retryJoin?.cancel()
+        self.retryJoin = nil
+        self.pendingJoinPID = pid
+        self.lastJoinWakeup = nil
+        self.workspaceEvents.observePendingJoin(processID: pid) { [weak self] in
+            guard let self, let pid, self.pendingJoinPID == pid, self.inputListening,
+                  let record = self.records[pid],
+                  self.workspaceEvents.frontmostProcessID == pid || record.previewSource != nil,
+                  self.shouldObserve(record), record.processAudioWasActive, !record.hasLiveWindow else { return }
+            let now = self.clock.now()
+            guard self.lastJoinWakeup.map({ now.timeIntervalSince($0) >= 0.25 }) ?? true else { return }
+            self.lastJoinWakeup = now
+            // UI activity in an unrelated preview does not invalidate a
+            // confirmed call's audio or interfere with its pending Start.
+            self.wakeForInput()
+            if record.tier == .browserTier2 { self.scheduleJoinChecks(pid) }
+        }
+    }
+
+    /// The last prejoin control can disappear just before the Leave button
+    /// mounts without any change of audio ownership or application focus.
+    private func scheduleJoinChecks(_ pid: Int32) {
+        guard self.retryJoin == nil, self.pendingJoinPID == pid else { return }
+        self.retryJoin = Task { [weak self] in
+            for (attempt, delay) in [180, 230, 340, 590].enumerated() {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled, self.pendingJoinPID == pid else { return }
+                guard let record = self.records[pid], !record.hasLiveWindow,
+                      record.processAudioWasActive, self.shouldObserve(record) else { break }
+                // A browser can expose no preview controls at all during a
+                // route change. Give only the focused owner two short retries.
+                if record.previewSource == nil, attempt >= 2 || self.workspaceEvents.frontmostProcessID != pid { break }
+                self.wakeForInput()
+            }
+            self?.retryJoin = nil
+        }
+    }
+
+    private func pendingOwner() -> Int32? {
+        guard self.inputListening, self.hasInputOwner, !self.audioQueryUnknown,
+              self.activityGate.isIdle || self.recordingAwaitingCall != nil else { return nil }
+        let front = self.workspaceEvents.frontmostProcessID
+        var preview: Int32?
+        var count = 0
+        for (pid, record) in self.records where record.processAudioWasActive && !record.hasLiveWindow {
+            guard !self.ambiguousOwners.contains(pid), self.shouldObserve(record) else { continue }
+            if front == pid { return pid }
+            if record.previewSource != nil { preview = pid; count += 1 }
+        }
+        return count == 1 ? preview : nil
     }
 
     func pollTick(runGeneration: UInt64? = nil) async {
         let runGeneration = runGeneration ?? self.runGeneration
-        guard self.isCurrentRun(runGeneration) else { return }
+        guard !self.scanning, !self.disarmed, self.isCurrentRun(runGeneration) else { return }
+        self.scanning = true
+        defer {
+            self.pendingConfirmations = nil
+            self.scanning = false
+            if self.inputDirty, self.onDetectionWakeup == nil { self.wakeForInput() }
+        }
+        self.reconcileInputListener()
+        if self.inputListening { self.pendingConfirmations = [:] }
+        let immediate = self.inputDirty
+        self.inputDirty = false
+        let revision = self.inputRevision
+        self.sampledRevision = revision
         let now = self.clock.now()
-        if self.shouldPollAudio {
-            await self.pollAudioProcessActivity(at: now, expectedRunGeneration: runGeneration)
-            guard self.isCurrentRun(runGeneration) else { return }
+        if immediate || self.shouldPollAudio {
+            await self.pollAudioProcessActivity(at: now, expectedRunGeneration: runGeneration, immediate: immediate)
+            guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
         }
         if self.shouldCollectEvidence(at: now) {
             if self.isNativeDetectionEnabled() || self.watchedRecording?.tier == .nativeTier1 {
-                let nativePIDs = Set(self.records.filter { $0.value.tier == .nativeTier1 && self.shouldObserve($0.value) }.keys)
+                let nativePIDs = Set(self.records.filter {
+                    $0.value.tier == .nativeTier1 && !$0.value.unregistered && self.needsWindow($0.value)
+                }.keys)
                 if !nativePIDs.isEmpty {
-                    let snapshots = await self.windowSnapshotProvider.snapshot(interestPIDs: nativePIDs)
-                    guard self.isCurrentRun(runGeneration) else { return }
-                    self.handleWindowSnapshot(snapshots, at: now)
+                    let incarnations = self.records.filter { nativePIDs.contains($0.key) }.mapValues(\.incarnation)
+                    let snapshots = await self.nativeWindows(nativePIDs)
+                    guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
+                    let current = nativePIDs.filter { self.records[$0]?.incarnation == incarnations[$0] }
+                    self.handleWindowSnapshot(snapshots, at: now, limitedTo: current)
                 }
             }
             if self.isBrowserDetectionEnabled() || self.watchedRecording?.tier == .browserTier2 {
-                await self.pollBrowserTabsIfDue(at: now, runGeneration: runGeneration)
-                guard self.isCurrentRun(runGeneration) else { return }
+                await self.pollBrowserTabsIfDue(at: now, runGeneration: runGeneration, immediate: immediate)
+                guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
+            }
+            if self.inputListening, let pid = self.workspaceEvents.frontmostProcessID,
+               let record = self.records[pid], record.unregistered,
+               record.processAudioWasActive || self.watchedRecording?.pid == pid {
+                await self.verifyGeneric(record, runGeneration: runGeneration)
             }
         } else {
             // Unwatched, a Teams or Webex window can close unseen. Forget it so the next mic edge
@@ -290,18 +495,30 @@ final class MeetingAutoDetector {
                 self.records[pid]?.windowEvidenceWindowID = nil
             }
         }
-        guard self.isCurrentRun(runGeneration) else { return }
+        guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
+        self.committedRevision = revision
+        self.observePendingJoin(self.pendingOwner())
+        // Publish only after the complete snapshot is current. The prompt can be
+        // tapped synchronously and must never escape from an interrupted scan.
+        if let pending = self.pendingConfirmations {
+            self.pendingConfirmations = nil
+            for (pid, incarnation) in pending where self.records[pid]?.incarnation == incarnation {
+                self.attemptConfirm(pid: pid, at: self.clock.now())
+            }
+        }
+        guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
         self.tick(at: self.clock.now())
     }
 
     private func isCurrentRun(_ generation: UInt64) -> Bool {
-        !Task.isCancelled && self.runGeneration == generation && (self.pollTask != nil || self.externallyDriven)
+        !Task.isCancelled && !self.disarmed && self.runGeneration == generation && (self.pollTask != nil || self.externallyDriven)
     }
 
     private var shouldPollAudio: Bool {
         // A snapshot costs dozens of CoreAudio and LaunchServices calls. With no native meeting
         // app running and nothing being watched, nothing reads it, so skip it while idle.
-        (self.isNativeDetectionEnabled() && self.records.values.contains { $0.tier == .nativeTier1 })
+        (self.inputListening ? self.hasInputOwner || self.audioQueryUnknown :
+            self.isNativeDetectionEnabled() && self.records.values.contains { $0.tier == .nativeTier1 })
             || self.watchedRecording != nil
             || (self.recordingAwaitingCall != nil && self.isBrowserDetectionEnabled())
     }
@@ -310,6 +527,11 @@ final class MeetingAutoDetector {
         if record.tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled() { return true }
         guard let watched = self.watchedRecording else { return false }
         return watched.pid == record.pid && watched.bundleIdentifier == record.bundleIdentifier && watched.incarnation == record.incarnation
+    }
+
+    private func needsWindow(_ record: CandidateRecord) -> Bool {
+        self.shouldObserve(record) && (!self.inputListening || record.processAudioWasActive
+            || self.watchedRecording?.pid == record.pid || self.episodesByKey.values.contains { $0.pid == record.pid })
     }
 
     /// Zoom's meeting-titled window and an in-call tab mean a call. Teams and Webex count any
@@ -330,17 +552,130 @@ final class MeetingAutoDetector {
         }
     }
 
-    private func pollBrowserTabsIfDue(at now: Date, runGeneration: UInt64) async {
+    /// Match the real owner, not the front tab. An observation cannot supply a
+    /// capture window, a microphone command, a name or a calendar URL.
+    func browserObservation(for pid: Int32) -> MeetingBrowserSignal? {
+        guard self.isBrowserDetectionEnabled(), self.inputListening, !self.disarmed,
+              let record = self.records[pid], record.bundleIdentifier == "com.google.Chrome",
+              record.hasLiveWindow, case let .connected(signal) = self.pageSignals?.evidence(for: pid),
+              record.windowEvidenceKey == signal.key, record.communicationModuleID == signal.provider else { return nil }
+        return signal
+    }
+
+    private func pageEvidenceIsCurrent(_ record: CandidateRecord) -> Bool {
+        if record.windowEvidenceKey?.hasPrefix("page:") == true {
+            return self.browserObservation(for: record.pid) != nil
+        }
+        return record.bundleIdentifier != "com.google.Chrome" || self.pageSignals?.evidence(for: record.pid) != .ambiguous
+    }
+
+    /// A browser process may own several documents. Never infer a safe microphone
+    /// or a target window from a page message. A contrary hint can veto a shortcut.
+    private func requiresExplicitSetup(_ record: CandidateRecord) -> Bool {
+        if record.windowEvidenceKey?.hasPrefix("page:") == true { return true }
+        guard record.bundleIdentifier == "com.google.Chrome", let source = self.pageSignals else { return false }
+        switch source.evidence(for: record.pid) {
+        case .absent: return false
+        case .ambiguous: return true
+        case let .connected(signal):
+            return signal.provider != record.communicationModuleID || signal.mute != .unmuted || record.verifiedBrowserWindowID == nil
+        }
+    }
+
+    private func observePage(_ record: CandidateRecord, at now: Date) -> Bool {
+        guard record.bundleIdentifier == "com.google.Chrome", self.inputListening else { return false }
+        let pid = record.pid
+        let bound = record.windowEvidenceKey?.hasPrefix("page:") == true
+        let source = self.isBrowserDetectionEnabled() ? self.pageSignals : nil
+        let evidence = source?.evidence(for: pid) ?? .absent
+        let replacement: Bool
+        if case let .connected(next) = evidence { replacement = next.key != record.windowEvidenceKey }
+        else { replacement = false }
+        if bound, let key = record.windowEvidenceKey, replacement || source?.ended(key, pid: pid) == true {
+            // A new document invalidates the old setup offer, not a recording.
+            // Only a positive post-call state can arm the end confirmation.
+            let ended = source?.ended(key, pid: pid) == true
+            if ended { self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
+            let episodeKey = "pid:\(pid)|\(key)"
+            if let episode = self.episodesByKey.removeValue(forKey: episodeKey), !episode.consumed {
+                self.onEpisodeInvalidated?(episode.id)
+            }
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            self.records[pid]?.windowEvidenceKey = nil
+            self.records[pid]?.windowEvidenceAt = nil
+            self.records[pid]?.communicationCallState = ended ? .ended : nil
+            self.records[pid]?.communicationModuleID = nil
+            if replacement { self.wakeForInput() }
+            return true
+        }
+        if evidence == .ambiguous {
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            return true
+        }
+        guard case let .connected(signal) = evidence,
+              MeetingCommunicationModuleHost.snapshot.registration(id: signal.provider) != nil else {
+            if bound { self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
+            return bound
+        }
+        // An existing AX episode is already tied to a document. Never rebind
+        // it to a page on the strength of the browser PID alone.
+        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
+        if bound {
+            self.noteBrowserCallState(.inCall, key: signal.key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+        }
+        guard record.processAudioWasActive, !self.audioQueryUnknown, !self.ambiguousOwners.contains(pid) else { return true }
+        var current = record
+        current.genericMatch = nil
+        current.verifiedBrowserWindowID = nil
+        current.windowEvidenceWindowID = nil
+        current.windowEvidenceAt = now
+        current.windowEvidenceKey = signal.key
+        current.hasLiveWindow = true
+        current.windowLostAt = nil
+        current.previewSource = nil
+        current.joinedFromPreview = false
+        current.communicationCallState = .inCall
+        current.communicationModuleID = signal.provider
+        current.communicationCallStateSources = [signal.key]
+        current.communicationCallStateReadAt = now
+        self.records[pid] = current
+        self.reportRecordingCommunicationModule()
+        self.attemptConfirm(pid: pid, at: now)
+        return true
+    }
+
+    private func pollBrowserTabsIfDue(at now: Date, runGeneration: UInt64, immediate: Bool) async {
         for (pid, record) in self.records where record.tier == .browserTier2 {
-            guard self.isCurrentRun(runGeneration) else { return }
-            guard self.shouldObserve(record) else { continue }
+            guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
+            guard self.needsWindow(record) else { continue }
+            // Prefer an independently observed AX call. A page alone can offer setup
+            // but never authorizes capture or selects a source. Do not switch evidence
+            // keys underneath an outstanding prompt.
+            if record.windowEvidenceKey?.hasPrefix("page:") == true || self.pageSignals?.evidence(for: pid) == .ambiguous {
+                if self.observePage(record, at: now) { continue }
+            }
             let lastPoll = self.lastBrowserPollAt[pid]
-            guard lastPoll.map { now.timeIntervalSince($0) >= 2 } ?? true else { continue }
-            let url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: pid)
-            guard self.isCurrentRun(runGeneration), self.shouldObserve(record),
+            guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }
+            let url: BrowserTabURL?
+            if self.inputListening, record.processAudioWasActive, !self.audioQueryUnknown,
+               !self.ambiguousOwners.contains(pid), self.isBrowserDetectionEnabled() {
+                url = await self.browserTabReader.inputOwnerTab(bundleIdentifier: record.bundleIdentifier, processID: pid)
+            } else {
+                url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: pid)
+            }
+            guard self.isCurrentRun(runGeneration), self.inputRevision == self.sampledRevision, self.shouldObserve(record),
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
-            self.lastBrowserPollAt[pid] = now
+            if !immediate { self.lastBrowserPollAt[pid] = now }
+            if url?.callState != .inCall, url?.communicationCallState != .inCall,
+               self.observePage(record, at: self.clock.now()) { continue }
+            if self.inputListening, url?.communicationModuleID == nil, url?.callState != .ended,
+               url?.callState != .inCall, record.processAudioWasActive || self.watchedRecording?.pid == pid,
+               self.workspaceEvents.frontmostProcessID == pid {
+                await self.verifyGeneric(record, runGeneration: runGeneration)
+                continue
+            }
+            self.records[pid]?.genericMatch = nil
             self.handleBrowserTabURL(url, pid: pid, bundleIdentifier: record.bundleIdentifier, at: self.clock.now())
         }
     }
@@ -348,7 +683,20 @@ final class MeetingAutoDetector {
     // MARK: - Workspace events
 
     func handleWorkspaceEvent(_ event: WorkspaceEvent, at now: Date) {
-        guard let tier = MeetingAppRegistry.tier(forBundleIdentifier: event.bundleIdentifier) else { return }
+        if event.kind == .terminated && event.processID == self.pendingJoinPID
+            || event.kind == .activated && event.processID != self.pendingJoinPID {
+            self.observePendingJoin(nil)
+        }
+        if self.inputListening, event.kind == .activated, self.hasInputOwner {
+            self.wakeForInput()
+        }
+        guard let tier = MeetingAppRegistry.tier(forBundleIdentifier: event.bundleIdentifier) else {
+            if event.kind == .terminated, self.records[event.processID]?.bundleIdentifier == event.bundleIdentifier {
+                self.records[event.processID] = nil
+                self.lastLoggedRejectionByPID[event.processID] = nil
+            }
+            return
+        }
         let watchesProcess = self.watchedRecording.map { $0.pid == event.processID && $0.bundleIdentifier == event.bundleIdentifier } == true
         guard watchesProcess || (tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled()) else { return }
 
@@ -360,6 +708,7 @@ final class MeetingAutoDetector {
             self.records[event.processID]?.lastFrontmostAt = now
             DebugLogger.shared.log("app-activated bundle=\(event.bundleIdentifier)", source: "MeetingAutoDetector")
         case .terminated:
+            self.pageSignals?.forget(event.processID)
             self.records[event.processID] = nil
             self.lastLoggedRejectionByPID[event.processID] = nil
             self.lastBrowserPollAt[event.processID] = nil
@@ -427,25 +776,28 @@ final class MeetingAutoDetector {
         await self.pollAudioProcessActivity(at: now, expectedRunGeneration: nil)
     }
 
-    private func pollAudioProcessActivity(at now: Date, expectedRunGeneration: UInt64?) async {
+    private func pollAudioProcessActivity(at now: Date, expectedRunGeneration: UInt64?, immediate: Bool = false) async {
         guard !Task.isCancelled,
-              expectedRunGeneration.map({ self.isCurrentRun($0) && self.shouldPollAudio }) ?? true
+              expectedRunGeneration.map({ self.isCurrentRun($0) && (immediate || self.shouldPollAudio) }) ?? true
         else { return }
-        let candidates = self.records.filter { $0.value.tier == .nativeTier1 && self.shouldObserve($0.value) }
         let waiting = self.recordingAwaitingCall
-        let waitingBrowsers = waiting == nil ? [:] : self.records.filter { $0.value.tier == .browserTier2 && self.shouldObserve($0.value) }
-        let snapshot = await self.audioProcessActivity.snapshot()
-        guard !Task.isCancelled,
-              expectedRunGeneration.map({ self.isCurrentRun($0) && self.shouldPollAudio }) ?? true
+        let incarnations = self.records.mapValues(\.incarnation)
+        let revision = self.inputRevision
+        let snapshot = MeetingAudioProcessResolver.resolvingOwners(await self.audioProcessActivity.snapshot())
+        guard !Task.isCancelled, revision == self.inputRevision,
+              expectedRunGeneration.map({ self.isCurrentRun($0) && (immediate || self.shouldPollAudio) }) ?? true
         else { return }
         self.noteWatchedBrowserMicrophone(snapshot, at: now)
-        guard let activeInputByPID = MeetingAudioProcessResolver.activeOwnerInputByPID(snapshot: snapshot) else {
+        let observesInputs = self.inputListening
+        let attributed = observesInputs ? snapshot.ownerActivity : MeetingAudioProcessResolver.activeOwnerInputByPID(snapshot: snapshot)
+        guard snapshot.queryState == .valid, let activeInputByPID = attributed else {
             if !self.audioQueryUnknown {
                 DebugLogger.shared.warning("audio-query-unavailable native confirmation paused", source: "MeetingAutoDetector")
             }
             self.audioQueryUnknown = true
-            for (pid, record) in candidates where self.records[pid]?.incarnation == record.incarnation {
+            for (pid, incarnation) in incarnations where self.records[pid]?.incarnation == incarnation {
                 self.records[pid]?.processAudioInactiveAt = nil
+                if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
             }
             return
         }
@@ -453,19 +805,43 @@ final class MeetingAutoDetector {
             DebugLogger.shared.info("audio-query-recovered native activity reconciliation resumed", source: "MeetingAutoDetector")
         }
         self.audioQueryUnknown = false
+        self.ambiguousOwners = snapshot.ambiguousOwners
+        for pid in self.ambiguousOwners where self.records[pid] != nil {
+            self.records[pid]?.processAudioInactiveAt = nil
+            if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
+        }
+        if observesInputs {
+            self.updateInputOwners(snapshot.owners, active: activeInputByPID, at: now)
+        }
+        let candidates = self.records.filter { pid, record in
+            record.tier == .nativeTier1 && self.shouldObserve(record)
+                && (incarnations[pid] == record.incarnation || incarnations[pid] == nil && observesInputs)
+        }
+        let waitingBrowsers = waiting == nil && !observesInputs ? [:] : self.records.filter { pid, record in
+            record.tier == .browserTier2 && self.shouldObserve(record)
+                && (incarnations[pid] == record.incarnation || incarnations[pid] == nil && observesInputs)
+        }
         // Our own microphone is already open. A browser joining later may produce no new
         // device-wide edge, so use the existing process snapshot to attribute its input.
-        let browserInputByPID = waitingBrowsers.isEmpty ? nil : MeetingAudioProcessResolver.activeOwnerInputByPID(
+        let browserInputByPID = observesInputs ? activeInputByPID : waitingBrowsers.isEmpty ? nil : MeetingAudioProcessResolver.activeOwnerInputByPID(
             snapshot: snapshot, owning: MeetingAppRegistry.isBrowserApp(bundleIdentifier:)
         )
         for (pid, record) in waitingBrowsers {
-            guard let waiting, self.recordingAwaitingCall?.sessionID == waiting.sessionID,
+            guard !self.ambiguousOwners.contains(pid),
+                  observesInputs || waiting != nil && self.recordingAwaitingCall?.sessionID == waiting?.sessionID,
                   self.records[pid]?.incarnation == record.incarnation,
                   self.shouldObserve(record)
             else { continue }
             let active = browserInputByPID.map {
                 Self.browserHoldsMicrophone(bundleIdentifier: record.bundleIdentifier, pid: pid, owners: snapshot.owners, inputByPID: $0) == true
             } == true
+            if observesInputs {
+                if active, self.workspaceEvents.frontmostProcessID == pid {
+                    self.records[pid]?.lastFrontmostAt = now
+                }
+                self.handleAudioProcessActivity(active, pid: pid, at: now, confirm: false)
+                continue
+            }
             self.records[pid]?.processAudioWasActive = active
             self.records[pid]?.processAudioInactiveAt = active ? nil : now
             if active {
@@ -475,7 +851,7 @@ final class MeetingAutoDetector {
             }
         }
         for (pid, record) in candidates {
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, !self.ambiguousOwners.contains(pid),
                   expectedRunGeneration.map({ self.isCurrentRun($0) && self.shouldObserve(record) }) ?? true,
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
@@ -496,11 +872,11 @@ final class MeetingAutoDetector {
                 self.handleAudioProcessActivity(false, pid: pid, at: now, confirm: waiting == nil)
                 continue
             }
-            self.handleAudioProcessActivity(isActive, pid: pid, at: now, confirm: waiting == nil)
+            self.handleAudioProcessActivity(isActive, pid: pid, at: now, confirm: waiting == nil && !observesInputs)
         }
         // Consider the complete snapshot before choosing an end watch. Iteration order must
         // not select the first of two simultaneous calls.
-        if let waiting, self.recordingAwaitingCall?.sessionID == waiting.sessionID {
+        if !observesInputs, let waiting, self.recordingAwaitingCall?.sessionID == waiting.sessionID {
             for pid in Array(candidates.keys) + Array(waitingBrowsers.keys) {
                 guard self.recordingAwaitingCall != nil else { break }
                 self.attemptConfirm(pid: pid, at: now)
@@ -508,14 +884,90 @@ final class MeetingAutoDetector {
         }
     }
 
+    /// Only a verified owner gets a window check. An unrelated microphone edge
+    /// must not be assigned to the browser that happens to be in front.
+    private func updateInputOwners(_ owners: [MeetingProcessOwner], active: [Int32: Bool], at now: Date) {
+        let front = self.workspaceEvents.frontmostProcessID
+        self.hasInputOwner = false
+        for owner in owners {
+            let pid = owner.processID
+            guard pid != ProcessInfo.processInfo.processIdentifier, let input = active[pid],
+                  input || owner.bundleIdentifier == "us.zoom.xos" else { continue }
+            let tier = MeetingAppRegistry.tier(forBundleIdentifier: owner.bundleIdentifier)
+            guard tier == .browserTier2 ? self.isBrowserDetectionEnabled() : self.isNativeDetectionEnabled() else { continue }
+            self.hasInputOwner = true
+            if let tier {
+                self.armIfNeeded(pid: pid, bundleIdentifier: owner.bundleIdentifier, tier: tier)
+            } else if pid == front, self.records[pid] == nil {
+                self.candidateIncarnation &+= 1
+                self.records[pid] = CandidateRecord(incarnation: self.candidateIncarnation, pid: pid,
+                    bundleIdentifier: owner.bundleIdentifier, tier: .nativeTier1, unregistered: true)
+            }
+            if pid == front, self.records[pid]?.bundleIdentifier == owner.bundleIdentifier {
+                self.records[pid]?.lastFrontmostAt = now
+            }
+        }
+    }
+
+    private func verifyGeneric(_ candidate: CandidateRecord, runGeneration: UInt64) async {
+        let pid = candidate.pid
+        let waiting = self.recordingAwaitingCall.map {
+            $0.bundleIdentifier == nil || $0.bundleIdentifier == candidate.bundleIdentifier
+        } ?? false
+        guard self.shouldObserve(candidate), self.activityGate.isIdle || self.watchedRecording?.pid == pid || waiting else { return }
+        let match = await self.connectedWindow(for: candidate)
+        guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision,
+              self.workspaceEvents.frontmostProcessID == pid, var record = self.records[pid],
+              record.incarnation == candidate.incarnation, self.shouldObserve(record) else { return }
+        let now = self.clock.now()
+        guard let match, match.documentID == nil || self.isBrowserDetectionEnabled() else {
+            if record.hasLiveWindow {
+                record.hasLiveWindow = false
+                record.windowLostAt = now
+                self.records[pid] = record
+            }
+            return
+        }
+        if match.sameCall(as: record.genericMatch), var watched = self.watchedRecording,
+           watched.pid == pid, watched.incarnation == record.incarnation,
+           watched.browserCallEvidenceKey == record.windowEvidenceKey {
+            // A muted microphone can release the stream while this call is still connected.
+            let withdraw = watched.asked && !watched.silenced
+            watched.browserMicReleasedAt = nil
+            watched.asked = false
+            self.watchedRecording = watched
+            self.records[pid]?.processAudioInactiveAt = nil
+            if withdraw { self.onStillRecordingNudgeWithdrawn?() }
+        }
+        guard record.processAudioWasActive else { return }
+        record.genericMatch = match
+        record.verifiedBrowserWindowID = nil
+        record.hasLiveWindow = true
+        record.windowLostAt = nil
+        record.windowEvidenceAt = now
+        record.windowEvidenceWindowID = match.windowID
+        record.windowEvidenceKey = "call:\(match.windowID):\(match.documentID.map(String.init) ?? "native")"
+        record.communicationModuleID = nil
+        record.communicationCallState = .inCall
+        record.communicationCallStateSources = []
+        record.explicitCallEndedAt = nil
+        self.records[pid] = record
+        self.attemptConfirm(pid: pid, at: now)
+    }
+
+    private func connectedWindow(for record: CandidateRecord) async -> MeetingGenericCallMatch? {
+        await self.windowSnapshotProvider.connectedWindow(
+            processID: record.pid, bundleIdentifier: record.bundleIdentifier,
+            browser: record.tier == .browserTier2, allowWeb: self.isBrowserDetectionEnabled()
+        )
+    }
+
     /// A web meeting is over when the browser lets go of the microphone, whichever tab is in front.
     /// Only a browser we saw holding the microphone during this recording can be read this way.
     private func noteWatchedBrowserMicrophone(_ snapshot: AudioProcessActivitySnapshot, at now: Date) {
         guard var watched = self.watchedRecording, watched.tier == .browserTier2 else { return }
-        let inputByPID = MeetingAudioProcessResolver.activeOwnerInputByPID(
-            snapshot: snapshot,
-            owning: MeetingAppRegistry.isBrowserApp(bundleIdentifier:)
-        )
+        let owningBrowser = MeetingAppRegistry.parentBrowser(ofWebApp: watched.bundleIdentifier) ?? watched.bundleIdentifier
+        let inputByPID = MeetingAudioProcessResolver.activeOwnerInputByPID(snapshot: snapshot) { $0 == owningBrowser }
         var inUse: Bool?
         if let inputByPID {
             func holdsMicrophone(_ bundleIdentifier: String, _ pid: Int32) -> Bool? {
@@ -581,7 +1033,7 @@ final class MeetingAutoDetector {
     }
 
     func handleAudioProcessActivity(_ isActive: Bool, pid: Int32, at now: Date, confirm: Bool = true) {
-        guard var record = self.records[pid], record.tier == .nativeTier1 else { return }
+        guard var record = self.records[pid], record.tier == .nativeTier1 || self.inputListening else { return }
         record.processAudioObserved = true
         if isActive, self.watchedRecording?.pid == pid, self.watchedRecording?.incarnation == record.incarnation {
             self.watchedRecording?.sawProcessAudio = true
@@ -608,16 +1060,22 @@ final class MeetingAutoDetector {
             record.audioEvidenceAt = now
             record.audioEvidenceSource = .process
             self.records[pid] = record
-            DebugLogger.shared.log("audio-evidence-begin path=process bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
+            if !record.unregistered {
+                DebugLogger.shared.log("audio-evidence-begin path=process bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
+            }
             if confirm { self.attemptConfirm(pid: pid, at: now) }
         } else {
             record.processAudioInactiveAt = now
+            record.previewSource = nil
+            record.joinedFromPreview = false
             if record.audioEvidenceSource == .process {
                 record.audioEvidenceAt = nil
                 record.audioEvidenceSource = nil
             }
             self.records[pid] = record
-            DebugLogger.shared.log("audio-evidence-end path=process bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
+            if !record.unregistered {
+                DebugLogger.shared.log("audio-evidence-end path=process bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
+            }
         }
     }
 
@@ -629,8 +1087,42 @@ final class MeetingAutoDetector {
 
     // MARK: - Window evidence (Tier 1)
 
-    func handleWindowSnapshot(_ snapshots: [WindowSnapshot], at now: Date) {
+    /// Use the same binding on the initial observation and the Start action.
+    /// AX titles alone do not identify which of several windows owns a call.
+    private func nativeWindows(_ pids: Set<Int32>) async -> [WindowSnapshot] {
+        var windows = await self.windowSnapshotProvider.snapshot(interestPIDs: pids)
+        guard self.inputListening, !Task.isCancelled else { return windows }
+        for pid in pids where self.records[pid]?.bundleIdentifier == "us.zoom.xos" {
+            let owned = windows.indices.filter { windows[$0].processID == pid && windows[$0].layer == 0 }
+            // A call on another desktop is offscreen too. Require one exact
+            // conference title in both CG and AX, never the generic "Zoom".
+            let conferences = owned.filter {
+                guard let title = windows[$0].title, title != "Zoom" else { return false }
+                return MeetingAppRegistry.isZoomMeetingWindowTitle(title)
+            }
+            if conferences.count == 1, let index = conferences.first, !windows[index].isOnScreen,
+               let title = windows[index].title, windows[index].communicationCallState != .inCall {
+                let titles = await self.windowSnapshotProvider.titles(processID: pid)
+                guard !Task.isCancelled, self.inputListening else { return [] }
+                windows[index].corroboratedByAX = titles.filter {
+                    $0 != "Zoom" && MeetingAppRegistry.isZoomMeetingWindowTitle($0)
+                } == [title]
+            }
+            guard owned.count == 1, let index = owned.first, windows[index].title == nil,
+                  windows[index].communicationCallState == nil || windows[index].communicationCallState == .indeterminate
+            else { continue }
+            let titles = await self.windowSnapshotProvider.titles(processID: pid)
+            guard !Task.isCancelled, self.inputListening else { return [] }
+            if titles.count == 1, let title = titles.first {
+                windows[index].title = title
+            }
+        }
+        return windows
+    }
+
+    func handleWindowSnapshot(_ snapshots: [WindowSnapshot], at now: Date, limitedTo: Set<Int32>? = nil) {
         for pid in self.records.keys where self.records[pid]?.tier == .nativeTier1 {
+            guard limitedTo?.contains(pid) != false, self.records[pid]?.unregistered != true else { continue }
             guard let bundleIdentifier = self.records[pid]?.bundleIdentifier else { continue }
             let ownedWindows = snapshots.filter { $0.processID == pid && $0.layer == 0 }
             let matched = self.matchingNativeWindow(
@@ -655,7 +1147,7 @@ final class MeetingAutoDetector {
                 self.records[pid]?.communicationCallStateSources = []
             }
 
-            if matched == nil, bundleIdentifier == "us.zoom.xos",
+            if !self.inputListening, matched == nil, bundleIdentifier == "us.zoom.xos",
                let unreadableWindow = ownedWindows.first(where: { $0.title == nil })
             {
                 guard !self.titleEnrichmentInFlight.contains(pid) else { continue }
@@ -681,10 +1173,10 @@ final class MeetingAutoDetector {
                     self.publishHealth(.ready)
                     self.handleWindowSnapshot(
                         ownedWindows.map { snapshot in
-                            snapshot.windowID == unreadableWindow.windowID
-                                ? WindowSnapshot(processID: snapshot.processID, windowID: snapshot.windowID, title: title, layer: snapshot.layer)
-                                : snapshot
-                        }, at: self.clock.now()
+                            var enriched = snapshot
+                            if snapshot.windowID == unreadableWindow.windowID { enriched.title = title }
+                            return enriched
+                        }, at: self.clock.now(), limitedTo: [pid]
                     )
                 }
             }
@@ -721,7 +1213,18 @@ final class MeetingAutoDetector {
         let explicit = windows.filter { $0.communicationCallState == .inCall || $0.communicationCallState == .onHold }
         if explicit.count == 1 { return explicit[0] }
         guard explicit.isEmpty else { return nil }
-        let matching = windows.filter { MeetingCommunicationModuleHost.matchesNativeWindow($0, bundleIdentifier: bundleIdentifier) }
+        // Persistent main windows and audio settings can run input and output.
+        // Only Zoom has a legacy title rule that identifies an actual meeting.
+        if self.inputListening, bundleIdentifier != "us.zoom.xos" { return nil }
+        if self.inputListening, windows.contains(where: {
+            $0.communicationCallState != nil && $0.communicationCallState != .indeterminate
+        }) { return nil }
+        let matching = windows.filter { window in
+            // Zoom keeps a hidden "Zoom" window even on its Audio Settings
+            // screen. A generic app name or offscreen title is not a meeting.
+            if self.inputListening, (!window.isOnScreen && !window.corroboratedByAX) || window.title == "Zoom" { return false }
+            return MeetingCommunicationModuleHost.matchesNativeWindow(window, bundleIdentifier: bundleIdentifier)
+        }
         return matching.first { $0.windowID == current } ?? matching.first
     }
 
@@ -740,6 +1243,26 @@ final class MeetingAutoDetector {
     }
 
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
+        if self.inputListening, var record = self.records[pid], record.processAudioWasActive {
+            // A verified lobby followed by connected controls on the same
+            // document is sufficient even if the user switched to taking notes.
+            if let url, let module = url.communicationModuleID, let phase = url.communicationCallState {
+                record.joinedFromPreview = phase == .inCall && (record.previewSource?.matches(url) == true ||
+                    (record.joinedFromPreview && record.windowEvidenceKey == "url:\(url.host)\(url.path)"))
+                record.previewSource = phase == .prejoin ? Preview(module: module, host: url.host, path: url.path) : nil
+            } else if let url, var previous = record.previewSource, url.callState == .unknown, previous.matches(url) {
+                if !previous.awaitingToolbar {
+                    previous.awaitingToolbar = true
+                    record.previewSource = previous
+                    self.scheduleJoinChecks(pid)
+                }
+                record.joinedFromPreview = false
+            } else {
+                record.previewSource = nil
+                record.joinedFromPreview = false
+            }
+            self.records[pid] = record
+        }
         if let url {
             let source = "url:\(url.host)\(url.path)"
             let record = self.records[pid]
@@ -773,7 +1296,9 @@ final class MeetingAutoDetector {
                 self.onEpisodeInvalidated?(episode.id)
             }
         }
-        guard let url, url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) else {
+        // A microphone in a browser cannot turn a parked URL or preview into a call.
+        guard let url, url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier),
+              !self.inputListening || url.callState == .inCall || url.communicationCallState == .inCall else {
             // Unreadable AXURL (nil) or the tab navigated off an in-call URL: fail closed and,
             // if this record had live evidence, start the loss clock so the episode can end.
             if self.records[pid]?.hasLiveWindow == true {
@@ -788,6 +1313,7 @@ final class MeetingAutoDetector {
         let wasLiveWindow = self.records[pid]?.hasLiveWindow == true
         self.records[pid]?.windowEvidenceAt = now
         self.records[pid]?.windowEvidenceKey = "url:\(url.host)\(url.path)"
+        self.records[pid]?.verifiedBrowserWindowID = url.verifiedWindowID
         self.records[pid]?.hasLiveWindow = true
         self.records[pid]?.windowLostAt = nil
         if !wasLiveWindow {
@@ -797,20 +1323,23 @@ final class MeetingAutoDetector {
     }
 
     private func noteBrowserCallState(_ url: BrowserTabURL, pid: Int32, bundleIdentifier: String, at now: Date) {
-        guard MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil,
-              var watched = self.watchedRecording, watched.tier == .browserTier2,
+        guard MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil else { return }
+        self.noteBrowserCallState(url.callState, key: "url:\(url.host)\(url.path)", pid: pid, bundleIdentifier: bundleIdentifier, at: now)
+    }
+
+    private func noteBrowserCallState(_ state: MeetingBrowserCallState, key: String, pid: Int32, bundleIdentifier: String, at now: Date) {
+        guard var watched = self.watchedRecording, watched.tier == .browserTier2,
               watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
         else { return }
-        let key = "url:\(url.host)\(url.path)"
-        let joinedReplacementCall = url.callState == .inCall && watched.browserCallEvidenceKey != key
-        if url.callState == .inCall,
+        let joinedReplacementCall = state == .inCall && watched.browserCallEvidenceKey != key
+        if state == .inCall,
            watched.browserCallEvidenceKey == nil || watched.browserCallEndedAt != nil || watched.browserMicReleasedAt != nil || watched.browserMicResumedAfterRelease
         {
             watched.browserCallEvidenceKey = key
         }
         guard watched.browserCallEvidenceKey == key else { return }
         var shouldWithdraw = false
-        switch url.callState {
+        switch state {
         case .ended:
             if watched.browserCallEndedAt == nil {
                 watched.browserCallEndedAt = now
@@ -818,9 +1347,9 @@ final class MeetingAutoDetector {
             }
         case .inCall:
             watched.browserMicResumedAfterRelease = false
-            if watched.browserCallEndedAt != nil || joinedReplacementCall {
-                // A rejoin or connected replacement call invalidates the previous call's
-                // countdown and microphone-release edge. Its old post-call tab cannot rearm it.
+            if watched.browserCallEndedAt != nil || joinedReplacementCall || watched.browserMicReleasedAt != nil {
+                // A connected tab can release its microphone while muted. Require another
+                // full grace period without positive call evidence before asking again.
                 watched.browserMicReleasedAt = nil
                 shouldWithdraw = watched.asked && !watched.silenced
                 watched.asked = false
@@ -836,6 +1365,10 @@ final class MeetingAutoDetector {
     // MARK: - Confirm + episode lifecycle
 
     private func attemptConfirm(pid: Int32, at now: Date) {
+        if self.pendingConfirmations != nil {
+            self.pendingConfirmations?[pid] = self.records[pid]?.incarnation
+            return
+        }
         guard let record = self.records[pid],
               record.tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled(),
               let audioEvidenceAt = record.audioEvidenceAt,
@@ -843,6 +1376,11 @@ final class MeetingAutoDetector {
               let windowEvidenceAt = record.windowEvidenceAt,
               let evidenceKey = record.windowEvidenceKey
         else { return }
+        if self.inputListening {
+            guard !self.ambiguousOwners.contains(pid), self.sampledRevision == self.inputRevision,
+                  !self.disarmed, record.processAudioWasActive,
+                  record.hasLiveWindow, self.pageEvidenceIsCurrent(record), !self.audioQueryUnknown else { return }
+        }
         if record.tier == .nativeTier1, self.audioQueryUnknown {
             return // a transient HAL failure is not an inactive edge, but cannot confirm anew
         }
@@ -855,7 +1393,14 @@ final class MeetingAutoDetector {
             return
         }
         let frontmostPasses = audioEvidenceSource == .process ? record.lastFrontmostAt != nil : self.isFrontmostNearEdge(record, edge: audioEvidenceAt)
-        guard frontmostPasses else {
+        // A verified, uniquely identified Zoom meeting can start minimized.
+        // Unknown clients still require a foreground toolbar.
+        let identifiedZoom = self.inputListening && audioEvidenceSource == .process
+            && record.bundleIdentifier == "us.zoom.xos" && record.hasLiveWindow
+        let joinedInBrowser = self.inputListening && audioEvidenceSource == .process &&
+            record.tier == .browserTier2 && (record.joinedFromPreview || record.verifiedBrowserWindowID != nil || self.browserObservation(for: pid) != nil)
+            && record.communicationCallState == .inCall
+        guard frontmostPasses || identifiedZoom || joinedInBrowser else {
             self.logConfirmRejected("frontmost", record: record)
             return
         }
@@ -865,7 +1410,7 @@ final class MeetingAutoDetector {
         // A manually started recording can precede the call. Attach its end observation
         // independently of prompt admission: recording itself makes the activity gate busy.
         if let waiting = self.recordingAwaitingCall {
-            guard !self.audioQueryUnknown, record.processAudioWasActive else { return }
+            guard !evidenceKey.hasPrefix("page:"), !self.audioQueryUnknown, record.processAudioWasActive else { return }
             let candidates = self.records.values.filter {
                 (waiting.bundleIdentifier == nil || $0.bundleIdentifier == waiting.bundleIdentifier)
                     && ($0.tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled())
@@ -907,7 +1452,9 @@ final class MeetingAutoDetector {
             tier: record.tier,
             key: episodeKey,
             windowID: record.tier == .nativeTier1 ? record.windowEvidenceWindowID : nil,
-            confirmedAt: now
+            confirmedAt: now,
+            browserWindowID: record.verifiedBrowserWindowID,
+            setupOnly: self.requiresExplicitSetup(record)
         )
         self.episodesByKey[episodeKey] = episode
         self.lastLoggedRejectionByPID[pid] = nil
@@ -918,14 +1465,20 @@ final class MeetingAutoDetector {
         }
         DebugLogger.shared.log("confirm-accepted bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
         DebugLogger.shared.log("prompt-requested bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
-        let cta: PromptCTA = readiness == .ready ? .record : .setup
+        let cta: PromptCTA = readiness == .ready && !episode.setupOnly ? .record : .setup
+        if self.inputListening, !self.records.values.contains(where: { $0.processAudioWasActive && !$0.hasLiveWindow }) {
+            self.retryInput?.cancel()
+            self.retryInput = nil
+        }
         self.onPromptRequested?(PromptRequest(
             episodeID: episode.id,
             bundleIdentifier: episode.bundleIdentifier,
             pid: pid,
             tier: episode.tier,
             cta: cta,
-            serviceName: Self.serviceName(forEvidenceKey: evidenceKey),
+            serviceName: self.browserObservation(for: pid).flatMap {
+                MeetingCommunicationModuleHost.snapshot.registration(id: $0.provider)?.module.descriptor.displayName
+            } ?? Self.serviceName(forEvidenceKey: evidenceKey),
             communicationModuleID: record.communicationModuleID
                 ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: record.bundleIdentifier),
             browserCallEvidence: evidenceKey.hasPrefix("url:") ? String(evidenceKey.dropFirst(4)) : nil
@@ -960,9 +1513,43 @@ final class MeetingAutoDetector {
 
     func canStart(episodeID: UUID) -> Bool {
         guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }),
-              !episode.consumed
+              !episode.consumed, !episode.setupOnly
         else { return false }
+        if self.audioProcessActivity.inputEvents != nil {
+            guard self.inputListening, !self.disarmed, !self.audioQueryUnknown, !self.ambiguousOwners.contains(episode.pid),
+                  self.committedRevision == self.inputRevision,
+                  let record = self.records[episode.pid], self.shouldObserve(record),
+                  record.bundleIdentifier == episode.bundleIdentifier,
+                  episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
+                  record.processAudioWasActive, record.hasLiveWindow, !self.requiresExplicitSetup(record),
+                  episode.key == "pid:\(record.pid)|\(record.windowEvidenceKey ?? "")" else { return false }
+        }
         return self.activityGate.preflightState() == .ready
+    }
+
+    /// A user may have switched to another document while the source was being prepared.
+    func verifyStart(episodeID: UUID) async -> Bool {
+        guard self.canStart(episodeID: episodeID),
+              let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }) else { return false }
+        guard self.inputListening, let record = self.records[episode.pid] else { return true }
+        let revision = self.inputRevision
+        if let generic = record.genericMatch {
+            let current = await self.connectedWindow(for: record)
+            guard generic.sameCall(as: current), generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
+        } else if record.tier == .browserTier2 {
+            guard let url = await self.browserTabReader.inputOwnerTab(bundleIdentifier: record.bundleIdentifier, processID: record.pid),
+                  episode.browserWindowID == nil || episode.browserWindowID == url.verifiedWindowID,
+                  url.callState == .inCall || url.communicationCallState == .inCall,
+                  record.windowEvidenceKey == "url:\(url.host)\(url.path)" else { return false }
+        } else {
+            let windows = await self.nativeWindows([record.pid])
+            guard let current = self.matchingNativeWindow(
+                windows.filter { $0.processID == record.pid && $0.layer == 0 },
+                bundleIdentifier: record.bundleIdentifier, current: episode.windowID
+            ), current.windowID == episode.windowID, current.communicationCallState != .onHold else { return false }
+        }
+        return revision == self.inputRevision && self.records[record.pid]?.incarnation == record.incarnation
+            && self.canStart(episodeID: episodeID)
     }
 
     /// Adopt after recording has actually started. Skips preflight because the live
@@ -1020,6 +1607,7 @@ final class MeetingAutoDetector {
         self.recordingAwaitingCall = nil
         guard let application, let pid = application.processID, pid > 0,
               let tier = MeetingAppRegistry.tier(forBundleIdentifier: application.bundleIdentifier)
+                ?? self.records[pid].flatMap({ $0.bundleIdentifier == application.bundleIdentifier && $0.genericMatch != nil ? $0.tier : nil })
         else {
             self.recordingStopped()
             return
@@ -1114,18 +1702,25 @@ final class MeetingAutoDetector {
     }
 
     func resolvedTarget(for episodeID: UUID) -> ResolvedTarget? {
-        guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }) else { return nil }
+        guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }), !episode.setupOnly else { return nil }
         return ResolvedTarget(bundleIdentifier: episode.bundleIdentifier, pid: episode.pid, windowID: episode.windowID)
     }
 
     private func publishAutomaticTarget() {
         let eligible = self.episodesByKey.values.filter { episode in
+            guard !episode.setupOnly else { return false }
+            if self.inputListening {
+                guard !self.audioQueryUnknown, !self.ambiguousOwners.contains(episode.pid),
+                      self.committedRevision == self.inputRevision,
+                      self.records[episode.pid]?.processAudioWasActive == true else { return false }
+            }
             guard self.isNativeDetectionEnabled(),
                   episode.tier == .nativeTier1 || self.isBrowserDetectionEnabled(),
                   let record = self.records[episode.pid],
                   record.bundleIdentifier == episode.bundleIdentifier,
+                  episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
                   episode.key == "pid:\(episode.pid)|\(record.windowEvidenceKey ?? "")",
-                  record.hasLiveWindow,
+                  record.hasLiveWindow, !self.requiresExplicitSetup(record),
                   record.processAudioInactiveAt == nil
             else { return false }
             return true
@@ -1174,7 +1769,12 @@ final class MeetingAutoDetector {
             guard var record = self.records[pid] else { continue }
             if let windowLostAt = record.windowLostAt, now.timeIntervalSince(windowLostAt) > Self.windowLossGraceSeconds {
                 record.windowEvidenceAt = nil
-                record.windowEvidenceKey = nil
+                // Preserve only the opaque suppression key for the original episode.
+                // It is not live evidence. Reconnect must not create a second offer.
+                if record.windowEvidenceKey?.hasPrefix("page:") != true ||
+                    now.timeIntervalSince(windowLostAt) >= Self.micReleaseEpisodeEndSeconds {
+                    record.windowEvidenceKey = nil
+                }
                 record.windowEvidenceWindowID = nil
             }
             self.records[pid] = record
@@ -1198,7 +1798,10 @@ final class MeetingAutoDetector {
                 // audio is app-specific and therefore wins over that global signal.
                 let micReleasedLongEnough = (record.processAudioObserved || (record.tier == .nativeTier1 && self.audioQueryUnknown)) ? false :
                     (self.lastMicReleaseAt.map { now.timeIntervalSince($0) >= Self.micReleaseEpisodeEndSeconds } == true)
-                ended = windowGone || micReleasedLongEnough || processAudioInactiveLongEnough
+                // A stalled owner query plus a missing AX tree is not a hangup.
+                // Keep the suppression key but never allow Start on stale evidence.
+                let uncertain = self.inputListening && (self.audioQueryUnknown || self.ambiguousOwners.contains(episode.pid))
+                ended = !uncertain && (windowGone || micReleasedLongEnough || processAudioInactiveLongEnough)
             } else {
                 ended = true // the app quit
             }
@@ -1256,7 +1859,7 @@ final class MeetingAutoDetector {
                     moments.append(endedAt.addingTimeInterval(Self.browserPostCallGraceSeconds))
                 }
             } else {
-                audioUnknown = self.audioQueryUnknown
+                audioUnknown = self.audioQueryUnknown || self.ambiguousOwners.contains(watched.pid)
                 // A meeting window can disappear while the call is still active (for example,
                 // when it is minimized). Only consider that loss after observing app audio stop.
                 if record.processAudioObserved, !record.processAudioWasActive, !self.audioQueryUnknown,
@@ -1314,6 +1917,8 @@ final class MeetingAutoDetector {
     // MARK: - Disarm on lock / sleep / fast-user-switch — mic bits are unreliable across these.
 
     func disarmAndClearTransientState() {
+        self.disarmed = true
+        self.stopInputListener()
         self.audioQueryUnknown = false
         let unconsumedIDs = self.episodesByKey.values.compactMap { episode in
             episode.consumed ? nil : episode.id
@@ -1349,6 +1954,8 @@ final class MeetingAutoDetector {
             DebugLogger.shared.log("rearm-deferred session-not-interactive", source: "MeetingAutoDetector")
             return
         }
+        self.disarmed = false
+        self.reconcileInputListener()
         self.workspaceEvents.start(isRegistryApp: { MeetingAppRegistry.tier(forBundleIdentifier: $0) != nil }) { [weak self] backfill in
             self?.handleBackfill(backfill)
         }

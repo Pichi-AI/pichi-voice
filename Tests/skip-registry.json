@@ -73,6 +73,10 @@
    "layer": "L4-hardware-or-manual",
    "reason": "Opt-in read-only live Core Audio ownership probe"
   },
+  "FluidDictationIntegrationTests/MeetingInputLiveAcceptanceTests/testLiveDetectorPromptEvents()": {
+   "layer": "L4-hardware-or-manual",
+   "reason": "Opt-in observation of live input owners and call windows. Requires a controlled local session."
+  },
   "FluidDictationIntegrationTests/MeetingBrowserAudioHardwareTests/testSelectedBrowserSpeechIsSavedInApplicationTrackWhenEnabled()": {
    "layer": "L4-hardware-or-manual",
    "reason": "Set PICHI_BROWSER_CAPTURE_CONSENT=1 and explicit target/root/run ID for browser capture."

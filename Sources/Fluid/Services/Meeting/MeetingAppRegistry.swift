@@ -219,7 +219,9 @@ nonisolated enum MeetingInCallURLMatcher {
 
     private static func matchesTeamsPath(_ path: String, host: String) -> Bool {
         let lowered = path.lowercased()
-        if lowered.contains("meetup-join") || lowered.contains("prejoin") || lowered.contains("pre-join") { return true }
+        // A preview can use the microphone. Only connected call controls can promote it.
+        if lowered.split(separator: "/").contains(where: { $0 == "prejoin" || $0 == "pre-join" }) { return false }
+        if lowered.contains("meetup-join") { return true }
         guard host == "teams.live.com",
               let prefix = ["/meet/", "/v2/meet/"].first(where: lowered.hasPrefix) else { return false }
         var meetingID = lowered.dropFirst(prefix.count)

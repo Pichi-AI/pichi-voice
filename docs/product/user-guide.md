@@ -27,6 +27,17 @@ Rejecting a substitution provides negative feedback without deleting the diction
 
 Start a recording from Recordings. Grant screen/system-audio access for computer-audio recording and check your selected sources.
 
+For a video on Mac, turn on **Record window video** and choose the meeting window before you start.
+This choice applies to the current call only. You need to be saving audio to files. Window video is
+unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled
+for capture. If the window closes, its title changes or the video budget runs out, check the indicator.
+The microphone and computer audio can continue after the picture stops. Check the video limit and quality
+in Pichi Meet settings. Review old videos before confirming their removal.
+
+**Pause** ends the selected window video and silences both audio tracks. **Resume** restores
+audio subject to the microphone controls. It does not restart video. In the sharing preview,
+check where the picture ends before sending a recording with later audio.
+
 In **Settings > Pichi Meet**, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
@@ -60,6 +71,22 @@ Dictionaries work offline with every speech model. In Russian speech the app fin
 ## Review and export
 
 Open a saved session in Recordings to read its transcript and play retained audio. Correct automatic speaker labels and verify generated summaries against the transcript. Review which content you export; destination apps and services have their own access and retention controls. See [data handling](privacy.md).
+
+### Save a meeting and share it with a colleague
+
+This feature requires a Pichi workspace with recording sharing enabled. Sign in to the workspace
+before recording. Guest recordings stay on the device.
+
+1. Open a completed meeting and choose **Save to Pichi**. Choose the materials to upload.
+   A video includes the mixed audio. The protected transcript is a separate choice.
+2. Select **Preview**. Check the size, picture, voices, names and text. Confirm **Save to Pichi**
+   to put the meeting in your private history. This step grants nobody else access.
+3. Choose **Share via Pichi**, select a colleague in the same workspace and choose the materials
+   they may open. Check the expiry date, choose **Grant access** and copy the link.
+4. To end access, revoke that link. The recording stays in your history. **Delete from Pichi**
+   removes the server copy and ends all its links. The local copy follows its own retention settings.
+
+See [what leaves your device](privacy.md#saving-and-sharing-a-meeting).
 
 ## Troubleshooting
 

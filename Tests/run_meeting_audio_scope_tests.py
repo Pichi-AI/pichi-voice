@@ -25,6 +25,8 @@ model_declarations = "\n".join(declaration(models, marker) for marker in (
     "nonisolated struct MeetingMicrophoneIdentity:",
     "nonisolated enum MeetingMicrophonePreselection",
     "nonisolated struct MeetingPlatformProfile:",
+    "nonisolated struct MeetingVideoWindow:",
+    "extension MeetingVideoWindow: Codable",
     "nonisolated struct MeetingCaptureConfiguration:",
 ))
 recording_source = (ROOT / "Sources/Fluid/Services/Meeting/MeetingRecordingSource.swift").read_text()

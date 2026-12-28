@@ -5,6 +5,7 @@ import CoreAudio
 import Darwin
 import Foundation
 import PichiCallObservation
+import os
 
 // MARK: - Protocols (unit-testable via fakes; no CoreAudio/AX/NSWorkspace in tests)
 
@@ -41,9 +42,12 @@ protocol WorkspaceEventsProviding: AnyObject {
     func stop()
     /// The app in front right now; nil when unknown (tests) or when no app is frontmost.
     var frontmostProcessID: Int32? { get }
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void)
 }
 
 extension WorkspaceEventsProviding {
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void) {}
+
     var frontmostProcessID: Int32? {
         nil
     }
@@ -62,8 +66,19 @@ protocol MicActivitySignalProviding: AnyObject {
 }
 
 @MainActor
+protocol MeetingProcessInputObserving: AnyObject {
+    func start(_ changed: @escaping @MainActor @Sendable () -> Void)
+    func stop()
+}
+
+@MainActor
 protocol AudioProcessActivityProviding: AnyObject {
+    var inputEvents: (any MeetingProcessInputObserving)? { get }
     func snapshot() async -> AudioProcessActivitySnapshot
+}
+
+extension AudioProcessActivityProviding {
+    var inputEvents: (any MeetingProcessInputObserving)? { nil }
 }
 
 nonisolated struct AudioProcessDescriptor: Equatable {
@@ -85,6 +100,9 @@ nonisolated struct AudioProcessActivitySnapshot: Equatable {
     var processes: [AudioProcessDescriptor]
     var owners: [MeetingProcessOwner]
     var queryState: QueryState
+    /// Pre-resolved off the UI and HAL queues. Tests and other providers can supply raw descriptors.
+    var ownerActivity: [Int32: Bool]?
+    var ambiguousOwners: Set<Int32> = []
 }
 
 /// Maps HAL process objects to the registered application that owns them. Native meeting apps by
@@ -100,24 +118,121 @@ nonisolated enum MeetingAudioProcessResolver {
         owning isOwner: (String) -> Bool = MeetingAppRegistry.isNativeMeetingApp(bundleIdentifier:)
     ) -> [Int32: Bool]? {
         // swiftlint:enable discouraged_optional_collection
-        guard snapshot.queryState == .valid else { return nil }
+        let resolved = self.resolvingOwners(snapshot)
+        guard resolved.queryState == .valid, let activity = resolved.ownerActivity else { return nil }
+        var filtered = [Int32: Bool]()
+        for owner in resolved.owners where isOwner(owner.bundleIdentifier) {
+            guard !resolved.ambiguousOwners.contains(owner.processID) else { return nil }
+            filtered[owner.processID] = activity[owner.processID]
+        }
+        return filtered
+    }
+
+    struct ProcessIdentity: Equatable {
+        let pid: Int32
+        let parent: Int32
+        let startedMicros: UInt64
+        let executable: String
+    }
+
+    typealias IdentityReader = (Int32, MeetingProcessOwner?) -> ProcessIdentity?
+
+    static func resolvingOwners(
+        _ snapshot: AudioProcessActivitySnapshot,
+        sampledAtMicros: UInt64 = 0,
+        identity: IdentityReader? = nil
+    ) -> AudioProcessActivitySnapshot {
+        guard snapshot.queryState == .valid, snapshot.ownerActivity == nil else { return snapshot }
+        var resolved = snapshot
         var matches: [Int32: Bool] = [:]
+        var paths: [String: String] = [:]
         for process in snapshot.processes where process.isInputRunning || process.isOutputRunning {
-            guard let path = canonicalPath(process.executablePath), process.processID > 0 else { return nil }
+            guard let path = canonicalPath(process.executablePath), process.processID > 0 else {
+                resolved.queryState = .unknown
+                return resolved
+            }
             let candidates = snapshot.owners.filter { owner in
-                guard isOwner(owner.bundleIdentifier),
-                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app")
-                else { return false }
+                guard owner.processID > 0,
+                      let ownerPath = paths[owner.bundlePath] ?? canonicalPath(owner.bundlePath),
+                      ownerPath.hasSuffix(".app") else { return false }
+                paths[owner.bundlePath] = ownerPath
                 guard path.hasPrefix(ownerPath + "/Contents/") else { return false }
                 // The owner list is built from live NSRunningApplication instances; requiring a
                 // positive PID prevents stale/placeholder identities from matching.
-                return owner.processID > 0
+                return true
             }
-            guard candidates.count <= 1 else { return nil }
-            guard let owner = candidates.first else { continue }
+            guard var owner = candidates.first else { continue }
+            if candidates.count > 1 {
+                guard let identity, let root = paths[owner.bundlePath],
+                      let verified = self.browserOwner(
+                          process: process,
+                          path: path,
+                          root: root,
+                          candidates: candidates,
+                          sampledAtMicros: sampledAtMicros,
+                          identity: identity
+                      )
+                else {
+                    resolved.ambiguousOwners.formUnion(candidates.map(\.processID))
+                    continue
+                }
+                owner = verified
+            }
             matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
         }
-        return matches
+        for pid in resolved.ambiguousOwners { matches[pid] = nil }
+        resolved.ownerActivity = matches
+        return resolved
+    }
+
+    /// Multiple browser instances can run from one bundle. Only a verified
+    /// PID or a chain of in-bundle audio helpers may select one instance.
+    /// Do not remove the other owners: PWA admission still needs a unique parent.
+    private static func browserOwner(
+        process: AudioProcessDescriptor,
+        path: String,
+        root: String,
+        candidates: [MeetingProcessOwner],
+        sampledAtMicros: UInt64,
+        identity: IdentityReader
+    ) -> MeetingProcessOwner? {
+        guard candidates.count <= 8, let first = candidates.first,
+              MeetingAppRegistry.browserBundleIdentifiers.contains(first.bundleIdentifier),
+              candidates.allSatisfy({ $0.bundleIdentifier == first.bundleIdentifier && canonicalPath($0.bundlePath) == root }),
+              Set(candidates.map(\.processID)).count == candidates.count else { return nil }
+        let owners = Dictionary(uniqueKeysWithValues: candidates.map { ($0.processID, $0) })
+        var records: [Int32: ProcessIdentity] = [:]
+        func read(_ pid: Int32) -> ProcessIdentity? {
+            if let existing = records[pid] { return existing }
+            guard pid > 1, let value = identity(pid, owners[pid]), value.pid == pid,
+                  value.startedMicros > 0, value.startedMicros <= sampledAtMicros,
+                  value.executable.hasPrefix("/") else { return nil }
+            records[pid] = value
+            return value
+        }
+        // Validate the whole set. Losing an instance during a read cannot
+        // turn an ambiguous sample into proof that another browser is idle.
+        guard owners.keys.allSatisfy({ read($0) != nil }) else { return nil }
+        var pid = process.processID
+        var visited: Set<Int32> = []
+        var childStarted = sampledAtMicros
+        for _ in 0...4 {
+            guard visited.insert(pid).inserted, let node = read(pid),
+                  node.startedMicros <= childStarted else { return nil }
+            if pid == process.processID, canonicalPath(node.executable) != path { return nil }
+            if let owner = owners[pid] {
+                // An updated browser's original executable may have been moved.
+                // Use its live application identity and proven ancestry, never
+                // a name match or focus. Confirm all process generations again.
+                guard !visited.contains(node.parent), owners[node.parent] == nil,
+                      records.allSatisfy({ identity($0.key, owners[$0.key]) == $0.value }) else { return nil }
+                return owner
+            }
+            guard let helper = canonicalPath(node.executable), helper.hasPrefix(root + "/Contents/") else { return nil }
+            childStarted = node.startedMicros
+            pid = node.parent
+        }
+        return nil
     }
 
     private static func canonicalPath(_ path: String?) -> String? {
@@ -135,6 +250,21 @@ nonisolated struct WindowSnapshot: Equatable {
     var title: String?
     var layer: Int
     var communicationCallState: CommunicationCallState? = nil
+    var isOnScreen = true
+    var corroboratedByAX = false
+}
+
+nonisolated struct MeetingGenericCallMatch: Equatable, Sendable {
+    let windowID: UInt32
+    let documentID: Int?
+    /// Observed toolbar state only. This is not permission to admit microphone audio.
+    var microphoneState: CommunicationMicrophoneState = .indeterminate
+    var participantCount: Int?
+
+    func sameCall(as other: Self?) -> Bool {
+        guard let other else { return false }
+        return windowID == other.windowID && documentID == other.documentID
+    }
 }
 
 /// Readiness is deliberately separate from meeting identity. A busy recorder is not a setup
@@ -154,6 +284,7 @@ nonisolated enum DetectionSetupReason: String, Equatable {
 
 @MainActor
 protocol WindowSnapshotProviding: AnyObject {
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch?
     /// `.optionAll` + `excludeDesktopElements`, NOT `.optionOnScreenOnly` — a minimized meeting
     /// window must not fail confirmation. Only windows owned by `interestPIDs` are returned.
     func snapshot(interestPIDs: Set<Int32>) async -> [WindowSnapshot]
@@ -167,6 +298,8 @@ nonisolated struct BrowserTabURL: Equatable {
     var callState: MeetingBrowserCallState = .unknown
     var communicationCallState: CommunicationCallState? = nil
     var communicationModuleID: String? = nil
+    /// Positive, current control evidence, independent of which browser window has focus.
+    var verifiedWindowID: UInt32?
 }
 
 extension BrowserTabURL {
@@ -183,10 +316,52 @@ extension BrowserTabURL {
     }
 }
 
+/// Optional Chrome observations are hints for a prompt. No media, URLs or permission to unmute.
+nonisolated struct MeetingBrowserSignal: Decodable, Equatable {
+    enum Phase: String, Decodable { case connected, lobby, unknown, ended }
+    enum Mute: String, Decodable { case muted, unmuted, unknown }
+    enum Share: String, Decodable { case active, inactive, unknown }
+    let version: Int
+    let provider: String
+    let session: UUID
+    let sequence: Int
+    let phase: Phase
+    let mute: Mute
+    let sharing: Share
+    let participants: Int?
+    let activeSpeakers: Int?
+
+    var key: String { "page:" + self.session.uuidString }
+}
+
+nonisolated enum MeetingBrowserEvidence: Equatable {
+    case absent, ambiguous, connected(MeetingBrowserSignal)
+}
+
+@MainActor
+protocol MeetingBrowserSignalListening: AnyObject {
+    func start(_ changed: @escaping @MainActor () -> Void)
+    func stop()
+    func forget(_ pid: Int32)
+    func evidence(for pid: Int32) -> MeetingBrowserEvidence
+    func ended(_ key: String, pid: Int32) -> Bool
+}
+
 @MainActor
 protocol BrowserTabReading: AnyObject {
+    var signalSource: (any MeetingBrowserSignalListening)? { get }
     /// nil = unreadable or the circuit breaker tripped — callers must fail closed (no prompt).
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
+    func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool
+}
+
+extension BrowserTabReading {
+    var signalSource: (any MeetingBrowserSignalListening)? { nil }
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool { false }
+    func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
+        await frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID)
+    }
 }
 
 /// Our own recording/dictation/preview state, read without materializing the meeting coordinator.
@@ -199,6 +374,8 @@ protocol DetectionActivityGate: AnyObject {
 }
 
 extension WindowSnapshotProviding {
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? { nil }
+
     func titles(processID: Int32) async -> [String] {
         []
     }
@@ -213,6 +390,8 @@ extension DetectionActivityGate {
 
 // MARK: - Live implementations
 
+extension MeetingProcessInputEvents: MeetingProcessInputObserving {}
+
 @MainActor
 final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     var onEvent: ((WorkspaceEvent) -> Void)?
@@ -221,6 +400,11 @@ final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     }
 
     private var observers: [NSObjectProtocol] = []
+    private let pendingJoin = MeetingPendingJoinFocus()
+
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void) {
+        self.pendingJoin.observe(processID: processID, changed: changed)
+    }
 
     func start(isRegistryApp: @escaping (String) -> Bool, onBackfill: @escaping ([WorkspaceEvent]) -> Void) {
         self.stop()
@@ -247,6 +431,7 @@ final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     }
 
     func stop() {
+        self.pendingJoin.stop()
         let center = NSWorkspace.shared.notificationCenter
         for observer in self.observers {
             center.removeObserver(observer)
@@ -677,43 +862,243 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
 
 @MainActor
 final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
+    let inputEvents: (any MeetingProcessInputObserving)? = MeetingProcessInputEvents(observeOutput: { $0 == "us.zoom.xos" })
     // LaunchServices may block while reading NSRunningApplication properties.
     // Keep it away from both MainActor and the audio topology control queue.
     private nonisolated static let ownerQueue = DispatchQueue(label: "com.fluidvoice.meeting-process-owners", qos: .utility)
-    private let readOwners: @Sendable () -> [MeetingProcessOwner]
+    private let readOwners: (@Sendable () -> [MeetingProcessOwner])?
     private let readActivity: @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot
 
+    private let resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)?
+    private let timeout: Duration
+    private let timing: (@MainActor (String, Double) -> Void)?
+    private var inFlight = false
+    private static let unknown = AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
+
     init(
-        readOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
-        readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity
+        readOwners: (@Sendable () -> [MeetingProcessOwner])? = nil,
+        readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
+        resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)? = nil,
+        timeout: Duration = .milliseconds(250),
+        timing: (@MainActor (String, Double) -> Void)? = nil
     ) {
         self.readOwners = readOwners
         self.readActivity = readActivity
+        self.resolveOwners = resolveOwners
+        self.timeout = timeout
+        self.timing = timing
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
-        let readOwners = self.readOwners
-        let owners = await withCheckedContinuation { continuation in
-            Self.ownerQueue.async { continuation.resume(returning: readOwners()) }
+        guard !Task.isCancelled else { return Self.unknown }
+        guard !self.inFlight else {
+            self.timing?("total.busy", 0)
+            return Self.unknown
         }
-        guard !Task.isCancelled else {
-            return AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
+        self.inFlight = true
+        let request = Read(timeout: self.timeout, timing: self.timing)
+        // A synchronous macOS query cannot be interrupted. Release only the caller
+        // on expiry. Keep the single slot until the native work really drains.
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.waiter = continuation
+                let timer = Task {
+                    do { try await Task.sleep(until: request.deadline, clock: .continuous) } catch { return }
+                    request.finish(Self.unknown)
+                }
+                Task {
+                    let value = await self.read(request)
+                    self.inFlight = false
+                    timer.cancel()
+                    request.finish(value)
+                }
+            }
+        } onCancel: {
+            request.cancelled.withLock { $0 = true }
+            Task { @MainActor in request.finish(Self.unknown) }
         }
-        let readActivity = self.readActivity
-        return await AudioTopologyListenerExecution.perform { readActivity(owners) }
+        guard !Task.isCancelled, ContinuousClock.now < request.deadline else { return Self.unknown }
+        return result
     }
 
-    nonisolated static func runningOwners() -> [MeetingProcessOwner] {
-        // AppKit documents runningApplications and these properties as thread safe.
-        // The returned value contains no NSRunningApplication instances.
-        NSWorkspace.shared.runningApplications.compactMap { app -> MeetingProcessOwner? in
-            // Browsers are listed too: their microphone tells when a web meeting is over.
-            guard let bundle = app.bundleIdentifier,
-                  MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
-                  !app.isTerminated, app.processIdentifier > 0,
-                  let path = app.bundleURL?.path else { return nil }
-            return MeetingProcessOwner(processID: app.processIdentifier, bundleIdentifier: bundle, bundlePath: path)
+    private func read(_ request: Read) async -> AudioProcessActivitySnapshot {
+        let readActivity = self.readActivity
+        let resolveOwners = self.resolveOwners
+        let sampledAt = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        let live = self.readOwners == nil
+        // Keep the upstream injected catalog contract. In production let HAL
+        // narrow the candidate set before looking up LaunchServices metadata.
+        let snapshot: AudioProcessActivitySnapshot
+        if let readOwners = self.readOwners {
+            guard let owners = await request.run("owners", work: readOwners),
+                  let sample = await request.run("hal", onHAL: true, work: { readActivity(owners) })
+            else { return Self.unknown }
+            snapshot = sample
+        } else {
+            guard let sample = await request.run("hal", onHAL: true, work: { readActivity([]) }),
+                  sample.queryState == .valid,
+                  let verified = await request.run("owners", work: { Self.runningOwners(for: sample) })
+            else { return Self.unknown }
+            snapshot = verified
         }
+        guard snapshot.queryState == .valid else { return snapshot }
+        let resolved: AudioProcessActivitySnapshot? = await request.run("resolve") { () -> AudioProcessActivitySnapshot in
+            if let resolveOwners { return resolveOwners(snapshot) }
+            guard live else { return MeetingAudioProcessResolver.resolvingOwners(snapshot) }
+            return MeetingAudioProcessResolver.resolvingOwners(
+                snapshot,
+                sampledAtMicros: sampledAt,
+                identity: { pid, owner in Self.processIdentity(pid, owner) }
+            )
+        }
+        return resolved ?? Self.unknown
+    }
+
+    @MainActor
+    private final class Read {
+        let start = ContinuousClock.now
+        let deadline: ContinuousClock.Instant
+        nonisolated let cancelled = OSAllocatedUnfairLock(initialState: false)
+        var waiter: CheckedContinuation<AudioProcessActivitySnapshot, Never>?
+        private let timing: (@MainActor (String, Double) -> Void)?
+        private var stage = "owners"
+
+        init(timeout: Duration, timing: (@MainActor (String, Double) -> Void)?) {
+            self.deadline = self.start.advanced(by: timeout)
+            self.timing = timing
+        }
+
+        func finish(_ result: AudioProcessActivitySnapshot) {
+            guard let waiter = self.waiter else { return }
+            self.waiter = nil
+            let now = ContinuousClock.now
+            let status: String
+            if self.cancelled.withLock({ $0 }) {
+                status = "cancelled"
+            } else if now >= self.deadline {
+                status = "timeout." + self.stage
+            } else {
+                status = result.queryState == .valid ? "valid" : "unknown"
+            }
+            self.timing?("total." + status, Self.milliseconds(self.start, now))
+            waiter.resume(returning: result)
+        }
+
+        /// A deadline applies to the whole sample, including queue and main actor waits.
+        /// An expired request cannot start a new stage, even if already enqueued.
+        func run<T: Sendable>(_ name: String, onHAL: Bool = false, work: @escaping @Sendable () -> T) async -> T? {
+            let queued = ContinuousClock.now
+            guard self.waiter != nil, queued < self.deadline, !self.cancelled.withLock({ $0 }) else { return nil }
+            self.stage = name
+            let measure: @Sendable () -> (ContinuousClock.Instant, T?, ContinuousClock.Instant) = { [deadline, cancelled] in
+                let started = ContinuousClock.now
+                let value = started < deadline && !cancelled.withLock({ $0 }) ? work() : nil
+                return (started, value, .now)
+            }
+            let sample: (ContinuousClock.Instant, T?, ContinuousClock.Instant)
+            if onHAL {
+                sample = await AudioTopologyListenerExecution.perform(measure)
+            } else {
+                sample = await withCheckedContinuation { continuation in
+                    CoreAudioProcessActivityProvider.ownerQueue.async { continuation.resume(returning: measure()) }
+                }
+            }
+            let resumed = ContinuousClock.now
+            self.timing?(name + ".queue", Self.milliseconds(queued, sample.0))
+            self.timing?(name + ".work", Self.milliseconds(sample.0, sample.2))
+            self.timing?(name + ".resume", Self.milliseconds(sample.2, resumed))
+            return sample.1
+        }
+
+        private static func milliseconds(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Double {
+            let parts = from.duration(to: to).components
+            return Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
+        }
+    }
+
+    // The mute monitor can discover an app before any audio stream is open.
+    nonisolated static func runningOwners() -> [MeetingProcessOwner] {
+        NSWorkspace.shared.runningApplications.compactMap(Self.owner)
+    }
+
+    private nonisolated static func owner(_ app: NSRunningApplication) -> MeetingProcessOwner? {
+        let pid = app.processIdentifier
+        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
+              let bundle = app.bundleIdentifier,
+              app.activationPolicy == .regular || MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
+              let path = app.bundleURL?.path, !app.isTerminated, app.processIdentifier == pid else { return nil }
+        return MeetingProcessOwner(processID: pid, bundleIdentifier: bundle, bundlePath: path)
+    }
+
+    private nonisolated static func runningOwners(for sample: AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot {
+        // An installed web app uses the parent browser's stream. Keep all such
+        // browser instances even at silence so a release can be distinguished
+        // from a missing or ambiguous parent.
+        let parents = Set(MeetingAppRegistry.pwaBundlePrefixes.compactMap(MeetingAppRegistry.parentBrowser(ofWebApp:)))
+        let browsers = parents.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        var apps = [Int32: NSRunningApplication]()
+        if sample.processes.contains(where: { $0.executablePath?.contains(".app/Contents/") == true }) {
+            for app in NSWorkspace.shared.runningApplications { apps[app.processIdentifier] = app }
+        }
+        for browser in browsers { apps[browser.processIdentifier] = browser }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        apps[ownPID] = nil
+        return self.selectOwners(
+            sample,
+            candidates: apps.keys,
+            parents: Set(browsers.map(\.processIdentifier)),
+            executable: self.executablePath(for:),
+            metadata: { pid in apps[pid].flatMap(self.owner) }
+        )
+    }
+
+    /// The kernel path is only a prefilter. The resolver still verifies canonical
+    /// containment, helper ownership and duplicates. No identity survives this read.
+    nonisolated static func selectOwners(
+        _ sample: AudioProcessActivitySnapshot,
+        candidates: some Sequence<Int32>,
+        parents: Set<Int32>,
+        executable: (Int32) -> String?,
+        metadata: (Int32) -> MeetingProcessOwner?
+    ) -> AudioProcessActivitySnapshot {
+        let roots = Set(sample.processes.compactMap { process -> String? in
+            guard let path = process.executablePath, let end = path.range(of: ".app/Contents/")?.upperBound else { return nil }
+            return String(path[..<end])
+        })
+        var result = sample
+        for pid in candidates where pid > 0 {
+            guard let path = executable(pid) else { continue }
+            guard parents.contains(pid) || roots.contains(where: { path.hasPrefix($0) }) else { continue }
+            guard let owner = metadata(pid) else { continue }
+            guard owner.processID == pid, executable(pid) == path else {
+                return .init(processes: [], owners: [], queryState: .unknown)
+            }
+            result.owners.append(owner)
+        }
+        // If one of two parent apps disappears mid-sample, the surviving
+        // browser must not acquire the other one's PWA by elimination.
+        guard parents.isSubset(of: result.owners.map(\.processID)) else {
+            return .init(processes: [], owners: [], queryState: .unknown)
+        }
+        // A slow lookup may outlive a helper or its PID. Never attribute the
+        // previous sample's input to a replacement process.
+        for process in sample.processes {
+            guard let path = process.executablePath, executable(process.processID) == path else {
+                return .init(processes: [], owners: [], queryState: .unknown)
+            }
+        }
+        return result
+    }
+
+    /// AudioHardware.h defines zero as no I/O in either direction. A running
+    /// process can still have neither stream active. Read both directional
+    /// properties if aggregate state is true or unsupported.
+    @available(macOS 14.4, *)
+    nonisolated static func audioDirections(_ read: (AudioObjectPropertySelector) -> Bool?) -> (input: Bool, output: Bool)? {
+        if read(kAudioProcessPropertyIsRunning) == false { return (false, false) }
+        guard let input = read(kAudioProcessPropertyIsRunningInput),
+              let output = read(kAudioProcessPropertyIsRunningOutput) else { return nil }
+        return (input, output)
     }
 
     private nonisolated static func readAudioActivity(owners: [MeetingProcessOwner]) -> AudioProcessActivitySnapshot {
@@ -725,10 +1110,9 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         }
         var queryFailed = false
         let processes = processIDs.compactMap { processObjectID -> AudioProcessDescriptor? in
-            guard let input = Self.isRunning(processObjectID, selector: kAudioProcessPropertyIsRunningInput),
-                  let output = Self.isRunning(processObjectID, selector: kAudioProcessPropertyIsRunningOutput)
+            guard let directions = Self.audioDirections({ Self.isRunning(processObjectID, selector: $0) })
             else { queryFailed = true; return nil }
-            guard input || output else { return nil }
+            guard directions.input || directions.output else { return nil }
             guard let pid = Self.processID(for: processObjectID), pid > 0,
                   let path = Self.executablePath(for: pid),
                   Self.processID(for: processObjectID) == pid
@@ -737,8 +1121,8 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 processID: pid,
                 bundleIdentifier: Self.bundleIdentifier(for: processObjectID),
                 executablePath: path,
-                isInputRunning: input,
-                isOutputRunning: output
+                isInputRunning: directions.input,
+                isOutputRunning: directions.output
             )
         }
         // Missing executable identity is not equivalent to silence. Keep the whole sample
@@ -755,6 +1139,29 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return Int32(pid)
     }
 
+    /// Only used off the main and HAL queues for duplicate browser roots.
+    private nonisolated static func processIdentity(
+        _ pid: Int32,
+        _ expected: MeetingProcessOwner?
+    ) -> MeetingAudioProcessResolver.ProcessIdentity? {
+        var info = proc_bsdinfo()
+        let size = MemoryLayout<proc_bsdinfo>.size
+        guard pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size,
+              info.pbi_pid == UInt32(pid), let parent = Int32(exactly: info.pbi_ppid),
+              let executable = self.executablePath(for: pid) else { return nil }
+        if let expected {
+            guard let app = NSRunningApplication(processIdentifier: pid),
+                  app.processIdentifier == expected.processID, app.bundleIdentifier == expected.bundleIdentifier,
+                  app.bundleURL?.path == expected.bundlePath, !app.isTerminated else { return nil }
+        }
+        return .init(
+            pid: pid,
+            parent: parent,
+            startedMicros: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+            executable: executable
+        )
+    }
+
     private nonisolated static func executablePath(for pid: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
@@ -765,7 +1172,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     // nil means unavailable; an empty result means available with no values.
 
     // swiftlint:disable:next discouraged_optional_collection
-    private nonisolated static func processObjectIDs() -> [AudioObjectID]? {
+    nonisolated static func processObjectIDs() -> [AudioObjectID]? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -832,7 +1239,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return Array(processIDs.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
-    private nonisolated static func bundleIdentifier(for processID: AudioObjectID) -> String? {
+    nonisolated static func bundleIdentifier(for processID: AudioObjectID) -> String? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioProcessPropertyBundleID,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -870,7 +1277,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return value as String
     }
 
-    private nonisolated static func isRunning(_ processID: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool? {
+    nonisolated static func isRunning(_ processID: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool? {
         var address = AudioObjectPropertyAddress(
             mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -911,6 +1318,11 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
 
 @MainActor
 final class CGWindowSnapshotProvider: WindowSnapshotProviding {
+    private let genericReader = MeetingGenericCallReader()
+
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? {
+        await self.genericReader.connectedWindow(processID: processID, bundleIdentifier: bundleIdentifier, browser: browser, allowWeb: allowWeb)
+    }
     private nonisolated static let axTimeout: Float = 0.25
     private nonisolated static let maxAXWindows = 8
     private let axQueue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax-title", qos: .utility)
@@ -925,7 +1337,13 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
                   let layer = info[kCGWindowLayer as String] as? Int
             else { return nil }
             let title = info[kCGWindowName as String] as? String
-            return WindowSnapshot(processID: ownerPID, windowID: windowNumber, title: title, layer: layer)
+            return WindowSnapshot(
+                processID: ownerPID,
+                windowID: windowNumber,
+                title: title,
+                layer: layer,
+                isOnScreen: info[kCGWindowIsOnscreen as String] as? Bool == true
+            )
         }
         // The shared reader supplies explicit UI phases for registered modules. Legacy
         // title/audio evidence remains available if AX is temporarily unavailable.
@@ -948,6 +1366,19 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
         return snapshots
     }
 
+    /// Zoom can expose a focused conference window but an empty AXWindows list
+    /// on another desktop. Never substitute a settings dialog or another owner.
+    nonisolated static func titleWindows<Element: Equatable>(
+        _ listed: [Element],
+        focused: () -> (window: Element, sameProcess: Bool, identifier: String?)?
+    ) -> [Element] {
+        MeetingCommunicationAXProbe.observationWindows(listed, allowFocused: true) {
+            guard let match = focused(), match.sameProcess,
+                  match.identifier == "zm.meeting.window.main" else { return nil }
+            return match.window
+        }
+    }
+
     func titles(processID: Int32) async -> [String] {
         await withCheckedContinuation { continuation in
             self.axQueue.async {
@@ -955,8 +1386,21 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
                 _ = AXUIElementSetMessagingTimeout(app, Self.axTimeout)
                 var value: CFTypeRef?
                 guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-                      let windows = value as? [AXUIElement]
+                      let listed = value as? [AXUIElement]
                 else { continuation.resume(returning: []); return }
+                let windows = Self.titleWindows(listed) {
+                    guard NSRunningApplication(processIdentifier: processID)?.bundleIdentifier == "us.zoom.xos",
+                          AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+                          let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+                    // swiftlint:disable:next force_cast - CF type verified above
+                    let window = value as! AXUIElement
+                    var pid: pid_t = 0
+                    var identifier: CFTypeRef?
+                    guard AXUIElementGetPid(window, &pid) == .success,
+                          AXUIElementCopyAttributeValue(window, kAXIdentifierAttribute as CFString, &identifier) == .success
+                    else { return nil }
+                    return (window, pid == processID, identifier as? String)
+                }
                 var titles: [String] = []
                 for window in windows.prefix(Self.maxAXWindows) {
                     var titleValue: CFTypeRef?
@@ -974,7 +1418,7 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 
 /// Reads the frontmost tab/window URL via Accessibility. All AX calls run on a dedicated serial
 /// queue with a short messaging timeout so a frozen browser cannot stall detection; a 2-timeout
-/// circuit breaker pauses scanning of that bundle for a cool-down, then a single probe decides.
+/// circuit breaker pauses only the affected process. A single probe decides when to resume.
 @MainActor
 final class AXBrowserTabReader: BrowserTabReading {
     private static let messagingTimeoutSeconds: Float = 0.3
@@ -985,15 +1429,33 @@ final class AXBrowserTabReader: BrowserTabReading {
     /// Upper bound on elements visited per read; keeps a sprawling window from stalling the poll loop.
     private static let maxVisitedElements = 300
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
-    private static let circuitBreakerThreshold = 2
+    private nonisolated static let circuitBreakerThreshold = 2
 
     /// Below the detector's 30 s confirm deadline minus a poll, so a breaker that trips while a
     /// call page loads still gets its single probe in time to confirm that call.
-    static let circuitBreakerCooldownSeconds: TimeInterval = 15
+    nonisolated static let circuitBreakerCooldownSeconds: TimeInterval = 15
 
     private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax", qos: .utility)
-    private var timeoutCounts: [String: Int] = [:]
-    private var trippedBundleIdentifiers: [String: Date] = [:]
+    private struct Browser: Hashable {
+        let bundle: String
+        let pid: Int32
+    }
+    private struct Failure {
+        let count: Int
+        let at: Date
+        var delay: TimeInterval {
+            guard count >= AXBrowserTabReader.circuitBreakerThreshold else { return 0 }
+            let exponent = min(5, count - AXBrowserTabReader.circuitBreakerThreshold)
+            return min(AXBrowserTabReader.circuitBreakerCooldownSeconds, 0.75 * Double(1 << exponent))
+        }
+    }
+    private var failures: [Browser: Failure] = [:]
+    private var probing = Set<Browser>()
+    private var missingFocus: Browser?
+
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool {
+        self.missingFocus == Browser(bundle: bundleIdentifier, pid: processID)
+    }
     private var lastLoggedRead: [String: String] = [:]
     private let now: () -> Date
     private let read: @Sendable (Int32) -> ReadOutcome
@@ -1006,16 +1468,19 @@ final class AXBrowserTabReader: BrowserTabReading {
     }
 
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
-        if let trippedAt = self.trippedBundleIdentifiers[bundleIdentifier],
-           self.now().timeIntervalSince(trippedAt) >= Self.circuitBreakerCooldownSeconds {
-            // Half-open: one probe. A browser that is still frozen trips the breaker at once.
-            self.trippedBundleIdentifiers[bundleIdentifier] = nil
-            self.timeoutCounts[bundleIdentifier] = Self.circuitBreakerThreshold - 1
+        guard !Task.isCancelled, processID > 0 else { return nil }
+        let browser = Browser(bundle: bundleIdentifier, pid: processID)
+        self.missingFocus = nil
+        var isProbe = false
+        if let failure = self.failures[browser], failure.delay > 0 {
+            let elapsed = self.now().timeIntervalSince(failure.at)
+            guard elapsed < 0 || elapsed >= failure.delay, self.probing.insert(browser).inserted else {
+                self.logRead("browser-url-read outcome=tripped bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
+                return nil
+            }
+            isProbe = true
         }
-        guard self.trippedBundleIdentifiers[bundleIdentifier] == nil else {
-            self.logRead("browser-url-read outcome=tripped bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
-            return nil
-        }
+        defer { if isProbe { self.probing.remove(browser) } }
 
         let read = self.read
         let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<ReadOutcome, Never>) in
@@ -1024,21 +1489,29 @@ final class AXBrowserTabReader: BrowserTabReading {
             }
         }
 
+        guard !Task.isCancelled else { return nil }
         switch outcome {
+        case .missingFocusedWindow:
+            self.missingFocus = browser
+            self.failures[browser] = nil
+            self.logRead("browser-url-read outcome=missing-focus bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
+            return nil
         case let .found(url):
-            self.timeoutCounts[bundleIdentifier] = 0
+            self.failures[browser] = nil
             let inCall = MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path)
             self.logRead("browser-url-read outcome=found host=\(inCall ? url.host : "other") in-call=\(inCall) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return url
         case let .notFound(detail):
+            self.failures[browser] = nil
             self.logRead("browser-url-read outcome=not-found detail=\(detail) trusted=\(AXIsProcessTrusted()) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return nil
         case .timedOut:
-            let count = (self.timeoutCounts[bundleIdentifier] ?? 0) + 1
-            self.timeoutCounts[bundleIdentifier] = count
-            if count >= Self.circuitBreakerThreshold {
-                self.trippedBundleIdentifiers[bundleIdentifier] = self.now()
+            let count = (self.failures[browser]?.count ?? 0) + 1
+            if count == 1, self.failures.count >= 32,
+               let oldest = self.failures.min(by: { $0.value.at < $1.value.at })?.key {
+                self.failures[oldest] = nil
             }
+            self.failures[browser] = Failure(count: count, at: self.now())
             self.logRead("browser-url-read outcome=timed-out count=\(count) bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
             return nil
         }
@@ -1053,6 +1526,7 @@ final class AXBrowserTabReader: BrowserTabReading {
 
     nonisolated enum ReadOutcome {
         case found(BrowserTabURL)
+        case missingFocusedWindow
         case notFound(String)
         case timedOut
     }
@@ -1065,9 +1539,21 @@ final class AXBrowserTabReader: BrowserTabReading {
         var windowValue: CFTypeRef?
         let windowStatus = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowValue)
         guard windowStatus != .cannotComplete else { return .timedOut }
-        guard windowStatus == .success, let window = windowValue else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
-        // swiftlint:disable:next force_cast
-        let windowElement = window as! AXUIElement
+        let windowElement: AXUIElement
+        if windowStatus == .success, let window = MeetingWindowFocus.owned(windowValue, pid: processID) {
+            windowElement = window
+        } else if windowStatus == .noValue || windowStatus == .attributeUnsupported {
+            var reader = MeetingMuteControlLocator.Reader()
+            do {
+                guard let window = try MeetingWindowFocus.recover(app: appElement, pid: processID, reader: &reader)
+                else { return .missingFocusedWindow }
+                windowElement = window
+            } catch MeetingWindowFocus.FocusError.foreignElement {
+                return .notFound("foreign-focus")
+            } catch { return .timedOut }
+        } else {
+            return .notFound("focused-window status=\(windowStatus.rawValue)")
+        }
 
         let document = self.stringAttribute(windowElement, attribute: "AXDocument")
         let documentURL = document.flatMap(self.parse)

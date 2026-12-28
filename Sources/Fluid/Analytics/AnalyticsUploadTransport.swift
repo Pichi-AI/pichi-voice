@@ -16,10 +16,6 @@ nonisolated enum AnalyticsUploadTransport {
             "toggle_stop_to_dispatch_count", "toggle_stop_to_dispatch_total_ms", "toggle_stop_to_dispatch_average_ms",
             "toggle_stop_to_dispatch_min_ms", "toggle_stop_to_dispatch_max_ms",
             "performance_date", "measured_app_version", "measured_os_version", "histogram_schema_version",
-            "area", "error_domain", "error_code",
-            "meeting_app", "detection", "prompt_kind", "capture_mode", "stop_kind", "mute_sync", "mute_observation",
-            "call_mute_seen", "manual_mute_used", "stage", "trigger",
-            "exception_type", "signal", "objc_exception", "crashed_app_version", "crashed_build",
             "year_review_available", "year_review_plays", "year_review_plays_home", "year_review_plays_stats",
             "year_review_plays_notification", "year_review_plays_popup", "year_review_finishes", "year_review_closed_on",
             "year_review_share_opens", "year_review_shared_slides",
@@ -69,7 +65,13 @@ nonisolated enum AnalyticsUploadTransport {
                   let storedProperties = stored["properties"] as? [String: Any]
             else { return nil }
             var properties: [String: Any]
-            if eventType.isInstallationEvent {
+            if eventType.isTechnicalReport {
+                guard let reviewed = eventType.technicalProperties(storedProperties),
+                      let uuid = stored["uuid"] as? String, uuid == item.id, UUID(uuidString: uuid) != nil,
+                      let timestamp = stored["timestamp"] as? String, timestamp.count == 20,
+                      ISO8601DateFormatter().date(from: timestamp) != nil else { return nil }
+                properties = reviewed
+            } else if eventType.isInstallationEvent {
                 guard let id = storedProperties["distinct_id"] as? String, UUID(uuidString: id) != nil,
                       let guest = storedProperties["is_guest"] as? NSNumber,
                       CFGetTypeID(guest) == CFBooleanGetTypeID()

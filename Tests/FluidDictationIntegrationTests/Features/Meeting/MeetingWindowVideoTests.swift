@@ -1,0 +1,454 @@
+@preconcurrency import AVFoundation
+@testable import FluidVoice_Debug
+import Foundation
+import os
+import XCTest
+
+@MainActor
+final class MeetingWindowVideoTests: XCTestCase {
+    private typealias Status = MeetingWindowMovie.Status
+    private let origin = CMTime(value: 100, timescale: 1)
+    private var folder: URL!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        folder = PichiMeetingUIFixtures.temporaryDirectory("MeetingWindowVideoTests")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        if let folder { try FileManager.default.removeItem(at: folder) }
+        try await super.tearDown()
+    }
+
+    private final nonisolated class Source: MeetingWindowVideoSource, @unchecked Sendable {
+        private let lock = NSLock()
+        private var starts = 0
+        private var stops = 0
+        private var checks = 0
+        private var rejection: Status?
+        var started: Bool { lock.withLock { starts == 1 } }
+        var joined: Bool { lock.withLock { stops == 1 } }
+        var verified: Int { lock.withLock { checks } }
+        func refuse(_ status: Status) { lock.withLock { rejection = status } }
+        func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
+            lock.withLock { starts += 1 }
+            try verify()
+            return MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), quality: quality)
+        }
+        func verify() throws {
+            try lock.withLock {
+                if let rejection { throw rejection }
+                checks += 1
+            }
+        }
+        func stop() async { lock.withLock { stops += 1 } }
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw Status.unavailable
+    }
+
+    private func image(_ value: Int32 = 40, width: Int = 1280) throws -> CVPixelBuffer {
+        var image: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        XCTAssertEqual(CVPixelBufferCreate(nil, width, 720, kCVPixelFormatType_32BGRA, attributes, &image), kCVReturnSuccess)
+        let frame = try XCTUnwrap(image)
+        CVPixelBufferLockBaseAddress(frame, [])
+        defer { CVPixelBufferUnlockBaseAddress(frame, []) }
+        memset(try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)), value, CVPixelBufferGetDataSize(frame))
+        return frame
+    }
+
+    func testPrivacyAndNoFileCannotStartScreenCapture() {
+        let profile = PrivateProfileStorage.current
+        let choice = MeetingVideoWindow(
+            id: 10,
+            processID: 23,
+            bundleID: "test",
+            application: "App",
+            title: "Target",
+            generation: profile.generation
+        )
+        let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Synthetic")
+        var config = MeetingCaptureConfiguration(mode: .onlineCall, title: "T", applicationAudioScope: .systemAudio, microphone: mic)
+        func denied(_ configuration: MeetingCaptureConfiguration) {
+            let session = MeetingSession(configuration: configuration, timebase: PichiMeetingUIFixtures.timebase)
+            XCTAssertNil(MeetingWindowVideoCapture.begin(session: session, configuration: configuration, directory: folder, origin: origin))
+        }
+        denied(config)
+        config.windowVideo = choice
+        config.audioStorageMode = .memoryOnly
+        denied(config)
+        config.audioStorageMode = .retainedFiles
+        config.requiresEncryptedPersistence = true
+        denied(config)
+        config.requiresEncryptedPersistence = nil
+        config.mode = .inRoom
+        denied(config)
+        config.mode = .onlineCall
+        config.applicationAudioScope = .selectedApplication
+        config.application = .init(bundleIdentifier: "test", processID: 24, displayName: "A replacement")
+        denied(config)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: folder).path))
+    }
+
+    func testBothQualityBoundsAndMailboxKeepOnlyTheNewestPicture() async throws {
+        let wide = MeetingVideoEncoding(size: .init(width: 4000, height: 1000), quality: .p720)
+        let tall = MeetingVideoEncoding(size: .init(width: 1001, height: 2250), quality: .p1080)
+        XCTAssertEqual(wide.width, 1280)
+        XCTAssertEqual(wide.height, 320)
+        XCTAssertEqual(wide.bitsPerSecond, 170_000)
+        XCTAssertEqual(tall.width % 2, 0)
+        XCTAssertEqual(tall.height, 1080)
+        XCTAssertEqual(tall.bitsPerSecond, 400_000)
+        let input = MeetingWindowVideoInput()
+        let picture = try image()
+        for index in 1...100 { input.offer(picture, at: CMTime(value: Int64(index), timescale: 1)) }
+        input.stop(.windowChanged)
+        input.offer(picture, at: .zero)
+        input.stop(.completed)
+        var times: [Double] = []
+        for await frame in input.frames { times.append(frame.time.seconds) }
+        XCTAssertEqual(times, [100])
+        XCTAssertEqual(input.end?.0, .windowChanged)
+    }
+
+    func testHeartbeatCannotReplaceTheOnlyPendingSlideOrMoveItsTimestamp() async throws {
+        let input = MeetingWindowVideoInput()
+        let slide = try image(200)
+        let changed = origin + CMTime(value: 2, timescale: 1)
+        input.offer(nil, at: origin)
+        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(slide, at: changed)
+        for second in 3...30 { input.offer(nil, at: origin + CMTime(value: Int64(second), timescale: 1)) }
+        input.stop(.completed)
+        var delivered: [MeetingWindowVideoInput.Frame] = []
+        for await frame in input.frames { delivered.append(frame) }
+        XCTAssertEqual(delivered.map(\.time), [changed])
+        XCTAssertTrue(delivered.first?.pixels === slide)
+    }
+
+    func testAfterSlideDeliveryTicksResumeAndStopClosesBothProducers() async throws {
+        let input = MeetingWindowVideoInput()
+        let slide = try image()
+        var stream = input.frames.makeAsyncIterator()
+        input.offer(slide, at: origin)
+        let picture = await stream.next()
+        XCTAssertTrue(picture?.pixels === slide)
+        let lastTick = origin + CMTime(value: 2, timescale: 1)
+        input.offer(nil, at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: lastTick)
+        input.stop(.paused, at: lastTick)
+        input.offer(slide, at: lastTick + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: lastTick + CMTime(value: 2, timescale: 1))
+        input.stop(.completed)
+        let heartbeat = await stream.next()
+        XCTAssertEqual(heartbeat?.time, lastTick)
+        XCTAssertNil(heartbeat?.pixels)
+        let end = await stream.next()
+        XCTAssertNil(end)
+        XCTAssertEqual(input.end?.0, .paused)
+        XCTAssertEqual(input.end?.1, lastTick)
+    }
+
+    func testThrottledSlideIsDecodedOnTheNextEligibleTickWithoutStaleReplacements() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: folder, origin: origin, encoding: encoding)
+        let dark = try image(40), bright = try image(210)
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1_000) }
+        try writer.append(dark, at: at(0))
+        try writer.append(try image(100), at: at(50))
+        try writer.append(bright, at: at(150))
+        try writer.append(dark, at: at(100)) // older than the pending slide
+        try writer.append(dark, at: at(150)) // duplicate timestamp
+        try writer.append(nil, at: at(160)) // still too soon for a picture
+        try writer.append(nil, at: at(250))
+        try writer.append(dark, at: at(200)) // older than the last encoded tick
+        try writer.append(nil, at: at(350)) // too soon to repeat an unchanged slide
+        try writer.append(nil, at: at(1_250))
+        let status = await writer.finish(at: at(1_500), reason: .completed)
+        XCTAssertEqual(status, .completed)
+        let times = try await decodedSlideTimes(in: folder, encoding: encoding)
+        XCTAssertEqual(times, [0, 0.25, 1.25])
+    }
+
+    func testCleanStopBeforeHeartbeatWritesThePendingSlideOnlyInsideTheRecording() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let start = origin + CMTime(value: 2, timescale: 1)
+        let dark = try image(40), bright = try image(210)
+        let cases: [(Status, Int64)] = [
+            (.completed, 800), (.completed, 200), (.completed, 120),
+            (.paused, 800), (.windowChanged, 800), (.permission, 800), (.interrupted, 800), (.codec, 800)
+        ]
+        for (reason, milliseconds) in cases {
+            let directory = folder.appendingPathComponent("\(reason.rawValue)-\(milliseconds)")
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+            let writer = try MeetingWindowMovieWriter(directory: directory, origin: origin, encoding: encoding)
+            try writer.append(dark, at: start)
+            try writer.append(bright, at: start + CMTime(value: 1, timescale: 10))
+            let stop = start + CMTime(value: milliseconds, timescale: 1_000)
+            let status = await writer.finish(at: stop, reason: reason)
+            XCTAssertEqual(status, reason)
+            let index = try XCTUnwrap(MeetingWindowMovie.read(in: directory))
+            XCTAssertEqual(try XCTUnwrap(index.endSeconds), (stop - origin).seconds, accuracy: 0.0001)
+            let times = try await decodedSlideTimes(in: directory, encoding: encoding)
+            XCTAssertEqual(times, reason == .completed && milliseconds == 800 ? [0, 0.2] : [0], directory.lastPathComponent)
+        }
+    }
+
+    private func decodedSlideTimes(in directory: URL, encoding: MeetingVideoEncoding) async throws -> [Double] {
+        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: directory))
+        let video = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset)
+        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let frame = sample.imageBuffer else { continue }
+            CVPixelBufferLockBaseAddress(frame, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+            let center = CVPixelBufferGetBytesPerRow(frame) * (encoding.height / 2) + 4 * (encoding.width / 2)
+            XCTAssertEqual(Int(base[center]), times.isEmpty ? 40 : 210, accuracy: 10)
+            times.append(sample.presentationTimeStamp.seconds)
+        }
+        XCTAssertEqual(reader.status, .completed)
+        return times
+    }
+
+    func testRecordingPauseClosesCurrentOrStartingVideoWithoutTouchingAnotherSession() {
+        let indicator = MeetingWindowVideoIndicator()
+        let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
+        let current = UUID(), next = UUID()
+        indicator.pause(session: current)
+        indicator.show(session: current, status: .starting, nearLimit: false, input: first)
+        XCTAssertEqual(first.end?.0, .paused)
+        indicator.show(session: next, status: .recording, nearLimit: false, input: second)
+        indicator.pause(session: current)
+        XCTAssertNil(second.end)
+        indicator.pause(session: next)
+        XCTAssertEqual(second.end?.0, .paused)
+    }
+
+    func testPreflightRefusalAndCancellationDoNotOpenAFileOrSwitchWindows() async throws {
+        for reason in [Status.storage, .profile, .permission, .interrupted] {
+            let source = Source(), input = MeetingWindowVideoInput()
+            if reason == .permission { source.refuse(.permission) }
+            if reason == .interrupted { input.stop(.interrupted) }
+            var result: Status?
+            let capture = MeetingWindowVideoCapture(
+                input: input,
+                directory: folder,
+                origin: origin,
+                source: source,
+                quality: { .p720 },
+                admitted: { reason != .profile },
+                storage: {
+                    if reason == .storage { throw Status.storage }
+                    return false
+                },
+                progress: { state, _ in result = state }
+            )
+            try await wait { result == reason }
+            let final = await capture.finish()
+            XCTAssertEqual(final, reason)
+            XCTAssertEqual(source.started, reason == .permission)
+            XCTAssertTrue(source.joined)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: folder).path))
+        }
+    }
+
+    func testWindowLossPreservesProgressAndOnlyTheOriginalAudio() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        let stillTime = origin + CMTime(value: 2, timescale: 1)
+        let audio = folder.appendingPathComponent("tracks/recording.mp4")
+        let bytes = Data("synthetic".utf8)
+        try bytes.write(to: audio)
+        var result: Status?
+        // Hold the consumer back until both producers have offered an item.
+        // The MOV must begin at the real slide's PTS and decode its pixels.
+        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: stillTime)
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { false },
+            now: { stillTime },
+            progress: { state, _ in result = state }
+        )
+        try await wait { source.started }
+        try await wait { result == .recording }
+        // Exercise a real still-frame repeat before attempting to substitute a light picture.
+        let checks = source.verified
+        input.offer(nil, at: stillTime)
+        try await wait { source.verified > checks }
+        source.refuse(.windowChanged)
+        input.offer(try image(240), at: origin + CMTime(value: 3, timescale: 1))
+        try await wait { result == .windowChanged }
+        let final = await capture.finish()
+        XCTAssertTrue(source.joined)
+        XCTAssertEqual(final, .windowChanged)
+        XCTAssertEqual(try Data(contentsOf: audio), bytes)
+        let record = try XCTUnwrap(MeetingWindowMovie.read(in: folder))
+        XCTAssertEqual(record.status, .windowChanged)
+        XCTAssertEqual(record.startSeconds, 1)
+        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
+        let video = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset)
+        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        // A raw MOV reader also emits zero-sample edit markers. Check the actual
+        // decoded pixels of every picture, including a repeat from the heartbeat.
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let image = sample.imageBuffer else {
+                XCTAssertEqual(sample.numSamples, 0)
+                continue
+            }
+            times.append(sample.presentationTimeStamp.seconds)
+            CVPixelBufferLockBaseAddress(image, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(image)).assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRow(image)
+            for row in 0..<CVPixelBufferGetHeight(image) {
+                let pixels = base.advanced(by: row * stride)
+                for x in 0..<CVPixelBufferGetWidth(image) {
+                    let offset = x * 4
+                    guard (32...48).contains(pixels[offset]), (32...48).contains(pixels[offset + 1]),
+                          (32...48).contains(pixels[offset + 2]) else {
+                        return XCTFail("Unexpected picture at \(sample.presentationTimeStamp.seconds), pixel \(x), \(row)")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(times.first, 0)
+        XCTAssertTrue(times.contains { abs($0 - 1) < 0.01 })
+    }
+
+    func testLossOfSpacePermissionProfileOrEncoderClosesOnlyTheVideoAndPreservesThePrefix() async throws {
+        for reason in [Status.storage, .permission, .profile, .codec, .paused] {
+            let directory = folder.appendingPathComponent(reason.rawValue)
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+            let source = Source(), input = MeetingWindowVideoInput()
+            let began = origin
+            let changed = OSAllocatedUnfairLock(initialState: false)
+            var result: Status?
+            let capture = MeetingWindowVideoCapture(
+                input: input,
+                directory: directory,
+                origin: origin,
+                source: source,
+                quality: { .p720 },
+                admitted: { reason != .profile || !changed.withLock { $0 } },
+                storage: {
+                    if reason == .storage, changed.withLock({ $0 }) { throw Status.storage }
+                    return false
+                },
+                now: { began + CMTime(value: changed.withLock { $0 } ? 7 : 1, timescale: 1) },
+                progress: { state, _ in result = state }
+            )
+            try await wait { source.started }
+            input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+            try await wait { result == .recording }
+            if reason == .permission { source.refuse(.permission) }
+            if reason == .paused { input.stop(.paused) }
+            changed.withLock { $0 = true }
+            input.offer(try image(200, width: reason == .codec ? 64 : 1280), at: origin + CMTime(value: 7, timescale: 1))
+            try await wait { result == reason }
+            let final = await capture.finish()
+            XCTAssertEqual(final, reason)
+            XCTAssertTrue(source.joined)
+            let record = try XCTUnwrap(MeetingWindowMovie.read(in: directory))
+            XCTAssertEqual(record.status, reason)
+            XCTAssertLessThan(try XCTUnwrap(record.endSeconds), 3)
+        }
+    }
+
+    func testSourceThroughSavedMovieToSharedPlayerPauseSeekAndProfileClose() async throws {
+        let store = MeetingSessionStore(rootDirectory: folder)
+        let session = try await MeetingWholeRecordingTests.recording(in: store)
+        let directory = try await store.sessionDirectory(for: session.id)
+        let source = Source(), input = MeetingWindowVideoInput()
+        let indicator = MeetingWindowVideoIndicator()
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: directory,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { true },
+            progress: { status, near in
+                indicator.show(session: session.id, status: status, nearLimit: near, input: input)
+            }
+        )
+        try await wait { source.started }
+        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        try await wait { indicator.status == .recording }
+        XCTAssertTrue(indicator.nearLimit)
+        indicator.stop(session: UUID())
+        XCTAssertNil(input.end)
+        for index in 6...25 {
+            input.offer(try image(Int32(index) * 8), at: origin + CMTime(value: Int64(index), timescale: 5))
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        indicator.stop(session: session.id)
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        XCTAssertTrue(source.joined)
+        let record = try XCTUnwrap(MeetingWindowMovie.read(in: directory))
+        XCTAssertEqual(record.startSeconds, 1)
+        XCTAssertEqual(record.status, .completed)
+        let playback = MeetingSegmentPlayback(store: store)
+        defer { playback.stop() }
+        let available = await playback.hasWindowVideo(in: session)
+        XCTAssertTrue(available)
+        playback.playWindowVideo(in: session, places: [])
+        try await wait { playback.player != nil && playback.progress.isPlaying }
+        let player = try XCTUnwrap(playback.player)
+        XCTAssertTrue(playback.setPaused(true))
+        XCTAssertEqual(playback.windowVideo, .completed)
+        let item = try XCTUnwrap(player.currentItem)
+        let media = try await item.asset.load(.tracks)
+        XCTAssertEqual(media.filter { $0.mediaType == .audio }.count, 2)
+        XCTAssertEqual(media.filter { $0.mediaType == .video }.count, 1)
+        playback.seek(to: 3)
+        try await wait { abs(player.currentTime().seconds - 3) < 0.02 }
+        XCTAssertEqual(player.rate, 0)
+        XCTAssertTrue(playback.setPaused(false))
+        XCTAssertTrue(playback.player === player)
+        try await playback.prepareForPrivateProfileTransition()
+        XCTAssertNil(player.currentItem)
+        XCTAssertNil(playback.windowVideo)
+        XCTAssertFalse(MeetingAudioReading.isActive(session.id))
+    }
+
+    func testInvalidSidecarOrSymlinkCannotSupplyMedia() async throws {
+        let url = MeetingWindowMovie.index(in: folder)
+        try Data(#"{"version":1,"startSeconds":3,"endSeconds":1,"status":"completed"}"#.utf8).write(to: url)
+        XCTAssertNil(MeetingWindowMovie.read(in: folder))
+        try FileManager.default.removeItem(at: url)
+        let other = folder.appendingPathComponent("other.json")
+        try Data(#"{"version":1,"startSeconds":1,"status":"recording"}"#.utf8).write(to: other)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
+        XCTAssertNil(MeetingWindowMovie.read(in: folder))
+        let composition = AVMutableComposition()
+        let status = await MeetingWindowMovie.attach(in: folder, to: composition, stretches: [])
+        XCTAssertNil(status)
+        XCTAssertTrue(composition.tracks.isEmpty)
+    }
+}

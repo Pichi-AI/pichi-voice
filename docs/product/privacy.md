@@ -8,6 +8,8 @@ Core local recording and transcription do not require a Pichi account. Audio, tr
 
 On iPhone and iPad, turn on **Settings > Privacy > Change voices** to change every speaker’s voice before new audio is written to disk. Playback and audio exports use that version. Earlier recordings keep their original audio. You can change the preference while **Save audio recordings** is off. In that mode, only the transcript is saved. Speech recognition can use the microphone signal in memory. Names, speaking habits and details of the conversation can still identify someone.
 
+On Mac, **Use names from call tiles** is off by default. With microphone sync enabled, you can turn it on for new calls. It uses Accessibility to read participant names and speaking indicators in the bound Google Meet, Telemost or Zoom window. Zoom may also use existing screen recording access to check an outline in a temporary image of that window. This feature never saves or sends images. It keeps a short-lived record of speaking turns in memory. Matched names are saved with the transcript and can appear wherever you share that transcript. You can correct them in the meeting. The [call observation guide](../development/meeting-mute-protection.md#identifying-speakers-from-call-tiles-on-mac) describes the supported surfaces and limits.
+
 On Mac, a file transcript remembers where the file you transcribed is, so that a click on a word can play it. The file itself is not copied. Its location is stored with the transcript on this Mac and goes into a settings backup with it.
 
 Download a compatible local speech model before going offline. Model downloads contact their publishers or hosting services, exposing normal request information such as a network address and requested file. A model download does not require uploading meeting audio to that host.
@@ -19,6 +21,20 @@ Local processing does not itself encrypt every exported file or prevent system b
 Cloud speech or text providers process content you send to them under their policies. Pichi sign-in, selected account features and explicit uploads also use network services. Review the selected provider and upload settings before processing sensitive content.
 
 Optional location or other protected capabilities have their own product settings and OS permissions. Grant only the capabilities you want to use.
+
+### Saving and sharing a meeting
+
+Choosing a window for local video does not upload it. When you explicitly save a meeting to Pichi,
+the app sends your selected materials, identifiers for your account, workspace, meeting and request,
+and the metadata required for playback. You can preview the materials before confirming. A protected
+transcript can still include a title and participant names. Text cleanup does not obscure the picture
+or change the voices. Check for sensitive material in the window and in the audio.
+
+Pichi stores the video with mixed audio and prepares a separate audio track for sound-only access.
+This action is independent of automatic text delivery and does not request paid analysis.
+Sharing is a second choice. A signed-in recipient must still have access to the workspace and an
+active grant. Revocation prevents further requests. It cannot recall content a recipient already
+received. Removing a local file does not remove a saved server copy.
 
 ## Usage analytics on Mac
 
@@ -35,8 +51,9 @@ The two reports use different random IDs and are not linked to each other. Turni
 Usage analytics contains no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.
 
-When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, if you turn that option on, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
-distribution sends analytics and identifies its configured destination.
+When you press **Send** in **Feedback** in an analytics-enabled build, PostHog receives your message, its type and the selected call service. It may forward the message to the team's Slack channel. Choose **Not about a meeting** to omit call information. Including details adds app and model versions, macOS and, for a call, the detected service and recording mode of today's last recording. No recording or log file is attached.
+
+Each message has a new random ID. **Include profile code** is off by default. If you choose it, the message also includes a short code that lets the team look up your detailed analytics. The code is available only with detailed analytics enabled. It does not identify the separate daily or installation reports. Turning off detailed analytics does not remove messages you already sent.
 
 An analytics-enabled build may also ask two short questions: how likely you are to recommend Pichi Voice and, after a crash, what you were doing when the app stopped working. Nothing is sent unless you press **Send**. An answer goes through the same PostHog project to the team's Slack channel and contains only your score or text, the app version and the platform. It gets a new random ID and is not linked to your usage analytics. The questions do not depend on the two switches. The number of your recordings and the time a question was last shown, which decide when to ask, stay on your Mac.
 

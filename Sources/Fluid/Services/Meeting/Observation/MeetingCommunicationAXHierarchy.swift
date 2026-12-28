@@ -45,12 +45,60 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames) }
         }
 
+        func keeping(_ controls: [Control]) -> Self {
+            Self(document: self.document, urlFingerprint: self.urlFingerprint, frames: self.frames, controls: controls)
+        }
+
         func stillOwnsFrames<R: MeetingCommunicationAXHierarchyReading>(reader: inout R) throws -> Bool where R.Element == Element {
             guard let top = self.frames.first else { return self.document == nil }
             guard let url = try reader.documentURL(top), url.hashValue == self.urlFingerprint,
                   MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
             return try self.frames.dropFirst().allSatisfy { try reader.documentURL($0) == url }
         }
+    }
+
+    static func localMicrophone(near anchors: [Control], among buttons: [Control]) -> [Control] {
+        guard anchors.count == 1 else { return [] }
+        let candidates = self.closest(to: anchors[0], among: buttons)
+        return candidates.count == 1 ? candidates : []
+    }
+
+    /// Some call toolbars nest the microphone and Leave in separate groups.
+    /// Both controls must be rooted in the same verified toolbar. Never take
+    /// an identically labelled control from a tile, a roster or a second window.
+    static func localMicrophone(
+        near anchors: [Control],
+        among buttons: [Control],
+        toolbar: MeetingCommunicationModuleRegistration.Toolbar?,
+        classes: (Element) throws -> [String]
+    ) rethrows -> [Control] {
+        guard anchors.count == 1, let anchor = anchors.first else { return [] }
+        guard let toolbar else { return localMicrophone(near: anchors, among: buttons) }
+        func contains(_ values: [String], _ name: String) -> Bool {
+            values.contains { $0 == name || $0.hasPrefix(name + "_") }
+        }
+        func root(_ control: Control, marker: String) throws -> Element? {
+            var marked = false
+            for node in control.path.dropLast().suffix(7).reversed() {
+                let labels = try classes(node)
+                if contains(labels, toolbar.root) { return marked ? node : nil }
+                if contains(labels, marker) { marked = true }
+            }
+            return nil
+        }
+        guard let bar = try root(anchor, marker: toolbar.leave) else {
+            return localMicrophone(near: anchors, among: buttons)
+        }
+        let verified = try buttons.filter { try root($0, marker: toolbar.localMicrophone) == bar }
+        return verified.count == 1 ? verified : []
+    }
+
+    static func closest(to anchor: Control, among controls: [Control]) -> [Control] {
+        let shared = controls.map { control in zip(control.path, anchor.path).prefix { $0.0 == $0.1 }.count }
+        // Buttons may be wrapped within a common toolbar. A shared stage or
+        // document is not enough to authorize a remote participant's microphone.
+        guard let nearest = shared.max(), nearest == anchor.path.count - 1, nearest >= 3 else { return [] }
+        return zip(controls, shared).filter { $0.1 == nearest }.map(\.0)
     }
 
     static func outerDocument<R: MeetingCommunicationAXHierarchyReading>(in window: Element, reader: inout R) throws -> [Element]? where R.Element == Element {
@@ -73,7 +121,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
     /// Keep controls from a single document. An iframe may represent a different call even
     /// on the same conferencing host. A matching call and microphone from separate frames
     /// must never combine into a microphone admission decision.
-    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, reader: inout R,
+    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, browserDepth: Int = 16, reader: inout R,
         relevant: (Control, inout R) throws -> Bool) throws -> Surface? where R.Element == Element {
         guard let root = prefix.last else { return nil }
         let document = browserURL.flatMap(MeetingCommunicationAXProbe.documentIdentity)
@@ -102,7 +150,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             // Meet nests its own microphone thirteen levels below the web area.
             // Keep the node, attribute and time budgets shared with the bounded reader.
             guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count,
-                                                           maximumDepth: browserURL == nil ? 12 : 16) else { continue }
+                                                           maximumDepth: browserURL == nil ? 12 : browserDepth) else { continue }
             let next = ancestors + (try reader.identifier(node).map { [$0] } ?? [])
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }

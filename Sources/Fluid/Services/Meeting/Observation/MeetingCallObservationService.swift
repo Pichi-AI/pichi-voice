@@ -5,9 +5,14 @@ import Foundation
 /// Platform adapters receive ticks; they do not add another production polling loop.
 @MainActor
 protocol MeetingCallDetectionDriving: AnyObject {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?)
     func startManagedObservation()
     func stopManagedObservation()
     func pollManagedObservation() async
+}
+
+extension MeetingCallDetectionDriving {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) {}
 }
 
 nonisolated protocol MeetingMicrophoneObservationPolling: AnyObject, Sendable {
@@ -25,7 +30,7 @@ nonisolated protocol MeetingCallKeyListening: AnyObject, Sendable {
 @MainActor
 final class MeetingCallObservationService {
     static let shared = MeetingCallObservationService()
-    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
+    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, MeetingCallSpeakerMonitor?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
         @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     typealias KeyListenerFactory = @Sendable (@escaping @Sendable (MeetingMutePTTListener.Event) -> Void) -> any MeetingCallKeyListening
 
@@ -36,6 +41,7 @@ final class MeetingCallObservationService {
     private struct ActiveObservation {
         let driver: any MeetingMicrophoneObservationPolling
         let delivery: DeliveryFence
+        let speakers: MeetingCallSpeakerMonitor?
     }
     private var microphones: [UUID: ActiveObservation] = [:]
     private var stoppingMicrophones: [UUID: Task<Void, Never>] = [:]
@@ -43,6 +49,7 @@ final class MeetingCallObservationService {
     private var scheduledIntervalNanoseconds: UInt64?
     private var detectionPoll: Task<Void, Never>?
     private var detectionPollID: UUID?
+    private var detectionPending = false
     private var generation: UInt64 = 0
     private var lastDetectionPoll = -Double.infinity
     private var shuttingDown = false
@@ -86,8 +93,8 @@ final class MeetingCallObservationService {
     }
 
     init(automaticScheduling: Bool = true,
-         microphoneFactory: @escaping MicrophoneFactory = { application, onStatus, handler in
-             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, onStatus: onStatus, handler: handler)
+         microphoneFactory: @escaping MicrophoneFactory = { application, speakers, onStatus, handler in
+             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, speakers: speakers, onStatus: onStatus, handler: handler)
          }, keyListenerFactory: @escaping KeyListenerFactory = { MeetingMutePTTListener(keyCodes: MeetingCommunicationModuleHost.observedKeyCodes, handler: $0) }) {
         self.automaticScheduling = automaticScheduling
         self.microphoneFactory = microphoneFactory
@@ -104,16 +111,24 @@ final class MeetingCallObservationService {
     func attachDetection(_ driver: any MeetingCallDetectionDriving) {
         guard !self.shuttingDown else { return }
         if let existing = self.detectionDriver, existing === driver { return }
+        self.detectionDriver?.installDetectionWakeup(nil)
         self.detectionDriver?.stopManagedObservation()
+        self.detectionPending = false
         self.detectionPoll?.cancel()
         self.detectionDriver = driver
         self.lastDetectionPoll = -Double.infinity
+        driver.installDetectionWakeup { [weak self, weak driver] in
+            guard let self, let driver, self.detectionDriver === driver else { return }
+            self.requestDetection(at: ProcessInfo.processInfo.systemUptime, immediate: true)
+        }
         driver.startManagedObservation()
         self.reconcileScheduler()
     }
 
     func detachDetection(_ driver: (any MeetingCallDetectionDriving)?) {
         guard let driver, self.detectionDriver === driver else { return }
+        driver.installDetectionWakeup(nil)
+        self.detectionPending = false
         driver.stopManagedObservation()
         self.detectionDriver = nil
         // Retain the task slot until its bounded native work returns. Restarting detection
@@ -122,22 +137,22 @@ final class MeetingCallObservationService {
         self.reconcileScheduler()
     }
 
-    func makeMicrophoneObservation(application: MeetingApplicationIdentity?,
+    func makeMicrophoneObservation(application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor? = nil,
         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> MeetingCallMicrophoneObservation {
-        MeetingCallMicrophoneObservation(service: self, application: application, onStatus: onStatus, handler: handler)
+        MeetingCallMicrophoneObservation(service: self, application: application, speakers: speakers, onStatus: onStatus, handler: handler)
     }
 
-    fileprivate func startMicrophone(id: UUID, application: MeetingApplicationIdentity?,
+    fileprivate func startMicrophone(id: UUID, application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor?,
         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) throws {
         guard self.microphones[id] == nil else { return }
         guard !self.shuttingDown, self.microphones.count + self.stoppingMicrophones.count < 8 else { throw MeetingCaptureError.captureAlreadyActive }
         let delivery = DeliveryFence()
-        let microphone = self.microphoneFactory(application, { delivery.deliverStatus($0, to: onStatus) }) { observation in
+        let microphone = self.microphoneFactory(application, speakers, { delivery.deliverStatus($0, to: onStatus) }) { observation in
             delivery.deliver(observation, to: handler)
         }
-        self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery)
+        self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery, speakers: speakers)
         self.keyRouter.add(microphone, id: id)
         microphone.start()
         if self.keyListener == nil {
@@ -162,19 +177,41 @@ final class MeetingCallObservationService {
         let stopping = Task {
             await observation.driver.stop()
             observation.delivery.close()
+            await observation.speakers?.stop()
         }
         self.stoppingMicrophones[id] = stopping
         await stopping.value
         self.stoppingMicrophones[id] = nil
     }
 
+    /// The pause control stops tile sampling for this recording only. The
+    /// microphone observer still needs to remember any mute during the pause.
+    func setSpeakerObservationPaused(_ paused: Bool, sessionID: MeetingSessionID?) {
+        guard let sessionID else { return }
+        for observation in self.microphones.values where observation.speakers?.sessionID == sessionID {
+            observation.speakers?.setPaused(paused)
+        }
+    }
+
     /// The same scheduling seam is driven with deterministic clocks and fakes in XCTest.
     func pollOnce(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if self.pollingIntervalNanoseconds == nil { self.reconcileScheduler(); return }
         for microphone in self.microphones.values { microphone.driver.requestPoll() }
-        guard let driver = self.detectionDriver, self.detectionPoll == nil,
-              uptime - self.lastDetectionPoll >= 2 else { return }
-        self.lastDetectionPoll = uptime
+        self.requestDetection(at: uptime, immediate: false)
+    }
+
+    /// One serial slot for both the safety tick and input changes. A burst arriving
+    /// during a slow read needs only one follow-up, never a queue of stale scans.
+    private func requestDetection(at uptime: TimeInterval, immediate: Bool) {
+        guard let driver = self.detectionDriver, !self.shuttingDown else { return }
+        guard self.detectionPoll == nil else {
+            if immediate { self.detectionPending = true }
+            return
+        }
+        guard immediate || uptime - self.lastDetectionPoll >= 2 else { return }
+        // A Join event can precede the toolbar. Do not postpone the next
+        // regular poll when the event-driven read was too early.
+        if !immediate { self.lastDetectionPoll = uptime }
         let id = UUID()
         self.detectionPollID = id
         self.detectionPoll = Task { [weak self, weak driver] in
@@ -182,11 +219,17 @@ final class MeetingCallObservationService {
             guard let self, self.detectionPollID == id else { return }
             self.detectionPollID = nil
             self.detectionPoll = nil
+            if self.detectionPending {
+                self.detectionPending = false
+                self.requestDetection(at: ProcessInfo.processInfo.systemUptime, immediate: true)
+            }
         }
     }
 
     func shutdown() async {
         self.shuttingDown = true
+        self.detectionDriver?.installDetectionWakeup(nil)
+        self.detectionPending = false
         self.detectionDriver?.stopManagedObservation()
         self.detectionDriver = nil
         self.generation &+= 1
@@ -227,6 +270,7 @@ final class MeetingCallObservationService {
 /// Attempt-scoped ownership. The capture owner joins stop before retiring its audio sinks.
 @MainActor
 final class MeetingCallMicrophoneObservation {
+    nonisolated let speakers: MeetingCallSpeakerMonitor?
     private let id = UUID()
     private let service: MeetingCallObservationService
     private let application: MeetingApplicationIdentity?
@@ -234,9 +278,10 @@ final class MeetingCallMicrophoneObservation {
     private let handler: MeetingMicrophoneMuteMonitor.Handler
     private var stopped = false
 
-    init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?,
+    init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor?,
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
+        self.speakers = speakers
         self.service = service; self.application = application; self.onStatus = onStatus; self.handler = handler
     }
 
@@ -247,7 +292,7 @@ final class MeetingCallMicrophoneObservation {
 
     func start() throws {
         guard !self.stopped else { return }
-        try self.service.startMicrophone(id: self.id, application: self.application, onStatus: self.onStatus, handler: self.handler)
+        try self.service.startMicrophone(id: self.id, application: self.application, speakers: self.speakers, onStatus: self.onStatus, handler: self.handler)
     }
 
     func stop() async {
@@ -257,6 +302,7 @@ final class MeetingCallMicrophoneObservation {
 }
 
 extension MeetingAutoDetector: MeetingCallDetectionDriving {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) { self.onDetectionWakeup = wakeup }
     func startManagedObservation() { self.start(externallyDriven: true) }
     func stopManagedObservation() { self.stop() }
     func pollManagedObservation() async { await self.pollTick() }

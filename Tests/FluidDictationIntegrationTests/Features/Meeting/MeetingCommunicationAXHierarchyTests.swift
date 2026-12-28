@@ -1,7 +1,26 @@
 import XCTest
+import PichiCallObservation
 @testable import FluidVoice_Debug
 
 final class MeetingCommunicationAXHierarchyTests: XCTestCase {
+    func testFocusRecoveryNeverSelectsAnUnfocusedWindowOrAnotherProcess() {
+        func recover(_ child: Int?, _ main: Int?, focused: Bool = false, front: Bool = true) -> Int? {
+            MeetingWindowFocus.fallback(
+                foreground: front, controlWindow: child, mainWindow: main, mainHasFocus: focused,
+                owns: { [7, 8].contains($0) }
+            )
+        }
+        XCTAssertEqual(recover(7, nil), 7)
+        XCTAssertEqual(recover(7, 7), 7)
+        XCTAssertEqual(recover(nil, 7, focused: true), 7)
+        XCTAssertNil(recover(nil, 7))
+        XCTAssertNil(recover(nil, nil))
+        XCTAssertNil(recover(7, 8, focused: true))
+        XCTAssertNil(recover(9, nil))
+        XCTAssertNil(recover(nil, 9, focused: true))
+        XCTAssertNil(recover(7, 7, front: false))
+    }
+
     private typealias Hierarchy = MeetingCommunicationAXHierarchy<String>
     private let room = "https://telemost.yandex.ru/j/fixture"
 
@@ -23,10 +42,10 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         func identifier(_ node: String) -> String? { node }
     }
 
-    private func surface(_ tree: inout Tree) throws -> Hierarchy.Surface? {
+    private func surface(_ tree: inout Tree, depth: Int = 16) throws -> Hierarchy.Surface? {
         guard let path = try Hierarchy.outerDocument(in: "window", reader: &tree),
               let top = path.last, let url = tree.documentURL(top) else { return nil }
-        return try Hierarchy.surface(prefix: path, browserURL: url, reader: &tree) { control, _ in
+        return try Hierarchy.surface(prefix: path, browserURL: url, browserDepth: depth, reader: &tree) { control, _ in
             control.path.last != "buttonOther"
         }
     }
@@ -40,6 +59,16 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows([], allowFocused: true) { nil as String? }, [])
     }
 
+    func testOnlyFocusedWindowCanConfirmWhenTwoWindowsOpenTheSameMeetLink() {
+        func selected(_ ids: [Int], focused: Int?) -> [Int] {
+            MeetingCommunicationAXProbe.observationWindows(ids, allowFocused: true, requireFocused: true) { focused }
+        }
+        XCTAssertEqual(selected([1, 2], focused: 2), [2])
+        XCTAssertEqual(selected([1, 2], focused: 3), [])
+        XCTAssertEqual(selected([1, 2], focused: nil), [])
+        XCTAssertEqual(selected([], focused: 2), [2])
+    }
+
     func testMeetToolbarAtObservedBrowserDepth() throws {
         var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["buttonLeave", "group1"]],
                         urls: ["frameCall": "https://meet.google.com/abc-defg-hij"])
@@ -48,6 +77,103 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         tree.links["group17"] = ["buttonTooDeep"]
         let surface = try XCTUnwrap(self.surface(&tree))
         XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+    }
+
+    func testBrowserWithManyHiddenWindowsStillGivesItsWindows() throws {
+        let application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome")
+        func record(_ id: Int, owner: Int = 42, layer: Int = 0) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowOwnerPID as String: owner,
+                kCGWindowLayer as String: layer,
+                kCGWindowBounds as String: ["X": id, "Y": 0, "Width": 800, "Height": 600],
+            ]
+        }
+        let records = (1...40).map { record($0) } + [record(41, owner: 7), record(43, layer: 3)]
+        let all = try XCTUnwrap(MeetingCommunicationAXProbe.windowDescriptors(records, application: application, processID: 42, boundWindowID: nil))
+        XCTAssertEqual(all.map(\.windowID), Array(1...40))
+        let bound = MeetingCommunicationAXProbe.windowDescriptors(records, application: application, processID: 42, boundWindowID: 5)
+        XCTAssertEqual(bound?.map(\.windowID), [5])
+        let excessive = (1...513).map { record($0) }
+        XCTAssertNil(MeetingCommunicationAXProbe.windowDescriptors(excessive, application: application, processID: 42, boundWindowID: nil))
+    }
+
+    func testTelemostLeaveButtonIsReachedOnlyWithItsOwnDepth() throws {
+        var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["group1"]], urls: ["frameCall": self.room])
+        for i in 1..<21 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }
+        tree.links["group17", default: []].append("buttonLeave")
+        tree.links["group18", default: []].append("buttonMic")
+        tree.links["group20", default: []].append("buttonTooDeep")
+        let depth = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")).browserControlDepth
+        let found = try XCTUnwrap(self.surface(&tree, depth: depth))
+        XCTAssertEqual(Set(found.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+        XCTAssertEqual(try XCTUnwrap(self.surface(&tree)).controls.count, 0)
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.browserControlDepth, 16)
+    }
+
+    func testMicrophoneInTheCallToolbarWinsOverOtherPeoplesButtons() throws {
+        var tree = Tree(links: [
+            "window": ["frameCall"],
+            "frameCall": ["buttonSidebarMic", "stage"],
+            "stage": ["toolbar", "panel"],
+            "toolbar": ["buttonLeave", "tools"],
+            "tools": ["buttonMic"],
+            "panel": ["buttonPeerMic"],
+        ], urls: ["frameCall": self.room])
+        let controls = try XCTUnwrap(self.surface(&tree)).controls
+        let leave = try XCTUnwrap(controls.first { $0.path.last == "buttonLeave" })
+        let others = controls.filter { $0.path.last != "buttonLeave" }
+        XCTAssertEqual(others.count, 3)
+        XCTAssertEqual(Hierarchy.closest(to: leave, among: others).compactMap(\.path.last), ["buttonMic"])
+        XCTAssertTrue(Hierarchy.closest(to: leave, among: []).isEmpty)
+        let peer = Hierarchy.Control(path: ["window", "frameCall", "stage", "panel", "buttonPeerMic"], ancestors: [])
+        XCTAssertTrue(Hierarchy.closest(to: leave, among: [peer]).isEmpty)
+        let duplicate = Hierarchy.Control(path: ["window", "frameCall", "stage", "toolbar", "buttonSecond"], ancestors: [])
+        XCTAssertEqual(Hierarchy.closest(to: leave, among: others + [duplicate]).count, 2)
+        XCTAssertTrue(Hierarchy.localMicrophone(near: [leave], among: others + [duplicate]).isEmpty)
+        XCTAssertTrue(Hierarchy.localMicrophone(near: [leave, leave], among: others).isEmpty)
+        XCTAssertEqual(Hierarchy.localMicrophone(near: [leave], among: others).first?.path.last, "buttonMic")
+        let telemost = MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")
+        XCTAssertEqual(telemost?.readsControlsNearLeaveButton, true)
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.readsControlsNearLeaveButton, false)
+        for id in ["kontur-talk", "mts-link"] {
+            XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: id)?.readsControlsNearLeaveButton, true)
+            let peers = others.filter { $0.path.last != "buttonMic" }
+            XCTAssertTrue(Hierarchy.localMicrophone(near: [leave], among: peers).isEmpty)
+        }
+    }
+
+    func testTelemostKeepsOnlyLocalToolbarMuteWithParticipantsAndSidebarOpen() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        let profile = try XCTUnwrap(modules.registration(id: "yandex-telemost")?.toolbar)
+        func control(_ parts: String...) -> Hierarchy.Control {
+            .init(path: ["window", "frameCall", "stage"] + parts, ancestors: [])
+        }
+        let leave = control("toolbar_abc", "right", "endCallButtonWrapper_def", "leave")
+        let mic = control("toolbar_abc", "left", "MicrophoneButton_abc", "container", "mic")
+        let tile = control("grid", "participantName", "tile")
+        let sidebar = control("sidebar", "Participant", "mute")
+        let other = control("toolbar_other", "left", "MicrophoneButton_abc", "otherMic")
+        let duplicate = control("toolbar_abc", "left", "MicrophoneButton_def", "otherMic")
+        func select(_ controls: [Hierarchy.Control]) -> [Hierarchy.Control] {
+            Hierarchy.localMicrophone(near: [leave], among: controls, toolbar: profile) { [$0] }
+        }
+        XCTAssertTrue(select([tile, sidebar, other]).isEmpty)
+        XCTAssertTrue(select([mic, duplicate]).isEmpty)
+        XCTAssertTrue(select([control("toolbar_abc", "MicrophoneButtonOutside", "mic")]).isEmpty)
+        let selected = select([sidebar, tile, mic, other])
+        XCTAssertEqual(selected.map(\.path), [mic.path])
+        func state(_ action: String, preview: Bool = false) -> CommunicationModuleEvidence? {
+            var controls = [CommunicationControlSnapshot(role: "AXButton", labels: ["Выйти из встречи"])]
+            controls += selected.map { _ in CommunicationControlSnapshot(role: "AXButton", labels: [action]) }
+            if preview { controls.append(.init(role: "AXButton", labels: ["Подключиться"])) }
+            return modules.resolve(.init(
+                bundleIdentifier: "com.google.Chrome", processID: 33, windowID: 4, documentURL: room, controls: controls
+            ))
+        }
+        XCTAssertEqual(state("Включить микрофон")?.microphoneState, .muted)
+        XCTAssertEqual(state("Выключить микрофон")?.microphoneState, .unmuted)
+        XCTAssertNotEqual(state("Включить микрофон", preview: true)?.callState, .inCall)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {

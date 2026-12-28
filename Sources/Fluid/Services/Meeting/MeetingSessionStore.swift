@@ -29,7 +29,7 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func delete(id: MeetingSessionID) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership, validating: @Sendable (MeetingSession) throws -> Void) async throws
-    /// Removes the `tracks/` directory and any processing checkpoint, leaving the manifest and
+    /// Removes the audio and any processing checkpoint, leaving optional window video, the manifest and
     /// transcript untouched. Idempotent — missing paths are not an error.
     func deleteAudioFiles(for id: MeetingSessionID) async throws
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
@@ -465,7 +465,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return named
         } catch {
             // A cosmetic title upgrade must not remove otherwise readable history.
-            DebugLogger.shared.warning("Could not update automatic meeting title: \(error.localizedDescription)",
+            DebugLogger.shared.warning("Could not update automatic meeting title: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore")
             return session
         }
@@ -509,7 +509,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -543,7 +543,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 throw CancellationError()
             } catch {
                 DebugLogger.shared.warning(
-                    "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
+                    "Could not inspect interrupted meeting \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -564,7 +564,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -683,8 +683,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
     func deleteAudioFiles(for id: MeetingSessionID) throws {
         let directory = self.sessionDirectoryURL(for: id)
         let tracksURL = directory.appendingPathComponent("tracks", isDirectory: true)
-        if self.fileSystem.manager.fileExists(atPath: tracksURL.path) {
-            try self.fileSystem.manager.removeItem(at: tracksURL)
+        let manager = self.fileSystem.manager
+        if manager.fileExists(atPath: tracksURL.path) {
+            // Audio retention runs automatically. An independently retained window recording needs
+            // its own explicit confirmation, including when a crash left just one of the two files.
+            guard try manager.attributesOfItem(atPath: tracksURL.path)[.type] as? FileAttributeType == .typeDirectory
+            else { throw CocoaError(.fileWriteNoPermission) }
+            let entries = try manager.contentsOfDirectory(atPath: tracksURL.path)
+            let audio = entries.filter { $0 != "window.mov" && $0 != "window.json" }
+            if audio.count == entries.count {
+                try manager.removeItem(at: tracksURL)
+            } else {
+                for name in audio { try manager.removeItem(at: tracksURL.appendingPathComponent(name)) }
+            }
         }
         let checkpointURL = directory.appendingPathComponent("checkpoint.json", isDirectory: false)
         if self.fileSystem.manager.fileExists(atPath: checkpointURL.path) {
@@ -834,7 +845,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             verifiedOrigin = nil
             DebugLogger.shared.warning(
                 "Could not verify canonical transcript sidecar while migrating timeline for "
-                    + "\(inputSession.id): \(error.localizedDescription)",
+                    + "\(inputSession.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore"
             )
         }
@@ -943,7 +954,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             MeetingSoundFile.removeLeftovers(in: sessionDirectory)
             do { try MeetingRecordingStream.recover(sessionDirectory: sessionDirectory) }
             catch {
-                DebugLogger.shared.warning("An interrupted recording file was left as it is: \(error)", source: "MeetingSessionStore")
+                DebugLogger.shared.warning("An interrupted recording file was left as it is: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
             }
         }
 
@@ -1001,7 +1012,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     try self.encoder.encode(header).write(to: manifestURL, options: .atomic)
                     try self.fileSystem.manager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: manifestURL.path)
                 } catch {
-                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
+                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
                 }
             }
             if takesOpenCaptures {
@@ -1064,7 +1075,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 // A crash-window track manifest is subordinate to the last valid session snapshot.
                 // Never let one malformed track make its sibling audio and recovery state unloadable.
                 DebugLogger.shared.warning(
-                    "Ignored invalid \(kind.rawValue) track recovery manifest: \(error.localizedDescription)",
+                    "Ignored invalid \(kind.rawValue) track recovery manifest: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
