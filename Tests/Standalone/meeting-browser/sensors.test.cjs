@@ -294,3 +294,34 @@ test('Telemost rejects detached hosts, duplicate widgets or counts, hidden marke
         shadowCall(lightCount('100001 участников')), shadowCall(lightCount('2 участника в чате'))
     ]) assert.deepEqual(teleRoot(root), connected);
 });
+
+function framedCall(...widgets) {
+    const frame = element('iframe');
+    frame.ownerDocument = doc(wrap('yamb-windowed-meeting', frame), ...widgets);
+    const root = doc(teleBar('_'), wrap('participant', button('Выключить микрофон')));
+    root.defaultView = { frameElement: frame };
+    frame.contentDocument = root;
+    return { root, frame };
+}
+
+test('Telemost reads only the inner toolbar and a unique outer roster, ignoring the widget microphone and call timer', () => {
+    const side = wrap('yamb-call-widget-placement',
+        button('Выключить микрофон'), button('Завершить звонок'),
+        wrap('yamb-call-widget__time', text('span', '02:27')),
+        element('div', { role: 'button' }, div(text('span', '1 участник'))));
+    const { root, frame } = framedCall(side);
+    assert.deepEqual(teleRoot(root), { ...connected, participants: 1 });
+    assert.deepEqual(teleRoot(frame.ownerDocument), unknown);
+    assert.deepEqual(teleRoot(framedCall(lightCount('1 участник'), lightCount('2 участника')).root), connected);
+    // Even a fully labelled duplicate toolbar in the widget cannot authorize unmute.
+    assert.deepEqual(tele(wrap('yamb-call-widget-placement', teleBar('_', 'Выйти из встречи', 'Выключить микрофон'))), unknown);
+});
+
+test('a detached or visually hidden Telemost iframe cannot supply mute or participants', () => {
+    const { root, frame } = framedCall(lightCount('1 участник'));
+    frame.attributes.hidden = '';
+    assert.deepEqual(teleRoot(root), unknown);
+    delete frame.attributes.hidden;
+    frame.contentDocument = doc();
+    assert.deepEqual(teleRoot(root), unknown);
+});

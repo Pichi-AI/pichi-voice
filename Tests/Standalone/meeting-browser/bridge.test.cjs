@@ -57,7 +57,7 @@ function context(t, globals) {
     function network() { attempts.push('network'); }
     t.after(() => assert.deepEqual(attempts, []));
     return vm.createContext({
-        URL, TextEncoder, fetch: network, XMLHttpRequest: network, WebSocket: network, EventSource: network,
+        URL, TextEncoder, AbortController, fetch: network, XMLHttpRequest: network, WebSocket: network, EventSource: network,
         navigator: { sendBeacon: network }, ...globals
     });
 }
@@ -157,7 +157,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         }
     });
     const api = {
-        host, time, messages, location, document, scans, snapshot, observed,
+        host, time, messages, location, document, window, scans, snapshot, observed,
         observing: () => active, options: () => options,
         mutate(...changes) { if (active) observer(changes.length ? changes : [{ type: 'childList' }]); },
         fire(name, event = {}) {
@@ -654,7 +654,7 @@ test('a background mic change preempts the pending timer and reads once per muta
 test('Telemost takes the rapid path only in the active stage, never on the outer duplicate', async t => {
     const page = tab(t, { href: 'https://telemost.yandex.ru/j/12345678', snapshot: empty });
     const shadowRoot = {};
-    page.document.querySelectorAll = () => [{ shadowRoot }];
+    page.document.querySelectorAll = selector => selector === '.yamb-windowed-meeting > div > div > div' ? [{ shadowRoot }] : [];
     page.snapshot = call;
     page.mutate();
     page.time.advance(90);
@@ -891,4 +891,231 @@ test('Telemost retries the same sampled close and never a superseded count or un
     host.ports[1].onMessage.fire({ ok: true });
     host.time.advance(1500);
     assert.deepEqual(host.sent.slice(1), [frame(muted, '12345678'), frame(muted, '12345678')]);
+});
+
+// Only the top document runs the extension. These test doubles model the
+// browser's ordinary same-origin iframe API, including document replacements.
+function stageFixture(t, { realDOM = false, href = 'https://telemost.yandex.ru/j/12345678' } = {}) {
+    const page = tab(t, { href, snapshot: empty, realDOM });
+    const container = {};
+    const url = 'https://telemost.yandex.ru/private-join/12345678';
+    function makeFrame() {
+        return Object.assign(new EventTarget(), {
+            src: url, isConnected: true, ownerDocument: page.document,
+            hasAttribute() { return false; },
+            closest: selector => selector === '.yamb-windowed-meeting' ? container : null,
+            checkVisibility: () => true, getBoundingClientRect: () => ({ width: 960, height: 540 })
+        });
+    }
+    function mount(iframe, actual = url) {
+        const view = Object.assign(new EventTarget(), {
+            top: page.window, parent: page.window, frameElement: iframe,
+            location: new URL(actual), navigation: new EventTarget()
+        });
+        const child = { URL: actual, defaultView: view, readyState: 'complete', querySelectorAll: () => [] };
+        view.document = child;
+        iframe.contentWindow = view;
+        iframe.contentDocument = child;
+        return child;
+    }
+    const iframe = makeFrame();
+    const child = mount(iframe);
+    const stage = {
+        page, iframe, child, mount, makeFrame, frames: [iframe], hosts: [], containers: [container],
+        widgets: [], outer: [], load() { iframe.dispatchEvent(new Event('load')); },
+        sample() { page.mutate(); page.time.advance(90); }
+    };
+    page.document.querySelectorAll = selector => {
+        if (selector === '.yamb-windowed-meeting iframe') return stage.frames;
+        if (selector === '.yamb-windowed-meeting > div > div > div') return stage.hosts;
+        if (selector === '.yamb-windowed-meeting') return stage.containers;
+        if (selector === '.yamb-call-widget-placement') return stage.widgets;
+        return selector.includes('button') ? stage.outer : [];
+    };
+    page.snapshot = call;
+    return stage;
+}
+
+test('a verified Telemost child observes mic mutations immediately and stops listening on freeze', async t => {
+    const stage = stageFixture(t);
+    const { page, iframe, child } = stage;
+    stage.sample();
+    await page.host.flush();
+    assert.equal(page.scans.at(-1).page, child);
+    assert.ok(page.observed.has(child));
+    assert.ok(page.observed.has(iframe));
+    page.snapshot = { ...call, mute: 'unmuted' };
+    page.document.hidden = true;
+    page.mutate(micChange('aria-label', { root: page.document }));
+    assert.equal(page.messages.length, 1);
+    page.time.advance(6);
+    page.mutate(micChange('aria-label', { root: child }));
+    assert.deepEqual(page.host.sent.at(-1), frame({ ...packet(2, page.snapshot, session(1), 96),
+        provider: 'yandex-telemost' }, '12345678'));
+    page.fire('freeze');
+    assert.equal(page.observed.size, 0);
+    const scans = page.scans.length;
+    stage.load();
+    child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
+    assert.equal(page.scans.length, scans);
+    page.fire('resume');
+    assert.equal(page.messages.at(-1).session, session(1));
+});
+
+test('loading the same frame again cannot carry a pin to a replacement document at the identical URL', async t => {
+    const stage = stageFixture(t);
+    const { page, iframe, child } = stage;
+    stage.sample();
+    await page.host.flush();
+    await page.host.click();
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    stage.load();
+    assert.equal(page.messages.length, 2);
+    assert.equal(page.messages.at(-1).session, session(1));
+    const replacement = stage.mount(iframe);
+    page.snapshot = { ...call, mute: 'unmuted' };
+    stage.load();
+    await page.host.flush();
+    assert.ok(!page.observed.has(child));
+    assert.ok(page.observed.has(replacement));
+    const [retired, fresh] = page.host.sent.slice(-2);
+    assert.equal(retired.phase, 'unknown');
+    assert.equal(retired.session, session(1));
+    assert.equal(retired.pinned, false);
+    assert.equal(fresh.mute, 'unmuted');
+    assert.equal(fresh.session, session(2));
+    assert.equal(fresh.sequence, 1);
+    assert.equal(fresh.pinned, false);
+    const before = page.scans.length;
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
+    assert.equal(page.scans.length, before);
+    assert.ok(page.observed.has(replacement));
+});
+
+test('pagehide retires the old inner controls before the next load, including an inaccessible replacement', t => {
+    const stage = stageFixture(t);
+    const { page, iframe, child } = stage;
+    stage.sample();
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    assert.equal(page.messages.at(-1).phase, 'unknown');
+    assert.ok(!page.observed.has(child));
+    stage.sample();
+    assert.equal(page.messages.length, 2);
+    iframe.contentDocument = null;
+    stage.load();
+    assert.equal(page.messages.length, 2);
+    const next = stage.mount(iframe);
+    stage.load();
+    assert.equal(page.scans.at(-1).page, next);
+    assert.equal(page.messages.at(-1).session, session(2));
+});
+
+test('a changed src, redirect, ambiguous or detached frame invalidates a previously trusted document', t => {
+    for (const change of [
+        stage => { stage.iframe.src = 'https://telemost.yandex.ru/private-join/87654321'; },
+        stage => { stage.child.URL = 'https://telemost.yandex.ru/private-join/87654321'; },
+        stage => { stage.child.defaultView.location = new URL('https://telemost.yandex.com/private-join/12345678'); },
+        stage => { stage.iframe.isConnected = false; },
+        stage => { stage.frames.push(stage.makeFrame()); },
+        stage => { stage.hosts.push({ shadowRoot: {} }); },
+        stage => { stage.frames = []; }
+    ]) {
+        const stage = stageFixture(t);
+        stage.sample();
+        change(stage);
+        stage.page.mutate({ type: 'attributes', attributeName: 'src', target: stage.iframe });
+        assert.equal(stage.page.messages.at(-1).phase, 'unknown');
+        assert.ok(!stage.page.observed.has(stage.child));
+        stage.page.snapshot = { ...call, mute: 'unmuted' };
+        stage.sample();
+        assert.equal(stage.page.messages.at(-1).phase, 'unknown');
+    }
+});
+
+test('only a direct readable child with matching declared and actual room is inspected', t => {
+    for (const change of [
+        ({ iframe }) => { iframe.ownerDocument = {}; },
+        ({ iframe }) => { iframe.hasAttribute = key => key === 'srcdoc'; },
+        ({ iframe }) => { iframe.contentDocument = null; },
+        ({ iframe }) => { Object.defineProperty(iframe, 'contentDocument', { get() { throw Error('unavailable'); } }); },
+        ({ iframe }) => { iframe.contentWindow = {}; },
+        ({ iframe }) => { iframe.closest = () => null; },
+        ({ iframe }) => { iframe.src = 'https://telemost.yandex.com/private-join/12345678'; },
+        ({ iframe }) => { iframe.src = 'https://telemost.yandex.ru/j/12345678'; },
+        ({ child }) => { child.readyState = 'loading'; },
+        ({ child }) => { child.URL = 'about:blank'; },
+        ({ child }) => { child.defaultView.frameElement = {}; },
+        ({ child }) => { child.defaultView.parent = {}; },
+        ({ child }) => { child.defaultView.top = {}; },
+        ({ child }) => { child.defaultView.document = {}; },
+        ({ child }) => { child.defaultView.location = new URL('https://telemost.yandex.ru/private-join/12345678/more'); },
+        ({ containers }) => { containers.push({}); }
+    ]) {
+        const stage = stageFixture(t);
+        change(stage);
+        stage.page.snapshot = { ...call, mute: 'unmuted' };
+        stage.sample();
+        stage.load();
+        assert.equal(stage.page.scans.length, 1);
+        assert.equal(stage.page.messages.length, 0);
+        assert.ok(!stage.page.observed.has(stage.child));
+    }
+    const unbound = stageFixture(t, { href: 'https://telemost.yandex.ru/j/short' });
+    unbound.sample();
+    assert.equal(unbound.page.messages.length, 0);
+});
+
+test('a blocked child is never inspected through contentWindow, and a disallowed src is never opened', t => {
+    for (const wrongSource of [false, true]) {
+        const stage = stageFixture(t);
+        let reads = 0;
+        if (wrongSource) {
+            stage.iframe.src = 'https://example.invalid/private-join/12345678';
+            Object.defineProperty(stage.iframe, 'contentDocument', { get() { reads++; return stage.child; } });
+        } else {
+            stage.iframe.contentDocument = null;
+        }
+        Object.defineProperty(stage.iframe, 'contentWindow', { get() { reads++; return {}; } });
+        stage.sample();
+        stage.load();
+        assert.equal(reads, 0);
+        assert.equal(stage.page.messages.length, 0);
+    }
+});
+
+test('real Telemost sensor forwards only the verified inner mic and the outer count to the native bridge', async t => {
+    const stage = stageFixture(t, { realDOM: true });
+    const { page, child } = stage;
+    const toolbar = { getAttribute: key => key === 'class' ? 'toolbar_local' : null,
+        contains: node => node?.parentElement === toolbar };
+    const control = (label, marker) => ({
+        label, parentElement: { parentElement: toolbar, getAttribute: key => key === 'class' ? marker : null },
+        getAttribute(key) { return key === 'aria-label' ? this.label : null; },
+        matches: selector => selector.includes('button'),
+        closest: selector => selector.includes('MicrophoneButton_') && marker.startsWith('MicrophoneButton_') ? toolbar : null,
+        checkVisibility: () => true, getBoundingClientRect: () => ({ width: 24, height: 24 }),
+        getRootNode: () => child
+    });
+    const mic = control('Включить микрофон', 'MicrophoneButton_local');
+    const leave = control('Выйти из встречи', 'endCallButtonWrapper_local');
+    const remote = control('Выключить микрофон', 'participant');
+    child.querySelectorAll = selector => selector.includes('button') ? [mic, remote, leave] : [];
+    const count = { firstChild: { nodeType: 3, length: 10, nodeValue: '1 участник' }, childNodes: [{}],
+        closest: () => null, checkVisibility: () => true, getBoundingClientRect: () => ({ width: 60, height: 20 }) };
+    stage.widgets = [{ querySelectorAll: selector => selector === '[role="button"] > div > span' ? [count] : [] }];
+    stage.outer = [control('Выключить микрофон', 'MicrophoneButton_outer'), control('Завершить звонок', 'endCallButtonWrapper_outer')];
+    stage.sample();
+    await page.host.flush();
+    assert.equal(page.host.sent.length, 1);
+    assert.equal(page.host.sent[0].mute, 'muted');
+    assert.equal(page.host.sent[0].participants, 1);
+    page.time.advance(5);
+    mic.label = 'Выключить микрофон';
+    page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
+    assert.equal(page.host.sent.at(-1).mute, 'unmuted');
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 95);
+    child.defaultView.location.pathname = '/private-join/00000000';
+    child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
+    assert.equal(page.host.sent.at(-1).phase, 'unknown');
 });

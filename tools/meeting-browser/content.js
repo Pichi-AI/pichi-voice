@@ -2,7 +2,8 @@
     'use strict';
     if (window !== window.top || chrome.extension.inIncognitoContext) return;
     let session, route, provider, last, tick, heartbeat, sequence = 0, opened = false;
-    let shadow, hadCall = false, timed = false;
+    let stage = null, frame = null, frameListeners, confirmedFrame, awaitingLoad = false;
+    let hadCall = false, timed = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
     function emit(snapshot, sampledAtMs = Date.now()) {
         try {
@@ -23,30 +24,101 @@
         last = null;
         if (!suspended) {
             session = null;
+            confirmedFrame = null;
             hadCall = false;
         }
-        if (shadow) {
-            shadow = null;
-            observer.disconnect();
-            if (opened) observer.observe(document, options);
+        watchStage(null, null);
+    }
+    function watchStage(nextFrame, nextStage) {
+        if (frame === nextFrame && stage === nextStage) return;
+        if ((frame || nextFrame) && stage && last?.phase === 'connected') {
+            // A new child document may show identical controls. Retire the old
+            // evidence before sampling any replacement, even in the same room.
+            clearTimeout(heartbeat);
+            last = empty;
+            emit(empty);
+        }
+        // URL equality does not imply the child document survived. A genuinely
+        // replaced meeting document must never inherit an earlier selection.
+        if (confirmedFrame && nextStage && confirmedFrame.deref() !== nextStage) {
+            confirmedFrame = null;
+            session = crypto.randomUUID();
+            sequence = 0;
+            hadCall = false;
+            last = null;
+        }
+        frameListeners?.abort();
+        frameListeners = null;
+        if (nextFrame !== frame) awaitingLoad = false;
+        frame = nextFrame;
+        stage = nextStage;
+        observer.disconnect();
+        if (!opened) return;
+        observer.observe(document, options);
+        if (stage) observer.observe(stage, options);
+        if (!frame) return;
+        observer.observe(frame, { attributes: true, attributeFilter: ['src', 'srcdoc', 'sandbox'] });
+        frameListeners = new AbortController();
+        const { signal } = frameListeners;
+        frame.addEventListener('load', () => {
+            awaitingLoad = false;
+            refresh();
+        }, { signal });
+        if (stage) {
+            const view = stage.defaultView;
+            view.addEventListener('pagehide', () => {
+                awaitingLoad = true;
+                watchStage(frame, null);
+            }, { signal });
+            view.navigation?.addEventListener('currententrychange', () => refresh(), { signal });
+        }
+    }
+    function telemostDocument(candidate) {
+        // Inspect only the ordinary same-origin document of this direct child.
+        // Neither an iframe src nor the outer call widget proves which room loaded.
+        try {
+            const code = PichiMeetingRoutes.room(location.href);
+            const containers = document.querySelectorAll('.yamb-windowed-meeting');
+            if (containers.length !== 1 || candidate.closest('.yamb-windowed-meeting') !== containers[0]) return null;
+            if (!code || !candidate.isConnected || candidate.ownerDocument !== document ||
+                candidate.hasAttribute('srcdoc') || (frame === candidate && awaitingLoad)) return null;
+            const matches = raw => {
+                const url = new URL(raw);
+                return !url.username && !url.password && url.origin === location.origin &&
+                    url.pathname === '/private-join/' + code;
+            };
+            if (!matches(candidate.src)) return null;
+            const child = candidate.contentDocument;
+            if (!child || child.readyState === 'loading') return null;
+            const view = child.defaultView;
+            if (!view || view.parent !== window || view.top !== window || view.frameElement !== candidate ||
+                candidate.contentWindow !== view || view.document !== child ||
+                !matches(child.URL) || !matches(view.location.href)) return null;
+            return child;
+        } catch {
+            // A cross-origin redirect or a detached document is unavailable.
+            return null;
         }
     }
     function meetingRoot() {
         if (provider !== 'yandex-telemost') return document;
-        // The call widget on the outer page has its own duplicate mic button.
-        // Only the meeting stage hosts the toolbar and participant tiles.
         const hosts = document.querySelectorAll('.yamb-windowed-meeting > div > div > div');
+        const frames = document.querySelectorAll('.yamb-windowed-meeting iframe');
         const roots = [];
-        if (hosts.length > 32) return null;
-        for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
-        const next = roots.length === 1 ? roots[0] : null;
-        if (shadow !== next) {
-            shadow = next;
-            observer.disconnect();
-            observer.observe(document, options);
-            if (shadow) observer.observe(shadow, options);
+        if (hosts.length <= 32) {
+            for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
         }
-        return roots.length > 1 ? null : shadow || document;
+        if (hosts.length > 32 || roots.length + frames.length > 1) {
+            watchStage(null, null);
+            return null;
+        }
+        if (frames.length) {
+            const child = telemostDocument(frames[0]);
+            watchStage(frames[0], child);
+            return child;
+        }
+        watchStage(null, roots[0] || null);
+        return stage || (confirmedFrame ? null : document);
     }
     function refresh(renew = false) {
         if (!opened) return;
@@ -73,6 +145,7 @@
         const sampledAtMs = Date.now();
         const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
         const connected = snapshot.phase === 'connected';
+        if (connected && frame && stage && !confirmedFrame) confirmedFrame = new WeakRef(stage);
         hadCall ||= connected;
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
         if ((changed && (connected || last?.phase === 'connected' || (hadCall && snapshot.phase === 'ended'))) || (renew && connected)) {
@@ -94,7 +167,7 @@
             !target?.matches('button,[role=button],[role=switch]') ||
             target.closest('aside,[role=row],[role=listitem],[role=log],.oZRSLe')) return false;
         if (provider === 'yandex-telemost') {
-            return target.getRootNode() === (shadow || document) &&
+            return target.getRootNode() === (stage || document) &&
                 !!target.closest('[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]');
         }
         if (provider !== 'google-meet') return false;
@@ -103,6 +176,11 @@
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
     }
     const observer = new MutationObserver(changes => {
+        if (frame && (!frame.isConnected || changes.some(change => change.target === frame &&
+            ['src', 'srcdoc', 'sandbox'].includes(change.attributeName)))) {
+            refresh();
+            return;
+        }
         if ((provider === 'google-meet' || provider === 'yandex-telemost') && changes.some(microphoneChange)) {
             refresh();
             return;
@@ -110,6 +188,7 @@
         if (tick != null) return;
         for (const change of changes) {
             if (change.type === 'attributes' && ['style', 'class'].includes(change.attributeName) &&
+                !(frame && change.target.ownerDocument === document && change.target.contains(frame)) &&
                 !change.target.matches('button,[role=button],[role=switch],.oZRSLe,[class*="rootTeleMessenger"]') &&
                 !change.target.closest('[role=toolbar],footer,.oZRSLe,[class*="toolbar"],[data-tid=calling-bar],#horizontalMiddleEnd') &&
                 !change.target.querySelector?.('button,[role=button],[role=switch]')) continue;

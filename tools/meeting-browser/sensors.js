@@ -107,13 +107,20 @@
             ? Number(digits) : null;
     }
 
-    // Telemost renders the toolbar inside a shadow root but its count in a
-    // separate light-DOM widget. Never associate widgets from another room.
-    function telemostRoster(root) {
-        const doc = root.host.ownerDocument;
+    // Inspect only a count in the outer widget belonging to this unique stage.
+    // Its duplicate microphone and end controls never establish call state.
+    function telemostRoster(root, frame) {
+        const doc = (frame || root.host).ownerDocument;
         const hosts = doc.querySelectorAll('.yamb-windowed-meeting > div > div > div');
+        const frames = doc.querySelectorAll('.yamb-windowed-meeting iframe');
+        if (frame) {
+            if (frames.length !== 1 || frames[0] !== frame || frame.contentDocument !== root ||
+                hosts.length > 32 || Array.from(hosts).some(host => host.shadowRoot)) return null;
+        } else if (frames.length || hosts.length !== 1 || hosts[0] !== root.host || root.host.shadowRoot !== root) {
+            return null;
+        }
         const widgets = doc.querySelectorAll('.yamb-call-widget-placement');
-        if (hosts.length !== 1 || hosts[0] !== root.host || root.host.shadowRoot !== root || widgets.length !== 1) return null;
+        if (widgets.length !== 1) return null;
         const spans = widgets[0].querySelectorAll('[role="button"] > div > span');
         if (spans.length > 16) return null;
         let count = null;
@@ -156,13 +163,16 @@
 
     function read(doc, provider, profile) {
         const telemost = provider === 'yandex-telemost';
+        const frame = telemost && doc.defaultView?.frameElement;
+        if (frame && (frame.contentDocument !== doc || !visible(frame))) return empty();
         const controls = doc.querySelectorAll('button,[role="button"],[role="switch"],h1,h2,h3,[role="heading"]');
         if (controls.length > 512) return empty();
         const exits = [], mics = [], shares = [], cameras = [];
         const counts = new Set();
         let inLobby = false, hasEnded = false, canRejoin = false, paused = false;
         for (const node of controls) {
-            if (node.closest(excluded) || (telemost && wrapper(node, /(?:^|\s)selfView[_-]/))) continue;
+            if (node.closest(excluded) || (telemost && (node.closest('.yamb-call-widget-placement') ||
+                wrapper(node, /(?:^|\s)selfView[_-]/)))) continue;
             if (provider === 'google-meet') {
                 const roster = meetRoster(node);
                 if (roster !== null && visible(node)) counts.add(roster);
@@ -230,8 +240,8 @@
             const flag = mic.node.getAttribute('data-is-muted');
             if (flag !== null && flag !== String(mic.muted)) return empty();
         }
-        if (telemost && doc.host) {
-            const roster = telemostRoster(doc);
+        if (telemost && (doc.host || frame)) {
+            const roster = telemostRoster(doc, frame);
             if (roster !== null) counts.add(roster);
         }
         const ownShares = shares.filter(s => local(s.node));
