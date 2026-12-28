@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Pichi Voice Meeting Signals",
+  "version": "0.1.0",
+  "description": "Sends meeting controls and aggregate counts to Pichi Voice on this Mac.",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://meet.google.com/*",
+        "https://telemost.yandex.ru/*",
+        "https://telemost.yandex.com/*",
+        "https://*.ktalk.ru/*",
+        "https://teams.microsoft.com/*",
+        "https://teams.live.com/*",
+        "https://*.zoom.us/*"
+      ],
+      "js": [
+        "routing.js",
+        "sensors.js",
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
