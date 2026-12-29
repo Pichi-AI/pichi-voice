@@ -263,7 +263,11 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.progress.isPlaying)
 
         // Check the wave after the transition. Reading it can take longer than the first paragraph.
-        try await page.wait("a completed reading of the sound") { playback.progress.wave?.isComplete == true }
+        let asset = try XCTUnwrap(page.session.audioTracks.first?.chunks.first?.captureAnalysisAsset)
+        try await page.wait("a completed reading of the sound", details: {
+            let known = playback.progress.wave?.powers.compactMap { $0 }.count ?? 0
+            return "read \(known)/\(MeetingSoundWave.steps), \(asset.encoding.rawValue), \(asset.frameCount ?? -1) frames"
+        }) { playback.progress.wave?.isComplete == true }
         let wave = try XCTUnwrap(playback.progress.wave)
         let missing = wave.powers.indices.filter { wave.powers[$0] == nil }
         XCTAssertEqual(wave.powers.count, MeetingSoundWave.steps)
@@ -542,9 +546,9 @@ private final class Page {
         self.views[paragraph].spoken.map { (self.paragraphs[paragraph].text as NSString).substring(with: $0) }
     }
 
-    func wait(_ what: String, until isDone: () -> Bool) async throws {
+    func wait(_ what: String, details: () -> String = { "" }, until isDone: () -> Bool) async throws {
         for _ in 0..<500 where !isDone() { try await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertTrue(isDone(), "Waited for \(what)")
+        XCTAssertTrue(isDone(), "Waited for \(what) \(details())")
     }
 
     func anotherRecording() async throws -> MeetingSession {
@@ -584,6 +588,10 @@ private final class Page {
         XCTAssertEqual(finished.chunks.count, 1)
         let chunk = try XCTUnwrap(finished.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
+        let recorded = try XCTUnwrap(chunk.captureAnalysisAsset)
+        XCTAssertEqual(recorded.encoding, .aacLCRecordingV1)
+        let rate = try XCTUnwrap(recorded.sampleRate)
+        XCTAssertEqual(Double(try XCTUnwrap(recorded.frameCount)), 8 * rate, accuracy: 1)
         XCTAssertEqual(chunk.presentationEnd.seconds - chunk.presentationStart.seconds, 8, accuracy: 1.0 / 16_000)
         session.audioTracks = [finished]
         session.speakerLabelsEnabled = true

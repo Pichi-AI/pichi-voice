@@ -42,6 +42,33 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
         return levels.map { level in level.map { pow(min(1, max(0, ($0 - floor) / (loud - floor))), 2) } ?? 0 }
     }
 
+    /// An output can finish normally at an early EOF. Count internal time lost
+    /// across the whole interval, separately from resampler delay at its end.
+    struct DecodedInterval {
+        private var through: TimeInterval
+        private var gaps: TimeInterval = 0
+        private var rate: Double = 0
+
+        init(start: TimeInterval) { self.through = start }
+
+        mutating func include(start: TimeInterval, frames: Int, rate: Double) {
+            self.gaps += max(0, start - self.through)
+            self.through = max(self.through, start + Double(frames) / rate)
+            self.rate = rate
+        }
+
+        func covers(end: TimeInterval, isMix: Bool, step: TimeInterval) -> Bool {
+            guard self.rate > 0 else { return false }
+            let sample = 1 / self.rate
+            let rounding = sample + 1.0 / 48_000
+            guard self.gaps <= rounding else { return false }
+            // AVAssetReaderAudioMixOutput trims six samples in our 16/48 kHz mix.
+            // Leave at least one sample in the last visible interval.
+            let tail = isMix ? min(0.001, max(0, step - sample)) : min(rounding, step / 2)
+            return self.through + tail >= end
+        }
+    }
+
     /// Reads the sound piece by piece and shows what is known so far. An hour takes a while on an old iPad.
     static func read(_ asset: AVAsset, stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double,
                      show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
@@ -79,24 +106,17 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
             // A completed reader can still have returned no data or stopped at a
             // short source. Track each requested interval independently of the
             // deliberate gaps between them.
-            var through = stretch.elapsed
-            var continuous = true
-            var tolerance: TimeInterval = 0
+            var interval = DecodedInterval(start: stretch.elapsed)
+            var decoded = true
             while let buffer = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
                 let origin = buffer.presentationTimeStamp.seconds
                 let start = origin - stretch.elapsed + stretch.position
                 guard let rate = self.add(buffer, at: start, of: duration, to: &sums, counts: &counts) else {
-                    continuous = false
+                    decoded = false
                     continue
                 }
-                // A mix with rate conversion can trim filter delay (six 16 kHz
-                // samples in the 16/48 kHz fixture). Allow at most one millisecond
-                // for a mix and never an entire visible interval.
-                let precision = tracks.count == 1 ? 1 / rate + 1.0 / 48_000 : 0.001
-                tolerance = min(precision, duration / Double(self.steps) / 2)
-                if origin > through + tolerance { continuous = false }
-                through = max(through, origin + Double(buffer.numSamples) / rate)
+                interval.include(start: origin, frames: buffer.numSamples, rate: rate)
                 guard clock.now - began > .milliseconds(200) else { continue }
                 wave.powers = self.powers(sums, counts)
                 await show(wave)
@@ -104,8 +124,10 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
                 try await Task.sleep(for: .milliseconds(200))
                 began = clock.now
             }
-            if reader.status == .completed, continuous, through > stretch.elapsed,
-               through + tolerance >= stretch.elapsed + stretch.duration { unread -= 1 }
+            if reader.status == .completed, decoded,
+               interval.covers(end: stretch.elapsed + stretch.duration, isMix: tracks.count > 1, step: duration / Double(self.steps)) {
+                unread -= 1
+            }
         }
         wave.powers = self.powers(sums, counts)
         wave.isComplete = unread == 0
