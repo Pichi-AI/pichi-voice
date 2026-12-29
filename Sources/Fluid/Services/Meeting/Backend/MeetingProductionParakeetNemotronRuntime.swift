@@ -1089,9 +1089,18 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // providers re-decode a complete prefix, so do not repeat batch inference
             // on every such delivery. Final endpoints always bypass this cadence.
             let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= phrase.samplesBeforeNextPass(phrasePolicy)
+            var draftAllowed: Bool {
+                phrase.allowsDraft(phrasePolicy, endingRecording: update.endsRecording, isRead: MeetingLiveTextAudience.shared.isPresent())
+            }
+            // Until a prefix can stand in for an empty final result, another pass can be the only backup.
+            var alreadyAcceptedSpeech: Bool {
+                output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
             // The last draft may have covered all of the speech, but it heard only the end of it.
             let shouldInfer = update.isFinal ? inferredSampleCount != samples.count || phrase.isDrafted
-                : previewIsDue && MeetingPCMPreviewPacing.shouldInfer(hasNewPCM: hasNewPCM, isFinal: false,
+                : previewIsDue && (draftAllowed || !alreadyAcceptedSpeech) && MeetingPCMPreviewPacing.shouldInfer(
+                    hasNewPCM: hasNewPCM,
+                    isFinal: false,
                     permitsIntermediateObservations: permitsIntermediateObservations && sessionAllowsObservations)
             if shouldInfer {
                 let inferenceStarted = ProcessInfo.processInfo.systemUptime
@@ -1102,7 +1111,6 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     "sourceOffsetSample": String(Int((offset * 16_000).rounded())),
                     "sampleCount": String(samples.count), "sealed": String(update.isFinal)])
                 let recognized: (result: ASRTranscriptionResult, words: [ASRWordTiming])
-                let alreadyAcceptedSpeech = output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 var confidentlyNonSpeech = false
                 if !alreadyAcceptedSpeech {
                     confidentlyNonSpeech = await window.confidentlyNonSpeech(start: offset, end: offset + Double(samples.count) / 16_000)
@@ -1117,14 +1125,13 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
                     let draftStarted = timing.beginExclusion()
-                    // On Stop the foreground screen can go directly to the definitive pass.
-                    // A reader still wants the last words early, even at a reduced thermal cadence.
-                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations
-                        && (!update.endsRecording || phrasePolicy != .screen || MeetingLiveTextAudience.shared.isPresent())
+                    // Only the optional tail obeys the draft limit. A sentence join can still need its boundaries.
+                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations && draftAllowed
                     recognized = try await phrase.recognize(samples,
                         isFinal: update.isFinal,
                         policy: phrasePolicy,
                         wantsDraft: wantsDraft,
+                        now: { timing.computeSeconds },
                         draft: { draft in
                             guard let preview, !draft.words.isEmpty else { return }
                             try Task.checkCancellation()

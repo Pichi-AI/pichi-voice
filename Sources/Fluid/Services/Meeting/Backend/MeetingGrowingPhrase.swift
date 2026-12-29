@@ -49,6 +49,16 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
         return Int((wait * Self.sampleRate).rounded())
     }
 
+    /// While a pass slower than real time runs, enough new speech can arrive to trigger
+    /// another pass immediately. Let the screen wait for this window's definitive text.
+    /// Compare with the audio actually heard, which may be just the end of the phrase.
+    func allowsDraft(_ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, isRead: @autoclosure () -> Bool) -> Bool {
+        guard policy == .screen else { return true }
+        let heardSeconds = Double(self.heard - self.heardFrom) / Self.sampleRate
+        // A hot reader also uses the screen cadence. It can join between any two updates.
+        return (!endingRecording && self.lastPassSeconds <= heardSeconds) || isRead()
+    }
+
     /// Recognizes the phrase as far as it has been spoken and returns its complete text.
     /// When the last pass over a long phrase takes a while, `draft` gets the last words first.
     mutating func recognize(
