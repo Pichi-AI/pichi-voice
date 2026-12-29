@@ -55,12 +55,16 @@ final class MeetingVideoDeletionTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         self.profile = try PichiMeetingGuestProfile(composingAccount: true)
+        await FileLogger.shared.activateProfile(PrivateProfileStorage.current)
         self.folder = PichiMeetingUIFixtures.temporaryDirectory("MeetingVideoDeletionTests")
     }
 
     override func tearDown() async throws {
+        await DebugLogger.shared.joinForProfileTransition()
+        await FileLogger.shared.suspendForProfileTransition()
         self.profile?.restore()
         self.profile = nil
+        await FileLogger.shared.activateProfile(PrivateProfileStorage.current)
         try FileManager.default.removeItem(at: self.folder)
         try await super.tearDown()
     }
@@ -251,25 +255,26 @@ final class MeetingVideoDeletionTests: XCTestCase {
     }
 
     func testTheConfirmedMeetingLosesItsVideoWhenThePageHasMovedOn() async throws {
-        let first = try await self.recording(in: self.store), second = try await self.recording(in: self.store)
-        let model = MeetingVideoDeletionModel(store: self.store), before = try second.names()
-        await model.check(first.session)
-        model.ask(about: first.session)
-        let request = try XCTUnwrap(model.request)
-        await model.check(second.session)
+        let (first, shown, host) = try await self.open(withWindow: false)
+        defer { host.close() }
+        let second = try await self.recording(in: MeetingSessionStore.shared), id = second.session.id
+        addTeardownBlock { try? await MeetingSessionStore.shared.delete(id: id) }
+        let firstNames = try first.names(), secondNames = try second.names()
+        var next = second.session
+        next.title = "Synthetic next call"
 
-        var reading: MeetingAudioReading? = MeetingAudioReading(first.session.id)
-        let refused = await model.delete(request)
-        XCTAssertFalse(refused)
-        XCTAssertNil(model.failure, "The page of another meeting says nothing about it")
-        withExtendedLifetime(reading) {}
-        reading = nil
-
-        let deleted = await model.delete(request)
-        XCTAssertTrue(deleted)
-        XCTAssertTrue(try first.names().isDisjoint(with: Self.callFiles))
-        XCTAssertEqual(try second.names(), before)
-        XCTAssertEqual(model.videoSessionID, second.session.id)
+        try await self.answer(true, on: host)
+        shown.meeting = next
+        await host.settle(timeout: 5) {
+            (try? first.names().isDisjoint(with: Self.callFiles)) == true
+                && AccessibilityTree.texts(under: host.view).contains(next.title)
+                && self.has("play", on: host) && self.has("delete", on: host)
+        }
+        XCTAssertEqual(try first.names(), firstNames.subtracting(Self.callFiles))
+        XCTAssertEqual(try second.names(), secondNames)
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(next.title), host.dump())
+        for button in ["play", "download", "delete"] { XCTAssertTrue(self.has(button, on: host), button) }
+        XCTAssertNil(host.window.attachedSheet)
     }
 
     func testAnotherRequestWaitsForTheFirst() async throws {

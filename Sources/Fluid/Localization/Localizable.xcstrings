@@ -1021,19 +1021,19 @@
         }
       }
     },
-    "The audio and transcript stay; the video is deleted from this Mac.": {
+    "The video will be permanently deleted from this Mac. The audio and transcript stay.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The audio and transcript stay; the video is deleted from this Mac."
+            "value": "The video will be permanently deleted from this Mac. The audio and transcript stay."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Звук и расшифровка останутся, а видео будет удалено с этого Mac."
+            "value": "Видео будет безвозвратно удалено с этого Mac. Звук и расшифровка останутся."
           }
         }
       }
@@ -1055,19 +1055,19 @@
         }
       }
     },
-    "The video is in use. Close the player and try again.": {
+    "The meeting is being played, downloaded or shared. Close the player or wait, then try again.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The video is in use. Close the player and try again."
+            "value": "The meeting is being played, downloaded or shared. Close the player or wait, then try again."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео сейчас используется. Закройте плеер и попробуйте ещё раз."
+            "value": "Встречу сейчас проигрывают, скачивают или отправляют. Закройте плеер или подождите и попробуйте ещё раз."
           }
         }
       }

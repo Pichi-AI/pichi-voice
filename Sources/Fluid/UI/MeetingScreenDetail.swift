@@ -139,13 +139,11 @@ final class MeetingVideoDeletionModel: ObservableObject {
     @Published var failure: Failure?
     @Published private(set) var videoSessionID: MeetingSessionID?
     @Published private(set) var isDeleting = false
-    private var shownSessionID: MeetingSessionID?
     private let store: any MeetingSessionStoring
 
     init(store: any MeetingSessionStoring = MeetingSessionStore.shared) { self.store = store }
 
     func check(_ session: MeetingSession) async {
-        self.shownSessionID = session.id
         let directory = try? await self.store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
         var hasVideo = false
         if let directory { hasVideo = await Self.hasVideo(in: directory) }
@@ -175,7 +173,7 @@ final class MeetingVideoDeletionModel: ObservableObject {
             if self.videoSessionID == request.session.id { self.videoSessionID = nil }
             return true
         } catch {
-            if !(error is CancellationError), owner.isCurrent, self.shownSessionID == request.session.id {
+            if !(error is CancellationError), owner.isCurrent {
                 self.failure = (error as? CocoaError)?.code == .fileWriteNoPermission ? .inUse : .other
             }
             return false
@@ -235,7 +233,7 @@ struct MeetingVideoDeletion: View {
                 Task { if await self.model.delete(request) { self.onDelete() } }
             }
         } message: { _ in
-            Text("The audio and transcript stay; the video is deleted from this Mac.")
+            Text("The video will be permanently deleted from this Mac. The audio and transcript stay.")
         }
         .alert(
             "Could not delete the video.",
@@ -244,7 +242,7 @@ struct MeetingVideoDeletion: View {
         ) { _ in
             Button("OK", role: .cancel) {}
         } message: { failure in
-            if failure == .inUse { Text("The video is in use. Close the player and try again.") }
+            if failure == .inUse { Text("The meeting is being played, downloaded or shared. Close the player or wait, then try again.") }
         }
     }
 }
