@@ -68,8 +68,10 @@ final class MobileLaunchChoresTests: XCTestCase {
         let next = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
         PrivateProfileStorage.select(first)
         let store = HeldStartStore(inner: MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings")), holdRecovery: true)
-        let account = AccountSessionService(configuration: nil, browser: ColdHistoryBrowser(),
-            transport: ColdHistoryTransport(), credentials: SavedAccountUnusedCredentials())
+        let account = AccountSessionService(configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
         let settings = SettingsStore(defaults: defaults)
         let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
         var checked: [PrivateProfileSnapshot] = [], indexed: [PrivateProfileSnapshot] = []

@@ -186,6 +186,11 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         var saved = session(title: "Synthetic encrypted recording", concealed: true)
         saved.profileOwnership = .guest
         saved.state = .completed
+        saved.endedAt = saved.startedAt.addingTimeInterval(30)
+        saved.audioStorageMode = .memoryOnly
+        saved.transcriptTimeDomain = .meetingRelative
+        saved.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic", format: nil, timebase: saved.timebase, health: .waiting, chunks: [])]
         try await writer.create(saved)
         let meetings = PrivateProfileMeetingStore()
         let keyRequested = expectation(description: "The first attempt waits for the local recording key")
@@ -193,8 +198,10 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         let ready = expectation(description: "Startup checks resources after opening the guest library")
         let gate = AsyncStream<Void>.makeStream()
         let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
-        let account = AccountSessionService(configuration: nil, browser: ColdHistoryBrowser(),
-            transport: ColdHistoryTransport(), credentials: SavedAccountUnusedCredentials())
+        let account = AccountSessionService(configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
         var attempts = 0, checks = 0
         let required = MobileRequiredResources(prepareSpeech: {
             checks += 1
