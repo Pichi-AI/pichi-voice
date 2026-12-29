@@ -9,9 +9,19 @@ measured time, gaps and privacy, and replaces only the sink behind it (`MeetingA
 
 ## Optional window video on macOS
 
-The separate `tracks/window.mov` counts toward the current profile's video limit, including an interrupted
+A local screen movie with no microphone or an explicitly imported MOV is a completed
+`MeetingSession` with `isScreenRecording == true`. The profile store commits the manifest
+and self-contained `tracks/window.mov` together. The movie may include computer sound.
+It has no separate audio tracks in the manifest and no `window.json`. Audio retention
+and Delete Audio never mark this sound as removed. Delete the whole recording to
+remove the movie. Download copies the original bytes. Import leaves the source alone.
+
+For meetings and room recordings with a microphone, the separate silent
+`tracks/window.mov` counts toward the current profile's video limit, including an interrupted
 movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
-Automatic audio retention preserves both files. Full meeting deletion still removes the meeting directory.
+Automatic audio retention preserves both files. Download uses the meeting mix while sound
+is available. After audio deletion, download checks that the staged file has one video
+track and no sound before it is delivered. Full meeting deletion removes the directory.
 Manual video cleanup lists completed videos older than seven days, oldest first. The user selects the files
 and confirms the count and size. Only the selected unchanged files of completed, unprotected meetings with
 complete transcripts can go. Hold `MeetingAudioReading(session.id)` while playing, exporting or sharing.
