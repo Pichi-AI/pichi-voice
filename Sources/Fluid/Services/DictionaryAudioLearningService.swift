@@ -94,7 +94,7 @@ final class DictionaryAudioLearningService {
     private var expiryTask: Task<Void, Never>?
     private var retired = false
     private var foregroundAdmissions = 0
-    private var activeEvidenceID: UUID?
+    private var activeAdmission: UInt64?
     private var recentCorrections: [String: (receipt: SavedCorrection, savedAt: Date)] = [:]
     private var createdEntries: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
     private struct WordSave {
@@ -165,8 +165,13 @@ final class DictionaryAudioLearningService {
 
     /// A user removing one saved example must not have that same event retried.
     func discardPendingEvidence(_ evidenceID: UUID) {
-        self.queue.removeAll { $0.evidenceID == evidenceID }
-        if self.activeEvidenceID == evidenceID { self.task?.cancel() }
+        if let index = self.queue.firstIndex(where: { $0.evidenceID == evidenceID }) {
+            let discarded = self.queue.remove(at: index)
+            if discarded.admission == self.activeAdmission {
+                self.activeAdmission = nil
+                self.task?.cancel()
+            }
+        }
         self.scheduleExpiry()
         self.drain()
     }
@@ -598,8 +603,8 @@ final class DictionaryAudioLearningService {
     ) -> Bool {
         guard !self.retired, PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
               DictionaryMatcherExperiment.sharedFeaturesEnabled, isValid() else { return false }
-        guard !self.queue.contains(where: { $0.evidenceID == evidenceID }) else { return false }
         self.pruneExpired()
+        guard !self.queue.contains(where: { $0.evidenceID == evidenceID }) else { return false }
         // History requests retain metadata only; observed edits retain resolved clips.
         // Allow a burst of sequential corrections while bounding both count and bytes.
         let maximumRetainedBytes = 128 * 1024 * 1024
@@ -647,25 +652,35 @@ final class DictionaryAudioLearningService {
         self.pruneExpired()
         guard !self.retired, self.foregroundAdmissions == 0, PrivateProfileStorage.isReadable(self.profile), self.task == nil,
               let request = self.queue.first(where: { $0.explicitHistory ? self.canProcessHistory() : self.canProcess() }) else { return }
-        self.activeEvidenceID = request.evidenceID
+        self.activeAdmission = request.admission
         self.task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             var retry = false
             var notifyPublication = false
-            var persisted = false
+            var persisted: SavedCorrection?
             defer {
-                if !retry {
-                    self.queue.removeAll { $0.evidenceID == request.evidenceID }
-                    if !persisted { self.reportFailure(request) }
+                // A retraction can replace this admission while the store is suspended.
+                // Release only our slot before a callback can enqueue the same ID again.
+                let completed = !retry && !self.retired && self.activeAdmission == request.admission
+                if completed {
+                    self.queue.removeAll { $0.admission == request.admission }
+                    if let persisted {
+                        if persisted.isCurrent, request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
+                            request.didPersist?(persisted)
+                        }
+                    } else {
+                        self.reportFailure(request)
+                    }
                 }
                 self.pruneRemovedOccurrences()
                 self.task = nil
-                self.activeEvidenceID = nil
-                if notifyPublication { request.didPublishTarget?() }
+                self.activeAdmission = nil
+                if completed, notifyPublication { request.didPublishTarget?() }
                 self.drain()
                 self.scheduleExpiry()
             }
-            guard request.isCurrentBeforePreparation(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
+            guard self.activeAdmission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
+                  request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
             var preparedRevision: PronunciationDictionaryStore.Revision?
             do {
                 guard let evidence = try await request.prepare(), !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
@@ -713,7 +728,6 @@ final class DictionaryAudioLearningService {
                     case .created: notifyPublication = true
                     }
                 }
-                persisted = true
                 if inserted {
                     let ownershipDate = self.ownershipNow()
                     self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
@@ -752,12 +766,12 @@ final class DictionaryAudioLearningService {
                        request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
                         self.prepareSavedPronunciations(evidence.modelKey)
                     }
-                    request.didPersist?(receipt)
                     await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
+                    persisted = receipt
                 } else {
                     // Idempotent enrollment is still a completed correction.
                     // Acknowledging it must not grant Undo over an older sample.
-                    request.didPersist?(SavedCorrection(
+                    persisted = SavedCorrection(
                         id: sampleID,
                         entry: request.entry,
                         heardText: evidence.observedText,
@@ -765,7 +779,7 @@ final class DictionaryAudioLearningService {
                         profile: self.profile,
                         createdEntry: false,
                         wasAlreadyPresent: true
-                    ))
+                    )
                 }
                 DebugLogger.shared.info(
                     inserted ? "Original pronunciation evidence saved" : "Original pronunciation evidence already present",
@@ -800,9 +814,9 @@ final class DictionaryAudioLearningService {
 
     private func pruneExpired() {
         let expired = self.queue.filter { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
-        if expired.contains(where: { $0.evidenceID == self.activeEvidenceID }) { self.task?.cancel() }
+        if expired.contains(where: { $0.admission == self.activeAdmission }) { self.task?.cancel() }
         self.queue.removeAll { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
-        for request in expired where request.evidenceID != self.activeEvidenceID {
+        for request in expired where request.admission != self.activeAdmission {
             self.reportFailure(request)
         }
         self.pruneRemovedOccurrences()
