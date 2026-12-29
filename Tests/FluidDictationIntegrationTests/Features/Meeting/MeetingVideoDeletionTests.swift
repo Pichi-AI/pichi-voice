@@ -49,7 +49,7 @@ final class MeetingVideoDeletionTests: XCTestCase {
     }
 
     private var profile: PichiMeetingGuestProfile?
-    private var folder = FileManager.default.temporaryDirectory
+    private var folder: URL!
     private lazy var store = MeetingSessionStore(rootDirectory: self.folder)
 
     override func setUp() async throws {
@@ -65,7 +65,7 @@ final class MeetingVideoDeletionTests: XCTestCase {
         self.profile?.restore()
         self.profile = nil
         await FileLogger.shared.activateProfile(PrivateProfileStorage.current)
-        try FileManager.default.removeItem(at: self.folder)
+        if let folder { try FileManager.default.removeItem(at: folder) }
         try await super.tearDown()
     }
 
@@ -254,7 +254,23 @@ final class MeetingVideoDeletionTests: XCTestCase {
         XCTAssertNil(model.videoSessionID, "The window video has no Delete button")
     }
 
-    func testTheConfirmedMeetingLosesItsVideoWhenThePageHasMovedOn() async throws {
+    func testDeletingAfterTheNextMeetingWasCheckedKeepsTheNextMeetingsVideo() async throws {
+        let first = try await self.recording(in: self.store), second = try await self.recording(in: self.store)
+        let firstNames = try first.names(), secondNames = try second.names()
+        let model = MeetingVideoDeletionModel(store: self.store)
+        await model.check(first.session)
+        model.ask(about: first.session)
+        let request = try XCTUnwrap(model.request)
+        await model.check(second.session)
+
+        let deleted = await model.delete(request)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(try first.names(), firstNames.subtracting(Self.callFiles))
+        XCTAssertEqual(try second.names(), secondNames)
+        XCTAssertEqual(model.videoSessionID, second.session.id)
+    }
+
+    func testTheConfirmedMeetingLosesItsVideoAndTheNextOneKeepsItsFilesAndButtons() async throws {
         let (first, shown, host) = try await self.open(withWindow: false)
         defer { host.close() }
         let second = try await self.recording(in: MeetingSessionStore.shared), id = second.session.id
