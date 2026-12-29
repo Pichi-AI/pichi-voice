@@ -1001,6 +1001,14 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     /// A recording that starts while the finished result is being saved puts the meeting aside with its old
     /// transcript. A completed attempt left in it would show the meeting as done after a restart.
     func testMeetingPutAsideDuringTheSaveOfItsResultIsNotRecordedAsTranscribed() async throws {
+        try await self.checkCancellationDuringSave(replacementID: nil)
+    }
+
+    func testPuttingAsideACommittedLiveResultKeepsItsIdentityAndDropsItsTranscript() async throws {
+        try await self.checkCancellationDuringSave(replacementID: UUID())
+    }
+
+    private func checkCancellationDuringSave(replacementID: UUID?) async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let inner = MeetingSessionStore(rootDirectory: dir)
@@ -1011,6 +1019,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
         let processing = GatedProcessingController()
+        processing.replacementID = replacementID
         processing.stageBeforeGate = .transcribing
         processing.segments = self.transcript(of:)
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
@@ -1027,6 +1036,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
 
         let putAside = try await inner.load(id: first.id)
         XCTAssertEqual(putAside?.state, .interrupted)
+        if let replacementID {
+            XCTAssertEqual(putAside?.processingAttempts.last?.id, replacementID)
+            processing.replacementID = nil
+        }
         XCTAssertEqual(putAside?.processingAttempts.isEmpty, false)
         XCTAssertEqual(putAside?.processingAttempts.contains { $0.completedAt != nil && $0.errorCode == nil }, false,
                        "No attempt may claim a transcript that was not kept")
@@ -1373,6 +1386,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     var completedSegments: [MeetingTranscriptSegment] = []
     var completedSpeakers: [MeetingSessionSpeaker] = []
     var stageBeforeGate: MeetingProcessingStage?
+    var replacementID: UUID?
     /// Builds each meeting's own result instead of the fixed `completedSegments`.
     var segments: ((MeetingSession) -> [MeetingTranscriptSegment])?
     private(set) var processedIDs: [MeetingSessionID] = []
@@ -1401,7 +1415,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
         if let stageBeforeGate { progress(stageBeforeGate) }
         if !self.failuresBeforeGate.isEmpty { throw self.failuresBeforeGate.removeFirst() }
         // Mirrors the real pipeline's convention of reusing the still-open attempt's id.
-        let attemptID = session.processingAttempts.last(where: { $0.completedAt == nil })?.id ?? UUID()
+        let attemptID = self.replacementID ?? session.processingAttempts.last(where: { $0.completedAt == nil })?.id ?? UUID()
         if !self.isOpen {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { gate in

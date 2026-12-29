@@ -4110,6 +4110,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         #endif
         var session = inputSession
+        var savedResultAttemptID: UUID?
         do {
             if deferFailedLiveTranscription {
                 // The Stop receipt can arrive before the live failure callback. Join the old PCM
@@ -4286,6 +4287,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
                 try await self.savePipelineCopy(&session)
+                savedResultAttemptID = completedAttempt.id
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -4330,6 +4332,11 @@ final class MeetingSessionCoordinator: ObservableObject {
                 // A cancel noticed while the result was being saved drops that result, so its completed
                 // attempt goes too: a restart would show the old text as the finished transcript.
                 session.processingAttempts = inputSession.processingAttempts
+                // A live result can have its own attempt ID. If the write already landed,
+                // undo its success under that identity, without reviving the superseded ID.
+                if let savedResultAttemptID, let lastIndex = session.processingAttempts.indices.last {
+                    session.processingAttempts[lastIndex].id = savedResultAttemptID
+                }
                 if requestedLanguageCode != nil, let lastIndex = session.processingAttempts.indices.last {
                     session.processingAttempts[lastIndex].errorCode = "cancelled"
                     session.processingAttempts[lastIndex].completedAt = Date()
@@ -4352,6 +4359,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
             // for retry/journal reconciliation.
             self.restoreStoredTranscript(&session, from: inputSession)
+            // A refused result must close the pending attempt already on disk. Its
+            // replacement ID belongs only to the result that could not be published.
+            session.processingAttempts = inputSession.processingAttempts
             if let lastIndex = session.processingAttempts.indices.last {
                 session.processingAttempts[lastIndex].errorCode = failure.code
                 session.processingAttempts[lastIndex].completedAt = Date()
