@@ -449,6 +449,8 @@ final class DictionaryAudioLearningService {
 
     /// The store already moved this occurrence to another word. Retire what the old save added to the dictionary.
     private func finishReplacement(of receipt: SavedCorrection, sampleWasReplaced: Bool) async {
+        // An Undo already retired this save. Anything stored under its ID now belongs to a newer one.
+        guard !receipt.ownership.ended else { return }
         receipt.ownership.ended = true
         guard sampleWasReplaced || self.wordOnlyCorrections[receipt.id]?.entry == receipt.entry else { return }
         self.observations.removeValue(forKey: receipt.id)
@@ -460,8 +462,10 @@ final class DictionaryAudioLearningService {
 
     /// Give up the word or spelling this save added, unless something else still needs it.
     private func retireSave(_ receipt: SavedCorrection, isRevision: Bool, remaining: [PronunciationDictionaryProfile]) {
-        let previous = self.wordOnlyCorrections.removeValue(forKey: receipt.id)
-        var confirmations = self.confirmations.removeValue(forKey: receipt.id) ?? [:]
+        // The sample ID can already belong to the word that replaced this one.
+        let ownsRecord = self.wordOnlyCorrections[receipt.id].map { $0.entry.id == receipt.entry.id } ?? true
+        let previous = ownsRecord ? self.wordOnlyCorrections.removeValue(forKey: receipt.id) : nil
+        var confirmations = ownsRecord ? self.confirmations.removeValue(forKey: receipt.id) ?? [:] : [:]
         // Retiring one occurrence differs from an explicit Undo of the rule.
         // Transfer its ownership to a still-confirmed independent occurrence.
         if isRevision, let previous, let (sample, edit) = confirmations.first(where: {
