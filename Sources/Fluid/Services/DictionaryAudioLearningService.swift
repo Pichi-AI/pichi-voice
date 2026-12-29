@@ -35,10 +35,17 @@ final class DictionaryAudioLearningService {
         var protectedSpelling = false
         /// History prepares the acoustic model after queuing the approved fragment.
         var historyRequestID: UUID? = nil
+        /// A later save of the same speech can reuse both the ID and the word. Copies of one receipt share this.
+        let ownership = Ownership()
 
         var isCurrent: Bool {
             PrivateProfileStorage.isReadable(self.profile) && PrivateProfileStorage.acceptsNewWork
         }
+    }
+
+    /// Ends when the save is undone or its speech moves to another word, so an old receipt never undoes a newer save.
+    @MainActor final class Ownership {
+        var ended = false
     }
 
     private struct Request {
@@ -95,6 +102,8 @@ final class DictionaryAudioLearningService {
     private var retired = false
     private var foregroundAdmissions = 0
     private var activeRequest: Request?
+    /// The sample whose replacement is being written. Undo waits, so it never decides on a half-made change.
+    private var replacingSample: UUID?
     private var recentCorrections: [String: (receipt: SavedCorrection, savedAt: Date)] = [:]
     private var createdEntries: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
     private struct WordSave {
@@ -392,16 +401,21 @@ final class DictionaryAudioLearningService {
 
     /// Revert only this event. Existing words, other examples and later edits survive.
     func undoSavedCorrection(_ receipt: SavedCorrection, isRevision: Bool = false) async throws -> Bool {
+        guard !receipt.ownership.ended else { return false }
         self.observations.removeValue(forKey: receipt.id)
         guard !receipt.wasAlreadyPresent else { return false }
         if let active = self.undoTasks[receipt.id] { return try await active.value }
         let task = Task { @MainActor in try await self.performUndo(receipt, isRevision: isRevision) }
         self.undoTasks[receipt.id] = task
         defer { self.undoTasks.removeValue(forKey: receipt.id) }
-        return try await task.value
+        let undone = try await task.value
+        if undone { receipt.ownership.ended = true }
+        return undone
     }
 
     private func performUndo(_ receipt: SavedCorrection, isRevision: Bool) async throws -> Bool {
+        while self.replacingSample == receipt.id, let work = self.task { await work.value }
+        guard !receipt.ownership.ended else { return false }
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
@@ -429,8 +443,29 @@ final class DictionaryAudioLearningService {
             self.confirmations[confirmationOwner]?.removeValue(forKey: receipt.id)
             return true
         }
-        let previous = self.wordOnlyCorrections.removeValue(forKey: receipt.id)
-        var confirmations = self.confirmations.removeValue(forKey: receipt.id) ?? [:]
+        self.retireSave(receipt, isRevision: isRevision, remaining: remaining)
+        return true
+    }
+
+    /// The store already moved this occurrence to another word. Retire what the old save added to the dictionary.
+    private func finishReplacement(of receipt: SavedCorrection, sampleWasReplaced: Bool) async {
+        // An Undo already retired this save. Anything stored under its ID now belongs to a newer one.
+        guard !receipt.ownership.ended else { return }
+        receipt.ownership.ended = true
+        guard sampleWasReplaced || self.wordOnlyCorrections[receipt.id]?.entry == receipt.entry else { return }
+        self.observations.removeValue(forKey: receipt.id)
+        self.discardPendingEvidence(receipt.historyRequestID ?? receipt.id, entryID: receipt.entry.id)
+        let remaining = await self.store.allProfiles()
+        guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else { return }
+        self.retireSave(receipt, isRevision: false, remaining: remaining)
+    }
+
+    /// Give up the word or spelling this save added, unless something else still needs it.
+    private func retireSave(_ receipt: SavedCorrection, isRevision: Bool, remaining: [PronunciationDictionaryProfile]) {
+        // The sample ID can already belong to the word that replaced this one.
+        let ownsRecord = self.wordOnlyCorrections[receipt.id].map { $0.entry.id == receipt.entry.id } ?? true
+        let previous = ownsRecord ? self.wordOnlyCorrections.removeValue(forKey: receipt.id) : nil
+        var confirmations = ownsRecord ? self.confirmations.removeValue(forKey: receipt.id) ?? [:] : [:]
         // Retiring one occurrence differs from an explicit Undo of the rule.
         // Transfer its ownership to a still-confirmed independent occurrence.
         if isRevision, let previous, let (sample, edit) = confirmations.first(where: {
@@ -448,7 +483,7 @@ final class DictionaryAudioLearningService {
             self.wordOnlyCorrections[sample] = WordSave(receipt: successor, expected: previous.expected, savedAt: previous.savedAt, history: edit)
             confirmations.removeValue(forKey: sample)
             if !confirmations.isEmpty { self.confirmations[sample] = confirmations }
-            return true
+            return
         }
         let id = receipt.entry.id
         var entries = self.settings.customDictionaryEntries
@@ -477,7 +512,6 @@ final class DictionaryAudioLearningService {
                 self.settings.customDictionaryEntries = entries
             }
         }
-        return true
     }
 
     /// Block restarts before cancelling, then join the worker including provider retirement.
@@ -700,24 +734,14 @@ final class DictionaryAudioLearningService {
                 let capture = try await self.extract(evidence)
                 try Task.checkCancellation()
                 let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
-                if let previous = self.recentCorrections[occurrence]?.receipt, previous.entry.id != request.entry.id {
-                    // Retire the old sample only once the replacement has usable features
-                    // and its destination has not changed during extraction.
-                    guard PronunciationDictionaryProfile.hasConsistentFeatures(
-                        [capture], modelKey: evidence.modelKey, hiddenSize: capture.values.count
-                    ) else { return }
-                    guard await self.store.revision(for: request.entry.id) == revision else {
-                        throw PronunciationDictionaryStoreError.staleEvidence
-                    }
-                    try Task.checkCancellation()
-                    guard canPersistRequest() else { return }
-                    _ = try await self.undoSavedCorrection(previous)
-                    self.recentCorrections.removeValue(forKey: occurrence)
-                    try Task.checkCancellation()
-                }
+                let previous = self.recentCorrections[occurrence].flatMap { $0.receipt.entry.id == request.entry.id ? nil : $0.receipt }
+                if let previous, let undo = self.undoTasks[previous.id] { _ = try? await undo.value }
+                try Task.checkCancellation()
                 guard canPersistRequest() else { return }
                 let sampleID = request.sampleID(for: evidence.modelKey)
                 let publicationID = UUID()
+                self.replacingSample = previous?.id
+                defer { self.replacingSample = nil }
                 let inserted = try await self.store.learnOriginalAudio(
                     entryID: request.entry.id,
                     label: request.entry.replacement,
@@ -726,6 +750,7 @@ final class DictionaryAudioLearningService {
                     capture: capture,
                     expectedRevision: revision,
                     publicationID: publicationID,
+                    replacing: previous.map { ($0.entry.id, $0.id) },
                     canPersist: { DictionaryMatcherExperiment.sharedFeaturesEnabled && request.pronunciationGeneration == DictionaryMatcherExperiment.generation }
                 )
                 // An edit can happen while awaiting the store actor. Roll back only this event.
@@ -776,10 +801,20 @@ final class DictionaryAudioLearningService {
                         self.recentCorrections.removeValue(forKey: oldest)
                     }
                     self.recentCorrections[occurrence] = (receipt, Date())
-                    await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
+                    let replaced = await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
+                    if let previous { await self.finishReplacement(of: previous, sampleWasReplaced: replaced) }
                     persisted = receipt
                     warmModelKey = evidence.modelKey
                 } else {
+                    if let previous {
+                        // This word already holds the same speech, so nothing new was written.
+                        // A failed removal keeps the old sample for the next attempt. An Undo already waiting
+                        // for this worker removes the sample itself, so joining it here would never end.
+                        self.replacingSample = nil
+                        if self.undoTasks[previous.id] == nil, await (try? self.undoSavedCorrection(previous)) != nil {
+                            self.recentCorrections.removeValue(forKey: occurrence)
+                        }
+                    }
                     // Idempotent enrollment is still a completed correction.
                     // Acknowledging it must not grant Undo over an older sample.
                     persisted = SavedCorrection(

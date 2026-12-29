@@ -116,8 +116,17 @@ actor PronunciationDictionaryStore {
         let evidenceID: UUID
         let publicationID: UUID?
         let previous: PronunciationDictionaryProfile?
+        /// Taken out of another word by the same write; a rejected publication puts it back.
+        var replaced: ReplacedSample?
         var files: [URL: Data] = [:]
         var metadataInode: UInt64?
+    }
+
+    private struct ReplacedSample {
+        var profile: PronunciationDictionaryProfile
+        let profileIndex: Int
+        let capture: PronunciationEnrollmentCapture
+        let captureIndex: Int
     }
 
     private var pendingLearning: PendingLearning?
@@ -551,6 +560,7 @@ actor PronunciationDictionaryStore {
         automaticMatchingEnabled: Bool = false,
         expectedExistingEnrollments: [PronunciationEnrollmentCapture]? = nil,
         publication: (evidenceID: UUID, id: UUID?)? = nil,
+        replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) throws {
         try self.requireAccess()
@@ -561,6 +571,7 @@ actor PronunciationDictionaryStore {
         }
         self.loadIfNeeded()
         var profiles = self.document?.profiles ?? []
+        let replaced = sample.flatMap { Self.takeSample($0.evidenceID, entryID: $0.entryID, modelKey: modelKey, from: &profiles) }
         let existingIndex = profiles.firstIndex(where: {
             $0.dictionaryEntryID == dictionaryEntryID && $0.modelKey == modelKey
         })
@@ -629,14 +640,33 @@ actor PronunciationDictionaryStore {
             guard profile.enrollments.contains(where: { $0.originalAudioID == publication.evidenceID }) else {
                 throw PronunciationDictionaryStoreError.staleEvidence
             }
-            return PendingLearning(evidenceID: publication.evidenceID, publicationID: publication.id, previous: previous)
+            return PendingLearning(evidenceID: publication.evidenceID, publicationID: publication.id, previous: previous, replaced: replaced)
         }
         try self.persist(Document(version: 1, profiles: profiles), pending: pending, canPersist: canPersist)
         didPersist = true
+        if let replaced { self.revisions[replaced.profile.dictionaryEntryID] = UUID() }
         let retained = Set(profile.enrollments.compactMap(\.inspectionID))
         for id in writtenInspectionIDs where !retained.contains(id) {
             try? FileManager.default.removeItem(at: self.inspectionURL(id))
         }
+    }
+
+    private nonisolated static func takeSample(_ evidenceID: UUID, entryID: UUID, modelKey: String,
+                                               from profiles: inout [PronunciationDictionaryProfile]) -> ReplacedSample? {
+        guard let index = profiles.firstIndex(where: { $0.dictionaryEntryID == entryID && $0.modelKey == modelKey }),
+              let captureIndex = profiles[index].enrollments.firstIndex(where: { $0.originalAudioID == evidenceID }) else { return nil }
+        let profile = profiles[index]
+        let capture = profiles[index].enrollments.remove(at: captureIndex)
+        if profiles[index].enrollments.isEmpty { profiles.remove(at: index) }
+        return ReplacedSample(profile: profile, profileIndex: index, capture: capture, captureIndex: captureIndex)
+    }
+
+    /// The user deleted the word or replaced the dictionary meanwhile. That sample must not return.
+    private func forgetReplacedSample(entryID: UUID? = nil) {
+        guard let replaced = self.pendingLearning?.replaced, entryID == nil || replaced.profile.dictionaryEntryID == entryID else { return }
+        self.pendingLearning?.replaced = nil
+        if let id = replaced.capture.originalAudioID { self.pendingLearning?.files.removeValue(forKey: self.audioURL(id)) }
+        if let id = replaced.capture.inspectionID { self.pendingLearning?.files.removeValue(forKey: self.inspectionURL(id)) }
     }
 
     /// Keep trained references when automatically learned examples reach the history limit.
@@ -813,6 +843,7 @@ actor PronunciationDictionaryStore {
             version: 1,
             profiles: profiles
         ))
+        self.forgetReplacedSample()
         self.replacementGeneration = UUID()
     }
 
@@ -834,6 +865,9 @@ actor PronunciationDictionaryStore {
                 profiles: profiles
             ))
         }
+        if self.pendingLearning?.replaced?.profile.dictionaryEntryID == dictionaryEntryID {
+            self.pendingLearning?.replaced?.profile.label = label
+        }
     }
 
     func delete(dictionaryEntryID: UUID) throws {
@@ -848,6 +882,7 @@ actor PronunciationDictionaryStore {
             version: 1,
             profiles: profiles
         ))
+        self.forgetReplacedSample(entryID: dictionaryEntryID)
         for id in audioIDs {
             try? FileManager.default.removeItem(at: self.audioURL(id))
         }
@@ -869,6 +904,8 @@ actor PronunciationDictionaryStore {
 
     /// Audio is written first; only the atomic profile write activates it for matching.
     /// An interrupted write can leave an inactive audio file, never a partial active enrollment.
+    /// `replacing` names another word's sample of the same speech. That word loses it in the same write
+    /// that activates the new one, so a failure leaves the old sample and its files as they were.
     @discardableResult
     func learnOriginalAudio(
         entryID: UUID,
@@ -878,6 +915,7 @@ actor PronunciationDictionaryStore {
         capture: PronunciationEnrollmentCapture,
         expectedRevision: Revision,
         publicationID: UUID? = nil,
+        replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) throws -> Bool {
         try self.requireAccess()
@@ -903,6 +941,8 @@ actor PronunciationDictionaryStore {
                 throw PronunciationDictionaryStoreError.staleEvidence
             }
             for prior in profile.enrollments {
+                if let sample, profile.dictionaryEntryID == sample.entryID, profile.modelKey == capture.modelKey,
+                   prior.originalAudioID == sample.evidenceID { continue }
                 let sameOccurrence = prior.sourceRecordingID == evidence.recordingID && prior.sourceFocalRange == focalRange
                 if prior.originalAudioID == evidenceID {
                     guard profile.dictionaryEntryID == entryID, profile.modelKey == capture.modelKey, sameOccurrence else {
@@ -933,8 +973,12 @@ actor PronunciationDictionaryStore {
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        // A replacement can reuse the ID of the sample it retires. Its clip then waits under
+        // another name, and takes over the file only after the profile write.
+        let displaced = try sample?.evidenceID == evidenceID ? self.displacedFiles(audio: [evidenceID], inspections: []) : [:]
+        let written = displaced.isEmpty ? url : self.audioURL(UUID())
         try JSONEncoder().encode(record).write(
-            to: url,
+            to: written,
             options: .atomic
         )
         var enrolled = capture
@@ -953,10 +997,20 @@ actor PronunciationDictionaryStore {
                 modelKey: capture.modelKey,
                 enrollments: [enrolled],
                 publication: (evidenceID, publicationID),
+                replacing: sample,
                 canPersist: canPersist
             )
         } catch {
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: written)
+            throw error
+        }
+        guard written != url else { return true }
+        self.pendingLearning?.files.merge(displaced) { current, _ in current }
+        do {
+            guard rename(written.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            try? FileManager.default.removeItem(at: written)
+            try self.removeOriginalAudio(evidenceID: evidenceID, publicationID: publicationID)
             throw error
         }
         return true
@@ -967,22 +1021,25 @@ actor PronunciationDictionaryStore {
         return (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
     }
 
-    private func displacedFiles(audio: Set<UUID>, inspections: Set<UUID>) throws -> [URL: Data] {
-        guard audio.count <= 1, inspections.count <= 1 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+    private func displacedFiles(audio: Set<UUID>, inspections: Set<UUID>, limit: Int = 1) throws -> [URL: Data] {
+        guard audio.count <= limit, inspections.count <= limit else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
         var files: [URL: Data] = [:]
         func retain(_ url: URL, maximumBytes: Int) throws {
             guard let file = try DictionaryCaptureEvidenceFile(url: url, maximumBytes: maximumBytes, profile: self.profile) else { return }
             defer { file.close() }
             files[url] = try file.read { $0 }
         }
-        if let id = audio.first { try retain(self.audioURL(id), maximumBytes: 2_000_000) }
-        if let id = inspections.first { try retain(self.inspectionURL(id), maximumBytes: 24_000_000) }
+        for id in audio { try retain(self.audioURL(id), maximumBytes: 2_000_000) }
+        for id in inspections { try retain(self.inspectionURL(id), maximumBytes: 24_000_000) }
         return files
     }
 
-    func commitOriginalAudio(evidenceID: UUID, publicationID: UUID) {
-        guard self.pendingLearning?.evidenceID == evidenceID, self.pendingLearning?.publicationID == publicationID else { return }
+    /// Returns whether the accepted sample took the place of another word's sample.
+    @discardableResult
+    func commitOriginalAudio(evidenceID: UUID, publicationID: UUID) -> Bool {
+        guard let pending = self.pendingLearning, pending.evidenceID == evidenceID, pending.publicationID == publicationID else { return false }
         self.pendingLearning = nil
+        return pending.replaced != nil
     }
 
     /// Compensation can run in a cancelled worker. An old worker must never
@@ -1006,17 +1063,35 @@ actor PronunciationDictionaryStore {
         } else {
             profiles.remove(at: index)
         }
+        if let replaced = pending.replaced {
+            Self.restoreSample(replaced, to: &profiles)
+            self.revisions[replaced.profile.dictionaryEntryID] = UUID()
+        }
+        // Only a replaced sample with the same ID shares its file with the clip being removed.
+        let shared = self.audioURL(evidenceID)
+        let rejected = pending.files[shared] == nil ? nil : try? Data(contentsOf: shared)
         var restored: [URL] = []
         do {
             for (url, data) in pending.files {
-                try data.write(to: url, options: .withoutOverwriting)
+                try data.write(to: url, options: url == shared ? .atomic : .withoutOverwriting)
                 restored.append(url)
             }
             try self.persist(Document(version: 1, profiles: profiles))
             self.revisions[entryID] = UUID()
         } catch {
-            for url in restored { try? FileManager.default.removeItem(at: url) }
+            for url in restored where url != shared { try? FileManager.default.removeItem(at: url) }
+            if restored.contains(shared) { try? rejected?.write(to: shared, options: .atomic) }
             throw error
+        }
+    }
+
+    private nonisolated static func restoreSample(_ replaced: ReplacedSample, to profiles: inout [PronunciationDictionaryProfile]) {
+        if let index = profiles.firstIndex(where: { $0.id == replaced.profile.id }) {
+            profiles[index].enrollments.insert(replaced.capture, at: min(replaced.captureIndex, profiles[index].enrollments.count))
+        } else {
+            var profile = replaced.profile
+            profile.enrollments = [replaced.capture]
+            profiles.insert(profile, at: min(replaced.profileIndex, profiles.count))
         }
     }
 
@@ -1105,7 +1180,8 @@ actor PronunciationDictionaryStore {
         let removedInspections = Set(old.compactMap(\.inspectionID)).subtracting(new.compactMap(\.inspectionID))
         var learning = pending
         if learning != nil {
-            learning?.files = try self.displacedFiles(audio: removedAudio, inspections: removedInspections)
+            // The replaced sample leaves together with one displaced by the history limit.
+            learning?.files = try self.displacedFiles(audio: removedAudio, inspections: removedInspections, limit: pending?.replaced == nil ? 1 : 2)
         } else if let active = self.pendingLearning, let inode = active.metadataInode, inode == self.metadataInode,
                   let original = self.document?.profiles.first(where: { profile in
                       profile.enrollments.contains { $0.originalAudioID == active.evidenceID }
@@ -1122,6 +1198,7 @@ actor PronunciationDictionaryStore {
             learning = PendingLearning(evidenceID: active.evidenceID,
                 publicationID: active.publicationID,
                 previous: previous,
+                replaced: active.replaced,
                 files: active.files)
         }
         try FileManager.default.createDirectory(
