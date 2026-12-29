@@ -375,7 +375,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         let probe = BindingProbe(
             bundle: BrowserMuteFixture.chrome,
             url: "https://team.ktalk.ru/sample-room",
-            leave: "Leave room",
+            leave: "Leave meeting",
             hostTime: host
         )
         let chrome = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")

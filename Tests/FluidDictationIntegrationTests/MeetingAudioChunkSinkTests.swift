@@ -1719,12 +1719,12 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
     /// service, observation queue, admission fence, file writer and decoder.
     @MainActor
     func testPinnedBrowserMuteControlsTheSavedMicrophoneTrack() async throws {
-        for provider in ["google-meet", "yandex-telemost"] {
+        for page in [BrowserMuteFixture(), BrowserMuteFixture("yandex-telemost"), BrowserMuteFixture(konturRoom: "team/sample-room")] {
+            let provider = page.provider
             let fixture = try Fixture(liveClock: true)
             defer { fixture.removeDirectory() }
             let gate = fixture.gate, writer = fixture.writer
             let source = MeetingBrowserSignals(transport: nil)
-            let page = BrowserMuteFixture(provider)
             let service = MeetingCallObservationService(
                 automaticScheduling: false,
                 browserSignals: source,
