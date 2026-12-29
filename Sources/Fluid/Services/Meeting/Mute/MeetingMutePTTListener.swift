@@ -20,7 +20,8 @@ final nonisolated class MeetingMutePTTListener: @unchecked Sendable {
     init(keyCodes: Set<Int64> = [49], handler: @escaping @Sendable (Event) -> Void) { self.keyCodes = keyCodes; self.handler = handler }
 
     func start() -> Bool {
-        guard self.thread == nil, CGPreflightListenEventAccess() else { return false }
+        // Tests inject a listener or drive the state machine with local events.
+        guard NSClassFromString("XCTestCase") == nil, self.thread == nil, CGPreflightListenEventAccess() else { return false }
         let thread = Thread { [self] in
             defer { self.exited.signal() }
             let mask = CGEventMask((1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue))
