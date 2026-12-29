@@ -15,6 +15,16 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private let maximumLag: Int
     private var waiting: [Float] = []
     private var accepted = 0
+    /// Stop may lend us the next sealed window while ASR still owns the previous one.
+    /// Its native result stays private until the ordinary worker delivers the whole window.
+    private nonisolated struct OfferedTail {
+        let start: Int
+        let samples: [Float]
+        var end: Int { self.start + self.samples.count }
+        var score: MeetingIncrementalDiarizationUpdate?
+        var flushFailure: (any Error)?
+    }
+    private var offeredTail: OfferedTail?
     private var retainedFrom = 0
     /// The native clock advances only once the worker has applied the requested discard.
     private var releasedThrough = 0
@@ -49,6 +59,17 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
         guard !samples.isEmpty, samples.count <= Self.maximumPortion else { throw MeetingIncrementalDiarizationError.invalidInput }
         guard sourceStartSample == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        if let tail = self.offeredTail {
+            guard self.accepted < tail.end else { throw MeetingIncrementalDiarizationError.alreadyFinished }
+            let expected = tail.samples.dropFirst(self.accepted - tail.start).prefix(samples.count)
+            guard samples.elementsEqual(expected, by: { $0.bitPattern == $1.bitPattern }) else {
+                throw MeetingIncrementalDiarizationError.invalidInput
+            }
+            self.accepted += samples.count
+            // A normal append within the lag budget returns before its own score.
+            // Keep that view for owner collection even on the last acknowledgement.
+            return self.snapshot()
+        }
         self.waiting.append(contentsOf: samples)
         self.accepted += samples.count
         self.startStep()
@@ -60,14 +81,34 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         return self.snapshot()
     }
 
+    /// Reserve the last append and flush together, or leave normal delivery untouched.
+    /// Neither accepting this offer nor scoring it advances the recognizer's clock.
+    func offerFinalTail(_ samples: [Float], sourceStartSample: Int) -> Bool {
+        guard !Task.isCancelled, !self.closed, self.failure == nil, self.end == .recording,
+              self.offeredTail == nil, sourceStartSample == self.accepted,
+              !samples.isEmpty, samples.count <= 2 * 16_000,
+              self.accepted - self.latest.processedThroughSample + samples.count <= self.maximumLag else { return false }
+        self.offeredTail = OfferedTail(start: sourceStartSample, samples: samples)
+        self.startStep()
+        return true
+    }
+
     /// Stop has handed off all source PCM. Let the same worker flush the right context
     /// while ASR seals its last phrase. Only finishStreaming can publish the result.
     func startFinishing(totalSamples: Int) throws {
         try self.requireOpen()
         guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
         guard totalSamples == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        if let tail = self.offeredTail {
+            guard totalSamples == tail.end else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+            if let score = tail.score {
+                self.latest = score
+                self.failure = tail.flushFailure
+                self.offeredTail = nil
+            }
+        }
         self.end = .flushing
-        self.startStep()
+        if self.terminal == nil { self.startStep() }
     }
 
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
@@ -124,6 +165,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         self.step?.cancel()
         await self.step?.value
         self.waiting.removeAll(keepingCapacity: false)
+        self.offeredTail = nil
         self.terminal = nil
         await self.session.cleanupStreaming()
     }
@@ -156,7 +198,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     }
 
     private func startStep() {
-        guard self.step == nil else { return }
+        guard self.step == nil, self.failure == nil, self.offeredTail?.flushFailure == nil else { return }
         self.step = self.makeWorker()
     }
 
@@ -178,32 +220,46 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
                     case let .finish(total):
                         try await self.scored(session.finishStreaming(totalSamples: total), accepted: total, final: true)
                     }
-                } catch { await self.failed(error) }
+                } catch { await self.failed(error, during: work) }
             }
         }
     }
 
     private func nextStep() -> Work? {
-        if !self.closed, self.failure == nil {
+        if !self.closed, self.failure == nil, self.offeredTail?.flushFailure == nil {
             if self.retainedFrom > self.releasedThrough { return .discard(self.retainedFrom) }
             if !self.waiting.isEmpty {
-                let start = self.accepted - self.waiting.count
+                let start = (self.offeredTail?.start ?? self.accepted) - self.waiting.count
                 let portion = Array(self.waiting.prefix(Self.maximumPortion))
                 self.waiting.removeFirst(portion.count)
                 return .append(portion, start: start)
             }
-            if self.end != .recording, self.terminal == nil, !self.latest.isFinal { return .finish(self.accepted) }
+            if let tail = self.offeredTail, tail.score == nil { return .append(tail.samples, start: tail.start) }
+            if self.end != .recording || self.offeredTail != nil, self.terminal == nil, !self.latest.isFinal {
+                return .finish(self.offeredTail?.end ?? self.accepted)
+            }
         }
         self.step = nil
         return nil
     }
 
     private func scored(_ update: MeetingIncrementalDiarizationUpdate, accepted: Int, final: Bool) throws {
-        try update.validate(after: self.latest, accepted: accepted, retainedFrom: self.releasedThrough, final: final)
-        if final { self.terminal = update } else { self.latest = update }
+        try update.validate(after: self.offeredTail?.score ?? self.latest, accepted: accepted, retainedFrom: self.releasedThrough, final: final)
+        if final { self.terminal = update; return }
+        if accepted == self.offeredTail?.end {
+            if self.end == .recording { self.offeredTail?.score = update; return }
+            self.offeredTail = nil
+        }
+        self.latest = update
     }
 
     private func released(_ floor: Int) { self.releasedThrough = floor }
 
-    private func failed(_ error: any Error) { self.failure = error }
+    private func failed(_ error: any Error, during work: Work) {
+        // A speculative flush must not break the previous checkpoint or skip the last
+        // ASR pass. Stop native work now and surface the error at the ordinary EOF.
+        if case .finish = work, self.offeredTail != nil, !(error is CancellationError) {
+            self.offeredTail?.flushFailure = error
+        } else { self.failure = error }
+    }
 }

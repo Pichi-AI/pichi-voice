@@ -185,6 +185,27 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 try await preview(batch)
             }
         } else { growingPreview = nil }
+        // Only lend PCM to this attempt's independent speaker worker. The controller
+        // below still owns all owner evidence, observations and acknowledgements.
+        if window.usesPauseEndpoint, self.inferenceGate == nil, self.configuration.speakerLabelsEnabled,
+           self.configuration.effectiveSpeakerProcessingMode == .streaming,
+           let beside = self.diarizer as? MeetingDiarizerBesideRecognition {
+            window.setFinalTailHandler { [attemptID = self.attemptID.uuidString] samples, start in
+                // An idle worker restarts from the capture task, outside the controller's logging scope.
+                #if os(iOS)
+                let reserved = await DebugLogger.$pipelineID.withValue(attemptID) {
+                    await beside.offerFinalTail(samples, sourceStartSample: start)
+                }
+                #else
+                let reserved = await beside.offerFinalTail(samples, sourceStartSample: start)
+                #endif
+                if reserved {
+                    MeetingTimelineTrace.shared?.record("diarizer_tail_reserved", fields: [
+                        "attemptID": attemptID, "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
+                }
+            }
+        }
+        defer { window.setFinalTailHandler(nil) }
         let phase = try await self.runtime.recognizeProgressivePCMPhase(session: self.asr, window: window,
             offset: sourceOffset, epoch: epoch, attemptID: self.attemptID, timing: timing,
             permitsIntermediateObservations: self.pacing.permitsIntermediateObservations, preview: growingPreview,
