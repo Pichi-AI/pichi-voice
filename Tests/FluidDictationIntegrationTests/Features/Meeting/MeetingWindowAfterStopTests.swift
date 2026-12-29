@@ -1004,6 +1004,40 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         try await self.checkCancellationDuringSave(replacementID: nil)
     }
 
+    func testRefusedNotesAfterFirstLiveResultWriteRollbackThatResultOnDisk() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: inner)
+        let source = self.makeCorrectionSession(state: .interrupted).session
+        try await inner.create(source)
+        try await self.writeFinalizedChunkFiles(of: source, in: inner)
+        let processing = GatedProcessingController()
+        let replacement = UUID()
+        processing.replacementID = replacement
+        processing.openGate()
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        await store.holdCompletedSaves()
+        let retry = Task { try await coordinator.retryProcessing(sessionID: source.id) }
+        try await self.waitUntil("The first completed copy must be inside its save") { await store.isHolding }
+        _ = try await coordinator.updateNotes(sessionID: source.id, to: "New note")
+        await store.refuseNextCompletedNotes()
+        await store.openGate()
+        do {
+            _ = try await retry.value
+            XCTFail("The failure to save live notes must be reported")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteUnknown)
+        }
+        let restored = try await inner.loadTranscript(id: source.id)
+        XCTAssertEqual(restored?.state, .failed)
+        XCTAssertEqual(restored?.processingAttempts.last?.id, replacement)
+        XCTAssertNotNil(restored?.processingAttempts.last?.errorCode)
+        XCTAssertEqual(restored?.transcriptSegments, source.transcriptSegments)
+        XCTAssertEqual(restored?.notes, "New note")
+        await coordinator.shutdownForTermination()
+    }
+
     func testPuttingAsideACommittedLiveResultKeepsItsIdentityAndDropsItsTranscript() async throws {
         try await self.checkCancellationDuringSave(replacementID: UUID())
     }
@@ -1501,6 +1535,8 @@ private actor GatedSaveStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
     private var holdsCompletedSaves = false
     private var heldSave: CheckedContinuation<Void, Never>?
+    private var refusesNotes = false
+    func refuseNextCompletedNotes() { self.refusesNotes = true }
     private var refusedTitle: String?
     private var refusalsLeft = 0
     private(set) var saveCount = 0
@@ -1522,6 +1558,10 @@ private actor GatedSaveStore: MeetingSessionStoring {
 
     func save(_ session: MeetingSession) async throws {
         self.saveCount += 1
+        if self.refusesNotes, session.state == .completed, session.notes != nil {
+            self.refusesNotes = false
+            throw CocoaError(.fileWriteUnknown)
+        }
         if self.refusalsLeft > 0, session.title == self.refusedTitle {
             self.refusalsLeft -= 1
             throw CocoaError(.fileWriteUnknown)
