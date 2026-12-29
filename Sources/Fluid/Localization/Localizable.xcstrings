@@ -92198,155 +92198,121 @@
         }
       }
     },
-    "Call video": {
+    "Record video": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Call video"
+            "value": "Record video"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео звонка"
+            "value": "Записывать видео"
           }
         }
       }
     },
-    "Trial feature": {
+    "Protected meetings are recorded without video.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trial feature"
+            "value": "Protected meetings are recorded without video."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пробная функция"
+            "value": "Защищённые встречи пишутся без видео."
           }
         }
       }
     },
-    "Record call video": {
+    "Video needs Screen Recording access.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Record call video"
+            "value": "Video needs Screen Recording access."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записывать видео звонка"
+            "value": "Для видео нужен доступ к записи экрана."
           }
         }
       }
     },
-    "Records the call window, for now only in the Zoom app. It can show faces, chat and a screen that another participant shares, so tell the participants.": {
+    "Video needs Accessibility access.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Records the call window, for now only in the Zoom app. It can show faces, chat and a screen that another participant shares, so tell the participants."
+            "value": "Video needs Accessibility access."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записывается окно звонка, пока только в программе Zoom. В видео могут попасть лица, чат и показ экрана других участников: предупредите их."
+            "value": "Для видео нужен Универсальный доступ."
           }
         }
       }
     },
-    "Your own screen sharing is not recorded yet. The video is not encrypted and lies next to the sound: choose Reveal Audio in the meeting menu. Meetings with encryption, sensitive data removal or no saved audio have no video. Applies from the next recording, without saving.": {
+    "Video works only with the Zoom app for now.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your own screen sharing is not recorded yet. The video is not encrypted and lies next to the sound: choose Reveal Audio in the meeting menu. Meetings with encryption, sensitive data removal or no saved audio have no video. Applies from the next recording, without saving."
+            "value": "Video works only with the Zoom app for now."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Показ вашего экрана пока не записывается. Видео не зашифровано и лежит рядом со звуком: «Показать аудио в Finder» в меню встречи. Встречи с шифрованием, очисткой чувствительных данных или без сохранения аудио записываются без видео. Действует со следующей записи, сохранять не нужно."
+            "value": "Видео пока только из приложения Zoom."
           }
         }
       }
     },
-    "Recordings are kept until transcription: once it succeeds, the video is deleted with the sound.": {
+    "The video is deleted after transcription.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recordings are kept until transcription: once it succeeds, the video is deleted with the sound."
+            "value": "The video is deleted after transcription."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записи хранятся до расшифровки: после успешной видео удалится вместе со звуком."
+            "value": "Видео удалится после расшифровки."
           }
         }
       }
     },
-    "Screen Recording is not allowed": {
+    "Records the Zoom window. Tell the participants.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Screen Recording is not allowed"
+            "value": "Records the Zoom window. Tell the participants."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Нет доступа к записи экрана"
-          }
-        }
-      }
-    },
-    "Without it there is no video.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Without it there is no video."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Без него видео не будет."
-          }
-        }
-      }
-    },
-    "FluidVoice finds the call window through it. Without it there is no video.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FluidVoice finds the call window through it. Without it there is no video."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Через него FluidVoice находит окно звонка. Без него видео не будет."
+            "value": "Пишется окно Zoom. Предупредите участников."
           }
         }
       }
@@ -92470,36 +92436,36 @@
         }
       }
     },
-    "No video: Screen Recording is not allowed. Allow it in the meeting settings, and the next recording will have video.": {
+    "No video: Screen Recording is not allowed. Allow it in System Settings, and the next recording will have video.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No video: Screen Recording is not allowed. Allow it in the meeting settings, and the next recording will have video."
+            "value": "No video: Screen Recording is not allowed. Allow it in System Settings, and the next recording will have video."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео нет: нет доступа к записи экрана. Разрешите его в настройках встреч, и видео будет в следующей записи."
+            "value": "Видео нет: нет доступа к записи экрана. Разрешите его в системных настройках, и видео будет в следующей записи."
           }
         }
       }
     },
-    "No video: Accessibility access is off. Turn it on in the meeting settings.": {
+    "No video: Accessibility access is off. Turn it on in System Settings.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No video: Accessibility access is off. Turn it on in the meeting settings."
+            "value": "No video: Accessibility access is off. Turn it on in System Settings."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео нет: выключен универсальный доступ. Включите его в настройках встреч."
+            "value": "Видео нет: выключен универсальный доступ. Включите его в системных настройках."
           }
         }
       }

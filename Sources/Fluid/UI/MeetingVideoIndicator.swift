@@ -62,9 +62,9 @@ extension MeetingVideoAbsence {
         case .noComputerAudio:
             AppLocalization.text("No video: this is an in-room meeting without a call.", locale: locale)
         case .screenAccessDenied:
-            AppLocalization.text("No video: Screen Recording is not allowed. Allow it in the meeting settings, and the next recording will have video.", locale: locale)
+            AppLocalization.text("No video: Screen Recording is not allowed. Allow it in System Settings, and the next recording will have video.", locale: locale)
         case .accessibilityDenied:
-            AppLocalization.text("No video: Accessibility access is off. Turn it on in the meeting settings.", locale: locale)
+            AppLocalization.text("No video: Accessibility access is off. Turn it on in System Settings.", locale: locale)
         case .windowNotFound:
             AppLocalization.text("No video yet: the call window has not been found. The sound is not affected.", locale: locale)
         case .notEnoughSpace:

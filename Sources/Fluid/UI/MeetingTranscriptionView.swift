@@ -2745,6 +2745,12 @@ private struct MeetingSetupCanvas: View {
                             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) { self.actions }
                         }
                     }
+                    MeetingVideoSwitch(
+                        draft: self.draft,
+                        application: self.resolvedApplication?.identity,
+                        isStarting: self.isStarting,
+                        pageOffersScreenAccess: self.readiness.showScreenRecordingSettingsAction
+                    )
                 }
             }
 

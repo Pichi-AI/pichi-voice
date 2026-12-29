@@ -68,6 +68,10 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
         return try await store.existingSessionDirectory(for: session.id, expectedOwnership: owner)
     }
 
+    static func isProtected(encrypted: Bool?, storage: MeetingAudioStorageMode?, redacted: Bool?) -> Bool {
+        encrypted == true || storage == .memoryOnly || redacted == true
+    }
+
     func observe(_ coordinator: MeetingSessionCoordinator, profiles: PrivateProfileService? = nil) {
         (profiles ?? .shared).register(self)
         // Both without a hop to another turn: a pause counts from the moment it is asked for.
@@ -120,7 +124,7 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
     private func begin(_ session: MeetingSession, isPaused: Bool) {
         guard self.isEnabled() else { return }
         // The meeting itself is asked: a policy can protect it whatever the settings say.
-        guard session.requiresEncryptedPersistence != true, session.audioStorageMode != .memoryOnly, session.piiRedactionEnabled != true else {
+        guard !Self.isProtected(encrypted: session.requiresEncryptedPersistence, storage: session.audioStorageMode, redacted: session.piiRedactionEnabled) else {
             return self.show(.unavailable(.protectedMeeting))
         }
         guard session.mode.capturesComputerAudio else { return self.show(.unavailable(.noComputerAudio)) }

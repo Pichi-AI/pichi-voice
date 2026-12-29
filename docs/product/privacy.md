@@ -48,13 +48,13 @@ Mac microphone and computer audio are separate sources. When call microphone syn
 
 ## Call video on Mac
 
-**Record call video** is a trial feature in the meeting settings and is off by default. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
+**Record video** is a trial feature on the page where you start a recording. It is off by default, and a change applies from the next recording. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
 
 The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Pichi captures only this window, not your screen, so it does not separately record the screen you share. Nothing new is recorded while the meeting is paused; the last picture before the pause stays. Tell the participants about the video.
 
 There is no video when the meeting is encrypted, which includes automatic sending to a Pichi account, when it removes sensitive data or does not save audio, and in an in-room recording. The video also needs Screen Recording access, Accessibility access to find the call window, and enough free disk space. A missing or failed video does not stop the sound.
 
-The video is stored on this Mac next to the sound of the recording and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. It is deleted together with the sound: at the end of the **Keep recordings** period, with **Delete Audio** or with the meeting. Pichi Voice does not upload the video. It is not part of audio export, a settings backup, usage analytics or what is sent to a Pichi account.
+The video is stored on this Mac next to the sound of the recording (choose **Reveal Audio** in the meeting menu) and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. It is deleted together with the sound: at the end of the **Keep recordings** period, with **Delete Audio** or with the meeting. Pichi Voice does not upload the video. It is not part of audio export, a settings backup, usage analytics or what is sent to a Pichi account.
 
 ## Export and support
 

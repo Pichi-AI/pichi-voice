@@ -1224,13 +1224,16 @@ final class MeetingVideoRecorderTests: XCTestCase {
         await coordinator.shutdownForTermination()
     }
 
-    func testSwitchInTheSettingsCountsFromTheNextMeeting() async throws {
+    func testVideoSwitchCountsFromTheNextMeeting() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let settings = try self.makeVideoSettingsStore()
         let meeting = try await VideoMeeting(self, isEnabled: settings.meetingVideoEnabled)
         let host = PichiMeetingUIHost(
-            MeetingVideoSettings(
-                retentionPolicy: .days7,
+            MeetingVideoSwitch(
+                draft: .init(defaults: .unconfigured, autoDetectEnabled: false, browserDetectionEnabled: false, fallbackLanguageCode: "ru"),
+                application: nil,
+                isStarting: false,
+                pageOffersScreenAccess: false,
                 settings: settings,
                 screenAccess: .init(check: { true }, request: { false }),
                 checkAccessibility: { true }
@@ -1240,8 +1243,8 @@ final class MeetingVideoRecorderTests: XCTestCase {
         defer { host.close() }
         func press() async throws {
             let isOn = settings.meetingVideoEnabled
-            await host.settle { AccessibilityTree.element("meeting.settings.video", under: host.view) != nil }
-            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("meeting.settings.video", under: host.view)))
+            await host.settle { AccessibilityTree.element("meeting.setup.video", under: host.view) != nil }
+            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("meeting.setup.video", under: host.view)))
             await host.settle { settings.meetingVideoEnabled != isOn }
             XCTAssertNotEqual(settings.meetingVideoEnabled, isOn)
         }
