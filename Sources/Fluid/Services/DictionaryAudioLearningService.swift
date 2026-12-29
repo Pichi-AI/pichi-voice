@@ -94,7 +94,7 @@ final class DictionaryAudioLearningService {
     private var expiryTask: Task<Void, Never>?
     private var retired = false
     private var foregroundAdmissions = 0
-    private var activeAdmission: UInt64?
+    private var activeRequest: Request?
     private var recentCorrections: [String: (receipt: SavedCorrection, savedAt: Date)] = [:]
     private var createdEntries: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
     private struct WordSave {
@@ -164,13 +164,14 @@ final class DictionaryAudioLearningService {
     }
 
     /// A user removing one saved example must not have that same event retried.
-    func discardPendingEvidence(_ evidenceID: UUID) {
-        if let index = self.queue.firstIndex(where: { $0.evidenceID == evidenceID }) {
-            let discarded = self.queue.remove(at: index)
-            if discarded.admission == self.activeAdmission {
-                self.activeAdmission = nil
-                self.task?.cancel()
-            }
+    func discardPendingEvidence(_ evidenceID: UUID, entryID: UUID? = nil) {
+        func matches(_ request: Request) -> Bool {
+            request.evidenceID == evidenceID && (entryID == nil || request.entry.id == entryID)
+        }
+        self.queue.removeAll { matches($0) }
+        if let active = self.activeRequest, matches(active) {
+            self.activeRequest = nil
+            self.task?.cancel()
         }
         self.scheduleExpiry()
         self.drain()
@@ -405,7 +406,8 @@ final class DictionaryAudioLearningService {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         let confirmationOwner = isRevision ? self.confirmations.first(where: { $0.value[receipt.id] != nil })?.key : nil
-        self.discardPendingEvidence(receipt.historyRequestID ?? receipt.id)
+        // A revision can reuse this request ID for a different dictionary entry.
+        self.discardPendingEvidence(receipt.historyRequestID ?? receipt.id, entryID: receipt.entry.id)
         let profiles = await self.store.allProfiles()
         let matches = profiles.filter { $0.dictionaryEntryID == receipt.entry.id }.flatMap { profile in
             profile.enrollments.filter { $0.originalAudioID == receipt.id }.map { (profile, $0) }
@@ -624,6 +626,9 @@ final class DictionaryAudioLearningService {
             }
             return self.isCurrent(entry)
         }
+        // Expiry can free the ID before the cancelled worker has finished.
+        // Its late return must not trigger a fallback for the replacement.
+        if self.activeRequest?.evidenceID == evidenceID { self.activeRequest = nil }
         self.admission += 1
         self.queue.append(Request(
             admission: self.admission,
@@ -652,39 +657,38 @@ final class DictionaryAudioLearningService {
         self.pruneExpired()
         guard !self.retired, self.foregroundAdmissions == 0, PrivateProfileStorage.isReadable(self.profile), self.task == nil,
               let request = self.queue.first(where: { $0.explicitHistory ? self.canProcessHistory() : self.canProcess() }) else { return }
-        self.activeAdmission = request.admission
+        self.activeRequest = request
         self.task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             var retry = false
             var notifyPublication = false
             var persisted: SavedCorrection?
+            var warmModelKey: String?
             defer {
                 // A retraction can replace this admission while the store is suspended.
                 // Release only our slot before a callback can enqueue the same ID again.
-                let completed = !retry && !self.retired && self.activeAdmission == request.admission
+                let completed = !retry && !self.retired && self.activeRequest?.admission == request.admission
+                self.activeRequest = nil
                 if completed {
                     self.queue.removeAll { $0.admission == request.admission }
                     if let persisted {
-                        if persisted.isCurrent, request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
-                            request.didPersist?(persisted)
-                        }
+                        self.reportSuccess(request, receipt: persisted, createdTarget: notifyPublication, warmModelKey: warmModelKey)
                     } else {
                         self.reportFailure(request)
                     }
                 }
                 self.pruneRemovedOccurrences()
                 self.task = nil
-                self.activeAdmission = nil
-                if completed, notifyPublication { request.didPublishTarget?() }
                 self.drain()
                 self.scheduleExpiry()
             }
-            guard self.activeAdmission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
+            guard self.activeRequest?.admission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
                   request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
             var preparedRevision: PronunciationDictionaryStore.Revision?
             do {
-                guard let evidence = try await request.prepare(), !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
+                let evidence = try await request.prepare()
                 try Task.checkCancellation()
+                guard let evidence, !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
                 guard !self.wasRemoved(evidence, request: request) else { return }
                 guard request.expiresAt > Date(), request.isCurrentForPersistence(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
                 let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
@@ -759,15 +763,9 @@ final class DictionaryAudioLearningService {
                         self.recentCorrections.removeValue(forKey: oldest)
                     }
                     self.recentCorrections[occurrence] = (receipt, Date())
-                    // The next short dictation may have no preview in which to warm
-                    // this revision. Reuse the resident provider only after publication.
-                    if !Task.isCancelled, !self.retired, receipt.isCurrent, request.isValid(),
-                       request.isPublished(), request.expiresAt > Date(),
-                       request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
-                        self.prepareSavedPronunciations(evidence.modelKey)
-                    }
                     await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
                     persisted = receipt
+                    warmModelKey = evidence.modelKey
                 } else {
                     // Idempotent enrollment is still a completed correction.
                     // Acknowledging it must not grant Undo over an older sample.
@@ -805,6 +803,26 @@ final class DictionaryAudioLearningService {
         }
     }
 
+    private func reportSuccess(_ request: Request, receipt: SavedCorrection, createdTarget: Bool, warmModelKey: String?) {
+        // Each callback can synchronously change the approval or the visible profile.
+        func isCurrent() -> Bool {
+            !self.retired && receipt.isCurrent && request.isValid() &&
+                request.pronunciationGeneration == DictionaryMatcherExperiment.generation && request.isPublished()
+        }
+        if let didPersist = request.didPersist {
+            guard isCurrent() else { return }
+            didPersist(receipt)
+        }
+        if createdTarget, let didPublishTarget = request.didPublishTarget {
+            guard isCurrent() else { return }
+            didPublishTarget()
+        }
+        // Optional preparation must not invalidate a committed save before its receipt.
+        if let warmModelKey, !Task.isCancelled, request.expiresAt > Date(), isCurrent() {
+            self.prepareSavedPronunciations(warmModelKey)
+        }
+    }
+
     private func reportFailure(_ request: Request) {
         guard !self.retired, PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
               request.isValid(), request.isCurrentBeforePreparation(),
@@ -813,10 +831,12 @@ final class DictionaryAudioLearningService {
     }
 
     private func pruneExpired() {
-        let expired = self.queue.filter { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
-        if expired.contains(where: { $0.admission == self.activeAdmission }) { self.task?.cancel() }
-        self.queue.removeAll { $0.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate }
-        for request in expired where request.admission != self.activeAdmission {
+        let now = Date().timeIntervalSinceReferenceDate
+        let expired = self.queue.filter { $0.expiresAt.timeIntervalSinceReferenceDate <= now }
+        let active = self.activeRequest?.admission
+        if expired.contains(where: { $0.admission == active }) { self.task?.cancel() }
+        self.queue.removeAll { $0.expiresAt.timeIntervalSinceReferenceDate <= now }
+        for request in expired where request.admission != active {
             self.reportFailure(request)
         }
         self.pruneRemovedOccurrences()
