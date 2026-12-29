@@ -23,6 +23,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
         let root: String
         let localMicrophone: String
         let leave: String
+        /// When set, proximity alone cannot identify the local section in a flattened AX tree.
+        var requiredSectionClass: String? = nil
     }
     var toolbar: Toolbar?
     var speakerPage: MeetingCallSpeakerPageProfile? = nil

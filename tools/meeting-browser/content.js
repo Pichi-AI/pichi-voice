@@ -171,7 +171,9 @@
         if (provider === 'yandex-telemost') {
             return target.getRootNode() === (stage || document) && !!target.closest(micGroup);
         }
-        if (provider !== 'google-meet') return false;
+        if (provider === 'kontur-talk') {
+            if (!target.closest('conference-device-button') || !target.closest('conference-toolbar')) return false;
+        } else if (provider !== 'google-meet') return false;
         const label = target.getAttribute('aria-label') || target.getAttribute('title') || '';
         return label.length <= 128 &&
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
@@ -185,6 +187,8 @@
         // a background tab the next timer may be later than a whole mute.
         if (provider === 'yandex-telemost' && target.getRootNode() === (stage || document) &&
             target.closest(micGroup)) return true;
+        if (provider === 'kontur-talk' && (target.closest('conference-device-button') ||
+            target.matches?.('.toolbar-buttons,conference-toolbar'))) return true;
         if (!addedNodes) return false;
         for (let i = 0; i < Math.min(addedNodes.length, 16); i++) {
             const node = addedNodes[i];
@@ -199,7 +203,7 @@
             refresh();
             return;
         }
-        if ((provider === 'google-meet' || provider === 'yandex-telemost') && changes.some(microphoneChange)) {
+        if ((provider === 'google-meet' || provider === 'yandex-telemost' || provider === 'kontur-talk') && changes.some(microphoneChange)) {
             refresh();
             return;
         }
@@ -242,10 +246,10 @@
             return;
         }
         if (request.confirmStage === session && session && timed) {
-            // Only the selected top document can attest to its own current,
-            // connected, same-origin child. No URL leaves the isolated world.
+            // Recheck this exact document after same-origin navigation. Telemost
+            // additionally needs a verified child. No address is sent to the Mac.
             if (location.pathname !== route || last?.phase !== 'connected') return;
-            if (provider === 'google-meet' || (provider === 'yandex-telemost' && stage && frame &&
+            if (provider === 'google-meet' || provider === 'kontur-talk' || (provider === 'yandex-telemost' && stage && frame &&
                 confirmedFrame?.deref() === stage && telemostDocument(frame) === stage)) {
                 reply(PichiMeetingRoutes.room(location.href));
             }

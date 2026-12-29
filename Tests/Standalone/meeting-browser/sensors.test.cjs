@@ -325,3 +325,53 @@ test('a detached or visually hidden Telemost iframe cannot supply mute or partic
     frame.contentDocument = doc();
     assert.deepEqual(teleRoot(root), unknown);
 });
+
+function konturControls(label = 'Turn on microphone', leave = 'Leave meeting', extra = []) {
+    const action = item => element('conference-toolbar-button', {}, wrap('wrapper', wrap('main-button', item)));
+    const device = item => element('conference-device-button', {}, action(item));
+    const microphone = button(label);
+    const center = wrap('toolbar-buttons _center', device(microphone), device(button('Turn off camera')),
+        action(button(leave)), ...extra);
+    const panel = element('conference-toolbar', {}, center);
+    return { panel, center, microphone, device, action };
+}
+
+test('Kontur Talk recognizes its nested central controls in either direction', () => {
+    const talk = (...items) => inspect(doc(...items), 'kontur-talk');
+    const { panel, microphone, center, device } = konturControls();
+    assert.deepEqual(talk(panel), connected);
+    microphone.attributes['aria-label'] = 'Turn off microphone';
+    assert.deepEqual(talk(panel), { ...connected, mute: 'unmuted' });
+    // A tile, even with an identical action, must never supply the local microphone.
+    assert.deepEqual(talk(panel, wrap('participant-info', button('Turn on microphone'))),
+        { ...connected, mute: 'unmuted' });
+    assert.deepEqual(talk(panel, button('Join meeting')), unknown);
+    assert.deepEqual(talk(panel, konturControls().panel), unknown);
+    assert.deepEqual(talk(konturControls('Включить микрофон', 'Покинуть комнату').panel), connected);
+    microphone.attributes.disabled = '';
+    assert.deepEqual(talk(panel, wrap('participant-info', button('Turn off microphone'))), unknown);
+    delete microphone.attributes.disabled;
+    center.attributes.class = 'toolbar-buttons _side';
+    assert.deepEqual(talk(panel), unknown);
+    center.attributes.class = 'toolbar-buttons _center';
+    const extra = device(button('Turn off microphone'));
+    extra.parentElement = center;
+    center.children.push(extra);
+    assert.deepEqual(talk(panel), unknown);
+});
+
+test('Kontur Talk never pairs Leave meeting with settings, a tile or a second toolbar', () => {
+    const talk = (...items) => inspect(doc(...items), 'kontur-talk');
+    const { action, device } = konturControls();
+    const leave = action(button('Leave meeting'));
+    const mic = device(button('Turn on microphone'));
+    const settings = action(button('Audio settings…'));
+    const group = (...items) => wrap('toolbar-buttons _center', ...items);
+    const toolbar = (...items) => element('conference-toolbar', {}, ...items);
+    assert.deepEqual(talk(toolbar(group(leave, settings)), wrap('participant-info', mic)), unknown);
+    assert.deepEqual(talk(toolbar(group(leave, settings), group(mic))), unknown);
+    assert.deepEqual(talk(toolbar(group(leave, button('Turn on microphone')))), unknown);
+    assert.deepEqual(talk(toolbar(group(leave, mic)), toolbar(group(button('Turn off microphone')))), unknown);
+    assert.deepEqual(talk(toolbar(group(leave, mic, action(button('Leave meeting'))))), unknown);
+    assert.deepEqual(talk(bar(button('Leave meeting'), button('Turn off microphone'))), unknown);
+});
