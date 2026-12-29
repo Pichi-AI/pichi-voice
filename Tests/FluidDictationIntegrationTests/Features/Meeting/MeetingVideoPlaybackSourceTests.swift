@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class MeetingVideoPlaybackSourceTests: XCTestCase {
     private typealias Source = MeetingVideoPlaybackSource
-    private var folder = FileManager.default.temporaryDirectory
+    private var folder: URL!
 
     override func setUp() async throws {
         try await super.setUp()
@@ -15,7 +15,7 @@ final class MeetingVideoPlaybackSourceTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        try FileManager.default.removeItem(at: self.folder)
+        if let folder { try FileManager.default.removeItem(at: folder) }
         try await super.tearDown()
     }
 

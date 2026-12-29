@@ -165,7 +165,11 @@ final class MeetingVideoDeletionTests: XCTestCase {
             return buttons.count == 1 ? buttons[0] : nil
         }
         await host.settle(timeout: 5) { refusal() != nil }
-        try XCTUnwrap(refusal(), "The page says why the video stays").performClick(nil)
+        let confirm = try XCTUnwrap(refusal(), "The page says why the video stays")
+        let texts = AccessibilityTree.texts(under: try XCTUnwrap(host.window.attachedSheet?.contentView))
+        let reason = AppLocalization.text("The meeting is being played, downloaded or shared. Close the player or wait, then try again.")
+        XCTAssertTrue(texts.contains(reason), "\(texts.sorted())")
+        confirm.performClick(nil)
         await host.settle(timeout: 3) { host.window.attachedSheet == nil }
         XCTAssertEqual(try recording.names(), before)
         XCTAssertTrue(self.has("delete", on: host))

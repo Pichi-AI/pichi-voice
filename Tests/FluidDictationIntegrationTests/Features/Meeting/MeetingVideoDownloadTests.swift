@@ -181,7 +181,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
 
     func testVideoThatEndedBeforeTheSoundIsNotDownloaded() async throws {
         try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -5)
-        try await self.assertRefused("no picture during the sound")
+        try await self.assertRefused("no picture during the sound", check: { XCTAssertEqual($0 as? RecordingShare.Failure, .invalid) })
     }
 
     func testVideoThatWasNeverClosedIsDownloadedAndLeftAsItIs() async throws {

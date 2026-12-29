@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class MeetingVideoPlaybackTests: XCTestCase {
     private typealias Source = MeetingVideoPlaybackSource
-    private var folder = FileManager.default.temporaryDirectory
+    private var folder: URL!
 
     private struct Recording {
         let store: MeetingSessionStore
@@ -20,7 +20,7 @@ final class MeetingVideoPlaybackTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: self.folder)
+        if let folder { try? FileManager.default.removeItem(at: folder) }
         try await super.tearDown()
     }
 

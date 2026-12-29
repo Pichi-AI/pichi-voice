@@ -184,7 +184,8 @@ and workload. They do not establish an upper bound on data loss after a crash.
 
 A meeting can hold a silent `tracks/video.mp4` with its times in `tracks/video.json`. This section covers only how
 the Mac app plays, downloads and deletes these two files. When a meeting also has `tracks/window.mov`, that movie
-is used, because the person chose its source.
+is used, because the person chose its source. If `window.mov` is missing or empty, or `window.json` is missing or
+cannot be read, `video.mp4` is used instead.
 
 - **Place on the timeline.** `origin / timescale` in `video.json` is the host time of the first picture, in seconds.
   Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions already
@@ -196,7 +197,8 @@ is used, because the person chose its source.
 - **Download.** The picture and the sound of the meeting go into one new file. The picture is encoded again, and
   `video.mp4` stays as it is.
 - **Delete video.** Both files go inside `MeetingAudioReading.whileIdle`, which refuses while the meeting is being
-  played, exported or shared. The sound, the transcript and `window.mov` stay.
+  played or exported, or while a copy with sound is being prepared for sharing. The upload itself does not block it.
+  The sound, the transcript and `window.mov` stay.
 - **Deleting the audio.** `MeetingSessionStore.deleteAudioFiles` keeps only `window.mov` and `window.json`, so Delete
   Audio and audio retention remove `video.mp4` and `video.json` as well.
 
