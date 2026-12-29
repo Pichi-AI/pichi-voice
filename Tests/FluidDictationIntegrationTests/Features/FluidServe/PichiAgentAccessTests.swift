@@ -83,8 +83,9 @@ final class PichiAgentAccessTests: XCTestCase {
 
     // MARK: - Turning on the local API for file transcriptions
 
-    private func pressTurnOn(started: inout Int, open: Bool, privateProfile: Bool, apiOn: Bool) async throws -> (shown: Bool, texts: Set<String>) {
-        self.settings.setOpenToAgents(.transcription, open)
+    private func pressTurnOn(started: inout Int, open: Bool, kind: PichiAgentRecordKind = .transcription, privateProfile: Bool,
+                             apiOn: Bool) async throws -> (shown: Bool, texts: Set<String>) {
+        self.settings.setOpenToAgents(kind, open)
         self.settings.localAPIEnabled = apiOn
         var count = 0
         let page = self.host(AgentAccessSettings(settings: self.settings, agents: try self.agents(), isPrivateProfile: privateProfile,
@@ -98,7 +99,7 @@ final class PichiAgentAccessTests: XCTestCase {
         return (button != nil, texts)
     }
 
-    func testTheLocalAPIIsOfferedOnlyWhenFileTranscriptionsAreOpenAndItIsOff() async throws {
+    func testTheLocalAPIIsOfferedOnlyWhenFileTranscriptionsOrMeetingsAreOpenAndItIsOff() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         var started = 0
         let offered = try await self.pressTurnOn(started: &started, open: true, privateProfile: false, apiOn: false)
@@ -108,6 +109,21 @@ final class PichiAgentAccessTests: XCTestCase {
         XCTAssertTrue(offered.texts.contains { $0.contains("opens the whole local API") },
                       "The row says what it opens")
         self.settings.localAPIEnabled = false
+
+        // Meetings alone ask for it too: an agent reads the call that is recording through the same API.
+        self.defaults.removePersistentDomain(forName: self.suite)
+        var forMeetings = 0
+        let live = try await self.pressTurnOn(started: &forMeetings, open: true, kind: .meeting, privateProfile: false, apiOn: false)
+        XCTAssertTrue(live.shown, "Meetings open and the API off")
+        XCTAssertEqual(forMeetings, 1)
+        XCTAssertTrue(live.texts.contains { $0.contains("read a call that is recording") }, "The row names what it is for: \(live.texts)")
+        self.settings.localAPIEnabled = false
+        // Dictations alone never need it.
+        self.defaults.removePersistentDomain(forName: self.suite)
+        var forDictations = 0
+        let none = try await self.pressTurnOn(started: &forDictations, open: true, kind: .dictation, privateProfile: false, apiOn: false)
+        XCTAssertFalse(none.shown, "Dictations need no local API")
+        self.settings.setOpenToAgents(.dictation, false)
 
         for (open, privateProfile, apiOn, why) in [(false, false, false, "file transcriptions closed"),
                                                    (true, true, false, "an account profile"),

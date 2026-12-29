@@ -612,8 +612,10 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(media.filter { $0.mediaType == .audio }.count, 2)
         XCTAssertEqual(media.filter { $0.mediaType == .video }.count, 1)
         playback.seek(to: 3)
-        try await wait { abs(player.currentTime().seconds - 3) < 0.02 }
+        try await wait { abs(player.currentTime().seconds - 3) < 0.02 && player.rate == 0 }
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(player.rate, 0)
+        XCTAssertEqual(player.currentTime().seconds, 3, accuracy: 0.02)
         XCTAssertTrue(playback.setPaused(false))
         XCTAssertTrue(playback.player === player)
         try await playback.prepareForPrivateProfileTransition()

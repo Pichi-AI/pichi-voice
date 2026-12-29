@@ -24,7 +24,16 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var nextDiscovery = -Double.infinity
     private var moduleID: String?
     private var pendingPage: MeetingBrowserMuteSample?
-    private var unverifiedMute: MeetingBrowserMuteSample?
+    private var unverifiedMute: MeetingBrowserMuteSample? {
+        didSet {
+            guard let page = self.unverifiedMute, oldValue?.samePage(as: page) != true else { return }
+            self.vetoSince = self.hostTime()
+            self.vetoHeard = self.vetoSince
+        }
+    }
+    /// When the page of the unverified mute closed the microphone, and when it last reported anything.
+    private var vetoSince: UInt64 = 0
+    private var vetoHeard: UInt64 = 0
     private var boundPage: MeetingBrowserMuteSample?
     /// The only call page of the selected browser while no window confirms it. Its mute counts beside other tabs too.
     private var followedPage: MeetingBrowserMuteSample?
@@ -132,6 +141,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                     return
                 }
                 self.liftOwnMute(veto, with: sample, now: now)
+                self.vetoHeard = now
             }
             // The new page of a continued call closes the microphone also while another tab is in a call.
             if let call = self.reopened, signal.phase == .connected, signal.mute == .muted, confirmation == nil,
@@ -250,8 +260,12 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// macOS can hide the call window for a whole meeting, and then nothing ever confirms the page. A page that
     /// closed the microphone with its own mute may take exactly that mute back. This binds no window and grants
     /// nothing beyond the state before the mute. After a reload or a rejoin the window still has to agree.
+    /// A readable window answers within two seconds, so it goes first. A page that was silent in between has to
+    /// report once more. Its next heartbeat comes four seconds later.
     private func liftOwnMute(_ veto: MeetingBrowserMuteSample, with sample: MeetingBrowserMuteSample, now: UInt64) {
         guard self.pageMuted, self.reopened == nil, sample.unique, sample.canUnmute(at: now),
+              MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoSince, until: now) >= 2,
+              MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoHeard, until: now) < MeetingBrowserSignals.lifetime,
               sample.signal.sequence > veto.signal.sequence,
               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document),
               self.transition.observe(.unmuted, at: sample.sampledAt) else { return }

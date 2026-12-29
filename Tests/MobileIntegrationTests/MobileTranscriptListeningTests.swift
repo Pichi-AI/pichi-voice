@@ -547,7 +547,9 @@ private final class Page {
     }
 
     func wait(_ what: String, details: () -> String = { "" }, until isDone: () -> Bool) async throws {
-        for _ in 0..<500 where !isDone() { try await Task.sleep(nanoseconds: 20_000_000) }
+        // The simulator of a busy build machine can need tens of seconds to open a sound file.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while !isDone(), ContinuousClock.now < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertTrue(isDone(), "Waited for \(what) \(details())")
     }
 

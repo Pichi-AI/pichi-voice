@@ -77,7 +77,7 @@ struct MeetingScreenStopButton: View {
 }
 
 struct MeetingScreenResult: View {
-    @ObservedObject private var recorder = MeetingScreenRecorder.shared
+    @ObservedObject var recorder = MeetingScreenRecorder.shared
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -128,7 +128,19 @@ struct MeetingScreenResult: View {
 /// Only this explicit picker can enumerate screen sources. Cancelling never
 /// substitutes the first display or grants consent for a different window.
 struct MeetingScreenPanel: View {
+    /// What the picker asks of the Mac.
+    struct Sources {
+        var allowed: @MainActor () -> Bool = { MeetingScreenRecorder.allowed }
+        var hasAccess: @MainActor () -> Bool = { CGPreflightScreenCaptureAccess() }
+        var requestAccess: @MainActor () -> Bool = { CGRequestScreenCaptureAccess() }
+        var choices: @MainActor (PrivateProfileSnapshot) async throws -> [MeetingVideoWindow] = {
+            try await MeetingWindowScreenSource.screenChoices(profile: $0)
+        }
+        var area: @MainActor (UInt32) async -> CGRect? = { await MeetingRegionPicker.select(displayID: $0) }
+    }
+
     @Binding var selected: MeetingVideoWindow?
+    var system = Sources()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var plan = MeetingScreenPlan()
@@ -160,7 +172,7 @@ struct MeetingScreenPanel: View {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity)
             } else if let failure {
                 FluidWarningLabel(failure)
-                if !CGPreflightScreenCaptureAccess() {
+                if !self.system.hasAccess() {
                     Button("Screen Recording Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                             NSWorkspace.shared.open(url)
@@ -234,7 +246,7 @@ struct MeetingScreenPanel: View {
     }
 
     private func confirm() {
-        guard let choice = self.plan.video, MeetingScreenRecorder.allowed,
+        guard let choice = self.plan.video, self.system.allowed(),
               choice.generation == PrivateProfileStorage.current.generation else { return }
         self.selected = choice
         self.dismiss()
@@ -259,7 +271,7 @@ struct MeetingScreenPanel: View {
         self.choosing = true
         self.selectionTask = Task {
             defer { self.choosing = false }
-            if let area = await MeetingRegionPicker.select(displayID: display), !Task.isCancelled,
+            if let area = await self.system.area(display), !Task.isCancelled,
                self.plan.kind == .region, self.plan.selection?.displayID == display {
                 self.plan.region = area
                 self.confirm()
@@ -272,14 +284,14 @@ struct MeetingScreenPanel: View {
         self.failure = nil
         self.plan = MeetingScreenPlan()
         defer { if !Task.isCancelled { self.loading = false } }
-        guard MeetingScreenRecorder.allowed else { self.failure = MeetingWindowMovie.Status.restricted.message; return }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+        guard self.system.allowed() else { self.failure = MeetingWindowMovie.Status.restricted.message; return }
+        guard self.system.hasAccess() || self.system.requestAccess() else {
             self.failure = MeetingWindowMovie.Status.permission.message
             return
         }
         let profile = PrivateProfileStorage.current
         do {
-            let targets = try await MeetingWindowScreenSource.screenChoices(profile: profile)
+            let targets = try await self.system.choices(profile)
             try Task.checkCancellation()
             guard PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
             self.plan.targets = targets

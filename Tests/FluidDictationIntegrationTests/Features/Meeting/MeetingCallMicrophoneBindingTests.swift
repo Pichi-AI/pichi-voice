@@ -741,7 +741,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     /// macOS hid the call window for a whole call on 2026-12-29: one early mute silenced the rest of the recording.
     @MainActor
     func testUnconfirmedPageTakesBackOnlyItsOwnMuteWhenTheCallWindowIsNeverReadable() async throws {
-        for scenario in ["same", "stale", "otherPage", "secondCall", "ended"] {
+        for scenario in ["same", "quick", "silent", "stale", "otherPage", "secondCall", "ended"] {
             let call = ReopenedCallFixture(self)
             call.start("muted")
             await call.poll()
@@ -764,11 +764,30 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             case "ended":
                 call.source.receive(42, data: call.page.event(2, "unknown", phase: "ended"))
                 call.source.receive(42, data: call.page.event(3, "unmuted"))
+            case "quick", "silent":
+                // The window goes first, and a page that was silent for long has to report twice.
+                call.clock.set(scenario == "quick" ? 1 : 12)
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, .muted, scenario)
+                call.clock.set(call.clock.now + 4)
+                call.source.receive(42, data: call.page.event(3, "unmuted"))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, .unmuted, scenario)
+                await call.finish()
+                continue
             default:
                 call.source.receive(42, data: call.page.event(2, "unmuted"))
             }
-            await call.poll()
-            await call.poll()
+            if scenario == "ended" {
+                // The window of an ended call is not read any more.
+                try await Task.sleep(for: .milliseconds(50))
+            } else {
+                await call.poll()
+                await call.poll()
+            }
             guard scenario == "same" else {
                 XCTAssertEqual(call.changes.last, .muted, scenario)
                 await call.finish()
@@ -777,20 +796,20 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             XCTAssertEqual(call.changes.last, .unmuted)
             // The user mutes and unmutes all through the call, and the window stays unreadable.
             for (index, state) in ["muted", "unmuted", "muted", "unmuted"].enumerated() {
-                call.clock.set(Double(6 + index))
+                call.clock.set(Double(8 + 3 * index))
                 call.source.receive(42, data: call.page.event(3 + index, state))
                 await call.poll()
                 await call.poll()
                 XCTAssertEqual(call.changes.last, state == "muted" ? .muted : .unmuted, "Change \(index)")
             }
             // A second call tab takes away the right to open the microphone, never the duty to close it.
-            call.clock.set(10)
+            call.clock.set(20)
             call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
             call.source.receive(42, data: call.page.event(7, "muted"))
             await call.poll()
             await call.poll()
             XCTAssertEqual(call.changes.last, .muted, "The mute counts beside another call")
-            call.clock.set(10.2)
+            call.clock.set(23)
             call.source.receive(42, data: call.page.event(8, "unmuted"))
             await call.poll()
             await call.poll()

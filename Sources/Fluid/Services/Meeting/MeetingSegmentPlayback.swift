@@ -390,8 +390,13 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 // A call, Siri or unplugged headphones pause the player without anybody asking for it here.
                 self.pauseObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
                     Task { @MainActor [weak self] in
-                        guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
-                              let player = self.player, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
+                        guard let self, self.requestID == requestID, let player = self.player else { return }
+                        // While the page shows a pause, nothing may sound.
+                        guard self.progress.isPlaying else {
+                            if player.rate != 0 { player.pause() }
+                            return
+                        }
+                        guard !self.isSeeking, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
                         self.keepMoment()
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
