@@ -21,7 +21,8 @@ import FluidAudio
 //   after Stop, followed by optional owner encoding in its own phase.
 // - The explicit streaming capability holds one prepared ASR and one incremental Nemotron
 //   state under the same outer attempt grant. Their native calls remain serial, and Stop
-//   flushes only the unscored tail. Optional owner encoding follows after both scopes retire.
+//   flushes only the unscored tail. Live owner recipes use this grant too. Single-track
+//   iOS V5 can retain one prepared encoder until the streaming worker joins.
 //
 // Parakeet does ASR only; Nemotron does diarization only. Neither capability sees anything beyond
 // the request the host froze.
@@ -280,6 +281,23 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
     private var adopted = false
     private var claimed = false
     private var closed = false
+    #if os(iOS) && arch(arm64)
+    private var ownerGraph = MeetingSpeakerVoiceEncoder.IdleGraph()
+
+    func parkOwnerGraph(_ graph: MeetingSpeakerVoiceEncoder.Prepared, for selection: MeetingSpeakerVoiceEncoder.IdleGraph.Selection) {
+        self.lock.withLock {
+            guard !self.closed, !self.adopted else { return }
+            self.ownerGraph.park(graph, for: selection)
+        }
+    }
+
+    func takeOwnerGraph(for selection: MeetingSpeakerVoiceEncoder.IdleGraph.Selection?) -> MeetingSpeakerVoiceEncoder.Prepared? {
+        self.lock.withLock {
+            guard self.claimed, !self.closed else { return nil }
+            return self.ownerGraph.take(for: selection)
+        }
+    }
+    #endif
 
     init(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact?,
          asr: MeetingASRPreparedProvider, speakerScope: MeetingRetainedDiarizationScope?) {
@@ -310,7 +328,12 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
     }
 
     func cleanup() async {
-        self.lock.withLock { self.closed = true }
+        self.lock.withLock {
+            self.closed = true
+            #if os(iOS) && arch(arm64)
+            self.ownerGraph = .init()
+            #endif
+        }
         await self.speakerScope?.cleanup()
         await self.asr.cleanup()
     }
@@ -481,6 +504,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     private let modelLocator: any MeetingNemotronModelLocating
     private let voiceModelDirectory: URL
     private let usesDefaultVoiceModelDirectory: Bool
+    #if os(iOS) && arch(arm64)
+    private let ownerGraphSelection: MeetingSpeakerVoiceEncoder.IdleGraph.Selection?
+    #endif
     private let ownerVoiceVerificationEnabled: Bool
     private let pcmIdentityState = MeetingPCMIdentityState()
     private let idleResources = MeetingIdleNativeResourceSlot()
@@ -514,6 +540,15 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         self.modelLocator = modelLocator
         self.voiceModelDirectory = voiceModelDirectory ?? MeetingSpeakerVoiceModelArtifacts.packageURL()
         self.usesDefaultVoiceModelDirectory = voiceModelDirectory == nil
+        #if os(iOS) && arch(arm64)
+        if voiceModelDirectory == nil, let owner = self.ownerVoiceProfileSnapshot {
+            self.ownerGraphSelection = .init(
+                directory: self.voiceModelDirectory,
+                profileGeneration: PrivateProfileStorage.current.generation,
+                enrollmentGeneration: owner.metadata.generation
+            )
+        } else { self.ownerGraphSelection = nil }
+        #endif
     }
 
     func preparePCMResources(attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws {
@@ -603,7 +638,15 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     // Idle preparation is requested by the UI owner. Use the existing
                     // joined blocking executor so native compilation cannot inherit it.
                     try await TranscriptionExecutor().runBlocking {
-                        try MeetingSpeakerVoiceEncoder.prepare(directory: directory, validateDefaultRoot: validateRoot)
+                        #if os(iOS)
+                        if let selection = self.ownerGraphSelection,
+                           artifact.profile.allowsShortOwnerAtEOF(implementationFingerprint: configuration.diarizationFingerprint) {
+                            let graph = try MeetingSpeakerVoiceEncoder.prepareGraph(directory: directory, validateDefaultRoot: validateRoot, prime: true)
+                            resources.parkOwnerGraph(graph, for: selection)
+                            return
+                        }
+                        #endif
+                        _ = try MeetingSpeakerVoiceEncoder.prepareGraph(directory: directory, validateDefaultRoot: validateRoot, prime: true)
                     }
                 } catch {
                     try Task.checkCancellation()
@@ -664,23 +707,24 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         DebugLogger.shared.info("idle_preparation=adopted resources=streaming", source: "MeetingPCMRuntime")
     }
 
-    /// Single-track mobile capture can start before idle preparation ran. Only
-    /// open the graph. No audio, model inference or profile escapes this scope.
-    func prepareOwnerGraph() async {
+    /// Cold single-track mobile capture opens the graph without running inference.
+    @discardableResult
+    func prepareOwnerGraph() async -> MeetingPreparedStreamingRuntime.OwnerEncoder? {
         #if os(iOS) && arch(arm64)
-        guard self.usesDefaultVoiceModelDirectory, !Task.isCancelled else { return }
-        let directory = self.voiceModelDirectory
+        guard let selection = self.ownerGraphSelection, !Task.isCancelled else { return nil }
         let began = MeetingPCMRuntimeDiagnostics.begin(.voicePrepare)
         defer { MeetingPCMRuntimeDiagnostics.completed(.voicePrepare, since: began) }
         do {
-            try await TranscriptionExecutor().runBlocking {
-                try MeetingSpeakerVoiceEncoder.prepareGraph(directory: directory, validateDefaultRoot: true)
+            let graph = try await TranscriptionExecutor().runBlocking {
+                try MeetingSpeakerVoiceEncoder.prepareGraph(directory: selection.directory, validateDefaultRoot: true, prime: false)
             }
+            return graph.encoder
         } catch {
             // Verification revalidates and opens its own pinned input on demand.
             DebugLogger.shared.info("streaming_owner_graph=unavailable", source: "MeetingPCMRuntime")
         }
         #endif
+        return nil
     }
 
     private func takeIdleResources() -> MeetingIdleParakeetNemotronResources? {
@@ -794,7 +838,23 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                                 preserveOwnerEvidenceOnInconclusiveRefresh: preserveOwnerEvidenceOnInconclusiveRefresh,
                                 allowShortOwnerAtEOF: allowShortOwnerAtEOF,
                                 inferenceGate: inferenceGate, onProgress: { try await onProgress(trackID, $0) })
-                            if idleResources == nil, allowShortOwnerAtEOF { session.prepareOwnerGraphIfNeeded() }
+                            #if os(iOS) && arch(arm64)
+                            // The idle claim may belong to a different enrollment. Consume
+                            // or discard it once, before handing the session to its worker.
+                            if let graph = idleResources?.takeOwnerGraph(for: allowShortOwnerAtEOF ? self.ownerGraphSelection : nil) {
+                                session.prepareOwnerGraphIfNeeded { graph.encoder }
+                            }
+                            #endif
+                            if idleResources == nil, allowShortOwnerAtEOF {
+                                session.prepareOwnerGraphIfNeeded {
+                                    #if os(iOS) && arch(arm64)
+                                    return await self.prepareOwnerGraph()
+                                    #else
+                                    await self.prepareOwnerGraph()
+                                    return nil
+                                    #endif
+                                }
+                            }
                             sessions[trackID] = session
                         }
                         let prepared = sessions.mapValues { $0 as any MeetingPreparedStreamingPCMProcessing }
