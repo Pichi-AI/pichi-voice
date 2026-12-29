@@ -19,6 +19,9 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasLoaded = false
     private let load: @Sendable () async throws -> [MeetingSession]
+    private let recent: (@Sendable () async throws -> [MeetingSession])?
+    /// The exact row replaced by readOpened. Never carry it across a commit or refresh.
+    private var openedRow: MeetingSession?
     private let read: (@Sendable (MeetingSessionID) async throws -> MeetingSession?)?
     private var openedID: MeetingSessionID?
     /// The open meeting whose transcript could not be read.
@@ -35,18 +38,30 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     private var postponedRefresh: Task<Void, Never>?
 
     init(keepsConcealed: Bool = false, load: @escaping @Sendable () async throws -> [MeetingSession],
-         read: (@Sendable (MeetingSessionID) async throws -> MeetingSession?)? = nil, now: @escaping () -> Date = { Date() },
-    pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         read: (@Sendable (MeetingSessionID) async throws -> MeetingSession?)? = nil,
+         recent: (@Sendable () async throws -> [MeetingSession])? = nil,
+         now: @escaping () -> Date = { Date() },
+         pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.keepsConcealed = keepsConcealed
         self.now = now
         self.pause = pause
         self.load = load
         self.read = read
+        self.recent = recent
         PrivateProfileService.shared.register(self)
     }
 
-    convenience init(store: any MeetingSessionStoring, keepsConcealed: Bool = false) {
-        self.init(keepsConcealed: keepsConcealed, load: { try await store.loadHistoryList() }, read: { try await store.loadTranscript(id: $0) })
+    convenience init(store: any MeetingSessionStoring, keepsConcealed: Bool = false, firstPageSize: Int? = nil) {
+        let first: (@Sendable () async throws -> [MeetingSession])?
+        if let firstPageSize, firstPageSize > 0 {
+            first = { try await store.loadRecentHistory(limit: firstPageSize) }
+        } else { first = nil }
+        self.init(
+            keepsConcealed: keepsConcealed,
+            load: { try await store.loadHistoryList() },
+            read: { try await store.loadTranscript(id: $0) },
+            recent: first
+        )
     }
 
     #if os(macOS)
@@ -115,7 +130,12 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     private func releaseTranscripts() {
         guard self.read != nil else { return }
         for index in self.saved.indices where !self.saved[index].transcriptSegments.isEmpty && !self.keepsTranscript(of: self.saved[index].id) {
-            self.saved[index] = self.saved[index].listed
+            if let row = self.openedRow, row.id == self.saved[index].id {
+                self.saved[index] = row
+                self.openedRow = nil
+            } else {
+                self.saved[index] = self.saved[index].listed
+            }
         }
     }
 
@@ -141,14 +161,22 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             guard !Task.isCancelled else { return }
             let session = try? await read(id)
             guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { return }
-            self.reading = nil
+            defer { if self.reading?.id == id, !Task.isCancelled { self.reading = nil } }
             // A save that ended meanwhile has brought the newer meeting.
             guard self.openedID == id, let index = self.saved.firstIndex(where: { $0.id == id && $0.needsTranscript }) else { return }
             guard let session, self.canShow(session, for: self.saved[index]) else {
                 self.unreadableID = id
                 return
             }
-            self.saved[index] = session
+            let original = self.saved[index]
+            // A concurrent edit can return fresher data even at the same timestamp.
+            // Check the exact projection off the main actor once, not on the way back.
+            let work = Task.detached(priority: .userInitiated) { session.listed }
+            let projection = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile), self.openedID == id,
+                  let position = self.saved.firstIndex(where: { $0 == original }) else { return }
+            self.openedRow = projection
+            self.saved[position] = session
             self.unreadableID = nil
         }
         self.reading = (id, task)
@@ -178,6 +206,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// Corrections do not require decoding every other meeting before updating UI.
     func applyCommitted(_ session: MeetingSession) {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        if self.openedRow?.id == session.id { self.openedRow = nil }
         let session = self.read == nil || self.keepsTranscript(of: session.id) ? session : session.listed
         guard self.keepsConcealed || !session.isLocalContentConcealed else {
             self.saved.removeAll { $0.id == session.id }
@@ -393,12 +422,27 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                 self.refreshRequested = false
                 let startedAt = self.now()
                 do {
+                    if let recent = self.recent, !self.hasLoaded, self.saved.isEmpty {
+                        let page = try? await recent()
+                        guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile),
+                              PrivateProfileStorage.acceptsNewWork else { break }
+                        guard !self.refreshRequested else { continue }
+                        if let page, !page.isEmpty, !self.hasLoaded, self.saved.isEmpty {
+                            // Only the complete load can dismiss an open route, report no
+                            // search result or mark the library fresh.
+                            self.saved = self.keepsConcealed ? page : page.filter { !$0.isLocalContentConcealed }
+                            self.readOpened()
+                            await Task.yield()
+                            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
+                        }
+                    }
                     let sessions = try await self.load()
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
                     let shown = await self.withKeptTranscripts(self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed })
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
+                    if let row = self.openedRow, !sessions.contains(row) { self.openedRow = nil }
                     self.saved = shown
                     self.loadedAt = startedAt
                     self.errorMessage = nil
@@ -427,6 +471,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         refreshRequested = false
         postponedRefresh?.cancel(); postponedRefresh = nil; loadedAt = nil
         openedID = nil
+        openedRow = nil
         let task = refreshTask, read = reading?.task
         task?.cancel(); read?.cancel()
         await task?.value

@@ -65,6 +65,142 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(visible.map(\.profileOwnership), [.guest, second.profileOwnership])
     }
 
+    func testRecentRowsReadOnlyTheFirstScreenAndReuseRecoveryOrder() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let values = (0..<40).map { self.meeting("Date \($0)", hoursLater: Double($0 / 2)) }
+        for session in values.reversed() { try await writer.create(session) }
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        _ = try await store.loadRecoverable()
+        let page = try await store.loadRecentHistory(limit: 16)
+        XCTAssertEqual(page, Array(values.sorted(by: MeetingSession.historyPrecedes).prefix(16)))
+        let earlyReads = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(earlyReads.count, 16)
+        let all = try await store.loadHistoryList()
+        XCTAssertEqual(Array(all.prefix(16)), page)
+        let swept = try await store.loadHistoryForMaintenance()
+        XCTAssertEqual(swept, all)
+        let after = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(after.count, values.count, "No row is parsed twice, even for the full search")
+        let kept = await store.keptSegmentsForTesting
+        XCTAssertEqual(kept, 0)
+    }
+
+    func testRecentRowsAccountForFilesAddedReplacedOrDamagedSinceRecovery() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var changed = self.meeting("Earlier")
+        let damaged = self.meeting("Damaged", hoursLater: 3)
+        let removed = self.meeting("Gone", hoursLater: 4)
+        let older = self.meeting("Old", hoursLater: 1)
+        for item in [changed, damaged, removed, older] { try await writer.create(item) }
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        _ = try await store.loadRecoverable()
+        try await writer.delete(id: removed.id)
+        let added = self.meeting("Just added", hoursLater: 6)
+        try await writer.create(added)
+        changed.startedAt = added.startedAt.addingTimeInterval(60)
+        changed.endedAt = changed.startedAt.addingTimeInterval(60)
+        changed.updatedAt = changed.startedAt
+        try await writer.save(changed)
+        let file = self.directory.appendingPathComponent(damaged.id.uuidString).appendingPathComponent("session.json")
+        try Data("[".utf8).write(to: file, options: .atomic)
+        let page = try await store.loadRecentHistory(limit: 3)
+        let all = try await store.loadHistoryList()
+        XCTAssertEqual(page, [changed, added, older])
+        XCTAssertEqual(page, all)
+    }
+
+    @MainActor
+    func testAnUnreadableAccountDirectoryNeverExposesItsGuestOnTheFirstScreen() async throws {
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory)
+        let account = try PrivateProfileStorage.proposed(
+            context: .init(
+                identity: .init(issuer: "https://identity.invalid/history", subject: "test", internalUserID: "test"),
+                organizationID: "organization",
+                workspaceID: "workspace",
+                generation: UUID()
+            ),
+            generation: UUID(),
+            legacyRootDirectory: self.directory
+        )
+        let primary = MeetingSessionStore(rootDirectory: account.directory("Meetings"))
+        var own = self.meeting("Account", hoursLater: 5)
+        own.profileOwnership = .init(profile: account)
+        try await primary.create(own)
+        let other = MeetingSessionStore(rootDirectory: guest.directory("Meetings"))
+        var visible = self.meeting("Shared", hoursLater: 6)
+        visible.profileOwnership = nil
+        let blocked = self.meeting("Hidden", hoursLater: 7)
+        let old = self.meeting("Older", hoursLater: 3)
+        for row in [blocked, old, visible] { try await other.create(row) }
+        _ = try await primary.sessionDirectory(for: blocked.id)
+        PrivateProfileStorage.select(account)
+        let facade = PrivateProfileMeetingStore()
+        let page = try await facade.loadRecentHistory(limit: 2)
+        let all = try await facade.loadHistoryList()
+        XCTAssertEqual(page.map(\.id), [visible.id, own.id])
+        XCTAssertEqual(page.map(\.profileOwnership), [.guest, .init(profile: account)])
+        XCTAssertEqual(page, Array(all.prefix(2)))
+        await facade.finishProfileTransition()
+    }
+
+    func testUnreadableEncryptedOrDamagedRowsDoNotBecomePreviewContent() async throws {
+        let cipher = try MeetingRecordingCipher(profileID: "guest", key: Data(repeating: 0x33, count: 32))
+        let writer = MeetingSessionStore(rootDirectory: self.directory, encryptionCipher: cipher)
+        var secret = self.meeting("Encrypted", hoursLater: 10)
+        secret.requiresEncryptedPersistence = true
+        try await writer.create(secret)
+        let plain = self.meeting("Visible")
+        try await writer.create(plain)
+        let locked = MeetingSessionStore(rootDirectory: self.directory)
+        let first = try await locked.loadRecentHistory(limit: 1)
+        XCTAssertEqual(first, [plain])
+        let open = MeetingSessionStore(rootDirectory: self.directory, encryptionCipher: cipher)
+        _ = try await open.loadRecoverable()
+        let page = try await open.loadRecentHistory(limit: 1)
+        XCTAssertEqual(page, [secret])
+        _ = try await open.loadHistoryList()
+        let encryptedReads = await open.parsedFilesForTesting.filter { $0 == secret.id.uuidString }
+        XCTAssertEqual(encryptedReads.count, 2, "Never reuse decrypted transcripts across reads")
+    }
+
+    @MainActor
+    func testFirstPagePreservesEditsBeforeTheCompleteCatalogAndClearsOnTransition() async throws {
+        var latest = self.meeting("On disk")
+        let stale = latest, more = self.meeting("Earlier", hoursLater: -1)
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let read = expectation(description: "First page visible while full read is blocked")
+        var count = 0
+        latest.title = "Saved"
+        let updated = latest
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                count += 1
+                if count == 1 {
+                    read.fulfill()
+                    for await _ in gate.stream {}
+                    return [stale, more]
+                }
+                return [updated, more]
+            },
+            recent: { [stale] }
+        )
+        let work = Task { await snapshot.refresh() }
+        await fulfillment(of: [read], timeout: 5)
+        XCTAssertEqual(snapshot.sessions, [stale])
+        XCTAssertFalse(snapshot.hasLoaded)
+        snapshot.applyCommitted(updated)
+        gate.continuation.finish()
+        await work.value
+        XCTAssertTrue(snapshot.hasLoaded)
+        XCTAssertEqual(snapshot.sessions, [updated, more])
+        XCTAssertEqual(count, 2)
+        await snapshot.prepareForPrivateProfileTransition()
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+        XCTAssertFalse(snapshot.hasLoaded)
+    }
+
     func testLaunchParsesEveryMeetingAndTheIndexOnce() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let meetings = (0..<4).map { self.meeting("Synthetic \($0)", hoursLater: Double($0)) }

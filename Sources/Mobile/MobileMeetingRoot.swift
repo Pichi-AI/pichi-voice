@@ -190,7 +190,7 @@ struct MobileMeetingRoot: View {
         self.cloudPublication = cloudPublication
         self._cloudInteraction = StateObject(wrappedValue: MobileCloudInteraction(session: accountSession ?? AppServices.shared.accountSession))
         // Encrypted meetings stay in the Meetings list as locked rows.
-        self._historySnapshot = StateObject(wrappedValue: MeetingHistorySnapshot(store: store, keepsConcealed: true))
+        self._historySnapshot = StateObject(wrappedValue: MeetingHistorySnapshot(store: store, keepsConcealed: true, firstPageSize: 16))
         self._accountInteraction = StateObject(wrappedValue: MobileAccountInteraction(
             session: accountSession ?? AppServices.shared.accountSession,
             requireTransitionAdmission: { try PrivateProfileService.shared.requireTransitionAdmission() }))

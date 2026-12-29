@@ -20,6 +20,8 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func loadHistory() async throws -> [MeetingSession]
     /// The same meetings for a list, each as its `listed` value: whoever keeps them keeps no transcript.
     func loadHistoryList() async throws -> [MeetingSession]
+    /// Optional initial rows for the window, never a complete catalog or a maintenance source.
+    func loadRecentHistory(limit: Int) async throws -> [MeetingSession]
     /// Automatic cleanup uses only records governed by the selected profile's settings. They may be `listed` ones.
     func loadHistoryForMaintenance() async throws -> [MeetingSession]
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession?
@@ -54,6 +56,8 @@ nonisolated extension MeetingSessionStoring {
     func loadHistory() async throws -> [MeetingSession] {
         try await self.loadAll()
     }
+
+    func loadRecentHistory(limit: Int) async throws -> [MeetingSession] { [] }
 
     func loadHistoryList() async throws -> [MeetingSession] {
         try await self.loadHistory().map(\.listed)
@@ -148,6 +152,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// Pichi: transcripts are most of a long library. Without them all, `parsedSessions` has only the meeting read
     /// last, so one action does not parse it twice, and the lists read these.
     private var listedSessions: [MeetingSessionID: (file: FileSignature, session: MeetingSession)] = [:]
+    /// Reuse only the dates already checked by recovery. Nothing extra is persisted.
+    private var recoveredStarts: [MeetingSessionID: (file: FileSignature, start: Date)] = [:]
+    private var filledList = false
     private let keepsTranscripts: Bool
     private var parsedIndex: (file: FileSignature, index: SessionIndex)?
 
@@ -480,12 +487,91 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.loadCatalog { try self.readTranscript(id: $0) }
     }
 
+    func loadRecentHistory(limit: Int) async throws -> [MeetingSession] {
+        try self.recentHistory(limit: limit, excluding: [], onlyLargeCatalogs: true)
+    }
+
+    func existingCatalogDirectories() throws -> Set<MeetingSessionID> {
+        try self.prepareRootDirectory()
+        return Set(try self.discoverSessionIDs())
+    }
+
+    /// Like the full list, use the union of the index and the directories. The index is
+    /// in insertion order. File dates change on rename, so only a recording's own time counts.
+    func recentHistory(limit: Int, excluding hidden: Set<MeetingSessionID>, onlyLargeCatalogs: Bool = false) throws -> [MeetingSession] {
+        guard limit > 0 else { return [] }
+        let ids = try self.catalogIDs()
+        defer { self.recoveredStarts.removeAll() }
+        guard !onlyLargeCatalogs || ids.count > limit else { return [] }
+        var order: [(id: MeetingSessionID, start: Date)] = []
+        order.reserveCapacity(ids.count)
+        for id in ids where !hidden.contains(id) && !self.tombstonedIDs.contains(id) {
+            try Task.checkCancellation()
+            let start: Date?
+            if let prior = self.recoveredStarts[id], prior.file == FileSignature(of: self.sessionManifestURL(for: id)),
+               !self.requiresEncryption(for: id) {
+                start = prior.start
+            } else {
+                // A failure only suppresses this preview row. The full catalog still owns errors.
+                start = try? self.readRecoveryFields(id: id)?.startedAt
+            }
+            if let start { order.append((id, start)) }
+        }
+        order.sort {
+            $0.start == $1.start ? $0.id.uuidString < $1.id.uuidString : $0.start > $1.start
+        }
+
+        // No suspension between checking order and reading the first screen. If a file
+        // changed in another process, leave the result to the authoritative full read.
+        let previous = self.parsedSessions
+        defer { if !self.keepsTranscripts { self.parsedSessions = previous } }
+        var rows: [MeetingSession] = []
+        for item in order {
+            try Task.checkCancellation()
+            guard let row = try? autoreleasepool(invoking: { try self.readListed(id: item.id)?.listed }),
+                  self.automaticTitleOwnership.matchesPersistedOwner(row.profileOwnership) else { continue }
+            guard row.startedAt == item.start else { return [] }
+            rows.append(row)
+            if rows.count == limit { break }
+        }
+        try Task.checkCancellation()
+        return rows
+    }
+
     func loadHistoryList() async throws -> [MeetingSession] {
-        try self.loadCatalog { try self.readListed(id: $0)?.listed }
+        try await self.prepareListedSessions()
+        return try self.loadCatalog { try self.readListed(id: $0)?.listed }
     }
 
     func loadHistoryForMaintenance() async throws -> [MeetingSession] {
-        try self.loadCatalog { try self.readListed(id: $0) }
+        try await self.prepareListedSessions()
+        return try self.loadCatalog { try self.readListed(id: $0) }
+    }
+
+    /// Maintenance can be first on a cold launch. Yield between small groups instead
+    /// of keeping a tap, a capture write or the visible first page behind every transcript.
+    /// Recheck membership, signatures and encryption in the ordinary final catalog pass.
+    private func prepareListedSessions() async throws {
+        guard !self.keepsTranscripts, !self.filledList else { return }
+        let ids = try self.catalogIDs()
+        guard ids.count > 16 else {
+            self.filledList = true
+            self.recoveredStarts.removeAll()
+            return
+        }
+        for offset in stride(from: 0, to: ids.count, by: 4) {
+            try Task.checkCancellation()
+            await Task.yield()
+            try Task.checkCancellation()
+            let before = self.parsedSessions
+            for id in ids[offset..<min(offset + 4, ids.count)] where self.listedSessions[id] == nil {
+                guard !self.requiresEncryption(for: id) else { continue }
+                _ = try? autoreleasepool(invoking: { try self.readListed(id: id) })
+            }
+            self.parsedSessions = before
+        }
+        self.filledList = true
+        self.recoveredStarts.removeAll()
     }
 
     func loadAll() throws -> [MeetingSession] {
@@ -556,9 +642,14 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var candidates: [MeetingSessionID] = []
         var hadRecord = false
         var hadReadFailure = false
+        self.recoveredStarts.removeAll(keepingCapacity: true)
         for id in try self.catalogIDs() {
             do {
+                let file = FileSignature(of: self.sessionManifestURL(for: id))
                 guard let fields = try self.readRecoveryFields(id: id) else { continue }
+                if let file, fields.requiresEncryptedPersistence != true {
+                    self.recoveredStarts[id] = (file, fields.startedAt)
+                }
                 hadRecord = true
                 if Self.needsRecoveryInspection(fields) { candidates.append(id) }
             } catch {
@@ -599,6 +690,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var audioStorageMode: MeetingAudioStorageMode?
         var requiresEncryptedPersistence: Bool?
         var state: MeetingSessionState
+        var startedAt: Date
         var endedAt: Date?
         var recoveryResolvedAt: Date?
         var retention: MeetingRetentionState
@@ -611,6 +703,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             self.audioStorageMode = session.audioStorageMode
             self.requiresEncryptedPersistence = session.requiresEncryptedPersistence
             self.state = session.state
+            self.startedAt = session.startedAt
             self.endedAt = session.endedAt
             self.recoveryResolvedAt = session.recoveryResolvedAt
             self.retention = session.retention
@@ -659,6 +752,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     func delete(id: MeetingSessionID) throws {
         self.tombstonedIDs.insert(id)
+        self.recoveredStarts[id] = nil
         self.parsedSessions[id] = nil
         self.listedSessions[id] = nil
         let directory = self.sessionDirectoryURL(for: id)
@@ -736,6 +830,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         }
         // Ciphertext is complete before Foundation can create an atomic temporary file.
         self.parsedSessions[session.id] = nil
+        self.recoveredStarts[session.id] = nil
         self.listedSessions[session.id] = nil
         try self.atomicPrivateWrite(data, to: self.sessionManifestURL(for: session.id))
         if encrypted { self.encryptedSessionIDs.insert(session.id) }

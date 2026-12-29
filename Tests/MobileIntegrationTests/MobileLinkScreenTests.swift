@@ -270,7 +270,16 @@ final class MobileLinkScreenTests: XCTestCase {
         let full = try await measure(MeetingSessionStore(rootDirectory: root, keepsTranscripts: true), whole: true)
         let reader = MeetingSessionStore(rootDirectory: root)
         let times = try await measure(reader, whole: false)
-        let history = MeetingHistorySnapshot(store: reader, keepsConcealed: true)
+        let fresh = MeetingSessionStore(rootDirectory: root)
+        let before = ProcessInfo.processInfo.systemUptime
+        _ = try await fresh.loadRecoverable()
+        let screen = try await fresh.loadRecentHistory(limit: 16)
+        let elapsed = (ProcessInfo.processInfo.systemUptime - before) * 1_000
+        let fullList = try await fresh.loadHistoryList()
+        XCTAssertEqual(screen, Array(fullList.prefix(16)))
+        XCTAssertEqual(screen.count, 16)
+        XCTAssertEqual(MeetingListSearch.transcriptMatches("sentence 77 123", in: fullList).count, 1)
+        let history = MeetingHistorySnapshot(store: reader, keepsConcealed: true, firstPageSize: 16)
         await history.refresh()
         let first = try XCTUnwrap(history.sessions.first)
         history.open(first.id)
@@ -278,7 +287,7 @@ final class MobileLinkScreenTests: XCTestCase {
         XCTAssertEqual(history.sessions.filter { !$0.transcriptSegments.isEmpty }.count, 1)
         history.open(nil)
         XCTAssertTrue(history.sessions.allSatisfy(\.needsTranscript))
-        let line = "PICHI_MEASURE historyRead100ms=\(times) whole100ms=\(full)"
+        let line = "PICHI_MEASURE historyRead100ms=\(times) whole100ms=\(full) first16ms=\(Int(elapsed))"
         print(line)
         let attachment = XCTAttachment(string: line)
         attachment.name = "history-read-100"
