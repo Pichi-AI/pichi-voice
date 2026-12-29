@@ -91,6 +91,6 @@ A meeting on this Mac can have a video of the call without sound, stored next to
 
 **Download video** saves one file with the picture and the sound of the meeting in the folder you choose. The video in the meeting stays. The downloaded copy is yours to manage: it remains where you saved it after you delete the video, the audio or the whole meeting in Pichi Voice.
 
-**Delete video** asks for confirmation and then removes only this video. The audio and the transcript stay. Close the player first, because a video that is being watched cannot be deleted. Deleting the audio also deletes this video, whether you do it yourself or the audio retention period ends. Deleting the meeting removes it too.
+**Delete video** asks for confirmation and then removes only this video. The audio and the transcript stay. Close the player first: the video cannot be deleted while the meeting is being played, downloaded or shared. Deleting the audio also deletes this video, whether you do it yourself or the audio retention period ends. Deleting the meeting removes it too.
 
 This section does not cover a video whose source you chose yourself, such as a screen or a window. That one stays when the audio is deleted.
