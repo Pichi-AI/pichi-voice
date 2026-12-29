@@ -247,6 +247,13 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
+            // An unconfirmed open is a short-lived candidate. It must not
+            // prevent detection of a different native call after the extension
+            // disappears. Keep any outstanding mute veto until it is resolved.
+            if let pending = self.pendingPage, pending.signal.mute == .unmuted,
+               !pending.canUnmute(at: self.hostTime()) {
+                self.pendingPage = nil
+            }
             if let page = self.boundPage ?? self.pendingPage ?? self.unverifiedMute {
                 // A different tab can show the very same room. Do not pin its
                 // AX document while our only evidence predates a competing call.

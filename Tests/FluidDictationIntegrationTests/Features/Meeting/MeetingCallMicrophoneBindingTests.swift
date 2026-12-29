@@ -199,6 +199,48 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testExpiredUnconfirmedOpenDoesNotHideANewNativeMute() async throws {
+        let clock = TileBindingClock()
+        let origin = mach_absolute_time()
+        let host: @Sendable () -> UInt64 = {
+            origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+        }
+        let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let page = BrowserMuteFixture(konturRoom: "team/previous")
+        let probe = BindingProbe(
+            bundle: BrowserMuteFixture.chrome,
+            url: "https://team.ktalk.ru/next",
+            leave: "Leave meeting",
+            hostTime: host
+        )
+        let states = BindingStates([])
+        let observer = MeetingModuleMicrophoneObserver(
+            application: chrome,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: host,
+            handler: { states.append($0) }
+        )
+        let id = UUID()
+        source.start {}
+        source.receive(42, data: page.event(1, "unmuted"))
+        let initial = try XCTUnwrap(source.observeMicrophone(id: id, application: chrome) { observer.receiveBrowser($0) })
+        observer.start(browser: initial)
+        XCTAssertEqual(states.states, [.unmuted])
+        clock.set(11)
+        let read = expectation(description: "The new window is now the only source")
+        probe.configure([42: ("Turn on microphone", 2)])
+        probe.onRead = { _ in read.fulfill() }
+        observer.requestPoll()
+        await fulfillment(of: [read], timeout: 2)
+        await observer.stop()
+        source.removeMicrophone(id: id)
+        source.stop()
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+    }
+
+    @MainActor
     func testDeferredKonturUnmuteRequiresUninterruptedUniquenessUntilWindowConfirmation() async {
         for scenario in ["live", "brief", "legacy", "expired", "newMute", "sameRoomMute"] {
             let clock = TileBindingClock()
