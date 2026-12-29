@@ -346,6 +346,37 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(self.worker.pendingCount, 0)
     }
 
+    func testExpiredPreparationCannotFailAfterReplacementOrDiscard() async {
+        for discard in [false, true] {
+            let worker = DictionaryAudioLearningService(store: self.store,
+                settings: self.settings,
+                lifetime: 0.1,
+                canProcessHistory: { true })
+            let gate = AsyncStream<Void>.makeStream()
+            let finished = expectation(description: "Only the next request may report missing evidence")
+            XCTAssertTrue(worker.enqueue(entry: self.entry,
+                evidenceID: self.request,
+                isValid: { true },
+                didFail: { XCTFail("Late failure from a retired request") },
+                prepare: {
+                    // The expiry task cancels this wait after freeing the queue slot.
+                    for await _ in gate.stream {}
+                    XCTAssertTrue(Task.isCancelled)
+                    XCTAssertEqual(worker.pendingCount, 0)
+                    if discard { worker.discardPendingEvidence(self.request) }
+                    XCTAssertTrue(worker.enqueue(entry: self.entry,
+                        evidenceID: discard ? UUID() : self.request,
+                        isValid: { true },
+                        didFail: { finished.fulfill() },
+                        prepare: { nil }))
+                    return nil
+                }))
+            await fulfillment(of: [finished], timeout: 3)
+            gate.continuation.finish()
+            await worker.prepareForPrivateProfileTransition()
+        }
+    }
+
     func testDiscardBeforeWorkerStartSkipsRevokedPreparationAndKeepsReplacement() async throws {
         XCTAssertTrue(self.worker.enqueue(entry: self.entry,
             evidenceID: self.request,
