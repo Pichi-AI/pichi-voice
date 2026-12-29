@@ -8,8 +8,14 @@ nonisolated enum ZoomCommunicationModule {
             unmuted: ["Mute my audio", "Выключить мой звук"], prejoin: ["Start"], chords: [.init()], validation: .nativeValidated, allowsSubdomains: true,
             nativeWindowIdentifiers: ["zm.meeting.window.main"])
         return MeetingCommunicationProfiles.registration(descriptor, renderedFactory: { application, binding, onStatus, handler in
-            MeetingMicrophoneMuteMonitor(application: application, controlPlatform: .zoom,
-                renderedStatus: MeetingZoomMuteStatusObserver(), binding: binding, onStatus: onStatus, handler: handler)
+            MeetingMicrophoneMuteMonitor(
+                application: application,
+                controlPlatform: .zoom,
+                renderedStatus: MeetingZoomMuteStatusObserver(participants: MeetingZoomParticipantMonitor()),
+                binding: binding,
+                onStatus: onStatus,
+                handler: handler
+            )
         }, nativeCallStatusFactory: { MeetingZoomMuteStatusObserver() },
         legacyWindowMatcher: { MeetingAppRegistry.isZoomMeetingWindowTitle($0 ?? "") }, allowsLegacyURLDetection: true)
     }

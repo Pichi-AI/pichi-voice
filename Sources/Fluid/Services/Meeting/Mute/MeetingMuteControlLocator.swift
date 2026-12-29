@@ -68,7 +68,7 @@ final nonisolated class MeetingMuteControlLocator {
 
     struct Reader {
         static let timeout: Float = 0.025
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(160))
+        var deadline = ContinuousClock.now.advanced(by: .milliseconds(160))
         var attributesRemaining = 1200
         var nodesRemaining = 480
 

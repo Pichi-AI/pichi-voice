@@ -45,6 +45,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
 
     nonisolated func setPaused(_ paused: Bool) {
         self.pauseGate.setPaused(paused)
+        MeetingCallReadingPause.shared.setPaused(paused)
     }
 
     func preflightPermissions() async throws {
