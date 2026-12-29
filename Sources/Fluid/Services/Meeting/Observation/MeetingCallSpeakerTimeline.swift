@@ -17,7 +17,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     static let maximumSampleGap = 1.5
     private(set) var turns: [Turn] = []
     private(set) var excluded = Set<String>()
-    private var previous: (name: String, time: TimeInterval, pairContext: Bool)?
+    private var previous: (name: String, time: TimeInterval, pairRevision: UInt64?)?
     private var exhausted = false
 
     static func key(_ name: String) -> String {
@@ -29,7 +29,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     }
 
-    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval, confirmedPair: Bool = false) {
+    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval, pairRevision: UInt64? = nil) {
         let last = self.previous
         self.previous = nil
         guard !self.exhausted, time.isFinite, tiles.count <= 64 else { return }
@@ -43,7 +43,8 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             return
         }
         let speaking = tiles.filter(\.isSpeaking)
-        let pair = speaking.isEmpty && confirmedPair
+        let revision = speaking.isEmpty ? pairRevision : nil
+        let pair = revision != nil
         let candidate: MeetingCallSpeakerTile
         if pair {
             guard tiles.count == 2, tiles[0].isOwn != tiles[1].isOwn,
@@ -56,8 +57,9 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         }
         guard !candidate.ambiguousSelf, !candidate.isOwn, let name = candidate.name, Self.validName(name),
               !self.excluded.contains(Self.key(name)) else { return }
-        self.previous = (name, time, pair)
-        guard let last, last.name == name, last.pairContext == pair, time > last.time, time - last.time <= Self.maximumSampleGap,
+        self.previous = (name, time, revision)
+        guard let last, last.name == name, last.pairRevision == revision,
+              time > last.time, time - last.time <= Self.maximumSampleGap,
               last.time >= self.turns.last?.end ?? 0 else { return }
         if let index = self.turns.indices.last, self.turns[index].name == name,
            self.turns[index].pairContext == pair, self.turns[index].end == last.time {

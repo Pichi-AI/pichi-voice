@@ -459,7 +459,9 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
 
     @MainActor
     func testOnlyAFreshPinnedCountFromTheSameConfirmedRoomCanSupportPairContext() async throws {
-        for variant in ["meet", "telemost", "three", "presenting", "unknown", "unselected", "stale", "active", "competing", "legacy", "overflow"] {
+        let variants = ["meet", "telemost", "three", "presenting", "unknown", "unselected",
+                        "stale", "active", "competing", "legacy", "overflow", "reconfirmed"]
+        for variant in variants {
             let clock = TileBindingClock()
             let origin = mach_absolute_time()
             let host: @Sendable () -> UInt64 = {
@@ -505,10 +507,13 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             for index in reads.indices {
                 clock.set(Double(index) + (variant == "stale" ? 5 : 0.1))
                 if index == 2 {
-                    if variant == "competing" {
+                    if variant == "competing" || variant == "reconfirmed" {
                         let second = BrowserMuteFixture()
                         source.receive(42, data: second.event(1, "muted"))
                         source.receive(42, data: second.event(2, "unknown", phase: "ended"))
+                        if variant == "reconfirmed" {
+                            source.receive(42, data: try page.roster(2, pinned: true, count: 2, active: 0, sharing: "inactive"))
+                        }
                     } else if variant == "legacy" || variant == "overflow" {
                         for _ in 0..<(variant == "legacy" ? 1 : 24) {
                             let message = Data("""

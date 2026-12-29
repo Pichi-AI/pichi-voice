@@ -51,7 +51,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
             default: break
             }
             for second in 0...9 {
-                timeline.add(pair, at: Double(100 + second), confirmedPair: variant != "noCount")
+                timeline.add(pair, at: Double(100 + second), pairRevision: variant == "noCount" ? nil : 1)
             }
             for second in 10...15 {
                 let marked = variant != "noMarkers" && (variant != "tooShort" || second >= 13)
@@ -69,17 +69,17 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
     func testPairCannotBridgePauseOrAmbiguousSpeakerAndNeverSpendsTheMarkerMinimum() {
         let pair = [MeetingCallSpeakerTile(name: "Local", isOwn: true), MeetingCallSpeakerTile(name: "Remote")]
         var timeline = MeetingCallSpeakerTimeline()
-        timeline.add(pair, at: 100, confirmedPair: true)
-        timeline.add(pair, at: 101, confirmedPair: true)
+        timeline.add(pair, at: 100, pairRevision: 1)
+        timeline.add(pair, at: 101, pairRevision: 1)
         timeline.add([], at: 101.1)
-        timeline.add(pair, at: 102, confirmedPair: true)
-        timeline.add(pair, at: 103, confirmedPair: true)
+        timeline.add(pair, at: 102, pairRevision: 1)
+        timeline.add(pair, at: 103, pairRevision: 1)
         var both = pair
         both[0].isSpeaking = true
         both[1].isSpeaking = true
-        timeline.add(both, at: 103.2, confirmedPair: true)
-        timeline.add(pair, at: 104, confirmedPair: true)
-        timeline.add(pair, at: 105, confirmedPair: true)
+        timeline.add(both, at: 103.2, pairRevision: 1)
+        timeline.add(pair, at: 104, pairRevision: 1)
+        timeline.add(pair, at: 105, pairRevision: 1)
         XCTAssertEqual(timeline.turns.map(\.start), [100, 102, 104])
         XCTAssertTrue(timeline.turns.allSatisfy { $0.pairContext && $0.end - $0.start == 1 })
         var saved = self.session([(self.first, 0, 5)])

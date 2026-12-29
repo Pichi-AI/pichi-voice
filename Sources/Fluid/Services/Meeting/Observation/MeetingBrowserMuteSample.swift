@@ -25,9 +25,9 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
 
     /// Recheck after an asynchronous tile read. A transient competing call or
     /// saturation invalidates the old count even if it has already disappeared.
-    var pairIsCurrent: Bool {
-        guard self.unique, let activity, let pairRevision else { return false }
-        return activity.pairRevision == pairRevision
+    var currentPairRevision: UInt64? {
+        guard self.unique, let activity, let pairRevision, activity.pairRevision == pairRevision else { return nil }
+        return pairRevision
     }
 
     /// The observer runs off the main actor. A v2 sample's original uniqueness

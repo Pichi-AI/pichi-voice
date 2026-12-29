@@ -308,7 +308,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// A pinned browser page must supply an independent count for the same
     /// verified room within one heartbeat. Never infer speech from this count.
     private func confirmedPair(at time: UInt64) -> MeetingBrowserMuteSample? {
-        guard let page = self.boundPage, page.pairIsCurrent, page.pinned, self.pageConfirmedByWindow,
+        guard let page = self.boundPage, page.currentPairRevision != nil, page.pinned, self.pageConfirmedByWindow,
               page.signal.phase == .connected, page.signal.participants == 2,
               page.signal.activeSpeakers == 0, page.signal.sharing == .inactive,
               time >= page.sampledAt, (self.lastCompetingPage ?? 0) < page.sampledAt,
