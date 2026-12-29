@@ -28,6 +28,9 @@ final class HotkeyProfileSwitchTests: XCTestCase {
             rewriteModeShortcutEnabled: false
         )
         XCTAssertEqual(manager.listenerStatus, .unavailable)
+        XCTAssertEqual(AppServices.shared.hotkeyManager.listenerStatus, .unavailable)
+        XCTAssertFalse(AppServices.shared.hotkeyManager.isEventTapEnabled())
+        XCTAssertFalse(NotchOverlayManager.shared.observesGlobalEscapeForTesting)
         manager.reinitialize()
         await self.settle()
         XCTAssertEqual(manager.listenerStatus, .unavailable)
