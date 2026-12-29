@@ -166,6 +166,7 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     var owesModelCheck = false
     var requiredPreparationTask: Task<Void, Never>?
     var isUIReady = false
+    var isTerminating = false
     var hasRestoredInitialState = false
     var hasRestoredAccount = false
     var accountRestorationAllowed = true
@@ -534,6 +535,40 @@ struct PrivacyIdlePreparationTests {
             try await owner.prepare()
             check(await loader.counts().loads == 2, "An idle failure cannot poison the ordinary recording path")
             try await owner.unload()
+        }
+        // Profile admission can reopen without a scene change or a different model ID.
+        do {
+            var openings = 0, retirements = 0
+            let controller = MeetingIdlePreparationController<UUID>(prepare: {
+                await MainActor.run { openings += 1 }
+                return UUID()
+            }, release: { _ in await MainActor.run { retirements += 1 } })
+            func admission(_ ready: Bool) -> MeetingIdlePreparationController<UUID>.Input {
+                .init(
+                    isSceneActive: true,
+                    isUIReady: ready,
+                    preparationEnabled: true,
+                    configurationIdentity: "a1/one",
+                    hasRecordingActivity: false,
+                    hasOtherModelWork: false
+                )
+            }
+            await controller.update(admission(true))
+            await until { await MainActor.run { openings == 1 } }
+            await controller.update(admission(false))
+            check(retirements == 1, "Concealment must release the previous profile's warm model")
+            await controller.update(admission(true))
+            await until { await MainActor.run { openings == 2 } }
+            check(openings == 2, "Restoring the same selection must give the new profile its own preparation")
+            await controller.update(admission(true))
+            await settle()
+            check(openings == 2, "Ordinary readiness events must not duplicate the restored load")
+            await controller.didReceiveMemoryWarning()
+            await controller.update(admission(false))
+            await controller.update(admission(true))
+            await settle()
+            check(openings == 2 && retirements == 2, "Admission reopening must not reset a memory warning")
+            await controller.shutdown()
         }
         // Foreground lifecycle and memory warning release only an idle-owned resource.
         do {
