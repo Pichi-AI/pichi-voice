@@ -127,8 +127,9 @@ async function drain() {
             event.pinned = false;
         }
         awaitingReply = true;
-        next.posted = true;
         port.postMessage(event);
+        // A synchronous exception means this boundary has never left the worker.
+        next.posted = true;
     } catch {
         if (pending[0] === next) failed();
     }
