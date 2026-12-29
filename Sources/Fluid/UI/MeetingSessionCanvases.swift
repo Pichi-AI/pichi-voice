@@ -1746,18 +1746,20 @@ private struct MeetingTrackHealthRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
-                Label {
-                    Text(self.title)
-                } icon: {
+                // A button inside a Label's icon is folded into the static
+                // accessibility label. Keep manual pause independently operable.
+                HStack(spacing: self.theme.metrics.spacing.xs) {
                     if !self.isPaused, self.mutePresentation.isMonitored {
                         MeetingMicrophoneMuteIndicator(state: self.microphoneMuteState, onToggle: self.onToggleMicrophone)
                     } else {
                         Image(systemName: self.systemImage)
+                            .accessibilityHidden(true)
                     }
+                    Text(self.title)
                 }
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize()
+                .font(self.theme.typography.captionStrong)
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize()
                 MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
                     FluidProgressBar(fraction: self.isPaused || self.mutePresentation.blocksMicrophone ? 0 : Double(level), height: 4)
                         .frame(width: 44)

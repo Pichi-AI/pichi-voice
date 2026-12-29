@@ -481,7 +481,7 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
                 let owner = self.makeCoordinator(store: MeetingSessionStore(rootDirectory: dir), capture: capture, logger: { _ in })
                 var config = mode == .onlineCall ? self.makeOnlineCallConfiguration() : self.makeConfiguration()
                 config.mode = mode
-                config.followCallMicrophone = enabled
+                self.settings.meetingFollowCallMicrophone = enabled
                 XCTAssertFalse(owner.isWaitingForCallMicrophone)
                 _ = try await owner.startRecording(configuration: config)
                 XCTAssertEqual(owner.isWaitingForCallMicrophone, enabled && mode != .inRoom, "\(mode), sync=\(enabled)")
@@ -504,8 +504,8 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             remote.kind = .applicationAudio
             capture.startResult = MeetingCaptureStartResult(tracks: [mic, remote], firstPresentationTime: nil)
             let owner = self.makeCoordinator(store: MeetingSessionStore(rootDirectory: dir), capture: capture, logger: { _ in })
-            var config = self.makeOnlineCallConfiguration()
-            config.followCallMicrophone = true
+            let config = self.makeOnlineCallConfiguration()
+            self.settings.meetingFollowCallMicrophone = true
             let session = try await owner.startRecording(configuration: config)
             let notes = MeetingNotesModel { _, _ in throw CancellationError() }
             notes.show(session)
@@ -519,10 +519,9 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             let waiting = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
             XCTAssertTrue(waiting, "Healthy audio is not proof of a bound call")
             XCTAssertTrue(owner.isWaitingForCallMicrophone)
-            if let button = AccessibilityTree.element("meeting.microphone.recording-toggle", under: host.view) {
-                AccessibilityTree.press(button)
-                _ = await host.settle { !capture.manualMuteRequests.isEmpty }
-            }
+            let button = try XCTUnwrap(AccessibilityTree.element("meeting.microphone.recording-toggle", under: host.view))
+            AccessibilityTree.press(button)
+            _ = await host.settle { !capture.manualMuteRequests.isEmpty }
             XCTAssertEqual(capture.manualMuteRequests, [true])
             capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
             let paused = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
