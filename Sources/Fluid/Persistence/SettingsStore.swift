@@ -50,6 +50,7 @@ final class SettingsStore: ObservableObject {
         #if os(macOS)
         let settings = self.shared
         settings.privateProfileTransitionPending = true
+        await MeetingCalendarConnection.shared.prepareForProfileChange()
         await OnboardingAISetupController.live.prepareForPrivateProfileTransition()
         await AIEnhancementSettingsViewModel.joinPrivateProfileRequests()
         await PrivateAISettingsController.joinPrivateProfileTasks()
@@ -72,6 +73,7 @@ final class SettingsStore: ObservableObject {
     static func privateProfileDidChange() async {
         #if os(macOS)
         self.shared.privateProfileTransitionPending = false
+        MeetingCalendarConnection.shared.restoreProfile()
         OnboardingAISetupController.live.privateProfileDidChange()
         EditModeModelController.privateProfileDidChange()
         await CloudTextProviderAuthorization.shared.resumeAfterPrivateProfileTransition()

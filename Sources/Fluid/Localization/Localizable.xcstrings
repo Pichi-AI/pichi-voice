@@ -1,6 +1,312 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Calendar access is paused. Retry disconnecting to remove the saved key.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar access is paused. Retry disconnecting to remove the saved key."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтение календаря приостановлено. Повторите отключение, чтобы удалить ключ."
+          }
+        }
+      }
+    },
+    "Yandex Calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yandex Calendar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Яндекс Календарь"
+          }
+        }
+      }
+    },
+    "Not configured in this build": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not configured in this build"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход пока не настроен"
+          }
+        }
+      }
+    },
+    "Connect directly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect directly"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключить напрямую"
+          }
+        }
+      }
+    },
+    "Direct sign-in requires a registered app. You can use accounts synced with Apple Calendar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct sign-in requires a registered app. You can use accounts synced with Apple Calendar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для прямого входа нужна регистрация приложения у провайдера. Пока можно подключить аккаунты через Календарь Apple."
+          }
+        }
+      }
+    },
+    "Read only. Choose calendars after signing in. Only invitations with a link to a video meeting are shown.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only. Choose calendars after signing in. Only invitations with a link to a video meeting are shown."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "После входа выберите календари. Приложение только читает их и показывает встречи со ссылкой на комнату ВКС."
+          }
+        }
+      }
+    },
+    "Disconnect this calendar account?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect this calendar account?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отключить аккаунт календаря?"
+          }
+        }
+      }
+    },
+    "The key is removed from this Mac. To revoke the app’s permission, use the provider’s access page.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The key is removed from this Mac. To revoke the app’s permission, use the provider’s access page."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Данные входа будут удалены из Связки ключей на этом Mac. Отозвать разрешение можно в настройках доступа у провайдера."
+          }
+        }
+      }
+    },
+    "Manage access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление доступом"
+          }
+        }
+      }
+    },
+    "Personal Microsoft account": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal Microsoft account"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Личный аккаунт Microsoft"
+          }
+        }
+      }
+    },
+    "Calendar unavailable. Check your connection or disconnect and sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar unavailable. Check your connection or disconnect and sign in again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Календарь недоступен. Проверьте сеть или отключите аккаунт и войдите заново."
+          }
+        }
+      }
+    },
+    "Apple Calendar will no longer be used. Direct connections and recordings already linked are unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Calendar will no longer be used. Direct connections and recordings already linked are unchanged."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Календарь Apple будет отключён. Прямые подключения и уже связанные со встречами записи сохранятся."
+          }
+        }
+      }
+    },
+    "Choose which calendars to read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose which calendars to read."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите календари для поиска встреч."
+          }
+        }
+      }
+    },
+    "Choose calendars": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose calendars"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать календари"
+          }
+        }
+      }
+    },
+    "Some calendars are unavailable. Check calendar settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some calendars are unavailable. Check calendar settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часть календарей недоступна. Проверьте настройки календарей."
+          }
+        }
+      }
+    },
+    "Couldn’t remove calendar access from Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t remove calendar access from Keychain."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить данные входа в календарь из Связки ключей."
+          }
+        }
+      }
+    },
+    "Couldn’t save calendar selection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save calendar selection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить выбор календарей."
+          }
+        }
+      }
+    },
+    "Only invitations with a link to a video meeting are shown.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only invitations with a link to a video meeting are shown."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показываются только встречи со ссылкой на комнату ВКС."
+          }
+        }
+      }
+    },
     "Some audio may be missing. The original tracks are still available.": {
       "extractionState": "manual",
       "localizations": {
