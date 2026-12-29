@@ -9,7 +9,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         for phase in [CommunicationCallState.inCall, .onHold] {
             var selector = try self.selector()
             selector.accept(.rows([Fixture.row(phase)]))
-            XCTAssertEqual(selector.status, .window(Fixture.window), "\(phase)")
+            XCTAssertEqual(selector.status, .source(.window(Fixture.window)), "\(phase)")
         }
         for phase in [CommunicationCallState.indeterminate, .prejoin, .ringing, .ended] {
             var selector = try self.selector()
@@ -26,7 +26,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
             selector.accept(.rows([Fixture.row(.inCall), Fixture.row(.onHold, windowID: 8, processID: 43)]))
             XCTAssertEqual(selector.status, .waiting)
             selector.accept(.rows([Fixture.row(.inCall), Fixture.row(.prejoin, windowID: 8, processID: 43)]))
-            XCTAssertEqual(selector.status, .window(Fixture.window))
+            XCTAssertEqual(selector.status, .source(.window(Fixture.window)))
         }
     }
 
@@ -81,6 +81,21 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(canFind("com.microsoft.teams2"))
     }
 
+    func testTheFrameTitleComesFromTheModuleOfTheChosenWindow() throws {
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registrations.compactMap(\.sharingFrameTitle), ["Annotation - Zoom"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "zoom")?.sharingFrameTitle, "Annotation - Zoom")
+        var selector = try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(sharingFrameTitle: Fixture.frameTitle))
+        XCTAssertNil(selector.sharingFrameTitle)
+        selector.accept(.rows([Fixture.row(.inCall, bundle: Fixture.other, module: "other")]))
+        XCTAssertNotNil(selector.window)
+        XCTAssertNil(selector.sharingFrameTitle)
+        selector.accept(.windowGone)
+        selector.accept(.rows([Fixture.row(.inCall)]))
+        XCTAssertEqual(selector.sharingFrameTitle, Fixture.frameTitle)
+        selector.accept(.rows([Fixture.row(.ended)]))
+        XCTAssertNil(selector.sharingFrameTitle)
+    }
+
     func testAChosenWindowSurvivesEverythingButAnExplicitEnd() throws {
         let kept: [MeetingVideoWindowSelector.Answer] = [
             .unknown, .rows([]), .rows([Fixture.row(.indeterminate)]), .rows([Fixture.row(.inCall)]), .rows([Fixture.row(.onHold)]),
@@ -90,14 +105,14 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         selector.accept(.rows([Fixture.row(.inCall)]))
         for answer in kept {
             selector.accept(answer)
-            XCTAssertEqual(selector.status, .window(Fixture.window), "\(answer)")
+            XCTAssertEqual(selector.status, .source(.window(Fixture.window)), "\(answer)")
         }
         let lost: [MeetingVideoWindowSelector.Answer] = [
             .windowGone, .rows([Fixture.row(.ended)]), .rows([Fixture.row(.prejoin)]), .rows([Fixture.row(.ringing)]),
         ]
         for answer in lost {
             selector.accept(.rows([Fixture.row(.inCall)]))
-            XCTAssertEqual(selector.status, .window(Fixture.window))
+            XCTAssertEqual(selector.status, .source(.window(Fixture.window)))
             selector.accept(answer)
             XCTAssertEqual(selector.status, .waiting, "\(answer)")
         }
@@ -123,7 +138,21 @@ nonisolated enum MeetingVideoWindowFixture {
     static let calls = "com.example.calls", other = "com.example.other", silent = "com.example.silent", browser = "com.example.browser"
     static let window = MeetingVideoWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
 
-    static func modules(allowsVideo: Bool = true) throws -> MeetingCommunicationModuleSnapshot {
+    static let frameTitle = "Example frame"
+    static let shared = MeetingVideoWindow(windowID: 90, processID: 77, bundleIdentifier: "com.example.notes")
+    static let monitor = MeetingVideoMonitor(displayID: 1, frame: .init(x: 0, y: 0, width: 1920, height: 1080))
+    static let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: calls))
+
+    static func frame(_ area: CGRect = monitor.frame) -> MeetingVideoListedWindow {
+        let window = MeetingVideoWindow(windowID: 91, processID: 42, bundleIdentifier: calls)
+        return .init(window: window, layer: 96, frame: area, title: Self.frameTitle, isOnScreen: true)
+    }
+
+    static func sharedRow(_ area: CGRect) -> MeetingVideoListedWindow {
+        .init(window: Self.shared, layer: 0, frame: area, title: nil, isOnScreen: true)
+    }
+
+    static func modules(allowsVideo: Bool = true, sharingFrameTitle: String? = nil) throws -> MeetingCommunicationModuleSnapshot {
         let registrations = try [("calls", Self.calls), ("other", Self.other), ("silent", Self.silent)].map { id, bundle in
             let descriptor = CommunicationModuleDescriptor(
                 id: id,
@@ -141,7 +170,8 @@ nonisolated enum MeetingVideoWindowFixture {
             )
             return MeetingCommunicationModuleRegistration(
                 module: try SemanticCommunicationModule(descriptor: descriptor),
-                allowsCallWindowVideo: allowsVideo && id != "silent"
+                allowsCallWindowVideo: allowsVideo && id != "silent",
+                sharingFrameTitle: id == "calls" ? sharingFrameTitle : nil
             )
         }
         return .init(registry: try .init(modules: registrations.map(\.module)), registrations: registrations)

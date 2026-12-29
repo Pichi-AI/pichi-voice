@@ -157,8 +157,8 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
         } else if self.observation == nil {
             let observation = self.makeObservation(application) { [weak writer] status in
                 switch status {
-                case let .window(window): writer?.show(window)
-                case .waiting: writer?.show(nil)
+                case let .source(.window(window)): writer?.show(window)
+                case .source(.display), .waiting: writer?.show(nil)
                 case .accessibilityDenied: writer?.show(nil, absence: .accessibilityDenied)
                 }
             }

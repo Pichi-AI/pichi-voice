@@ -472,6 +472,22 @@ final class MeetingVideoRecorderTests: XCTestCase {
         XCTAssertEqual(try call.gaps().first?.hasPrefix("diskBehind"), true)
     }
 
+    func testASharedWindowIsCapturedInsteadOfTheHiddenCallWindow() async throws {
+        let call = try VideoCall(self, sharingFrameTitle: Fixture.frameTitle), area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        call.begin()
+        await call.findWindow()
+        call.world.isOnScreen = false
+        call.world.windows = [Fixture.frame(area), Fixture.sharedRow(area)]
+        await call.poll()
+        XCTAssertEqual(call.capture.windows, [Fixture.window, Fixture.shared])
+        XCTAssertEqual(call.recorder.status, .recording)
+        call.world.windows = []
+        await call.poll()
+        XCTAssertEqual(call.capture.windows, [Fixture.window, Fixture.shared, Fixture.window])
+        call.end()
+        await call.settle()
+    }
+
     func testLostWindowDropsWhatWaitsAndAFoundOneGoesOn() async throws {
         let call = try VideoCall(self)
         call.begin()
@@ -1567,13 +1583,15 @@ private final class VideoCall {
         isEnabled: @escaping @MainActor @Sendable @autoclosure () -> Bool = true,
         hasScreenAccess: Bool = true,
         openCapture: MeetingVideoCapture.Open? = nil,
-        store: MeetingSessionStore? = nil
+        store: MeetingSessionStore? = nil,
+        sharingFrameTitle: String? = nil
     ) throws {
         let state = State()
         self.state = state
         self.session = Self.makeSession()
         state.store = store
         self.world.show(["Leave"])
+        self.world.sharingFrameTitle = sharingFrameTitle
         let sources = try self.world.sources(), service = self.service
         self.recorder = MeetingVideoRecorder(
             isEnabled: isEnabled,

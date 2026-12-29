@@ -1,5 +1,4 @@
 import ApplicationServices
-import CoreGraphics
 import Foundation
 import PichiCallObservation
 
@@ -14,18 +13,19 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var clearReader: @Sendable () -> Void = { MeetingCommunicationAXProbe.callWindow.invalidate() }
     var runningOwners: @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners
     var windowExists: @Sendable (MeetingVideoWindow) -> Bool? = Self.windowExists
+    var isOnScreen: @Sendable (MeetingVideoWindow) -> Bool? = MeetingVideoScreenReading.isOnScreen
+    var listWindows: @Sendable () -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows
+    var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
 
     /// Nil when the system gave no answer. A list request for one window omits minimized and hidden windows, a description does not.
     static func windowExists(_ window: MeetingVideoWindow) -> Bool? {
-        var number = UnsafeRawPointer(bitPattern: UInt(window.windowID))
-        guard let numbers = CFArrayCreate(nil, &number, 1, nil),
-              let rows = CGWindowListCreateDescriptionFromArray(numbers) as? [[String: Any]] else { return nil }
+        guard let rows = MeetingVideoScreenReading.description(of: window) else { return nil }
         return rows.contains { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == window.processID }
     }
 }
 
-/// Reports the window of the recorded call. `MeetingCallObservationService` owns the schedule.
+/// Reports the window of the recorded call, or what is shared while that window is hidden. `MeetingCallObservationService` owns the schedule.
 @MainActor
 final class MeetingVideoWindowObservation {
     private enum Lookup {
@@ -37,6 +37,9 @@ final class MeetingVideoWindowObservation {
     private let sources: MeetingVideoWindowSources
     private let onChange: @MainActor (MeetingVideoWindowStatus) -> Void
     private var selector: MeetingVideoWindowSelector
+    /// Nil while the call window itself is recorded.
+    private var sharedSource: MeetingVideoSource?
+    private var lastSharingCheck = -Double.infinity
     private var stopped = false
 
     init(
@@ -51,7 +54,7 @@ final class MeetingVideoWindowObservation {
         self.selector = .init(application: application, modules: sources.modules)
     }
 
-    var status: MeetingVideoWindowStatus { self.selector.status }
+    var status: MeetingVideoWindowStatus { self.sharedSource.map(MeetingVideoWindowStatus.source) ?? self.selector.status }
 
     func start() {
         guard !self.stopped, self.selector.canFindWindow else { return }
@@ -65,15 +68,49 @@ final class MeetingVideoWindowObservation {
         self.sources.clearReader()
     }
 
-    func isDue(at uptime: TimeInterval) -> Bool { !self.stopped && self.selector.isDue(at: uptime) }
+    func isDue(at uptime: TimeInterval) -> Bool {
+        !self.stopped && (self.selector.isDue(at: uptime) || self.isSharingCheckDue(at: uptime))
+    }
 
+    /// Sharing goes first: reading the buttons can be slow.
     func poll(at uptime: TimeInterval) async {
-        guard self.isDue(at: uptime) else { return }
+        if !self.stopped, self.isSharingCheckDue(at: uptime) { await self.checkSharing(at: uptime) }
+        guard !self.stopped, self.selector.isDue(at: uptime) else { return }
         self.selector.begin(at: uptime)
         let answer = await self.read()
         guard !self.stopped else { return }
+        self.update {
+            self.selector.accept(answer)
+            if self.selector.window == nil { self.sharedSource = nil }
+        }
+    }
+
+    private func isSharingCheckDue(at uptime: TimeInterval) -> Bool {
+        uptime - self.lastSharingCheck >= 1 && self.selector.sharingFrameTitle != nil
+    }
+
+    private func checkSharing(at uptime: TimeInterval) async {
+        guard let callWindow = self.selector.window, let frameTitle = self.selector.sharingFrameTitle else { return }
+        self.lastSharingCheck = uptime
+        let sources = self.sources, callSource = MeetingVideoSource.window(callWindow), current = self.sharedSource ?? callSource
+        let source = await Task.detached(priority: .utility) { () -> MeetingVideoSource in
+            guard sources.isOnScreen(callWindow) == false,
+                  let windows = sources.listWindows(), let monitors = sources.listMonitors() else { return callSource }
+            return MeetingVideoShareSelector.source(
+                callWindow: callWindow,
+                current: current,
+                sharingFrameTitle: frameTitle,
+                windows: windows,
+                monitors: monitors
+            )
+        }.value
+        guard !self.stopped else { return }
+        self.update { self.sharedSource = source == callSource ? nil : source }
+    }
+
+    private func update(_ change: () -> Void) {
         let previous = self.status
-        self.selector.accept(answer)
+        change()
         if self.status != previous { self.onChange(self.status) }
     }
 

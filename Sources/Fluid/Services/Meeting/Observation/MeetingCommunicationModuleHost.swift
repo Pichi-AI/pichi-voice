@@ -9,6 +9,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
     var allowsCallWindowVideo = false
+    /// Title of the window that this program draws around a shared window or screen. Nil: video keeps to the call window.
+    var sharingFrameTitle: String? = nil
     /// A native adapter can prove a connected local call when its toolbar is hidden.
     /// The host creates an attempt-local reader; it adds no polling loop or image capture.
     var nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil
@@ -117,10 +119,10 @@ nonisolated enum MeetingCommunicationProfiles {
         nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil,
         legacyWindowMatcher: (@Sendable (String?) -> Bool)? = nil,
         renderedBundleIdentifiers: [String]? = nil, allowsLegacyURLDetection: Bool = false,
-        allowsCallWindowVideo: Bool = false) -> MeetingCommunicationModuleRegistration? {
+        allowsCallWindowVideo: Bool = false, sharingFrameTitle: String? = nil) -> MeetingCommunicationModuleRegistration? {
         do { return .init(module: try SemanticCommunicationModule(descriptor: descriptor),
                           renderedFactory: renderedFactory, renderedBundleIdentifiers: renderedBundleIdentifiers ?? descriptor.nativeBundleIdentifiers,
-                          allowsCallWindowVideo: allowsCallWindowVideo,
+                          allowsCallWindowVideo: allowsCallWindowVideo, sharingFrameTitle: sharingFrameTitle,
                           nativeCallStatusFactory: nativeCallStatusFactory, allowsLegacyURLDetection: allowsLegacyURLDetection, legacyWindowMatcher: legacyWindowMatcher) }
         catch {
             DebugLogger.shared.warning("Invalid communication module: \(descriptor.id)", source: "MeetingCallObservation")

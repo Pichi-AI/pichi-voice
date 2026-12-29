@@ -11,7 +11,7 @@ nonisolated struct MeetingVideoWindow: Equatable {
 }
 
 nonisolated enum MeetingVideoWindowStatus: Equatable {
-    case window(MeetingVideoWindow)
+    case source(MeetingVideoSource)
     case waiting
     case accessibilityDenied
 }
@@ -38,7 +38,13 @@ nonisolated struct MeetingVideoWindowSelector {
     }
 
     var window: MeetingVideoWindow? {
-        if case let .window(window) = self.status { window } else { nil }
+        if case let .source(.window(window)) = self.status { window } else { nil }
+    }
+
+    /// Nil when there is no call window yet or its module does not name the frame.
+    var sharingFrameTitle: String? {
+        guard let bundleIdentifier = self.window?.bundleIdentifier else { return nil }
+        return self.modules.registrations.first { self.allows($0.module.descriptor.id, bundleIdentifier) }?.sharingFrameTitle
     }
 
     var canFindWindow: Bool {
@@ -86,7 +92,7 @@ nonisolated struct MeetingVideoWindowSelector {
                 }
             } else {
                 let calls = rows.filter(self.isRecordableCall)
-                self.status = calls.count == 1 ? .window(Self.window(of: calls[0])) : .waiting
+                self.status = calls.count == 1 ? .source(.window(Self.window(of: calls[0]))) : .waiting
             }
         }
         if self.window != nil { self.searchingSince = nil } else if wasDenied { self.searchingSince = self.lastRequest }
