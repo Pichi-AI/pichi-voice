@@ -184,11 +184,12 @@ nonisolated enum MeetingRecordingLibrary {
         let (file, contents) = try self.open(url)
         defer { close(file) }
         guard let track = contents.tracks.first(where: { $0.number == number }) else { throw Container.Failure.unknownTrack }
+        // Check both ends before adding the lead-in or subtracting one from an empty range.
+        guard !frames.isEmpty, frames.lowerBound >= -track.leadIn else { throw Container.Failure.damaged }
+        guard frames.upperBound <= contents.lastFrame(of: number) else { throw Container.Failure.notYetWritten }
         let runs = contents.runs[number] ?? []
         let first = (frames.lowerBound + track.leadIn) / Container.framesPerPacket
         let last = (frames.upperBound - 1 + track.leadIn) / Container.framesPerPacket
-        guard !frames.isEmpty, frames.lowerBound >= -track.leadIn else { throw Container.Failure.damaged }
-        guard last < contents.packetCount(of: number) else { throw Container.Failure.notYetWritten }
         if syncing, fcntl(file, F_FULLFSYNC) != 0, fsync(file) != 0 { throw Container.Failure.writeFailed(errno) }
         var hash = SHA256(), bytes: Int64 = 0, packet = first
         while packet <= last {

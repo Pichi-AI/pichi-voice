@@ -35,6 +35,11 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             PrivateProfileStorage.select(profile)
             let store = PrivateProfileMeetingStore()
             let history = MeetingHistorySnapshot { try await store.loadHistory() }
+            let page = try await store.loadRecentHistory(limit: 1)
+            let whole = try await store.loadHistoryList()
+            if whole.count > 1 || !page.isEmpty {
+                XCTAssertEqual(page, Array(whole.prefix(1)))
+            }
             await history.refresh()
             XCTAssertTrue(history.hasLoaded)
             XCTAssertNil(history.errorMessage)

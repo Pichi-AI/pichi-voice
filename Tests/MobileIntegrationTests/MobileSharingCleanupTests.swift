@@ -78,7 +78,9 @@ final class MobileSharingCleanupTests: XCTestCase {
         meeting.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic",
                                      format: nil, timebase: timebase, health: .waiting, chunks: [])]
         let saved = meeting, store = MeetingSessionStore(rootDirectory: fixtureRoot.appendingPathComponent("meetings", isDirectory: true))
-        try await store.save(saved)
+        // A new fixture has no previous manifest or captured file. Admit it as
+        // a new meeting before testing the overlay of a pending rename.
+        try await store.create(saved)
         let snapshot = MeetingHistorySnapshot(keepsConcealed: true, load: { [saved] })
         await snapshot.refresh()
         let title = try XCTUnwrap(snapshot.showTitle("Новое название", for: saved.id))

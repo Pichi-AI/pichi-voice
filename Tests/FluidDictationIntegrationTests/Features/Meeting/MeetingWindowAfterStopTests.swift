@@ -560,12 +560,21 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         })
         XCTAssertEqual(reports, Array(repeating: MeetingFailureOperation.save, count: refusals))
         XCTAssertFalse(lines.contains { $0.contains("Typed title") }, "Logs must not carry the title")
+
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        await coordinator.sweepExpiredAudio()
+        let afterExpiry = try await store.load(id: session.id)
+        XCTAssertNotNil(afterExpiry?.retention.audioDeletedAt)
+        XCTAssertEqual(coordinator.latestCompletedSession?.title, "Typed title")
+        XCTAssertEqual(afterExpiry?.title, "Typed title")
+        XCTAssertEqual(afterExpiry?.transcriptSegments.map(\.text), ["Final transcript after processing"])
+        await coordinator.shutdownForTermination()
     }
 
     // MARK: - Background processing
 
     /// A meeting with saved audio in the store, ready to be transcribed again.
-    private func storeRetryable(in store: MeetingSessionStore, title: String) async throws -> MeetingSession {
+    private func storeRetryable(in store: any MeetingSessionStoring, title: String) async throws -> MeetingSession {
         var session = self.makeSession(state: .interrupted, endedAt: Date(),
             audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
         session.title = title
@@ -992,6 +1001,175 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     /// A recording that starts while the finished result is being saved puts the meeting aside with its old
     /// transcript. A completed attempt left in it would show the meeting as done after a restart.
     func testMeetingPutAsideDuringTheSaveOfItsResultIsNotRecordedAsTranscribed() async throws {
+        try await self.checkCancellationDuringSave(replacementID: nil)
+    }
+
+    func testRefusedNotesAfterFirstLiveResultWriteRollbackThatResultOnDisk() async throws {
+        try await self.checkRefusedNotes(terminating: false)
+    }
+
+    func testTerminationDuringRefusedNotesKeepsWrittenAttemptAndLastNote() async throws {
+        try await self.checkRefusedNotes(terminating: true)
+    }
+
+    private func checkRefusedNotes(terminating: Bool) async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let inner = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: inner)
+        let source = self.makeCorrectionSession(state: .interrupted).session
+        try await inner.create(source)
+        try await self.writeFinalizedChunkFiles(of: source, in: inner)
+        let processing = GatedProcessingController()
+        let replacement = UUID()
+        processing.replacementID = replacement
+        processing.openGate()
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        await store.holdCompletedSaves()
+        let retry = Task { try await coordinator.retryProcessing(sessionID: source.id) }
+        try await self.waitUntil("The first completed copy must be inside its save") { await store.isHolding }
+        _ = try await coordinator.updateNotes(sessionID: source.id, to: "New note")
+        await store.refuseNextCompletedNotes(onCancellation: terminating)
+        await store.openGate()
+        if terminating {
+            try await self.waitUntil("The second save must wait for shutdown to cancel Retry") { await store.isHolding }
+            await coordinator.shutdownForTermination()
+        }
+        do {
+            _ = try await retry.value
+            XCTFail("The failure to save live notes must be reported")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteUnknown)
+        }
+        let restored = try await MeetingSessionStore(rootDirectory: dir).loadTranscript(id: source.id)
+        XCTAssertEqual(restored?.state, terminating ? .interrupted : .failed)
+        XCTAssertEqual(restored?.processingAttempts.last?.id, replacement)
+        if terminating {
+            XCTAssertEqual(restored?.events.last?.kind, .appTermination)
+            XCTAssertNil(restored?.processingAttempts.last?.completedAt)
+        } else {
+            XCTAssertNotNil(restored?.processingAttempts.last?.errorCode)
+        }
+        XCTAssertEqual(restored?.transcriptSegments, source.transcriptSegments)
+        XCTAssertEqual(restored?.notes, "New note")
+        await coordinator.shutdownForTermination()
+    }
+
+    func testPuttingAsideACommittedLiveResultKeepsItsIdentityAndDropsItsTranscript() async throws {
+        try await self.checkCancellationDuringSave(replacementID: UUID())
+    }
+
+    func testFirstResultErrorUsesOnlyTheMatchingWrittenAttemptWithoutReloadingAudio() async throws {
+        enum Outcome: CaseIterable { case refused, written, otherAttempt, otherOwner }
+        for outcome in Outcome.allCases {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let inner = MeetingSessionStore(rootDirectory: dir)
+            let store = GatedSaveStore(inner: inner)
+            let source = try await self.storeRetryable(in: inner, title: "First")
+            let processing = GatedProcessingController()
+            let replacement = UUID()
+            processing.replacementID = replacement
+            processing.segments = self.transcript(of:)
+            processing.openGate()
+            let coordinator = self.makeCoordinator(store: store, processing: processing)
+            await store.holdCompletedSaves(afterWriting: outcome != .refused)
+            let retry = Task { try await coordinator.retryProcessing(sessionID: source.id) }
+            try await self.waitUntil("The first result save must be in flight") { await store.isHolding }
+            let pending = try XCTUnwrap(coordinator.activeSession?.processingAttempts.last?.id)
+            let fullReads = await store.fullReads
+            _ = try await coordinator.updateNotes(sessionID: source.id, to: "Latest")
+            let disk = try await MeetingSessionStore(rootDirectory: dir).loadTranscript(id: source.id)
+            var written = try XCTUnwrap(disk)
+            XCTAssertEqual(written.processingAttempts.last?.id, outcome == .refused ? pending : replacement)
+            switch outcome {
+            case .refused, .written:
+                await store.failHeldSave()
+            case .otherAttempt:
+                let index = try XCTUnwrap(written.processingAttempts.indices.last)
+                written.processingAttempts[index].asrModel = "unrelated"
+                await store.failHeldSave(readingBack: written)
+            case .otherOwner:
+                written.profileOwnership = MeetingProfileOwnership(
+                    profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil
+                )
+                await store.failHeldSave(readingBack: written)
+            }
+            do {
+                _ = try await retry.value
+                XCTFail("The write error must reach the caller")
+            } catch let error as CocoaError {
+                XCTAssertEqual(error.code, .fileWriteUnknown)
+            }
+            let readsAfterError = await store.fullReads
+            XCTAssertEqual(readsAfterError, fullReads, "Reconciliation must not load the audio")
+            let restored = try await MeetingSessionStore(rootDirectory: dir).loadTranscript(id: source.id)
+            XCTAssertEqual(coordinator.activeSession?.processingAttempts.last?.id, outcome == .written ? replacement : pending)
+            if outcome == .otherAttempt || outcome == .otherOwner {
+                XCTAssertEqual(restored?.state, .completed, "The stale rollback must not overwrite the unmatched result")
+                XCTAssertEqual(restored?.processingAttempts.last?.id, replacement)
+            } else {
+                XCTAssertEqual(restored?.state, .failed)
+                XCTAssertEqual(restored?.processingAttempts.last?.id, outcome == .written ? replacement : pending)
+                XCTAssertNotNil(restored?.processingAttempts.last?.errorCode)
+                XCTAssertEqual(restored?.transcriptSegments, source.transcriptSegments)
+                XCTAssertEqual(restored?.notes, "Latest")
+            }
+            await coordinator.shutdownForTermination()
+        }
+    }
+
+    func testCancelledRetryInReopenedProfilePersistsNoteAndRollbackBeforeNextRecording() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        let profile = try PrivateProfileStorage.proposed(
+            context: .init(
+                identity: .init(issuer: "https://identity.invalid/retry", subject: "test", internalUserID: "test"),
+                organizationID: "organization",
+                workspaceID: "workspace",
+                generation: UUID()
+            ),
+            generation: UUID(),
+            legacyRootDirectory: dir
+        )
+        let owner = MeetingProfileOwnership(profile: profile)
+        PrivateProfileStorage.select(profile)
+        // A fresh facade has no capture admission for this recording.
+        let source = try await self.storeRetryable(in: PrivateProfileMeetingStore(), title: "First")
+        let store = GatedSaveStore(inner: PrivateProfileMeetingStore())
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let processing = GatedProcessingController()
+        let replacement = UUID()
+        processing.replacementID = replacement
+        processing.segments = self.transcript(of:)
+        processing.openGate()
+        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
+        await store.holdCompletedSaves(afterWriting: true)
+        let retry = Task { try await coordinator.retryProcessing(sessionID: source.id) }
+        try await self.waitUntil("The completed result must be on disk") { await store.isHolding }
+        _ = try await coordinator.updateNotes(sessionID: source.id, to: "Late note", expectedOwnership: owner)
+        let start = Task { try await coordinator.startRecording(configuration: self.makeRecordingConfiguration()) }
+        try await self.waitUntil("Start must cancel the profile's retry") { coordinator.waitingProcessing.contains(source.id) }
+        await store.openGate()
+        _ = try await start.value
+        _ = try await retry.value
+        let saved = try await PrivateProfileMeetingStore().loadTranscript(id: source.id)
+        XCTAssertEqual(saved?.profileOwnership, owner)
+        XCTAssertEqual(saved?.state, .interrupted)
+        XCTAssertEqual(saved?.processingAttempts.last?.id, replacement)
+        XCTAssertEqual(saved?.processingAttempts.last?.errorCode, "cancelled")
+        XCTAssertEqual(saved?.transcriptSegments, source.transcriptSegments)
+        XCTAssertEqual(saved?.notes, "Late note")
+        XCTAssertEqual(saved?.audioTracks.first?.chunks.first?.id, source.audioTracks.first?.chunks.first?.id)
+        await coordinator.shutdownForTermination()
+    }
+
+    private func checkCancellationDuringSave(replacementID: UUID?) async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let inner = MeetingSessionStore(rootDirectory: dir)
@@ -1002,6 +1180,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
         capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
         let processing = GatedProcessingController()
+        processing.replacementID = replacementID
         processing.stageBeforeGate = .transcribing
         processing.segments = self.transcript(of:)
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
@@ -1018,6 +1197,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
 
         let putAside = try await inner.load(id: first.id)
         XCTAssertEqual(putAside?.state, .interrupted)
+        if let replacementID {
+            XCTAssertEqual(putAside?.processingAttempts.last?.id, replacementID)
+            processing.replacementID = nil
+        }
         XCTAssertEqual(putAside?.processingAttempts.isEmpty, false)
         XCTAssertEqual(putAside?.processingAttempts.contains { $0.completedAt != nil && $0.errorCode == nil }, false,
                        "No attempt may claim a transcript that was not kept")
@@ -1250,7 +1433,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     }
 
     /// The store checks chunk files when it restores a session, so finalized audio has them on disk.
-    private func writeFinalizedChunkFiles(of session: MeetingSession, in store: MeetingSessionStore) async throws {
+    private func writeFinalizedChunkFiles(of session: MeetingSession, in store: any MeetingSessionStoring) async throws {
         let directory = try await store.sessionDirectory(for: session.id)
         for chunk in session.audioTracks.flatMap(\.chunks) {
             let fileURL = chunk.fileURL(relativeTo: directory)
@@ -1364,6 +1547,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
     var completedSegments: [MeetingTranscriptSegment] = []
     var completedSpeakers: [MeetingSessionSpeaker] = []
     var stageBeforeGate: MeetingProcessingStage?
+    var replacementID: UUID?
     /// Builds each meeting's own result instead of the fixed `completedSegments`.
     var segments: ((MeetingSession) -> [MeetingTranscriptSegment])?
     private(set) var processedIDs: [MeetingSessionID] = []
@@ -1392,7 +1576,7 @@ private final class GatedProcessingController: MeetingProcessingControlling {
         if let stageBeforeGate { progress(stageBeforeGate) }
         if !self.failuresBeforeGate.isEmpty { throw self.failuresBeforeGate.removeFirst() }
         // Mirrors the real pipeline's convention of reusing the still-open attempt's id.
-        let attemptID = session.processingAttempts.last(where: { $0.completedAt == nil })?.id ?? UUID()
+        let attemptID = self.replacementID ?? session.processingAttempts.last(where: { $0.completedAt == nil })?.id ?? UUID()
         if !self.isOpen {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { gate in
@@ -1475,17 +1659,38 @@ private struct MaskingRedactor: TranscriptTextRedacting {
 /// A real store whose write of a finished meeting can be held, so a test can act inside that save,
 /// and which can refuse the writes that carry one title.
 private actor GatedSaveStore: MeetingSessionStoring {
-    private let inner: MeetingSessionStore
+    private let inner: any MeetingSessionStoring
     private var holdsCompletedSaves = false
-    private var heldSave: CheckedContinuation<Void, Never>?
+    private var holdsAfterWriting = false
+    private var heldSave: CheckedContinuation<Void, Error>?
+    private var otherReadback: MeetingSession?
+    private(set) var fullReads = 0
+    private var refusesNotes = false
+    private var waitsForCancellation = false
     private var refusedTitle: String?
     private var refusalsLeft = 0
     private(set) var saveCount = 0
     var isHolding: Bool { self.heldSave != nil }
 
-    init(inner: MeetingSessionStore) { self.inner = inner }
+    init(inner: any MeetingSessionStoring) { self.inner = inner }
 
-    func holdCompletedSaves() { self.holdsCompletedSaves = true }
+    func holdCompletedSaves(afterWriting: Bool = false) {
+        self.holdsCompletedSaves = true
+        self.holdsAfterWriting = afterWriting
+    }
+
+    func failHeldSave(readingBack other: MeetingSession? = nil) {
+        self.otherReadback = other
+        self.holdsCompletedSaves = false
+        self.heldSave?.resume(throwing: CocoaError(.fileWriteUnknown))
+        self.heldSave = nil
+    }
+
+    func refuseNextCompletedNotes(onCancellation: Bool) {
+        self.refusesNotes = true
+        self.waitsForCancellation = onCancellation
+    }
+
     func openGate() {
         self.holdsCompletedSaves = false
         self.heldSave?.resume()
@@ -1499,18 +1704,43 @@ private actor GatedSaveStore: MeetingSessionStoring {
 
     func save(_ session: MeetingSession) async throws {
         self.saveCount += 1
+        if self.refusesNotes, session.state == .completed, session.notes != nil {
+            self.refusesNotes = false
+            if self.waitsForCancellation {
+                try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { self.heldSave = $0 }
+                } onCancel: {
+                    Task { await self.openGate() }
+                }
+            }
+            throw CocoaError(.fileWriteUnknown)
+        }
         if self.refusalsLeft > 0, session.title == self.refusedTitle {
             self.refusalsLeft -= 1
             throw CocoaError(.fileWriteUnknown)
         }
         if self.holdsCompletedSaves, session.state == .completed {
-            await withCheckedContinuation { self.heldSave = $0 }
+            if self.holdsAfterWriting { try await self.inner.save(session) }
+            try await withCheckedThrowingContinuation { self.heldSave = $0 }
+            if self.holdsAfterWriting { return }
         }
         try await self.inner.save(session)
     }
 
+    func captureOwnership(for id: MeetingSessionID, configuration: MeetingCaptureConfiguration) async throws -> MeetingProfileOwnership? {
+        try await self.inner.captureOwnership(for: id, configuration: configuration)
+    }
+
     func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
+    func load(id: MeetingSessionID) async throws -> MeetingSession? {
+        self.fullReads += 1
+        return try await self.inner.load(id: id)
+    }
+
+    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
+        if let otherReadback { return otherReadback }
+        return try await self.inner.loadTranscript(id: id)
+    }
     func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
     func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
     func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }

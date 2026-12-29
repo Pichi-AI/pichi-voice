@@ -116,7 +116,7 @@ final class MeetingShownCorrectionTests: XCTestCase {
         let snapshot = await self.loaded([meeting])
         let missing = try await snapshot.storedSource(of: meeting, in: store)
         XCTAssertNil(missing, "Nothing is stored yet")
-        try await store.save(meeting)
+        try await store.create(meeting)
         let speaker = try XCTUnwrap(meeting.speakers.first)
         _ = try snapshot.showEdit(of: meeting, self.correction(of: 0, in: meeting, to: "1"))
         _ = try snapshot.showEdit(of: meeting) { try $0.apply(MeetingSpeakerEdits(names: [speaker.id: "Renamed Ada"])) }

@@ -74,6 +74,86 @@ final class MobileRecordingDeletionTests: XCTestCase {
         XCTAssertEqual(remaining.map(\.id), [selected.id])
     }
 
+    func testOnlyConfirmedRetentionChangeExpiresOlderAudioWithSavingOff() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.close() }
+        let older = try await fixture.storedAudio(daysAgo: 10)
+        let recent = try await fixture.storedAudio(daysAgo: 1)
+        fixture.settings.meetingSaveAudio = false
+        fixture.settings.meetingAudioRetentionPolicy = .days30
+        var selection = MobileAudioRetentionSelection()
+        let publications = fixture.publications()
+        selection.select(.days7, settings: fixture.settings, publications: publications)
+        let dismissed = try XCTUnwrap(selection.pending)
+        XCTAssertTrue(selection.isPresented)
+        XCTAssertEqual(fixture.settings.meetingAudioRetentionPolicy, .days30)
+        await fixture.coordinator.sweepExpiredAudio()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: older.url.path))
+
+        selection.cancel()
+        selection.confirm(dismissed, settings: fixture.settings, publications: publications)
+        XCTAssertFalse(selection.isPresented)
+        XCTAssertEqual(fixture.settings.meetingAudioRetentionPolicy, .days30)
+        selection.select(.days7, settings: fixture.settings, publications: publications)
+        let confirmed = try XCTUnwrap(selection.pending)
+        selection.confirm(dismissed, settings: fixture.settings, publications: publications)
+        XCTAssertEqual(selection.pending?.id, confirmed.id)
+        XCTAssertEqual(fixture.settings.meetingAudioRetentionPolicy, .days30)
+        selection.confirm(confirmed, settings: fixture.settings, publications: publications)
+        XCTAssertFalse(selection.isPresented)
+        XCTAssertEqual(fixture.settings.meetingAudioRetentionPolicy, .days7)
+        XCTAssertFalse(fixture.settings.meetingSaveAudio)
+
+        // This is the sweep MobileMeetingRoot schedules on the committed policy change.
+        await fixture.coordinator.sweepExpiredAudio()
+        let reopened = MeetingSessionStore(rootDirectory: fixture.root)
+        let expired = try await reopened.load(id: older.session.id)
+        let kept = try await reopened.load(id: recent.session.id)
+        XCTAssertNotNil(expired?.retention.audioDeletedAt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: older.url.path))
+        XCTAssertEqual(expired?.transcriptSegments, older.session.transcriptSegments)
+        XCTAssertTrue(kept?.hasFinalizedAudio == true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recent.url.path))
+    }
+
+    func testRetentionRejectsRetiredProfileOrChangedSourceAndAllowsExtensions() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.close() }
+        var selection = MobileAudioRetentionSelection()
+        let publications = fixture.publications()
+        let settings = fixture.settings
+        settings.meetingAudioRetentionPolicy = .days7
+        selection.select(.days30, settings: settings, publications: publications)
+        XCTAssertNil(selection.pending)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .days30)
+
+        selection.select(.afterTranscription, settings: settings, publications: publications)
+        let stale = try XCTUnwrap(selection.pending)
+        settings.meetingAudioRetentionPolicy = .never
+        selection.confirm(stale, settings: settings, publications: publications)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .never)
+        XCTAssertNil(selection.pending)
+
+        selection.select(.days7, settings: settings, publications: publications)
+        let previousProfile = try XCTUnwrap(selection.pending)
+        publications.cancel()
+        publications.resume()
+        selection.confirm(previousProfile, settings: settings, publications: publications)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .never)
+        XCTAssertNil(selection.pending)
+
+        selection.select(.days30, settings: settings, publications: publications)
+        let retired = try XCTUnwrap(selection.pending)
+        fixture.profileRevision = UUID()
+        selection.confirm(retired, settings: settings, publications: publications)
+        XCTAssertFalse(selection.isPresented)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .never)
+        publications.cancel()
+        selection.select(.days7, settings: settings, publications: publications)
+        XCTAssertNil(selection.pending)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .never)
+    }
+
     private var foreignOwnership: MeetingProfileOwnership {
         .init(profileID: "other-account", issuer: "https://identity.invalid", subject: "other",
               internalUserID: "other", organizationID: "org", workspaceID: "workspace")
@@ -83,19 +163,94 @@ final class MobileRecordingDeletionTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "RecordingDeletion.\(UUID().uuidString)"
         let defaults: UserDefaults
+        let settings: SettingsStore
+        var profileRevision = UUID()
         let store: MeetingSessionStore
         let services: AppServices
         var coordinator: MeetingSessionCoordinator { services.meetingSessionCoordinator }
 
         init() throws {
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            let settings = SettingsStore(defaults: defaults)
+            settings = SettingsStore(defaults: defaults)
             settings.meetingAudioRetentionPolicy = .never
             store = MeetingSessionStore(rootDirectory: root)
             // close() shuts these services down, and their termination is final. An owned residency keeps
             // it from closing model admission of the process-wide coordinator for every later test.
             services = AppServices(store: store, settings: settings,
                                    meetingModelResidency: MeetingModelResidencyCoordinator())
+        }
+
+        func publications() -> MobilePrivatePublicationTasks {
+            let profile = PrivateProfileSnapshot(
+                id: "synthetic",
+                context: nil,
+                generation: UUID(),
+                rootDirectory: root,
+                legacyRootDirectory: root,
+                isReadable: true
+            )
+            return MobilePrivatePublicationTasks(capture: {
+                .init(profile: profile, projectionRevision: self.profileRevision)
+            }, validate: { $0.profile == profile && $0.projectionRevision == self.profileRevision })
+        }
+
+        func storedAudio(daysAgo: Int) async throws -> (session: MeetingSession, url: URL) {
+            let configuration = MeetingCaptureConfiguration(
+                mode: .inRoom,
+                title: "Synthetic retention",
+                microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"),
+                audioStorageMode: .retainedFiles,
+                piiRedactionEnabled: false
+            )
+            var session = MeetingSession(
+                configuration: configuration,
+                startedAt: Date().addingTimeInterval(-Double(daysAgo) * 86_400),
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+            )
+            session.state = .completed
+            session.profileOwnership = .guest
+            session.endedAt = session.startedAt.addingTimeInterval(1)
+            let chunk = MeetingAudioChunk(
+                id: UUID(),
+                sequence: 0,
+                relativeFilePath: "tracks/microphone/chunk_0.caf",
+                presentationStart: .init(value: 0, timescale: 1),
+                presentationEnd: .init(value: 1, timescale: 1),
+                discontinuities: [],
+                sha256: "abc123",
+                byteCount: 128,
+                finalizationState: .finalized
+            )
+            let track = MeetingAudioTrack(
+                id: UUID(),
+                kind: .microphone,
+                sourceIdentifier: "synthetic",
+                sourceDisplayName: "Synthetic",
+                format: nil,
+                timebase: session.timebase,
+                health: .waiting,
+                chunks: [chunk]
+            )
+            session.audioTracks = [track]
+            session.transcriptSegments = [.init(
+                id: UUID(),
+                start: chunk.presentationStart,
+                end: chunk.presentationEnd,
+                sourceTrackID: track.id,
+                speakerID: nil,
+                text: "Test",
+                originalText: "Test",
+                revision: 1,
+                status: .final,
+                overlap: .none,
+                completeness: .complete
+            )]
+            try await store.create(session)
+            let directory = try await store.sessionDirectory(for: session.id)
+            let url = chunk.fileURL(relativeTo: directory)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 7, count: 128).write(to: url)
+            return (session, url)
         }
 
         func save(_ title: String) async throws -> MeetingSession {

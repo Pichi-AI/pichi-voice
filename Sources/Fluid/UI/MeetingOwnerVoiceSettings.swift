@@ -334,8 +334,14 @@ final class MeetingOwnerVoiceEnrollmentModel: ObservableObject, PrivateProfileTr
         guard self.isProfileVisible, self.operation == nil else { return }
         self.phase = .saving
         self.operation = Task {
-            do { try await self.service.delete(); self.hasProfile = false; self.draft = nil }
-            catch { if self.isProfileVisible, !(error is CancellationError) { self.error = Self.message(for: error) } }
+            do {
+                try await self.service.delete()
+                // Discard any idle weights and captured enrollment snapshot. A recording
+                // that already claimed its own frozen evidence keeps that separate lease.
+                await self.modelResidency.retireIdlePreparation()
+                self.hasProfile = false
+                self.draft = nil
+            } catch { if self.isProfileVisible, !(error is CancellationError) { self.error = Self.message(for: error) } }
             self.phase = .idle
             self.operation = nil
         }

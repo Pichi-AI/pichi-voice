@@ -858,6 +858,31 @@ final class MobileNavigationUITests: XCTestCase {
         XCTAssertEqual(mask.value as? String, changedMask)
         XCTAssertEqual(save.value as? String, "0")
         capture("voice-mask-storage-off")
+
+        // Turning off future captures must leave control over previously saved audio.
+        // Exercise dismissal here. Only isolated synthetic XCTest stores confirm deletion.
+        let retention = app.descendants(matching: .any)["privacy.retention"].firstMatch
+        XCTAssertTrue(retention.waitForExistence(timeout: 5) && retention.isHittable)
+        let initialRetention = retention.value as? String ?? retention.label
+        let after = russian ? "После расшифровки" : "After transcription"
+        let sevenDays = russian ? "7 дней" : "7 days"
+        let proposed = initialRetention.contains(after) ? sevenDays : after
+        retention.tap()
+        let choice = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", proposed)).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5) && choice.isHittable)
+        capture("retention-options")
+        choice.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", proposed)).firstMatch.exists)
+        XCTAssertTrue(alert.buttons["privacy.retention.confirm"].exists || alert.buttons[russian ? "Изменить" : "Change"].exists)
+        capture("retention-confirm")
+        alert.buttons[russian ? "Отмена" : "Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(retention.value as? String ?? retention.label, initialRetention)
+        XCTAssertEqual(save.value as? String, "0")
+        capture("retention-cancelled")
+
         try tapNativeSwitch(saveID)
         XCTAssertEqual(mask.value as? String, changedMask)
         if changedMask == "0" { try tapNativeSwitch(maskID) }
