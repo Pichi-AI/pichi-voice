@@ -4286,8 +4286,18 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
+                let resultID = completedAttempt.id
                 try await self.savePipelineCopy(&session) {
-                    savedResultAttemptID = completedAttempt.id
+                    savedResultAttemptID = resultID
+                    // Termination joins this write after invalidating the generation. Give its
+                    // active copy only the replacement ID, never the unaccepted transcript.
+                    guard var active = self.activeSession, active.id == inputSession.id,
+                          active.profileOwnership == inputSession.profileOwnership,
+                          let index = active.processingAttempts.indices.last,
+                          active.processingAttempts[index].id == inputSession.processingAttempts.last?.id,
+                          active.processingAttempts[index].id != resultID else { return }
+                    active.processingAttempts[index].id = resultID
+                    self.activeSession = active
                 }
                 succeeded = true
             }
@@ -4344,10 +4354,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.restoreRetainedLanguage(&session, retainedLanguage: retainedLanguage)
                 session.state = hadVisibleTranscript ? .completed : .interrupted
                 session.updatedAt = Date()
-                await self.flushQueuedPersistence()
-                await self.savePipelineCopy(&session, logging: "processing_cancelled")
-                self.publishRetryOutcome(session, failure: nil)
-                await self.releaseActivityLease()
+                _ = await self.finishProcessingRollback(session, generation: generation, failure: nil, logging: "processing_cancelled")
                 throw error
             }
             let failure = Self.failure(from: error, domain: .processing,
@@ -4370,13 +4377,31 @@ final class MeetingSessionCoordinator: ObservableObject {
                 session.state = .interrupted
             }
             session.updatedAt = Date()
-            await self.flushQueuedPersistence()
-            await self.savePipelineCopy(&session, logging: "processing_failed")
-            self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
-            await self.releaseActivityLease()
+            session = await self.finishProcessingRollback(
+                session,
+                generation: generation,
+                failure: hadVisibleTranscript || keepPartial ? nil : failure,
+                logging: "processing_failed"
+            )
             if keepPartial { diagnosticOutcome = .partial; return session }
             throw error
         }
+    }
+
+    /// A reopened recording has no capture admission. Its store checks cancellation while
+    /// resolving the owner, so join a fresh task for the rollback, including any later edits.
+    private func finishProcessingRollback(
+        _ input: MeetingSession, generation: UUID, failure: MeetingSessionFailure?, logging context: String
+    ) async -> MeetingSession {
+        await Task { @MainActor in
+            var session = input
+            guard self.operationGeneration == generation else { return session }
+            await self.savePipelineCopy(&session, logging: context)
+            guard self.operationGeneration == generation else { return session }
+            self.publishRetryOutcome(session, failure: failure)
+            await self.releaseActivityLease()
+            return session
+        }.value
     }
 
     private func updateProcessingStage(_ stage: MeetingProcessingStage, generation: UUID) {
@@ -5431,14 +5456,24 @@ extension MeetingSessionCoordinator {
     /// Writes the pipeline's own copy. A title set during the write is written right after it,
     /// so neither the rename nor this copy's newer transcript can be lost.
     /// It also carries notes typed meanwhile on the active slot, like `saveCarryingLiveNotes`.
-    private func savePipelineCopy(_ session: inout MeetingSession, onFirstSave: () -> Void = {}) async throws {
+    private func savePipelineCopy(_ session: inout MeetingSession, onFirstSave: (() -> Void)? = nil) async throws {
         self.isWritingPipelineCopy = true
         defer { self.isWritingPipelineCopy = false }
         await self.flushQueuedPersistence()
         self.applyPipelineTitleEdit(to: &session)
         self.carryLiveNotes(into: &session)
-        try await self.store.save(session)
-        onFirstSave()
+        do {
+            try await self.store.save(session)
+        } catch {
+            // An attributes or index error can follow the atomic manifest replacement.
+            // Keep the error, but address the rollback to the exact result that landed.
+            if let onFirstSave, session.processingAttempts.last?.id != self.activeSession?.processingAttempts.last?.id,
+               await self.resultWasWritten(session) {
+                onFirstSave()
+            }
+            throw error
+        }
+        onFirstSave?()
         self.markPipelineTitleSaved(in: session)
         while true {
             let hasNewerNotes = self.hasNewerLiveNotes(than: session)
@@ -5455,6 +5490,14 @@ extension MeetingSessionCoordinator {
             }
             self.markPipelineTitleSaved(in: session)
         }
+    }
+
+    private func resultWasWritten(_ result: MeetingSession) async -> Bool {
+        // A cancelled pipeline still needs this owner-checked manifest read. Never reopen audio.
+        let saved = await Task { try? await self.store.loadTranscript(id: result.id) }.value
+        guard let saved, saved.id == result.id, saved.state == .completed, saved.updatedAt == result.updatedAt,
+              (result.profileOwnership ?? .guest).matchesPersistedOwner(saved.profileOwnership) else { return false }
+        return saved.processingAttempts == result.processingAttempts && saved.resultSidecarReference == result.resultSidecarReference
     }
 
     private func markPipelineTitleSaved(in session: MeetingSession) {
