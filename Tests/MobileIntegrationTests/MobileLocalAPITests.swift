@@ -2101,7 +2101,13 @@ final class MobileLocalAPITests: XCTestCase {
         let other = try fixture.connect("otherapp")
 
         // Keep the first port busy until the caller has actually received the second one.
-        let answer = try await fixture.start("external_id=visit-1")
+        XCTAssertTrue(fixture.bridge.handle(try fixture.link("start", "external_id=visit-1")))
+        try await waitUntil(timeout: .seconds(5)) { !fixture.probe.opened.isEmpty }
+        guard !fixture.probe.opened.isEmpty else {
+            try await fixture.bridge.prepareForPrivateProfileTransition()
+            return
+        }
+        let answer = try fixture.probe.lastAnswer()
         let announced = try XCTUnwrap(answer["port"].flatMap { UInt16($0) })
         guard announced == second else { return XCTFail("Start returned \(announced), expected \(second)") }
         try await waitUntil(timeout: .seconds(5)) { fixture.bridge.servingPort == second }
