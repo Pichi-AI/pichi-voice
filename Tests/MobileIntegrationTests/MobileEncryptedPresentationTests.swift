@@ -174,6 +174,40 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         #endif
     }
 
+    func testUnlockAfterShutdownCannotReadmitTheGuestOrStartLaunchWork() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let fixture = try SharedGuestNativeFixture()
+        defer { try? fixture.cleanup() }
+        PrivateProfileStorage.select(fixture.guest)
+        let account = AccountSessionService(
+            configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
+        let required = MobileRequiredResources(prepareSpeech: {
+            XCTFail("Terminated services checked models")
+        }, speakerStore: { _ in nil })
+        let services = AppServices(
+            store: MeetingSessionStore(rootDirectory: fixture.guest.directory("Meetings")),
+            settings: fixture.settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: required,
+            wordDictionary: {
+                XCTFail("Terminated services opened the dictionary")
+                return MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
+            })
+        PrivateProfileStorage.closeAdmission()
+        await services.shutdownForTermination()
+        await services.protectedDataDidBecomeAvailable()
+        XCTAssertFalse(services.hasRestoredAccount)
+        XCTAssertFalse(PrivateProfileStorage.acceptsNewWork)
+        XCTAssertFalse(required.isPreparing)
+        #endif
+    }
+
     func testTwoWindowsShareOneRetryForAnInitiallyLockedEncryptedLibrary() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Synthetic launch regression requires an owned simulator")
