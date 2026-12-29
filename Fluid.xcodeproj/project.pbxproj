@@ -1294,6 +1294,7 @@
 				Services/FluidServe/PichiAgentAccess.swift,
 				Services/FluidServe/PichiAgentAppBridge.swift,
 				Services/FluidServe/PichiAgentLibrary.swift,
+				Services/FluidServe/PichiAgentLiveCall.swift,
 				Services/FluidServe/PichiAgentManifestScan.swift,
 				Services/FluidServe/PichiAgentRecords.swift,
 				Services/FluidServe/PichiAgentServer.swift,

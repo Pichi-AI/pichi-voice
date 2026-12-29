@@ -20,7 +20,8 @@ func serveAgents(options: [String], bundleIdentifier: String, executable: URL) -
     let library = PichiAgentLibrary(
         appName: appName, meetingsRoot: meetingsRoot,
         preference: preference,
-        transcribe: bridge.transcribe(path:)
+        transcribe: bridge.transcribe(path:),
+        liveCall: bridge.liveMeeting(session:since:)
     )
     PichiAgentServer(
         title: appName, version: info?["CFBundleShortVersionString"] as? String ?? "0",

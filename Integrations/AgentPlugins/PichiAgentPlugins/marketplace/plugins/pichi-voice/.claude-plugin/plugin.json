@@ -1,7 +1,7 @@
 {
   "name": "pichi-voice",
-  "version": "1.1.0",
-  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, and turn audio and video files into text.",
+  "version": "1.2.0",
+  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, follow a call while it is recording, and turn audio and video files into text.",
   "author": {
     "name": "Pichi AI",
     "url": "https://pichi.ai"
@@ -10,6 +10,7 @@
   "license": "GPL-3.0-only",
   "keywords": [
     "meetings",
+    "live call",
     "transcripts",
     "dictation",
     "transcription",

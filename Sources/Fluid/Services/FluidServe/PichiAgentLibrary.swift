@@ -16,6 +16,10 @@ nonisolated struct PichiAgentLibrary {
     var transcribe: (_ path: String) throws -> PichiAgentAppBridge.Reply = { _ in
         throw PichiAgentAppBridge.Failure(message: "Transcribing files is not available here.")
     }
+    /// Asks the running application for the text of the call that is recording. Like `transcribe`, it says it cannot by default.
+    var liveCall: (_ session: UUID?, _ since: UInt64?) throws -> PichiAgentAppBridge.LiveAnswer = { _, _ in
+        throw PichiAgentAppBridge.Failure(message: "The text of a call that is recording is not available here.")
+    }
     var timeZone: TimeZone = FluidServeMeetings.systemTimeZone()
     var now: () -> Date = { Date() }
     /// Marks where recorded data ends. It is new in every answer, so recorded words cannot imitate it.
@@ -64,6 +68,9 @@ nonisolated struct PichiAgentLibrary {
         case PichiAgentTools.transcribe:
             try arguments.allow(["path"])
             return try self.transcribeFile(arguments, open: open)
+        case PichiAgentTools.live:
+            try arguments.allow(["cursor", "recent_minutes", "max_characters"])
+            return try self.liveMeeting(arguments, open: open)
         default:
             throw Problem(message: "Unknown tool.")
         }
@@ -113,6 +120,7 @@ nonisolated struct PichiAgentLibrary {
             ? "The user can close them in \(self.settingsPlace)."
             : "The user can open the closed kinds in \(self.settingsPlace). It works at once, without reconnecting.")
         lines.append(self.transcribeStatus(open: open))
+        lines.append(self.liveStatus(open: open))
         lines.append("Reading is read-only. \(PichiAgentTools.transcribe) is the only tool that adds something: a transcript in the history.")
         return .init(text: lines.joined(separator: "\n"), used: open)
     }
@@ -298,6 +306,116 @@ nonisolated struct PichiAgentLibrary {
                     + "history, then transcribe the file again.")
         }
         return .init(text: lines.joined(separator: "\n"), used: [.transcription])
+    }
+
+    // MARK: - The call that is recording
+
+    private func liveStatus(open: Set<PichiAgentRecordKind>) -> String {
+        let name = PichiAgentTools.live
+        guard open.contains(.meeting) else {
+            return "The call that is recording now (\(name)): off. It comes with opening meetings in \(self.settingsPlace)."
+        }
+        guard self.preference(PichiAgentAccess.localAPIEnabledKey) as? Bool == true else {
+            return "The call that is recording now (\(name)): needs the local API of \(self.appName), which is off. "
+                + "The user can turn it on in \(self.settingsPlace)."
+        }
+        return "The call that is recording now (\(name)): on, while \(self.appName) is running and a call is recording."
+    }
+
+    /// The words of the call that is recording, as a stream: each answer ends with a cursor that gives only what was
+    /// said after it. Nothing here can open anything: the switch for meetings is read before the application is asked.
+    private func liveMeeting(_ arguments: Arguments, open: Set<PichiAgentRecordKind>) throws -> Outcome {
+        _ = try self.admitted([.meeting], open: open)
+        let place = try arguments.string("cursor").map { text -> LiveCursor in
+            guard let decoded = LiveCursor(text) else { throw Self.cursorProblem }
+            return decoded
+        }
+        let minutes = try arguments.integer("recent_minutes", in: PichiAgentTools.liveMinutes)
+        let length = try place?.length ?? arguments.integer("max_characters", in: PichiAgentTools.partLengths) ?? PichiAgentTools.defaultPartLength
+        let answer: PichiAgentAppBridge.LiveAnswer
+        do {
+            // Only a request that continues at the end of a finished answer can be told "nothing changed".
+            let waiting = place.flatMap { $0.part == 0 ? $0 : nil }
+            answer = try self.liveCall(waiting?.session, waiting?.revision)
+        } catch let failure as PichiAgentAppBridge.Failure {
+            throw Problem(message: failure.message)
+        }
+        let reply: PichiAgentAppBridge.LiveReply
+        switch answer {
+        case .unchanged:
+            guard let place else { throw Problem(message: "\(self.appName) answered that nothing changed, which it only does after a cursor.") }
+            return .init(text: "Nothing was said in the call since your last request, and it is still recording.\n"
+                + "To get what is said after this, call \(PichiAgentTools.live) again with cursor: \(place.encoded)", used: [.meeting])
+        case let .reading(value):
+            reply = value
+        }
+        guard let session = reply.sessionID else {
+            return .init(text: "No meeting is recording in \(self.appName) now, so there is no live text. For a call that has ended use "
+                + "\(PichiAgentTools.get) with id `latest` and kind `meeting`; it is there once the user has stopped and saved it.", used: [.meeting])
+        }
+        let call = PichiAgentLiveCall(reply)
+        if reply.availability.state == "unavailable", call.lines.isEmpty {
+            return .init(text: "A call is recording in \(self.appName), but its live text is not available now"
+                + (reply.availability.reason.map { ": \(Self.cell($0))" } ?? ".") + "\nThe recording itself goes on. "
+                + "After the user stops it, read it with \(PichiAgentTools.get) and id `latest`.", used: [.meeting])
+        }
+
+        var notes: [String] = []
+        if reply.availability.state != "available" {
+            notes.append("The live text is not at its best now" + (reply.availability.reason.map { ": \(Self.cell($0))" } ?? ".")
+                + " Some words may be missing.")
+        }
+        var from = 0, through = call.lines.count, revision = reply.revision, part = 0
+        var fingerprint: String?
+        if let place, place.session == session {
+            if place.part > 0 {
+                guard place.through <= call.lines.count else { throw self.liveChanged }
+                (from, through, revision, part, fingerprint) = (place.from, place.through, place.revision, place.part, place.fingerprint)
+            } else if place.through <= call.lines.count, call.fingerprint(through: place.through) == place.hash {
+                from = place.through
+            } else {
+                from = call.firstIndex(startingAt: place.lastStart - 60)
+                notes.append("Lines said a little earlier were added or moved after your last request, so the last minute may repeat.")
+            }
+        } else {
+            if place != nil { notes.append("Another call is recording now, so this starts from its beginning.") }
+            if let minutes {
+                from = call.firstIndex(startingAt: (call.lines.last?.end ?? 0) - Double(minutes) * 60)
+                notes.append("Only the last \(minutes) minutes are read here; the call began earlier.")
+            }
+        }
+        let content = call.text(from: from, to: through)
+        let contentFingerprint = PichiAgentLiveCall.digest(content)
+        guard fingerprint == nil || fingerprint == contentFingerprint else { throw self.liveChanged }
+        let parts = Self.parts(of: content, length: min(max(length, PichiAgentTools.partLengths.lowerBound), PichiAgentTools.partLengths.upperBound))
+        guard parts.indices.contains(part) else { throw Self.cursorProblem }
+
+        var lines = ["The call is recording now. Times count from the start of the recording; You is the user's microphone, "
+            + "Others is the sound of the call."] + notes
+        if content.isEmpty {
+            lines.append(place == nil ? "Nobody has said anything yet." : "No new finished lines since your last request.")
+        } else {
+            if parts.count > 1 { lines.append("Part \(part + 1) of \(parts.count).") }
+            lines.append(self.recorded(String(parts[part])))
+        }
+        guard part + 1 >= parts.count else {
+            var next = LiveCursor(session: session, revision: revision, from: from, through: through, hash: "", lastStart: 0, length: length)
+            (next.part, next.fingerprint) = (part + 1, contentFingerprint)
+            lines.append("There is more of these lines. For the next part call \(PichiAgentTools.live) with cursor: \(next.encoded)")
+            return .init(text: lines.joined(separator: "\n"), used: [.meeting])
+        }
+        if let draft = call.draft {
+            lines.append("Words still being spoken, not final and likely to change:")
+            lines.append(self.recorded(draft))
+        }
+        let next = LiveCursor(session: session, revision: revision, from: through, through: through, hash: call.fingerprint(through: through),
+                              lastStart: call.lines.prefix(through).last?.start ?? 0, length: length)
+        lines.append("To get only what is said after this, call \(PichiAgentTools.live) again with cursor: \(next.encoded)")
+        return .init(text: lines.joined(separator: "\n"), used: [.meeting])
+    }
+
+    private var liveChanged: Problem {
+        Problem(message: "The lines of the call changed after the previous part. Call \(PichiAgentTools.live) again without a cursor.")
     }
 
     // MARK: - One recording
@@ -577,6 +695,21 @@ private nonisolated struct ListCursor: AgentCursor {
         self.limit = limit
         self.query = query
     }
+}
+
+/// Where a reader of the call that is recording stopped: the call, what the application had changed to then, and the lines
+/// covered. `hash` names those lines, so a line put in before them is noticed instead of being skipped.
+private nonisolated struct LiveCursor: AgentCursor {
+    static let prefix = "m1."
+    var session: UUID
+    var revision: UInt64
+    var from: Int
+    var through: Int
+    var hash: String
+    var lastStart: TimeInterval
+    var length: Int
+    var part = 0
+    var fingerprint: String?
 }
 
 private nonisolated struct RecordCursor: AgentCursor {
