@@ -107,6 +107,9 @@ final class NotchOverlayManager {
 
     // Cancel shortcut monitors for dismissing notch / overlay
     private var globalEscapeMonitor: Any?
+    #if DEBUG
+    var observesGlobalEscapeForTesting: Bool { self.globalEscapeMonitor != nil }
+    #endif
     private var localEscapeMonitor: Any?
 
     private(set) var currentNotchPresentationMode: SettingsStore.NotchPresentationMode = .standard
@@ -143,6 +146,7 @@ final class NotchOverlayManager {
 
     /// Setup cancel shortcut monitors - both global (other apps) and local (our app)
     private func setupEscapeKeyMonitors() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
         let escapeHandler: (NSEvent) -> NSEvent? = { [weak self] event in
             guard SettingsStore.shared.cancelRecordingHotkeyShortcut?.matches(
                 keyCode: event.keyCode,
