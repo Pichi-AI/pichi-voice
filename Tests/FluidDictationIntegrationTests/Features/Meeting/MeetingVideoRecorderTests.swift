@@ -509,6 +509,36 @@ final class MeetingVideoRecorderTests: XCTestCase {
         XCTAssertEqual(try call.gaps(), [2, 12, 22, 32].map { "sourceUnavailable \($0).0" })
     }
 
+    func testSharingThatBeganBeforeTheRecordingComesFirstInTheFile() async throws {
+        let call = try VideoCall(self, sharingFrameTitle: Fixture.frameTitle)
+        call.world.accessibilityOmitsHiddenWindow = true
+        call.share([Fixture.frame()])
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .recording)
+        await call.show(0, at: 0.1)
+        await call.poll()
+        XCTAssertEqual(call.capture.sources, [Fixture.display])
+        await call.advance(to: 1.9)
+        call.clock.set(call.time(2))
+        call.share(nil)
+        await call.poll()
+        XCTAssertEqual(call.recorder.status, .recording)
+        XCTAssertEqual(call.capture.sources, [Fixture.display, .window(Fixture.window)])
+        await self.fulfillment(of: [call.capture.stopped(0)], timeout: 5)
+        await call.show(7, at: 2.1, capture: 0)
+        await call.advance(to: 10)
+        await call.show(1, at: 10.1)
+        await call.advance(to: 12)
+        call.end()
+        await call.settle()
+
+        XCTAssertEqual(try call.files().filter { $0.hasSuffix(".mp4") }.count, 1)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(try call.gaps(), ["sourceUnavailable 2.0"])
+    }
+
     func testSharingThatBeginsOrEndsInAPauseIsKnownAfterIt() async throws {
         let call = try VideoCall(self, sharingFrameTitle: Fixture.frameTitle)
         call.begin()

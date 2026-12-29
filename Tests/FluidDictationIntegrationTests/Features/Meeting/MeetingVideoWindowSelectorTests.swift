@@ -81,19 +81,37 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(canFind("com.microsoft.teams2"))
     }
 
-    func testTheFrameTitleComesFromTheModuleOfTheChosenWindow() throws {
+    func testTheFrameTitleComesFromTheModuleOfTheProgram() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registrations.compactMap(\.sharingFrameTitle), ["Annotation - Zoom"])
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "zoom")?.sharingFrameTitle, "Annotation - Zoom")
         var selector = try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(sharingFrameTitle: Fixture.frameTitle))
-        XCTAssertNil(selector.sharingFrameTitle)
+        let applications = [Fixture.selection(processID: 42), Fixture.selection(Fixture.other, processID: 50), Fixture.selection()]
+        let program = MeetingVideoSharingProgram(processID: 42, bundleIdentifier: Fixture.calls, frameTitle: Fixture.frameTitle)
+        XCTAssertEqual(selector.sharingPrograms(among: applications), [program])
+        XCTAssertEqual(try self.selector().sharingPrograms(among: applications), [])
+
+        XCTAssertTrue(selector.canFollowSharing)
+        selector.accept(.accessibilityDenied)
+        XCTAssertFalse(selector.canFollowSharing)
         selector.accept(.rows([Fixture.row(.inCall, bundle: Fixture.other, module: "other")]))
         XCTAssertNotNil(selector.window)
-        XCTAssertNil(selector.sharingFrameTitle)
+        XCTAssertFalse(selector.canFollowSharing)
         selector.accept(.windowGone)
+        XCTAssertTrue(selector.canFollowSharing)
         selector.accept(.rows([Fixture.row(.inCall)]))
-        XCTAssertEqual(selector.sharingFrameTitle, Fixture.frameTitle)
-        selector.accept(.rows([Fixture.row(.ended)]))
-        XCTAssertNil(selector.sharingFrameTitle)
+        XCTAssertTrue(selector.canFollowSharing)
+    }
+
+    func testOnlyTheProgramOfAFoundWindowIsACandidate() throws {
+        var selector = try self.selector(), lookups = 0
+        func owners() -> [MeetingProcessOwner] {
+            lookups += 1
+            return [Fixture.owner(Fixture.calls, 42), Fixture.owner(Fixture.calls, 43)]
+        }
+        XCTAssertEqual(selector.candidates(among: owners()).map(\.processID), [42, 43])
+        selector.accept(.rows([Fixture.row(.inCall, processID: 43)]))
+        XCTAssertEqual(selector.candidates(among: owners()).map(\.processID), [43])
+        XCTAssertEqual(lookups, 1)
     }
 
     func testAChosenWindowSurvivesEverythingButAnExplicitEnd() throws {
@@ -144,8 +162,8 @@ nonisolated enum MeetingVideoWindowFixture {
     static let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: calls))
     static let callProgram = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: calls)
 
-    static func frame(_ area: CGRect = monitor.frame) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: 91, processID: 42, bundleIdentifier: calls)
+    static func frame(_ area: CGRect = monitor.frame, processID: Int32 = 42) -> MeetingVideoListedWindow {
+        let window = MeetingVideoWindow(windowID: 91, processID: processID, bundleIdentifier: calls)
         return .init(window: window, layer: 96, frame: area, title: Self.frameTitle, isOnScreen: true)
     }
 

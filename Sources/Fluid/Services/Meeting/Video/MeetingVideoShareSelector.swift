@@ -14,25 +14,34 @@ nonisolated struct MeetingVideoMonitor: Equatable {
     let frame: CGRect
 }
 
+/// A program of the call and the title of the frame that it draws around what is shared.
+nonisolated struct MeetingVideoSharingProgram: Equatable {
+    let processID: Int32
+    let bundleIdentifier: String
+    let frameTitle: String
+}
+
 /// What to record while the user shares a window or a screen: the program of the call hides its window
-/// and draws a frame around what is shared. Any doubt means the call window, never a screen that is not shared.
+/// and draws a frame around what is shared. Any doubt means nil, never a screen that is not shared.
 nonisolated enum MeetingVideoShareSelector {
     static let tolerance: CGFloat = 3
 
     static func source(
-        callWindow: MeetingVideoWindow,
-        current: MeetingVideoSource,
-        sharingFrameTitle: String?,
+        callWindow: MeetingVideoWindow?,
+        programs: [MeetingVideoSharingProgram],
+        current: MeetingVideoSource?,
         windows: [MeetingVideoListedWindow],
         monitors: [MeetingVideoMonitor]
-    ) -> MeetingVideoSource {
+    ) -> MeetingVideoSource? {
         let visible = windows.filter(\.isOnScreen)
-        guard let sharingFrameTitle, !visible.contains(where: { $0.window.isSameWindow(as: callWindow) }) else { return .window(callWindow) }
-        let frames = visible.filter { $0.window.processID == callWindow.processID && $0.title == sharingFrameTitle }
-        guard frames.count == 1 else { return .window(callWindow) }
-        let frame = frames[0].frame
+        if let callWindow, visible.contains(where: { $0.window.isSameWindow(as: callWindow) }) { return nil }
+        let frames = programs.flatMap { program in
+            visible.filter { $0.window.processID == program.processID && $0.title == program.frameTitle }.map { (program, $0.frame) }
+        }
+        guard frames.count == 1 else { return nil }
+        let (program, frame) = frames[0]
 
-        let shareable = visible.filter { $0.layer == 0 && $0.window.processID != callWindow.processID }
+        let shareable = visible.filter { $0.layer == 0 && $0.window.processID != program.processID }
         let matching = shareable.filter { self.matches($0.frame, frame) }
         let kept: MeetingVideoWindow? = if case let .window(window) = current { window } else { nil }
         if matching.count == 1 {
@@ -44,14 +53,14 @@ nonisolated enum MeetingVideoShareSelector {
         if shared.count == 1 {
             return .display(.init(
                 displayID: shared[0].displayID,
-                callProcessID: callWindow.processID,
-                callBundleIdentifier: callWindow.bundleIdentifier
+                callProcessID: program.processID,
+                callBundleIdentifier: program.bundleIdentifier
             ))
         }
 
         // The frame lags behind a window that is being moved.
         if let kept, shareable.contains(where: { $0.window.isSameWindow(as: kept) }) { return current }
-        return .window(callWindow)
+        return nil
     }
 
     private static func matches(_ first: CGRect, _ second: CGRect) -> Bool {

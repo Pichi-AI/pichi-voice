@@ -52,7 +52,7 @@ Mac microphone and computer audio are separate sources. When call microphone syn
 
 The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Nothing new is recorded while the meeting is paused in Pichi; the last picture before the pause stays. Tell the participants about the video.
 
-When you share and Zoom hides the call window, the video shows what you share instead. If the call window stays visible, the video keeps showing it. Pichi switches by itself, with a delay of about one to three seconds, and returns to the call window when the sharing ends.
+When you share and Zoom hides the call window, the video shows what you share instead. If the call window stays visible and Pichi has found it, the video keeps showing it. Pichi switches by itself, with a delay of about one to three seconds, and returns to the call window when the sharing ends. If Pichi has not found the call window yet, for example because you were already sharing when the recording began, the video shows what you share until Pichi finds that window, even if you bring it back on screen. This can take about ten seconds.
 
 - **Your whole screen:** the video gets everything visible on that screen, including other programs, Pichi itself and the pointer. Zoom's own windows are left out, and so is Notification Center when macOS lets Pichi identify it.
 - **One window:** the video gets only that window, even when other windows cover it. A window that fills the whole screen can be an exception, see below.

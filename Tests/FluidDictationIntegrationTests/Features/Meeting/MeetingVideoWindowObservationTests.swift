@@ -312,10 +312,10 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
                 world.windows = state.windows
                 let (observation, _) = try self.observe(world, service)
                 await self.run(service, from: 0, through: 0)
-                XCTAssertEqual(world.screenRequests, [0, 0, 0], "Nothing to check without a call window")
+                XCTAssertEqual(world.screenRequests, [0, 1, 1], "Without a call window only the frame is looked for")
                 world.show(["Leave"])
                 await self.run(service, from: 2, through: 2)
-                let lists = state.isOnScreen ? 0 : checks
+                let lists = state.isOnScreen ? 2 : checks + 2
                 await self.run(service, from: 2 + step, through: 62, step: step)
                 XCTAssertEqual(world.screenRequests, [checks, lists, lists], name)
                 XCTAssertEqual(world.requests, [nil, nil, 7, 7, 7, 7, 7, 7], name)
@@ -361,11 +361,191 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             await self.run(service, from: 4, through: 10)
             XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), status], name)
             let asked = world.screenRequests
+            world.windows = [Fixture.sharedRow(Fixture.monitor.frame)]
             await self.run(service, from: 12, through: 20)
-            XCTAssertEqual(world.screenRequests, asked, name)
-            XCTAssertEqual(observation.status, status, name)
+            XCTAssertEqual(changes.values.count, 3, name)
+            XCTAssertEqual(world.screenRequests[0], asked[0], name)
+            world.windows = [Fixture.frame()]
+            await self.run(service, from: 22, through: 30)
+            if status == .accessibilityDenied {
+                XCTAssertEqual(world.screenRequests, asked, name)
+                XCTAssertEqual(observation.status, status, name)
+            } else {
+                XCTAssertEqual(Array(changes.values.dropFirst(3)), [.source(Fixture.display)], name)
+            }
             observation.stop()
         }
+    }
+
+    func testSharingThatBeganBeforeTheRecordingIsFollowedAndItsEndFindsTheCallWindowAtOnce() async throws {
+        let area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        let shares: [(MeetingVideoSource, [MeetingVideoListedWindow])] = [
+            (Fixture.display, [Fixture.frame()]),
+            (.window(Fixture.shared), [Fixture.frame(area), Fixture.sharedRow(area)]),
+        ]
+        for (source, windows) in shares {
+            let world = self.hiddenWorld(windows), service = self.service()
+            let (observation, changes) = try self.observe(world, service)
+            await self.run(service, from: 0, through: 0)
+            XCTAssertEqual(changes.values, [.source(source)])
+            await self.run(service, from: 2, through: 62)
+            XCTAssertEqual(changes.values, [.source(source)], "Searches that find nothing change nothing")
+            XCTAssertEqual(world.requests.count, 19)
+
+            world.isOnScreen = true
+            world.windows = [Fixture.sharedRow(area)]
+            await self.run(service, from: 64, through: 64)
+            XCTAssertEqual(changes.values, [.source(source), .waiting, .source(.window(Fixture.window))])
+            XCTAssertEqual(world.requests.count, 20)
+            observation.stop()
+        }
+    }
+
+    func testTheEndOfSharingWithoutACallWindowClosesTheScreenAndSearchesQuickly() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 62)
+        world.windows = []
+        await self.run(service, from: 64, through: 64)
+        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting])
+        world.isOnScreen = true
+        await self.run(service, from: 66, through: 66)
+        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting, .source(.window(Fixture.window))])
+        observation.stop()
+    }
+
+    func testAnUnansweredSearchDoesNotInterruptSharing() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 4)
+        world.show(nil)
+        await self.run(service, from: 6, through: 40)
+        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        observation.stop()
+    }
+
+    func testSharingIsFollowedWhenTheFirstSearchIsUnansweredAndTheScheduleStays() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        world.show(nil)
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        XCTAssertEqual(world.requests.count, 1)
+        await self.run(service, from: 0.25, through: 29.75, step: 0.25)
+        XCTAssertEqual(world.requests.count, 15)
+        await self.run(service, from: 30, through: 60, step: 0.25)
+        XCTAssertEqual(world.requests.count, 19)
+        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        observation.stop()
+    }
+
+    func testABlinkingFrameReadsTheButtonsAtMostOnceASecond() async throws {
+        for (step, checks) in [(0.25, 61), (2, 31)] {
+            let world = self.hiddenWorld([]), service = self.service()
+            let (observation, _) = try self.observe(world, service)
+            var reads: [Double] = []
+            for uptime in stride(from: 0, through: 60, by: step) {
+                world.windows = Int(uptime / max(step, 1)).isMultiple(of: 2) ? [Fixture.frame()] : []
+                let before = world.requests.count
+                await self.run(service, from: uptime, through: uptime)
+                reads += Array(repeating: uptime, count: world.requests.count - before)
+            }
+            XCTAssertEqual(reads.count, checks, "step \(step)")
+            XCTAssertTrue(zip(reads, reads.dropFirst()).allSatisfy { $1 - $0 >= 1 }, "step \(step)")
+            observation.stop()
+        }
+    }
+
+    func testACallWindowFoundWhileSharingDoesNotChangeTheSource() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 4)
+        world.accessibilityOmitsHiddenWindow = false
+        await self.run(service, from: 6, through: 30)
+        XCTAssertEqual(world.requests.last, 7)
+        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        world.isOnScreen = true
+        await self.run(service, from: 32, through: 32)
+        XCTAssertEqual(changes.values, [.source(Fixture.display), .source(.window(Fixture.window))])
+        observation.stop()
+    }
+
+    func testACallWindowInSightIsFoundBeforeTheScreenIsTaken() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        world.isOnScreen = true
+        world.show([])
+        let (observation, changes) = try self.observe(world, service)
+        world.windows = []
+        await self.run(service, from: 0, through: 60)
+        world.show(["Leave"])
+        world.windows = [Fixture.frame()]
+        await self.run(service, from: 62, through: 70)
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+        observation.stop()
+    }
+
+    func testWithoutACallWindowAnyDoubtWaits() async throws {
+        let chosen = Fixture.selection(processID: 42), area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        let doubts: [(String, MeetingApplicationIdentity?, (VideoWindowTestWorld) -> Void)] = [
+            ("no frame", nil, { $0.windows = [Fixture.sharedRow(Fixture.monitor.frame)] }),
+            ("part of the screen", nil, { $0.windows = [Fixture.frame(area)] }),
+            ("two programs share", nil, { $0.windows = [Fixture.frame(), Fixture.frame(processID: 43)] }),
+            ("another program", nil, { $0.windows = [Fixture.frame(processID: 77)] }),
+            ("not the recorded program", chosen, { $0.windows = [Fixture.frame(processID: 43)] }),
+            ("no windows", nil, { $0.windows = nil }),
+            ("no monitors", nil, { $0.monitors = nil }),
+        ]
+        for (name, application, change) in doubts {
+            let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+            world.owners = [Fixture.owner(Fixture.calls, 42), Fixture.owner(Fixture.calls, 43)]
+            world.show([], processID: 43)
+            change(world)
+            let (observation, changes) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 20)
+            XCTAssertEqual(changes.values, [], name)
+            XCTAssertEqual(observation.status, .waiting, name)
+            XCTAssertGreaterThan(world.screenRequests[1], 0, name)
+            observation.stop()
+        }
+    }
+
+    func testSharingWithoutACallWindowAsksOnlyWhatItNeeds() async throws {
+        let other = Fixture.selection(Fixture.other, processID: 50)
+        let cases: [(String, MeetingApplicationIdentity?, (VideoWindowTestWorld) -> Void)] = [
+            ("no accessibility", nil, { $0.accessibilityTrusted = false }),
+            ("no frame title", nil, { $0.sharingFrameTitle = nil }),
+            ("frame title of another module", other, { $0.owners.append(Fixture.owner(Fixture.other, 50)) }),
+            ("program is not running", nil, { $0.owners = [] }),
+        ]
+        for (name, application, change) in cases {
+            let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+            change(world)
+            let (observation, _) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 60, step: 0.25)
+            XCTAssertEqual(world.screenRequests, [0, 0, 0], name)
+            observation.stop()
+        }
+        for (step, checks) in [(0.25, 61), (2, 31)] {
+            for windows in [[], [Fixture.frame()]] {
+                let world = self.hiddenWorld(windows), service = self.service()
+                let (observation, _) = try self.observe(world, service)
+                await self.run(service, from: 0, through: 60, step: step)
+                XCTAssertEqual(world.screenRequests, [0, checks, checks], "\(step) \(windows.count)")
+                observation.stop()
+            }
+        }
+    }
+
+    func testAccessibilityTakenAwayWhileSharingWithoutACallWindowEndsIt() async throws {
+        let world = self.hiddenWorld([Fixture.frame()]), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 62)
+        let asked = world.screenRequests
+        world.accessibilityTrusted = false
+        await self.run(service, from: 64, through: 80)
+        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting, .accessibilityDenied])
+        XCTAssertEqual(world.screenRequests, asked)
+        observation.stop()
     }
 
     func testAnotherBundleIdentifierOfTheSharedWindowIsNoChange() async throws {
@@ -442,6 +622,16 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
 
     private func service() -> MeetingCallObservationService { .init(automaticScheduling: false) }
 
+    private func hiddenWorld(_ windows: [MeetingVideoListedWindow]) -> VideoWindowTestWorld {
+        let world = VideoWindowTestWorld()
+        world.show(["Leave"])
+        world.sharingFrameTitle = Fixture.frameTitle
+        world.accessibilityOmitsHiddenWindow = true
+        world.isOnScreen = false
+        world.windows = windows
+        return world
+    }
+
     private func observe(
         _ world: VideoWindowTestWorld,
         _ service: MeetingCallObservationService,
@@ -507,6 +697,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         var screenChecks = 0, windowLists = 0, monitorLists = 0
         var onScreenCheck: (@Sendable () -> Void)?
         var accessibilityTrusted = true
+        var accessibilityOmitsHiddenWindow = false
         var requests: [UInt32?] = []
         var windowChecks = 0, lookups = 0, readerClears = 0
         var onRequest: (@Sendable () -> Void)?
@@ -553,6 +744,10 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     var accessibilityTrusted: Bool {
         get { self.lock.withLock { self.state.accessibilityTrusted } }
         set { self.lock.withLock { self.state.accessibilityTrusted = newValue } }
+    }
+    var accessibilityOmitsHiddenWindow: Bool {
+        get { self.lock.withLock { self.state.accessibilityOmitsHiddenWindow } }
+        set { self.lock.withLock { self.state.accessibilityOmitsHiddenWindow = newValue } }
     }
     var onClear: (@Sendable () -> Void)? {
         get { self.lock.withLock { self.state.onClear } }
@@ -605,11 +800,13 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void
     ) {
         let processID = application.processID ?? 0
-        let (labels, onRequest) = self.lock.withLock { () -> ([String]?, (@Sendable () -> Void)?) in
+        let (labels, omitsWindow, onRequest) = self.lock.withLock { () -> ([String]?, Bool, (@Sendable () -> Void)?) in
             self.state.requests.append(boundWindowID)
-            return (self.state.buttons[processID] ?? nil, self.state.onRequest)
+            let omitsWindow = self.state.accessibilityOmitsHiddenWindow && self.state.isOnScreen != true
+            return (self.state.buttons[processID] ?? nil, omitsWindow, self.state.onRequest)
         }
         let rows = labels.map { labels -> [MeetingCommunicationObservation] in
+            if omitsWindow { return [] }
             let snapshot = CommunicationObservationSnapshot(
                 bundleIdentifier: application.bundleIdentifier,
                 processID: processID,

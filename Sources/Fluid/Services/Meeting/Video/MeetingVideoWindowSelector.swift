@@ -41,10 +41,12 @@ nonisolated struct MeetingVideoWindowSelector {
         if case let .source(.window(window)) = self.status { window } else { nil }
     }
 
-    /// Nil when there is no call window yet or its module does not name the frame.
-    var sharingFrameTitle: String? {
-        guard let bundleIdentifier = self.window?.bundleIdentifier else { return nil }
-        return self.modules.registrations.first { self.allows($0.module.descriptor.id, bundleIdentifier) }?.sharingFrameTitle
+    /// Whether the program of the call window, or while there is none any that is searched, draws a frame with a known title.
+    var canFollowSharing: Bool {
+        guard self.status != .accessibilityDenied else { return false }
+        let bundleIdentifiers = self.window.map { [$0.bundleIdentifier] }
+            ?? self.modules.registrations.flatMap { $0.module.descriptor.nativeBundleIdentifiers }
+        return bundleIdentifiers.contains { self.sharingFrameTitle(of: $0) != nil }
     }
 
     var canFindWindow: Bool {
@@ -63,8 +65,24 @@ nonisolated struct MeetingVideoWindowSelector {
         if self.window == nil, self.searchingSince == nil { self.searchingSince = uptime }
     }
 
-    func candidates(among owners: [MeetingProcessOwner]) -> [MeetingApplicationIdentity] {
-        let allowed = owners.filter { self.allows($0.bundleIdentifier) }
+    mutating func searchAtOnce() {
+        self.lastRequest = -.infinity
+        self.searchingSince = nil
+    }
+
+    func sharingPrograms(among applications: [MeetingApplicationIdentity]) -> [MeetingVideoSharingProgram] {
+        applications.compactMap { application in
+            guard let processID = application.processID, let title = self.sharingFrameTitle(of: application.bundleIdentifier) else { return nil }
+            return .init(processID: processID, bundleIdentifier: application.bundleIdentifier, frameTitle: title)
+        }
+    }
+
+    /// Only the program of the call window once it is found.
+    func candidates(among owners: @autoclosure () -> [MeetingProcessOwner]) -> [MeetingApplicationIdentity] {
+        if let window = self.window {
+            return [.init(bundleIdentifier: window.bundleIdentifier, processID: window.processID, displayName: window.bundleIdentifier)]
+        }
+        let allowed = owners().filter { self.allows($0.bundleIdentifier) }
         var selected: [MeetingProcessOwner] = []
         if let application = self.application, application.capturesAllInstances != true {
             selected = allowed.filter { $0.processID == application.processID }
@@ -96,6 +114,11 @@ nonisolated struct MeetingVideoWindowSelector {
             }
         }
         if self.window != nil { self.searchingSince = nil } else if wasDenied { self.searchingSince = self.lastRequest }
+    }
+
+    private func sharingFrameTitle(of bundleIdentifier: String) -> String? {
+        guard self.allows(bundleIdentifier) else { return nil }
+        return self.modules.registrations.first { self.allows($0.module.descriptor.id, bundleIdentifier) }?.sharingFrameTitle
     }
 
     private func allows(_ bundleIdentifier: String) -> Bool {

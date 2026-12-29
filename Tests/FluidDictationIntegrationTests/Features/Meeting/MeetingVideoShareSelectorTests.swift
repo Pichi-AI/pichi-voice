@@ -155,6 +155,40 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         }
     }
 
+    func testAFrameIsEnoughWithoutACallWindow() {
+        let programs = [self.program(42)], moved = self.windowArea.offsetBy(dx: 120, dy: 40)
+        XCTAssertEqual(self.shared([self.frame(self.main.frame)], programs), self.display(1))
+        XCTAssertEqual(self.shared([self.frame(self.windowArea), self.foreign(self.windowArea)], programs), .window(self.sharedWindow))
+        let kept = self.shared([self.frame(self.windowArea), self.foreign(moved)], programs, current: .window(self.sharedWindow))
+        XCTAssertEqual(kept, .window(self.sharedWindow))
+        XCTAssertNil(self.shared([self.foreign(self.main.frame)], programs, current: self.display(1)))
+        XCTAssertNil(self.shared([self.frame(self.windowArea)], programs))
+        XCTAssertNil(self.shared([self.frame(self.main.frame)], []))
+    }
+
+    func testOnlyOneFrameOfAllProgramsOfTheCallIsFollowed() {
+        let first = self.frame(self.main.frame), programs = [self.program(42), self.program(43)]
+        let second = self.foreign(self.main.frame, windowID: 8485, processID: 43, title: self.frameTitle, layer: 96)
+        XCTAssertEqual(self.shared([first], programs), self.display(1))
+        let ofSecond = MeetingVideoDisplay(displayID: 1, callProcessID: 43, callBundleIdentifier: "com.example.calls")
+        XCTAssertEqual(self.shared([second], programs), .display(ofSecond))
+        XCTAssertNil(self.shared([first, second], programs))
+        XCTAssertNil(self.shared([first, second], programs, current: self.display(1)))
+        XCTAssertNil(self.shared([second], [self.program(42)]))
+    }
+
+    private func program(_ processID: Int32) -> MeetingVideoSharingProgram {
+        .init(processID: processID, bundleIdentifier: "com.example.calls", frameTitle: self.frameTitle)
+    }
+
+    private func shared(
+        _ windows: [MeetingVideoListedWindow],
+        _ programs: [MeetingVideoSharingProgram],
+        current: MeetingVideoSource? = nil
+    ) -> MeetingVideoSource? {
+        MeetingVideoShareSelector.source(callWindow: nil, programs: programs, current: current, windows: windows, monitors: [self.main])
+    }
+
     private func source(
         _ windows: [MeetingVideoListedWindow],
         current: MeetingVideoSource? = nil,
@@ -163,11 +197,11 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
     ) -> MeetingVideoSource {
         MeetingVideoShareSelector.source(
             callWindow: self.callWindow,
-            current: current ?? .window(self.callWindow),
-            sharingFrameTitle: frameTitle,
+            programs: frameTitle.map { [.init(processID: 42, bundleIdentifier: "com.example.calls", frameTitle: $0)] } ?? [],
+            current: current,
             windows: windows,
             monitors: [self.main] + otherMonitors
-        )
+        ) ?? .window(self.callWindow)
     }
 
     private func display(_ id: UInt32) -> MeetingVideoSource {
