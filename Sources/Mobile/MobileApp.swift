@@ -419,6 +419,9 @@ final class AppServices: ObservableObject {
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
         await cloudPublicationActivation?.activateAfterAccountCommand()
+        guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
+              PrivateProfileStorage.isReadable(profile) else { return }
+        await updateIdlePreparation()
     }
 
     func setSceneActive(_ active: Bool) async {
@@ -431,8 +434,11 @@ final class AppServices: ObservableObject {
     func protectedDataDidBecomeAvailable() async {
         if !hasRestoredAccount {
             await accountRestorationTask?.value
-            accountRestorationTask = nil
-            await restoreAccountBeforePrivateUI()
+            // The launch may have admitted this profile while we were waiting.
+            if !hasRestoredAccount {
+                accountRestorationTask = nil
+                await restoreAccountBeforePrivateUI()
+            }
             await restoreInitialLocalStateIfReady()
         }
         await cloudPublication?.notifyServerAvailabilityChanged()

@@ -129,7 +129,13 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.hasRestoredAccount)
         XCTAssertEqual(lifetime.mounts, 0, "Opacity must not start private readers before restoration")
         XCTAssertEqual(lifetime.tasks, 0)
+        let notification = Task { await services.protectedDataDidBecomeAvailable() }
+        await Task.yield()
+        XCTAssertFalse(services.hasRestoredAccount)
         await credentials.release()
+        await notification.value
+        let loads = await credentials.loadCount
+        XCTAssertEqual(loads, 1, "Protected data became available during the pending guest restore")
         await fulfillment(of: [read], timeout: 90)
         XCTAssertTrue(services.hasRestoredAccount)
         XCTAssertEqual(services.privateProfiles.sourceRevision, sourceRevision, "Guest startup performs no profile switch")
@@ -322,11 +328,13 @@ final class MobileEncryptedPresentationTests: XCTestCase {
 }
 
 private actor ColdHistoryCredentials: AccountCredentialStoring {
+    private(set) var loadCount = 0
     let started: XCTestExpectation
     private var gate: CheckedContinuation<Void, Never>?
     private var released = false
     init(started: XCTestExpectation) { self.started = started }
     func load() async -> AccountGrant? {
+        loadCount += 1
         guard !released else { return nil }
         await withCheckedContinuation { gate = $0; started.fulfill() }
         return nil
