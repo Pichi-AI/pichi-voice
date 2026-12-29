@@ -98,6 +98,9 @@ may get into the picture and when there is none is in [Privacy](../product/priva
 
 - One HEVC track without sound, 1920×1080, at most 5 pictures a second, about 200 kbit/s on average. A window of
   another shape is shown whole, with black edges. A still window sends no pictures, and the last one stays.
+- The source can change in the middle of the file: the call window, or the screen or window the person shares while
+  the call window is hidden. The file stays one, and every source is fitted into the same 1920×1080 picture.
+  Pictures that still wait to be written at the change, up to half a second of them, are dropped.
 - The file grows and ends like the sound's: fragments of about two seconds with a checksum for every frame, then
   an index and the `mdat` header over everything before it. It appears with the first picture, and only in a
   `tracks` folder that exists, so deleting the sound removes the video and nothing creates it again.
@@ -119,9 +122,10 @@ the clock of the sound's `origin`:
 
 `origin` and `at` are host times in units of `timescale`; `at - origin` is the place in the file. A `fragment`
 gives the time of its first frame and the number of frames. A `gap` says why no pictures follow: `paused`,
-`sourceUnavailable` (no call window), `captureFailed`, `encodingFailed` or `diskBehind`. It lasts until the next
-`fragment`, and a player shows the last picture meanwhile. `end` is written when the file is closed; without it
-the recording was cut short.
+`sourceUnavailable` (nothing to record, or the source has changed), `captureFailed`, `encodingFailed` or
+`diskBehind`. It lasts until the next `fragment`, and a player shows the last picture meanwhile. `video.json` does
+not say which source a `fragment` shows. `end` is written when the file is closed; without it the recording was cut
+short.
 
 After a crash everything up to the last whole fragment plays, even before recovery; about the last three seconds
 can be missing. When the next launch offers the interrupted meeting, `MeetingVideoFile.recover` cuts off a torn

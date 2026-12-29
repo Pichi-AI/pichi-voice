@@ -48,9 +48,17 @@ Mac microphone and computer audio are separate sources. When call microphone syn
 
 ## Call video on Mac
 
-**Record video** is a trial feature on the page where you start a recording. It is off by default, and a change applies from the next recording. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
+**Record video** is a trial feature on the page where you start a recording. It is off by default, and a change applies from the next recording. With it on, Pichi Voice also records the picture of the call window, and the screen or window you share in the call, in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
 
-The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Pichi captures only this window, not your screen, so it does not separately record the screen you share. Nothing new is recorded while the meeting is paused; the last picture before the pause stays. Tell the participants about the video.
+The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Nothing new is recorded while the meeting is paused in Pichi; the last picture before the pause stays. Tell the participants about the video.
+
+When you share and Zoom hides the call window, the video shows what you share instead. If the call window stays visible, the video keeps showing it. Pichi switches by itself, with a delay of about one to three seconds, and returns to the call window when the sharing ends.
+
+- **Your whole screen:** the video gets everything visible on that screen, including other programs, Pichi itself and the pointer. Zoom's own windows are left out, and so is Notification Center when macOS lets Pichi identify it.
+- **One window:** the video gets only that window, even when other windows cover it.
+- **Part of a screen, several windows or a minimized window:** the last picture stays, and your screen is not recorded. The same happens when you minimize the call window without sharing.
+
+Right after you stop sharing a screen, and while the sharing is paused in Zoom, the video can get whatever is open on that screen. After the sharing ends this usually lasts about a second, and up to two or three seconds when Pichi does not follow the call's microphone. Sharing a window in full screen can also let the desktop into the video. Look through the video before you send it to anyone.
 
 There is no video when the meeting is encrypted, which includes automatic sending to a Pichi account, when it removes sensitive data or does not save audio, and in an in-room recording. The video also needs Screen Recording access, Accessibility access to find the call window, and enough free disk space. A missing or failed video does not stop the sound.
 
