@@ -829,6 +829,7 @@ struct MeetingTranscriptionView: View {
         return MeetingTranscriptionCanvas(
             setupDraft: self.$privateState.setupDraft,
             windowVideo: self.$windowVideo,
+            onScreenStarted: { if self.privateState.accepts(projection) { self.route = .home } },
             state: state,
             pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
             microphoneMuteState: self.coordinator.microphoneMuteState,
@@ -2419,6 +2420,7 @@ extension MeetingHomeActions {
 struct MeetingTranscriptionCanvas: View {
     @Binding var setupDraft: MeetingTranscriptionSetupDraft
     var windowVideo: Binding<MeetingVideoWindow?> = .constant(nil)
+    var onScreenStarted: () -> Void = {}
 
     let state: MeetingTranscriptionCanvasState
     var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
@@ -2519,6 +2521,7 @@ struct MeetingTranscriptionCanvas: View {
                     MeetingSetupCanvas(
                         draft: self.$setupDraft,
                         windowVideo: self.windowVideo,
+                        onScreenStarted: self.onScreenStarted,
                         applications: self.applications,
                         readiness: self.readiness,
                         isStarting: isStarting,
@@ -2553,6 +2556,9 @@ struct MeetingTranscriptionCanvas: View {
                     )
                 case let .processing(session, stage):
                     MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes, onRename: self.renameAction(for: session))
+                case let .result(session) where session.isScreenRecording == true:
+                    MeetingScreenDetail(session: session, notes: self.notes, onRename: self.renameAction(for: session))
+                        .id(session.id)
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         // The result canvas pads itself, so notices above it take the action error's inset.
@@ -2704,6 +2710,8 @@ struct MeetingHeaderActions: Equatable {
 private struct MeetingSetupCanvas: View {
     @Binding var draft: MeetingTranscriptionSetupDraft
     @Binding var windowVideo: MeetingVideoWindow?
+    let onScreenStarted: () -> Void
+    @State private var recordsScreen = false
     @ObservedObject private var settings = SettingsStore.shared
 
     let applications: [MeetingApplicationOption]
@@ -2779,14 +2787,34 @@ private struct MeetingSetupCanvas: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: AppLocalization.text("Be in the conversation."))
-                Text("Record your meeting. Come back to every word.")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                if self.recordsScreen {
+                    MeetingDocumentTitle(title: AppLocalization.text("Screen recording"))
+                } else {
+                    MeetingDocumentTitle(title: AppLocalization.text("Be in the conversation."))
+                    Text("Record your meeting. Come back to every word.")
+                        .font(self.theme.typography.body)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
-            self.recordingSetup
+            Picker("Recording type", selection: self.$recordsScreen) {
+                Text("Meeting").tag(false)
+                Text("Screen recording").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 420)
+            .disabled(self.isStarting)
+            .accessibilityIdentifier("meeting.setup.recordingType")
+
+            if self.recordsScreen {
+                ThemedCard(style: .standard, padding: self.theme.metrics.spacing.xl) {
+                    MeetingScreenPanel(recorder: .shared, onStarted: self.onScreenStarted)
+                }
+            } else {
+                self.recordingSetup
+            }
         }
     }
 

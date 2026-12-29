@@ -1669,6 +1669,9 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
 
     var schemaVersion: Int
     var id: MeetingSessionID
+    /// One local, self-contained screen movie. Its optional sound is inside the MOV.
+    /// No reusable screen selection, microphone identity or external path is persisted.
+    var isScreenRecording: Bool? = nil
     /// Nil only for legacy unowned guest history. Cloud consent is a separate N5 policy.
     var profileOwnership: MeetingProfileOwnership? = nil
     var title: String
@@ -2140,6 +2143,17 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         }
         guard MeetingLanguageCode.isValid(self.languageCode) else {
             throw MeetingModelValidationError.unsupportedLanguage
+        }
+        if self.isScreenRecording == true {
+            guard self.state == .completed, let end = self.endedAt, end > self.startedAt,
+                  self.timebase.machTimebaseDenominator > 0, self.profileOwnership != nil,
+                  self.mode == .inRoom, self.capturedApplication == nil, self.applicationAudioScope == nil,
+                  self.selectedMicrophone.captureDeviceID.isEmpty, self.audioStorageMode == .retainedFiles,
+                  self.requiresEncryptedPersistence != true, self.maskSavedVoices != true, self.piiRedactionEnabled != true,
+                  self.audioTracks.isEmpty, self.transcriptSegments.isEmpty, self.speakers.isEmpty,
+                  self.processingAttempts.isEmpty, self.resultSidecarReference == nil, self.transcriptIsComplete == nil
+            else { throw MeetingModelValidationError.invalidTrackSet }
+            return
         }
         guard !self.selectedMicrophone.captureDeviceID.isEmpty else {
             throw MeetingModelValidationError.missingMicrophone

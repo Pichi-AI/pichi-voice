@@ -183,10 +183,11 @@ struct MeetingWindowVideoStatusView: View {
 /// voice selection, audio interruptions and the private-profile reading lease.
 struct MeetingWindowVideoSurface: NSViewRepresentable {
     let player: AVPlayer
+    var showsControls = false
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = .none
+        view.controlsStyle = self.showsControls ? .inline : .none
         view.videoGravity = .resizeAspect
         view.allowsPictureInPicturePlayback = false
         return view

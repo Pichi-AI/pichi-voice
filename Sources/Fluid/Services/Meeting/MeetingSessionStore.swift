@@ -319,6 +319,44 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.addToIndex(session.id, encrypted: session.requiresEncryptedPersistence == true)
     }
 
+    #if os(macOS)
+    /// Publish the movie and its ordinary history manifest as one directory. The source
+    /// remains recoverable on cancellation, a changed profile or an interrupted copy.
+    func createScreenRecording(_ session: MeetingSession, movie: URL, isCurrent: @Sendable () -> Bool) throws {
+        guard session.isScreenRecording == true, movie.isFileURL, isCurrent(),
+              !self.tombstonedIDs.contains(session.id) else { throw CocoaError(.fileWriteNoPermission) }
+        try session.validateForPersistence()
+        try self.validateEncryptionSelection(session)
+        try self.prepareRootDirectory()
+        let manager = self.fileSystem.manager
+        let destination = self.sessionDirectoryURL(for: session.id)
+        guard !manager.fileExists(atPath: destination.path) else { throw MeetingSessionStoreError.sessionAlreadyExists }
+        let staging = self.rootDirectory.appendingPathComponent(".screen-" + UUID().uuidString, isDirectory: true)
+        let tracks = staging.appendingPathComponent("tracks", isDirectory: true)
+        try self.createPrivateDirectory(staging)
+        defer { try? manager.removeItem(at: staging) }
+        try self.createPrivateDirectory(tracks)
+        let target = tracks.appendingPathComponent("window.mov")
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        let before = try movie.resourceValues(forKeys: keys)
+        guard before.isRegularFile == true, before.isSymbolicLink != true, let size = before.fileSize, size > 0
+        else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        try manager.copyItem(at: movie, to: target)
+        let copy = try target.resourceValues(forKeys: keys)
+        guard copy.isRegularFile == true, copy.isSymbolicLink != true, copy.fileSize == size else { throw CocoaError(.fileReadCorruptFile) }
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        try self.atomicPrivateWrite(self.encoder.encode(session), to: staging.appendingPathComponent("session.json"))
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
+        try manager.moveItem(at: staging, to: destination)
+        // Directory discovery is authoritative even if the optional index is unavailable.
+        do { try self.addToIndex(session.id) } catch {
+            DebugLogger.shared.warning("Screen recording saved without a catalog index update.", source: "MeetingSessionStore")
+        }
+    }
+    #endif
+
     func save(_ unchecked: MeetingSession) throws {
         let session = self.keepingCompactAudio(unchecked)
         guard !self.tombstonedIDs.contains(session.id) else {
@@ -935,6 +973,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     private func reconcileTrackManifests(in inputSession: MeetingSession, takesOpenCaptures: Bool) throws -> MeetingSession {
         var session = inputSession
+        if session.isScreenRecording == true { return session }
 
         // Audio was already deleted: never re-import a leftover tracks/ manifest from the crash
         // window between the cleared save and file removal — audioDeletedAt is authoritative.

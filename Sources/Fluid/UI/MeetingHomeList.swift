@@ -116,6 +116,7 @@ struct MeetingHomeList: View {
         }
         // An older search would hide the meeting just recorded.
         .onChange(of: self.recordingsBegun) { _, _ in self.searchText = "" }
+        .onReceive(self.screenRecorder.savedRecording) { _ in self.searchText = "" }
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil && self.isEnabled },
             set: { if !$0 { self.renameSessionID = nil } }
@@ -179,13 +180,16 @@ struct MeetingHomeList: View {
             itemsName: "meetings",
             searchLeads: true
         ) {
-            MeetingScreenButton()
-            Button(action: self.actions.startRecording) {
-                Label("Start recording", systemImage: "record.circle")
+            if self.screenRecorder.phase.busy {
+                MeetingScreenStopButton(recorder: self.screenRecorder)
+            } else {
+                Button(action: self.actions.startRecording) {
+                    Label("Start recording", systemImage: "record.circle")
+                }
+                .fluidAction(.primary)
+                .disabled(!self.canStartRecording)
+                .keyboardShortcut("n", modifiers: .command)
             }
-            .fluidAction(.primary)
-            .disabled(!self.canStartRecording || self.screenRecorder.phase.busy)
-            .keyboardShortcut("n", modifiers: .command)
         }
         // Pichi: the search field takes dictated text.
         .background(DictationTextTarget())
@@ -277,7 +281,7 @@ struct MeetingHomeList: View {
     }
 
     private func autoGenerateTitleAction(for session: MeetingSession) -> EditableTitleMenuAction? {
-        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed else { return nil }
+        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed, session.isScreenRecording != true else { return nil }
         return .autoGenerateTitle(
             isGenerating: self.titlesBeingGenerated.contains(session.id),
             isEnabled: self.isQuiescent
@@ -295,6 +299,17 @@ struct MeetingHomeList: View {
             autoGenerateTitle.button
         }
         Divider()
+        if session.isScreenRecording != true {
+            self.meetingActions(for: session)
+        }
+        Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
+            self.actions.requestDeletion(session.id)
+        }
+        .disabled(!self.isMutationEnabled(session.id))
+    }
+
+    @ViewBuilder
+    private func meetingActions(for session: MeetingSession) -> some View {
         if session.offersTranscriptionRetry {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
                 self.actions.retry(session.id)
@@ -330,10 +345,6 @@ struct MeetingHomeList: View {
         Divider()
         Button("Integrations…", systemImage: "link", action: self.actions.openIntegrations)
         Divider()
-        Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
-            self.actions.requestDeletion(session.id)
-        }
-        .disabled(!self.isMutationEnabled(session.id))
     }
 }
 
@@ -499,7 +510,8 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
+        if self.session.isScreenRecording == true { return AppLocalization.text("Screen recording") }
+        return self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
     }
 
     private var statusText: String {
@@ -517,7 +529,7 @@ private struct MeetingHomeRow: View {
         switch self.session.state {
         case .interrupted: "exclamationmark.triangle"
         case .failed: "xmark.circle"
-        default: "doc.text"
+        default: self.session.isScreenRecording == true ? "film" : "doc.text"
         }
     }
 }

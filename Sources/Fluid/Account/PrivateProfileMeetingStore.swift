@@ -164,6 +164,23 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         await recordingObserver?.captureAdmissionCancelled(id: id, admission: admitted)
     }
 
+    #if os(macOS)
+    /// A finished local movie has no live capture admission or publication callback.
+    func createScreenRecording(_ session: MeetingSession, movie: URL, profile: PrivateProfileSnapshot) async throws {
+        try self.checkReadable(profile)
+        guard session.profileOwnership == MeetingProfileOwnership(profile: profile), admissions[session.id] == nil else {
+            throw AccountError.staleOperation
+        }
+        let policy = try await self.prepareCapturePersistencePolicy()
+        try self.checkReadable(profile)
+        guard !policy.requiresEncryptedPersistence, !policy.requiresPIIRedaction else { throw AccountError.isolationRequired }
+        try await self.store(for: profile).createScreenRecording(session, movie: movie) {
+            PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
+        }
+        try self.checkReadable(profile)
+    }
+    #endif
+
     func create(_ source: MeetingSession) async throws {
         let admitted = try admissions[source.id] ?? admission()
         var session = source

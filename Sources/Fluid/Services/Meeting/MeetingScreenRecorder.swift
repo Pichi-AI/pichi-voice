@@ -37,7 +37,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
     }
 
     @Published private(set) var phase = Phase.idle
-    @Published private(set) var lastMovie: URL?
+    let savedRecording = PassthroughSubject<MeetingSession, Never>()
     @Published private(set) var recovery: URL?
     @Published private(set) var failure: String?
     @Published private(set) var began: Date?
@@ -61,11 +61,6 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                                        mask: settings.meetingMaskSavedVoices, clean: settings.meetingPIIRedactionEnabled)
     }
 
-    var playableMovie: URL? {
-        guard let resultProfile, PrivateProfileStorage.isReadable(resultProfile) else { return nil }
-        return self.lastMovie
-    }
-
     var recoveryFolder: URL? {
         guard let resultProfile, PrivateProfileStorage.isReadable(resultProfile) else { return nil }
         return self.recovery
@@ -86,7 +81,6 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         let id = UUID()
         self.resultProfile = profile
         self.currentID = id
-        self.lastMovie = nil
         self.recovery = nil
         self.stopping = false
         self.startingInputs = true
@@ -168,7 +162,10 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             let files = try Self.files(id: id)
             scratch = files.work
             let limit = SettingsStore.shared.meetingVideoLimitGB
-            _ = try Self.checkSpace(at: files.work, limit: limit)
+            let used = try await MeetingVideoStorage.shared.budget(profile: profile).used
+            try self.check(profile)
+            _ = try Self.checkSpace(at: files.work, limit: limit, used: used)
+            let startedAt = Date()
             let origin = CMClockGetTime(CMClockGetHostTimeClock())
             let input = MeetingWindowVideoInput()
             self.input = input
@@ -183,7 +180,10 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 input: input, directory: files.work, origin: origin, source: MeetingWindowScreenSource(window: request.video),
                 quality: { quality },
                 admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) },
-                storage: { try Self.checkSpace(at: files.work, limit: limit) },
+                storage: {
+                    let used = try await MeetingVideoStorage.shared.budget(profile: profile).used
+                    return try Self.checkSpace(at: files.work, limit: limit, used: used)
+                },
                 progress: { [weak self] state, _ in
                     guard let self, self.currentID == id, !self.stopping else { return }
                     switch state {
@@ -219,7 +219,9 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) }
             )
             guard MeetingWindowMovie.isRegular(movie) else { throw MeetingWindowMovie.Status.codec }
-            self.lastMovie = movie
+            let saved = try await MeetingScreenHistory.save(movie: movie, id: id, startedAt: startedAt, profile: profile)
+            guard PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
+            self.savedRecording.send(saved)
             if !Self.audioComplete(tracks, requested: request, loss: audio.continuity.incomplete) {
                 self.failure = AppLocalization.text("Some audio may be missing. The original tracks are still available.")
                 self.recovery = files.work
@@ -259,11 +261,12 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         return contents.contains { !["json", "plist"].contains($0.pathExtension) }
     }
 
-    nonisolated static func checkSpace(at folder: URL, limit: Int) throws -> Bool {
+    nonisolated static func checkSpace(at folder: URL, limit: Int, used: Int64 = 0) throws -> Bool {
         let values = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         let movie = MeetingWindowMovie.url(in: folder)
         let size = (try? movie.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        let budget = MeetingVideoBudget(used: Int64(size), free: values.volumeAvailableCapacityForImportantUsage)
+        guard used >= 0, size >= 0, used <= Int64.max - Int64(size) else { throw MeetingWindowMovie.Status.storage }
+        let budget = MeetingVideoBudget(used: used + Int64(size), free: values.volumeAvailableCapacityForImportantUsage)
         let status = budget.status(limitGB: limit)
         guard status.allowsVideo else { throw status == .limitReached ? MeetingWindowMovie.Status.limitReached : .storage }
         return status == .nearLimit
@@ -285,11 +288,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             try? manager.removeItem(at: work)
             throw error
         }
-        let stamp = DateFormatter()
-        stamp.locale = Locale(identifier: "en_US_POSIX")
-        stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let name = "Pichi Voice " + stamp.string(from: Date()) + " " + id.uuidString.prefix(6) + ".mov"
-        return (work, folder.appendingPathComponent(name))
+        return (work, work.appendingPathComponent("recording.mov"))
     }
 }
 #endif

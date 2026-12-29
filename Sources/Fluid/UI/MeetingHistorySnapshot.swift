@@ -62,6 +62,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             .dropFirst()
             .compactMap { $0 }
             .merge(with: coordinator.generatedTitleSaved)
+            .merge(with: MeetingScreenRecorder.shared.savedRecording)
             .sink { [weak self] session in
                 guard let self, session.state == .completed, PrivateProfileStorage.acceptsNewWork,
                       PrivateProfileStorage.isReadable(self.profile) else { return }

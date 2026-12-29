@@ -450,7 +450,7 @@ private struct MeetingNotesPane: View {
 }
 
 /// A labelled, fixed-height notes editor for canvases that scroll.
-private struct MeetingNotesSection: View {
+struct MeetingNotesSection: View {
     let notes: MeetingNotesModel
 
     @Environment(\.theme) private var theme
@@ -671,14 +671,19 @@ struct MeetingResultCanvas: View {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
                     MeetingDocumentTabs(selection: self.$documentSection)
-                    if self.canPlayAudio, self.videoSessionID == self.session.id, self.playback.activeSegmentID == nil {
-                        Button {
-                            self.playback.playWindowVideo(in: self.session, places: reading.map(MeetingTranscriptListening.places(of:)) ?? [])
-                        } label: {
-                            Label("Play recording with video", systemImage: "play.rectangle")
+                    if self.videoSessionID == self.session.id {
+                        HStack(spacing: self.theme.metrics.spacing.md) {
+                            if self.canPlayAudio, self.playback.activeSegmentID == nil {
+                                Button {
+                                    self.playback.playWindowVideo(in: self.session, places: reading.map(MeetingTranscriptListening.places(of:)) ?? [])
+                                } label: {
+                                    Label("Play recording with video", systemImage: "play.rectangle")
+                                }
+                                .fluidAction()
+                                .accessibilityIdentifier("meeting.video.play")
+                            }
+                            MeetingVideoDownload(session: self.session)
                         }
-                        .fluidAction()
-                        .accessibilityIdentifier("meeting.video.play")
                     }
                 }
                 .task(id: self.session.id) {

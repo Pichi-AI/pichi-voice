@@ -1,5 +1,6 @@
 #if os(macOS)
 @preconcurrency import AVFoundation
+import AVKit
 @testable import FluidVoice_Debug
 import XCTest
 
@@ -105,6 +106,45 @@ final class MeetingScreenExportTests: XCTestCase {
             let duration = try await asset.load(.duration)
             XCTAssertEqual(duration.seconds, count == 0 ? 0.75 : 1.0, accuracy: 0.05)
         }
+    }
+
+    func testScreenMovieOpensPausedInMeetingDetailAndDownloadsTheOriginalSoundAndPicture() async throws {
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("ScreenDetail")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await video(dir)
+        let movie = try await MeetingScreenExport.export(
+            directory: dir,
+            tracks: [try audio(dir, .applicationAudio)],
+            origin: origin,
+            destination: dir.appendingPathComponent("original.mov")
+        )
+        let profile = PrivateProfileStorage.current
+        let session = try await MeetingScreenHistory.session(movie: movie, id: UUID(), startedAt: nil, profile: profile)
+        let store = MeetingSessionStore(rootDirectory: dir.appendingPathComponent("Meetings"))
+        try await store.createScreenRecording(session, movie: movie) { true }
+        let history = MeetingHistorySnapshot(store: store)
+        await history.refresh()
+        let row = try XCTUnwrap(history.sessions.first)
+        guard case let .result(detail) = MeetingTranscriptionCanvasState.history(row) else { return XCTFail("Expected a meeting detail") }
+        let notes = MeetingNotesModel { _, _, _ in session }
+        notes.show(detail)
+        let host = PichiMeetingUIHost(
+            MeetingScreenDetail(session: detail, notes: notes, onRename: nil, store: store),
+            size: NSSize(width: 900, height: 760)
+        )
+        defer { host.close() }
+        let ready = await host.settle(timeout: 4) {
+            host.descendants(AVPlayerView.self).contains { $0.player?.currentItem != nil && $0.controlsStyle == .inline }
+        }
+        XCTAssertTrue(ready, host.dump())
+        let player = try XCTUnwrap(host.descendants(AVPlayerView.self).compactMap(\.player).first)
+        XCTAssertEqual(player.rate, 0)
+        XCTAssertTrue(MeetingAudioReading.isActive(session.id))
+        let downloaded = try await MeetingScreenHistory.download(row, into: dir, profile: profile, store: store)
+        XCTAssertEqual(try Data(contentsOf: downloaded), try Data(contentsOf: movie))
+        let sound = try await AVURLAsset(url: downloaded).loadTracks(withMediaType: .audio)
+        XCTAssertEqual(sound.count, 1)
     }
 
     func testRefusesMissingVideoAndExistingDestinationWithoutRemovingSources() async throws {

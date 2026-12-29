@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Each new sheet starts with a new choice. No screen, window title or region
 /// is persisted as permission to record again.
@@ -74,32 +75,18 @@ struct MeetingScreenPlan {
     }
 }
 
-struct MeetingScreenButton: View {
-    @ObservedObject private var recorder = MeetingScreenRecorder.shared
-    @State private var showSetup = false
+struct MeetingScreenStopButton: View {
+    @ObservedObject var recorder: MeetingScreenRecorder
 
     var body: some View {
-        Group {
-            if self.recorder.phase.busy {
-                Button { self.recorder.requestStop() } label: {
-                    Label(self.recorder.phase == .finishing ? AppLocalization.text("Saving video…") : AppLocalization.text("Stop screen recording"),
-                          systemImage: "stop.circle.fill")
-                }
-                .tint(.red)
-                .fluidAction()
-                .disabled(!self.recorder.phase.stoppable)
-                .accessibilityIdentifier("meeting.screen.stop")
-            } else {
-                Button { self.showSetup = true } label: {
-                    Label("Record screen", systemImage: "rectangle.dashed.badge.record")
-                }
-                .fluidAction()
-                .accessibilityIdentifier("meeting.screen.setup")
-            }
+        Button { self.recorder.requestStop() } label: {
+            Label(self.recorder.phase == .finishing ? AppLocalization.text("Saving video…") : AppLocalization.text("Stop screen recording"),
+                  systemImage: "stop.circle.fill")
         }
-        .sheet(isPresented: self.$showSetup) {
-            MeetingScreenPanel(recorder: self.recorder)
-        }
+        .tint(.red)
+        .fluidAction()
+        .disabled(!self.recorder.phase.stoppable)
+        .accessibilityIdentifier("meeting.screen.stop")
     }
 }
 
@@ -125,16 +112,6 @@ struct MeetingScreenResult: View {
             if let message = self.recorder.failure { FluidWarningLabel(message) }
         } else {
             if let message = self.recorder.failure { FluidWarningLabel(message) }
-            if let url = self.recorder.playableMovie {
-                HStack {
-                    Image(systemName: "film")
-                    Text(verbatim: url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Play video") { NSWorkspace.shared.open(url) }.fluidAction()
-                        .accessibilityIdentifier("meeting.screen.play")
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.fluidAction()
-                }
-            }
             if let folder = self.recorder.recoveryFolder {
                 Button("Show original tracks") { NSWorkspace.shared.open(folder.appendingPathComponent("tracks")) }
                     .fluidAction()
@@ -153,9 +130,11 @@ struct MeetingScreenResult: View {
     }
 }
 
-private struct MeetingScreenPanel: View {
+struct MeetingScreenPanel: View {
     @ObservedObject var recorder: MeetingScreenRecorder
-    @Environment(\.dismiss) private var dismiss
+    let onStarted: () -> Void
+    @State private var importing = false
+    @State private var importFailure = false
     @Environment(\.theme) private var theme
     @State private var plan = MeetingScreenPlan()
     @State private var loading = true
@@ -196,25 +175,30 @@ private struct MeetingScreenPanel: View {
             } else {
                 self.sources
             }
-            Text("Saves a local MOV in Movies/Pichi Voice. No camera or automatic upload.")
+            Text("Saved in your meeting history. No camera or automatic upload.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Open recordings folder") { self.openMovies() }.buttonStyle(.link)
+                Button("Import a screen recording…") { self.importMovies() }
+                    .buttonStyle(.link)
+                    .disabled(self.importing || self.choosing || !MeetingScreenRecorder.allowed)
+                    .accessibilityIdentifier("meeting.screen.import")
+                if self.importing { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start screen recording") {
+                Button("Start recording") {
                     guard let request = self.plan.request else { return }
                     self.recorder.start(request)
-                    self.dismiss()
+                    if self.recorder.phase.busy { self.onStarted() } else { self.failure = self.recorder.failure }
                 }
                 .keyboardShortcut(.defaultAction)
                 .fluidAction(.primary)
-                .disabled(self.loading || self.choosing || self.failure != nil || self.plan.request == nil || self.recorder.phase.busy)
+                .disabled(self.loading || self.choosing || self.importing || self.failure != nil || self.plan.request == nil || self.recorder.phase.busy)
                 .accessibilityIdentifier("meeting.screen.begin")
             }
         }
-        .padding(24)
-        .frame(width: 590)
+        .alert("Could not import the recording. Your original file is unchanged.", isPresented: self.$importFailure) {
+            Button("OK", role: .cancel) {}
+        }
+        .frame(maxWidth: 650, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .task(id: self.refresh) { await self.load() }
         .onDisappear { self.selectionTask?.cancel() }
@@ -331,10 +315,40 @@ private struct MeetingScreenPanel: View {
         catch { self.failure = MeetingWindowMovie.Status.unavailable.message }
     }
 
-    private func openMovies() {
-        guard let base = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first else { return }
-        let folder = base.appendingPathComponent("Pichi Voice")
-        NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : base)
+    private func importMovies() {
+        let profile = PrivateProfileStorage.current
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.quickTimeMovie]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first?.appendingPathComponent("Pichi Voice")
+        panel.prompt = AppLocalization.text("Import")
+        guard panel.runModal() == .OK, PrivateProfileStorage.isReadable(profile) else { return }
+        let urls = panel.urls
+        self.importing = true
+        let owner = PrivateProfileOperationOwner(registerForTransitions: true)
+        Task {
+            defer { self.importing = false }
+            do {
+                try await owner.perform {
+                    for url in urls {
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        let budget = try await MeetingVideoStorage.shared.budget(profile: profile)
+                        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                              let free = budget.free, size > 0, free >= size, budget.used <= Int64.max - Int64(size),
+                              MeetingVideoBudget(used: budget.used + Int64(size), free: free - Int64(size))
+                                  .status(limitGB: SettingsStore.shared.meetingVideoLimitGB).allowsVideo
+                        else { throw MeetingWindowMovie.Status.storage }
+                        let saved = try await MeetingScreenHistory.save(movie: url, id: UUID(), startedAt: nil, profile: profile)
+                        guard owner.isCurrent else { throw CancellationError() }
+                        self.recorder.savedRecording.send(saved)
+                    }
+                }
+                self.onStarted()
+            } catch {
+                if owner.isCurrent { self.importFailure = true }
+            }
+        }
     }
 }
 #endif

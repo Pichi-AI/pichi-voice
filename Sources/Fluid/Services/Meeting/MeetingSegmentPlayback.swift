@@ -33,6 +33,33 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     #if os(macOS)
     @Published private(set) var windowVideo: MeetingWindowMovie.Status?
 
+    /// A self-contained movie uses native controls and stays paused until the user presses Play.
+    func prepareScreenRecording(in session: MeetingSession) async throws {
+        self.stop()
+        let requestID = self.requestID
+        guard session.isScreenRecording == true, PrivateProfileStorage.isReadable(self.profile) else {
+            throw MeetingSegmentPlaybackError.unavailable
+        }
+        let reading = MeetingAudioReading(session.id)
+        defer { withExtendedLifetime(reading) {} }
+        guard let source = try await self.store.loadExistingSource(id: session.id, expectedOwnership: session.profileOwnership ?? .guest),
+              source.session.id == session.id, source.session.isScreenRecording == true,
+              source.session.audioStorageMode == .retainedFiles, !source.session.isLocalContentConcealed,
+              source.session.requiresEncryptedPersistence != true else { throw MeetingSegmentPlaybackError.unavailable }
+        let url = try MeetingScreenHistory.movie(in: source.directory)
+        let asset = MeetingScreenHistory.asset(at: url)
+        guard try await asset.load(.isPlayable), try await !asset.loadTracks(withMediaType: .video).isEmpty else {
+            throw MeetingSegmentPlaybackError.unavailable
+        }
+        try Task.checkCancellation()
+        guard requestID == self.requestID, PrivateProfileStorage.isReadable(self.profile) else { throw CancellationError() }
+        self.reading = reading
+        self.activeSessionID = session.id
+        self.activeOwnership = session.profileOwnership
+        self.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        self.windowVideo = .completed
+    }
+
     func hasWindowVideo(in session: MeetingSession) async -> Bool {
         guard PrivateProfileStorage.isReadable(self.profile), session.audioStorageMode == .retainedFiles,
               session.requiresEncryptedPersistence != true, session.retention.audioDeletedAt == nil else { return false }

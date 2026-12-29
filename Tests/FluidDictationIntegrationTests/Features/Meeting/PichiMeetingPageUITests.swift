@@ -1246,6 +1246,37 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertNil(menu.requestedNavigationDestination)
     }
 
+    func testHomeHasOneStartAndReceivesScreenMoviesThroughTheNormalHistory() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) {
+            fixture.history.hasLoaded && !host.centers(ofControlsLabelled: AppLocalization.text("Start recording")).isEmpty
+        }
+        XCTAssertTrue(home, host.dump())
+        for name in ["Record screen", "Play video", "Show in Finder"] {
+            XCTAssertTrue(host.centers(ofControlsLabelled: AppLocalization.text(name)).isEmpty)
+        }
+        let config = MeetingCaptureConfiguration(mode: .inRoom, title: "Demo", microphone: .init(captureDeviceID: "", displayName: ""))
+        var screen = MeetingSession(configuration: config, timebase: PichiMeetingUIFixtures.timebase)
+        screen.profileOwnership = .guest
+        screen.state = .completed
+        screen.endedAt = screen.startedAt.addingTimeInterval(3)
+        screen.isScreenRecording = true
+        try screen.validateForPersistence()
+        MeetingScreenRecorder.shared.savedRecording.send(screen)
+        XCTAssertEqual(fixture.history.sessions.first?.id, screen.id)
+        MeetingScreenRecorder.shared.savedRecording.send(screen)
+        XCTAssertEqual(fixture.history.sessions.filter { $0.id == screen.id }.count, 1)
+        model.route = .newRecording
+        let setup = await host.settle(timeout: 3) {
+            !host.centers(ofControlsLabelled: AppLocalization.text("Screen recording")).isEmpty
+        }
+        XCTAssertTrue(setup, host.dump())
+    }
+
     func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {
         let fixture = try await self.makeFixture()
         let menu = MenuBarManager()

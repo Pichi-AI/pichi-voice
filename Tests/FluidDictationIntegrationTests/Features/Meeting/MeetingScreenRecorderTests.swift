@@ -66,6 +66,10 @@ final class MeetingScreenRecorderTests: XCTestCase {
         let files = try MeetingScreenRecorder.files(id: id, movies: parent)
         XCTAssertFalse(MeetingScreenRecorder.hasMedia(in: files.work))
         XCTAssertEqual(files.movie.pathExtension, "mov")
+        XCTAssertEqual(files.movie.deletingLastPathComponent().standardizedFileURL, files.work.standardizedFileURL)
+        XCTAssertThrowsError(try MeetingScreenRecorder.checkSpace(at: files.work, limit: 1, used: 1_000_000_000)) { error in
+            XCTAssertEqual(error as? MeetingWindowMovie.Status, .limitReached)
+        }
         let data = Data("synthetic audio".utf8)
         try data.write(to: files.work.appendingPathComponent("tracks/recording.mp4"))
         XCTAssertTrue(MeetingScreenRecorder.hasMedia(in: files.work))
