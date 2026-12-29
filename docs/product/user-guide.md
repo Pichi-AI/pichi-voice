@@ -31,18 +31,21 @@ You can detect supported calls, record sound and a selected window, transcribe a
 
 Open **Settings > Pichi Meet > Integrations > Browser extension (optional)** or search Settings for **Chrome**. Click **Install in Chrome** and confirm the extension in the Chrome Web Store. The Mac app prepares the local connector for your user account. If it is already prepared, use **Open Chrome Web Store** to add the extension in the current profile. A separate developer installation is left intact.
 
-Open the Pichi Voice extension during a Google Meet or Yandex Telemost call and choose **Select this meeting**. Keep one meeting open. Select the meeting again after a reload or a room change. If the panel cannot confirm delivery, check the microphone in Pichi Voice before speaking. You can pause your microphone in the Mac app even while the call continues. [How the extension works](../../tools/meeting-browser/README.md) · [Privacy](../../tools/meeting-browser/store/PRIVACY.md)
+Open the Pichi Voice extension during a Google Meet or Yandex Telemost call and choose **Select this meeting**. For Kontur Talk, this also requires a version of the extension and Mac app that supports selecting a room on your organization's site. Keep one meeting open. Select it again after a reload or a room change. A delivery receipt alone cannot confirm that recording followed a mute. Check the microphone in Pichi Meet. You can pause your microphone in the Mac app even while the call continues. [How the extension works](../../tools/meeting-browser/README.md) · [Privacy](../../tools/meeting-browser/store/PRIVACY.md)
+
+### Find upcoming calls
+
+In Pichi Meet, choose **Connect**. If **Connect directly** is available for Google Calendar, Outlook or Yandex Calendar, sign in and select the calendars you want to check. Apple Calendar is optional. A provider may grant read access across your account. Pichi requests events only from calendars you select.
+
+Only invitations with a link to a specific video room qualify. A matching recording can keep the title, time and room on your Mac. An invitation alone cannot start recording or identify who spoke. Disconnect a calendar account in Pichi Meet settings to stop reads. To revoke permission at the provider, choose **Manage access**. Existing recordings remain in your history. [Calendar privacy](privacy.md#calendar-connections-on-mac)
 
 ### Record and play a meeting
 
-Start a recording from Recordings. Grant screen/system-audio access for computer-audio recording and check your selected sources.
+In **Pichi Meet**, choose **Start recording**. Select a microphone, computer sound and, optionally, video. For a call, select the calling app as the sound source. Grant macOS access to the selected sources. If you turn computer sound off, the microphone records independently of the mute button in the call.
 
-For a video on Mac, turn on **Record window video** and choose the meeting window before you start.
-This choice applies to the current call only. You need to be saving audio to files. Window video is
-unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled
-for capture. If the window closes, its title changes or the video budget runs out, check the indicator.
-The microphone and computer audio can continue after the picture stops. Check the video limit and quality
-in Pichi Meet settings. Review old videos before confirming their removal.
+**Video** starts off. Choose a display, region, window or app. Keep a meeting tab in its own window. Two tabs with identical titles in one window cannot be distinguished. Recording an entire display can include other apps. Use the settings button to change video quality or the three-second countdown. With the microphone off, choose video and optionally add computer sound. Audio-only recording requires a microphone.
+
+For calls with video, save audio to files. Video is unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled for capture. If the selected window closes, its title changes or the video budget runs out, check the indicator. The microphone and computer audio can continue after the picture stops. Open the recording in Pichi Meet history to watch or download it.
 
 **Pause** ends the selected window video and silences both audio tracks. **Resume** restores
 audio subject to the microphone controls. It does not restart video. In the sharing preview,
