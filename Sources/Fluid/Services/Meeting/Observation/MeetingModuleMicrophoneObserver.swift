@@ -26,6 +26,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var pendingPage: MeetingBrowserMuteSample?
     private var unverifiedMute: MeetingBrowserMuteSample?
     private var boundPage: MeetingBrowserMuteSample?
+    /// The only call page of the selected browser while no window confirms it. Its mute counts beside other tabs too.
+    private var followedPage: MeetingBrowserMuteSample?
     private var pageEnded: Bool { (self.boundPage ?? self.unverifiedMute)?.signal.phase == .ended }
     private var pageMuted = false
     private var pageConfirmedByWindow = false
@@ -139,11 +141,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 self.pageMuted = true
                 self.observePageMute(sample, now: now)
             }
+            let selectedChrome = self.selection?.bundleIdentifier == "com.google.Chrome"
+            if let followed = self.followedPage, self.unverifiedMute == nil, self.reopened == nil, confirmation == nil,
+               followed.samePage(as: sample), signal.sequence > followed.signal.sequence,
+               signal.phase == .connected, signal.mute == .muted, age < MeetingBrowserSignals.lifetime,
+               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document) {
+                self.unverifiedMute = sample
+                self.pageMuted = true
+                self.observePageMute(sample, now: now)
+            }
             guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected, !staleUnmute else {
                 self.pendingPage = nil
                 return
             }
-            let selectedChrome = self.selection?.bundleIdentifier == "com.google.Chrome"
+            if selectedChrome, confirmation == nil { self.followedPage = sample }
             // A URL from an old AX read does not identify a new browser
             // document. Require a joint observation of the same room, mute
             // state and window after the page sample, or an explicit choice.
@@ -492,6 +503,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 self.pendingPage = nil
                 self.unverifiedMute = nil
                 self.boundPage = nil
+                self.followedPage = nil
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)
             }

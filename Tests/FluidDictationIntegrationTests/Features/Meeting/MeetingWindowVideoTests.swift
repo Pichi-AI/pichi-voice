@@ -43,6 +43,9 @@ final class MeetingWindowVideoTests: XCTestCase {
                 checks += 1
             }
         }
+        private var renewals = 0
+        var restarted: Int { lock.withLock { renewals } }
+        func restart(_ input: MeetingWindowVideoInput) async throws { lock.withLock { renewals += 1 } }
         func acceptCurrentTitle() { lock.withLock { if rejection == .waiting { rejection = nil } } }
         func allow() { lock.withLock { rejection = nil } }
         func stop() async { lock.withLock { stops += 1 } }
@@ -301,6 +304,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             XCTAssertNil(input.end)
             XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: directory).path))
             if accepts { input.acceptCurrentTitle() } else { source.allow() }
+            try await wait { source.verified > 0 }
             input.offer(try image(), at: origin + CMTime(value: 2, timescale: 1))
             try await wait { states.last == .recording }
             let final = await capture.finish()
@@ -336,6 +340,7 @@ final class MeetingWindowVideoTests: XCTestCase {
         func at(_ seconds: Double) -> CMTime { origin + CMTime(seconds: seconds, preferredTimescale: 600) }
         let clock = Clock(at(1))
         var result: Status?
+        var storageChecks = 0
         let capture = MeetingWindowVideoCapture(
             input: input,
             directory: folder,
@@ -343,7 +348,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             source: source,
             quality: { .p720 },
             admitted: { true },
-            storage: { false },
+            storage: { await MainActor.run { storageChecks += 1 }; return false },
             now: { clock.now },
             progress: { state, _ in result = state }
         )
@@ -354,16 +359,26 @@ final class MeetingWindowVideoTests: XCTestCase {
         input.offer(try image(210), at: at(2.5))
         try await wait { result == .waiting }
         XCTAssertNil(input.end, "The chosen window is still there")
-        clock.set(at(4))
+        // The storage check every five seconds must not report a recording during the hold.
+        let before = storageChecks
+        clock.set(at(8))
+        input.offer(try image(210), at: at(8))
+        try await wait { storageChecks > before }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(result, .waiting)
+        clock.set(at(9))
         source.allow()
-        input.offer(try image(210), at: at(3.9))
+        input.offer(try image(210), at: at(8.9))
         try await wait { result == .recording }
-        clock.set(at(5.5))
+        XCTAssertEqual(source.restarted, 1, "A still page sends its picture only to a new stream")
+        // Still queued from the other tab.
+        input.offer(try image(210), at: at(8.95))
+        clock.set(at(10.5))
         let checks = source.verified
-        input.offer(try image(), at: at(5.5))
+        input.offer(try image(), at: at(10.5))
         try await wait { source.verified > checks }
-        clock.set(at(6))
-        input.stop(.completed, at: at(6))
+        clock.set(at(11))
+        input.stop(.completed, at: at(11))
         let final = await capture.finish()
         XCTAssertEqual(final, .completed)
         let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
@@ -410,18 +425,22 @@ final class MeetingWindowVideoTests: XCTestCase {
     func testIndicatorOffersTheCurrentPageOnlyWhileWaitingAndShowsAMissingVideo() {
         let indicator = MeetingWindowVideoIndicator()
         let input = MeetingWindowVideoInput(), session = UUID()
+        let accepted = OSAllocatedUnfairLock(initialState: 0)
+        input.onTitleAccepted { accepted.withLock { $0 += 1 } }
         indicator.show(session: session, status: .recording, nearLimit: false, input: input)
         XCTAssertFalse(indicator.needsAttention)
         indicator.recordCurrentTitle(session: session)
-        XCTAssertFalse(input.takeTitleAcceptance())
+        XCTAssertEqual(accepted.withLock { $0 }, 0)
         indicator.show(session: session, status: .waiting, nearLimit: false, input: input)
         XCTAssertTrue(indicator.active)
         XCTAssertTrue(indicator.needsAttention)
         indicator.recordCurrentTitle(session: UUID())
-        XCTAssertFalse(input.takeTitleAcceptance())
+        XCTAssertEqual(accepted.withLock { $0 }, 0)
         indicator.recordCurrentTitle(session: session)
-        XCTAssertTrue(input.takeTitleAcceptance())
-        XCTAssertFalse(input.takeTitleAcceptance(), "One confirmation covers one page")
+        XCTAssertEqual(accepted.withLock { $0 }, 1, "The title is read at the click")
+        input.stop(.completed)
+        indicator.recordCurrentTitle(session: session)
+        XCTAssertEqual(accepted.withLock { $0 }, 1)
         for status in [Status.windowChanged, .restricted, .permission] {
             indicator.show(session: session, status: status, nearLimit: false, input: nil)
             XCTAssertTrue(indicator.needsAttention)

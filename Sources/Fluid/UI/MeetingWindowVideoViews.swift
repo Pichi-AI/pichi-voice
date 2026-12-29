@@ -7,7 +7,7 @@ extension MeetingWindowMovie.Status {
         switch self {
         case .starting: AppLocalization.text("Starting video…")
         case .recording: AppLocalization.text("Recording video")
-        case .waiting: AppLocalization.text("Video is on hold: the chosen window shows something else.")
+        case .waiting: AppLocalization.text("Video is on hold: the chosen window is hidden or shows something else.")
         case .completed: AppLocalization.text("Video saved")
         case .windowChanged: AppLocalization.text("Video stopped because the selected source changed or became unavailable.")
         case .permission: AppLocalization.text("Video needs Screen Recording access in System Settings.")
@@ -163,7 +163,7 @@ struct MeetingWindowVideoStatusView: View {
     var body: some View {
         if video.session == session {
             if compact {
-                if video.needsAttention {
+                if video.needsAttention, !video.active {
                     Image(systemName: "video.slash")
                         .foregroundStyle(theme.look.secondaryText)
                         .accessibilityLabel(Text(verbatim: video.status.message))
@@ -171,7 +171,7 @@ struct MeetingWindowVideoStatusView: View {
                         .help(video.status.message)
                 } else if video.active {
                     Button { video.stop(session: session) } label: {
-                        Image(systemName: "video.fill").foregroundStyle(theme.look.destructive)
+                        Image(systemName: video.needsAttention ? "video.slash.fill" : "video.fill").foregroundStyle(theme.look.destructive)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop window video")

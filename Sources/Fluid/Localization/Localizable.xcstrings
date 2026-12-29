@@ -2806,19 +2806,19 @@
         }
       }
     },
-    "Video is on hold: the chosen window shows something else.": {
+    "Video is on hold: the chosen window is hidden or shows something else.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Video is on hold: the chosen window shows something else."
+            "value": "Video is on hold: the chosen window is hidden or shows something else."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео приостановлено: в выбранном окне открыто другое."
+            "value": "Видео приостановлено: выбранное окно скрыто или в нём открыто другое."
           }
         }
       }

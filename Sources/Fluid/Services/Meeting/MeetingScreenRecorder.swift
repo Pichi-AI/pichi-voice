@@ -41,6 +41,8 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
     @Published private(set) var recovery: URL?
     @Published private(set) var failure: String?
     @Published private(set) var began: Date?
+    /// The chosen window shows something else, so the picture stands still.
+    @Published private(set) var onHold = false
     private var statusItem: NSStatusItem?
     private var attempt: Task<Void, Never>?
     private var input: MeetingWindowVideoInput?
@@ -122,12 +124,35 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
 
     @objc private func menuStop() { self.requestStop() }
 
+    /// What the video reports while it runs.
+    func show(_ state: MeetingWindowMovie.Status, hasAudio: Bool) {
+        self.onHold = state == .waiting
+        switch state {
+        case .starting, .waiting: break
+        case .recording:
+            if self.began == nil { self.began = Date() }
+            self.phase = .recording
+        default:
+            self.failure = state.message
+            if hasAudio && state != .profile && state != .storage {
+                self.phase = .audioOnly
+                self.began = self.began ?? Date()
+            } else { self.requestStop() }
+        }
+    }
+
+    func recordCurrentTitle() {
+        guard self.onHold else { return }
+        self.input?.acceptCurrentTitle()
+    }
+
     private func reset() {
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         self.statusItem = nil
         self.input = nil
         self.stopSignal = nil
         self.began = nil
+        self.onHold = false
         self.attempt = nil
         self.startingInputs = false
         self.phase = .idle
@@ -166,7 +191,8 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             try self.check(profile)
             _ = try Self.checkSpace(at: files.work, limit: limit, used: used)
             let source = MeetingWindowScreenSource(window: request.video)
-            try source.verify()
+            // The page can rename itself during the countdown. The video then waits for it.
+            do { try source.verify() } catch MeetingWindowMovie.Status.waiting {}
             let startedAt = Date()
             let origin = CMClockGetTime(CMClockGetHostTimeClock())
             let input = MeetingWindowVideoInput()
@@ -191,18 +217,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 },
                 progress: { [weak self] state, _ in
                     guard let self, self.currentID == id, !self.stopping else { return }
-                    switch state {
-                    case .starting, .waiting: break
-                    case .recording:
-                        if self.began == nil { self.began = Date() }
-                        self.phase = .recording
-                    default:
-                        self.failure = state.message
-                        if request.hasAudio && state != .profile && state != .storage {
-                            self.phase = .audioOnly
-                            self.began = self.began ?? Date()
-                        } else { self.requestStop() }
-                    }
+                    self.show(state, hasAudio: request.hasAudio)
                 }
             )
             for await _ in signal.stream { break }

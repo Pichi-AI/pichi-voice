@@ -783,6 +783,18 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
                 await call.poll()
                 XCTAssertEqual(call.changes.last, state == "muted" ? .muted : .unmuted, "Change \(index)")
             }
+            // A second call tab takes away the right to open the microphone, never the duty to close it.
+            call.clock.set(10)
+            call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
+            call.source.receive(42, data: call.page.event(7, "muted"))
+            await call.poll()
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The mute counts beside another call")
+            call.clock.set(10.2)
+            call.source.receive(42, data: call.page.event(8, "unmuted"))
+            await call.poll()
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The unmute waits until the other call is gone")
             await call.finish()
         }
     }

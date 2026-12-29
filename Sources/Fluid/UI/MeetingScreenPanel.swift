@@ -96,6 +96,15 @@ struct MeetingScreenResult: View {
                 }
             }
             if let message = self.recorder.failure { FluidWarningLabel(message) }
+            if self.recorder.onHold {
+                HStack {
+                    FluidWarningLabel(MeetingWindowMovie.Status.waiting.message)
+                    Spacer()
+                    Button("Record what it shows now") { self.recorder.recordCurrentTitle() }
+                        .fluidAction()
+                        .accessibilityIdentifier("meeting.screen.acceptTitle")
+                }
+            }
         } else {
             if let message = self.recorder.failure { FluidWarningLabel(message) }
             if let folder = self.recorder.recoveryFolder {
