@@ -233,13 +233,20 @@ final class MeetingVideoCaptureTests: XCTestCase {
             MeetingVideoSystemProgram(processID: 78, bundleIdentifier: ""),
         ]
         let lists: [(programs: [MeetingVideoSystemProgram], hidden: [MeetingVideoSystemProgram])] = [
-            ([call] + others + [callHelper, notifications], [call, callHelper, notifications]), (others + [call], [call]), (others, []),
+            ([call] + others + [callHelper, notifications], [call, callHelper, notifications]), (others + [call], [call]),
+            (others + [callHelper], [callHelper]),
         ]
         for (programs, hidden) in lists {
             let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [2, 1], programs: programs)
             XCTAssertEqual(capture.events, ["started"])
             XCTAssertEqual(capture.system.openedDisplays, [1])
             XCTAssertEqual(capture.system.hidden, [hidden])
+            XCTAssertEqual(capture.system.opened, [])
+        }
+        for programs in [[], others, others + [notifications]] {
+            let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [2, 1], programs: programs)
+            XCTAssertEqual(capture.events, ["failed -3815"])
+            XCTAssertEqual(capture.system.openedDisplays, [])
             XCTAssertEqual(capture.system.opened, [])
         }
     }
@@ -280,7 +287,7 @@ private final class SystemCapture {
         of source: MeetingVideoSource = .window(MeetingVideoWindowFixture.window),
         windows: [MeetingVideoWindow] = [MeetingVideoWindowFixture.window],
         displays: [UInt32] = [],
-        programs: [MeetingVideoSystemProgram] = [],
+        programs: [MeetingVideoSystemProgram] = [MeetingVideoWindowFixture.callProgram],
         size: CGSize = .init(width: 1920, height: 1080),
         findError: (any Error)? = nil,
         makeError: (any Error)? = nil,

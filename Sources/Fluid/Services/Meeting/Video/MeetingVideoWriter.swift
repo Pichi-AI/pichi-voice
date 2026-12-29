@@ -106,6 +106,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
 
     func show(_ source: MeetingVideoSource?, absence: MeetingVideoAbsence = .windowNotFound) {
         self.interrupt(.sourceUnavailable) {
+            if source != self.source { self.failures = 0 }
             self.source = source
             if source == nil { self.show(.init(absence: absence)) }
         }

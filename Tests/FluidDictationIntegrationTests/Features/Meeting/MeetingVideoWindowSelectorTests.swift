@@ -142,6 +142,7 @@ nonisolated enum MeetingVideoWindowFixture {
     static let shared = MeetingVideoWindow(windowID: 90, processID: 77, bundleIdentifier: "com.example.notes")
     static let monitor = MeetingVideoMonitor(displayID: 1, frame: .init(x: 0, y: 0, width: 1920, height: 1080))
     static let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: calls))
+    static let callProgram = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: calls)
 
     static func frame(_ area: CGRect = monitor.frame) -> MeetingVideoListedWindow {
         let window = MeetingVideoWindow(windowID: 91, processID: 42, bundleIdentifier: calls)

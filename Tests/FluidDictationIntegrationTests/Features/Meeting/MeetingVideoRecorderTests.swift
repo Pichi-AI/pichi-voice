@@ -541,7 +541,7 @@ final class MeetingVideoRecorderTests: XCTestCase {
     }
 
     func testAMonitorThatIsGoneIsAskedForAgain() async throws {
-        let system = VideoTestSystem(windows: [Fixture.window], displays: [2])
+        let system = VideoTestSystem(windows: [Fixture.window], displays: [2], programs: [Fixture.callProgram])
         let call = try VideoCall(self, openCapture: MeetingVideoSystemCapture.open(among: system.find), sharingFrameTitle: Fixture.frameTitle)
         call.begin()
         await call.findWindow()
@@ -630,6 +630,41 @@ final class MeetingVideoRecorderTests: XCTestCase {
         call.pause(at: at + 68)
         await call.settle()
         XCTAssertEqual(call.clock.pending, 0)
+    }
+
+    func testFailuresOfTheMonitorDoNotDelayTheCallWindow() async throws {
+        let call = try VideoCall(self, sharingFrameTitle: Fixture.frameTitle)
+        call.begin()
+        await call.findWindow()
+        call.share([Fixture.frame()])
+        await call.poll()
+        var at = 0.0
+        for delay in [2.0, 4, 8, 16] {
+            call.capture.fail(-3805)
+            await call.poll()
+            let count = call.capture.count
+            await call.advance(to: at + delay - 0.01)
+            XCTAssertEqual(call.capture.count, count, "before \(delay) s")
+            at += delay
+            await call.advance(to: at)
+            await call.settle()
+            XCTAssertEqual(call.capture.count, count + 1, "after \(delay) s")
+        }
+        call.capture.fail(-3805)
+        call.share(nil)
+        await call.poll()
+        XCTAssertEqual(call.capture.sources.last, .window(Fixture.window))
+        let count = call.capture.count
+        call.capture.fail(-3805)
+        await call.settle()
+        await call.advance(to: at + 1.99)
+        XCTAssertEqual(call.capture.count, count)
+        await call.advance(to: at + 2)
+        await call.settle()
+        XCTAssertEqual(call.capture.count, count + 1)
+        XCTAssertEqual(call.capture.sources.last, .window(Fixture.window))
+        call.end()
+        await call.settle()
     }
 
     func testFailedEncoderIsReplacedAndTheFileGoesOn() async throws {
@@ -1236,7 +1271,7 @@ final class MeetingVideoRecorderTests: XCTestCase {
             "Meeting video recording=true absence=none",
             "Meeting video failure area=captureFailed code=-3805 retrySeconds=2",
             "Meeting video recording=false absence=failed",
-            "Meeting video failure area=captureFailed code=5 retrySeconds=4",
+            "Meeting video failure area=captureFailed code=5 retrySeconds=2",
             "Meeting video recording=false absence=none",
         ])
     }

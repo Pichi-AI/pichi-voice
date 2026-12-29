@@ -102,10 +102,12 @@ nonisolated struct MeetingVideoSystemContent {
         case let .window(window):
             return self.windows.first { $0.window.isSameWindow(as: window) }.map { ($0.size, false, $0.makeStream) }
         case let .display(display):
-            guard let found = self.displays.first(where: { $0.displayID == display.displayID }) else { return nil }
-            let hidden = self.programs.filter {
-                $0.processID == display.callProcessID || [display.callBundleIdentifier, Self.notificationCenter].contains($0.bundleIdentifier)
+            let isOfCall = { (program: MeetingVideoSystemProgram) in
+                program.processID == display.callProcessID || program.bundleIdentifier == display.callBundleIdentifier
             }
+            guard let found = self.displays.first(where: { $0.displayID == display.displayID }),
+                  self.programs.contains(where: isOfCall) else { return nil }
+            let hidden = self.programs.filter { isOfCall($0) || $0.bundleIdentifier == Self.notificationCenter }
             return (found.size, true, { try found.makeStream(hidden, $0, $1) })
         }
     }
