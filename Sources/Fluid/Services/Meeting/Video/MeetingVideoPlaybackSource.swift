@@ -22,11 +22,13 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
     let url: URL
     /// The meeting's second at which the file's second 0 stands. Negative when the picture began before the sound.
     let startSeconds: Double
-    /// Nil when the file was never closed. The picture then lasts as long as the file.
+    /// Nil when the file was never closed.
     let endSeconds: Double?
     let status: MeetingWindowMovie.Status
-    /// Only of a file that was never closed.
+    /// Of the call video. A file with an `end` needs them too: its index is written after the `end` and can be missing.
     var fragments: [Fragment] = []
+    /// The last picture of the call video stays until this second: its end, or the end of the sound when nothing says it.
+    var shownUntil: Double?
 
     private struct Timeline: Decodable {
         struct Event: Decodable {
@@ -60,7 +62,7 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
               MeetingWindowMovie.isRegular(timeline, maximumSize: self.maximumTimelineBytes),
               let data = try? Data(contentsOf: timeline),
               let times = try? JSONDecoder().decode(Timeline.self, from: data),
-              let source = self.place(url, times, origin: MeetingAnalysisManifest.presentationOrigin(of: session))
+              let source = self.place(url, times, in: session)
         else { return .damaged }
         return .video(source)
     }
@@ -90,27 +92,42 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
         )
     }
 
-    private static func place(_ url: URL, _ times: Timeline, origin: Double) -> Self? {
+    private static func place(_ url: URL, _ times: Timeline, in session: MeetingSession) -> Self? {
         guard times.version == 1, times.timescale > 0 else { return nil }
+        let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
         let scale = Double(times.timescale), first = Double(times.origin)
         let start = first / scale - origin
         guard abs(start) <= self.maximumSeconds else { return nil }
         guard let last = times.events.last, last.kind == "end" else {
-            guard let fragments = self.fragments(of: times) else { return nil }
-            return Self(url: url, startSeconds: start, endSeconds: nil, status: .interrupted, fragments: fragments)
+            guard let fragments = try? self.fragments(of: times) else { return nil }
+            return Self(
+                url: url,
+                startSeconds: start,
+                endSeconds: nil,
+                status: .interrupted,
+                fragments: fragments,
+                shownUntil: session.audioTracks.flatMap(\.chunks).map { $0.presentationEnd.seconds - origin }.max()
+            )
         }
         let length = (Double(last.at) - first) / scale
         guard length > 0, length <= self.maximumSeconds else { return nil }
-        return Self(url: url, startSeconds: start, endSeconds: start + length, status: .completed)
+        return Self(
+            url: url,
+            startSeconds: start,
+            endSeconds: start + length,
+            status: .completed,
+            fragments: (try? self.fragments(of: times)) ?? [],
+            shownUntil: start + length
+        )
     }
 
-    private static func fragments(of times: Timeline) -> [Fragment]? {
+    private static func fragments(of times: Timeline) throws -> [Fragment] {
         var fragments: [Fragment] = []
         for event in times.events where event.kind == "fragment" {
             let seconds = (Double(event.at) - Double(times.origin)) / Double(times.timescale)
-            guard let frames = event.frames, frames > 0, seconds >= 0, seconds <= self.maximumSeconds else { return nil }
+            guard let frames = event.frames, frames > 0, seconds >= 0, seconds <= self.maximumSeconds else { throw CocoaError(.fileReadCorruptFile) }
             let start = CMTime(value: event.at - times.origin, timescale: times.timescale)
-            guard fragments.last.map({ $0.start < start }) ?? (start == .zero) else { return nil }
+            guard fragments.last.map({ $0.start < start }) ?? (start == .zero) else { throw CocoaError(.fileReadCorruptFile) }
             fragments.append(.init(start: start, frames: frames))
         }
         return fragments
@@ -118,14 +135,17 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
 
     /// The pictures at their own times. AVFoundation ignores the start time of a fragment (`tfdt`) and shows it right
     /// after the one before, so in a file without an index everything after a still or interrupted picture comes too
-    /// early. Here the last picture before such a place stays until the next fragment. The file is only read.
+    /// early. Here the last picture before such a place stays until the next fragment, and the last one of the file until
+    /// `shownUntil`. A file that is right already is returned as it is. The file is only read.
     @concurrent
     func pictures() async throws -> AVAsset {
         let file = AVURLAsset(url: self.url)
         defer { withExtendedLifetime(file) {} }
-        guard self.fragments.count > 1 else { return file }
+        guard self.shownUntil != nil || self.fragments.count > 1 else { return file }
         guard let track = try await file.loadTracks(withMediaType: .video).first,
-              let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { throw CocoaError(.fileReadCorruptFile) }
+              let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder(),
+              let lastPicture = track.makeSampleCursorAtLastSampleInDecodeOrder()?.presentationTimeStamp
+        else { throw CocoaError(.fileReadCorruptFile) }
         let range = try await track.load(.timeRange)
         var segments: [AVCompositionTrackSegment] = []
         var from = range.start, place = CMTime.zero
@@ -148,12 +168,18 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
             guard cursor.stepInDecodeOrder(byCount: 1) == 1 else { break }
             let end = cursor.presentationTimeStamp
             guard next.start != place + (end - from) else { continue }
-            guard next.start > place + (last - from) else { throw CocoaError(.fileReadCorruptFile) }
+            guard next.start > place + (last - from) else {
+                if self.endSeconds != nil { return file }
+                throw CocoaError(.fileReadCorruptFile)
+            }
             add(until: last, at: place + (last - from))
             add(until: end, at: next.start)
         }
-        guard !segments.isEmpty else { return file }
-        add(until: range.end, at: place + (range.end - from))
+        let held = CMTime(seconds: (self.shownUntil ?? self.startSeconds) - self.startSeconds, preferredTimescale: 90_000)
+        let length = max(place + (range.end - from), held)
+        guard !segments.isEmpty || length > range.duration else { return file }
+        add(until: lastPicture, at: place + (lastPicture - from))
+        add(until: range.end, at: length)
         let composition = AVMutableComposition()
         guard let pictures = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw CocoaError(.fileReadCorruptFile) }

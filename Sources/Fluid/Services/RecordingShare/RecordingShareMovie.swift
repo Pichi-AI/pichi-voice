@@ -54,6 +54,7 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
         else { throw RecordingShare.Failure.invalid }
         encoder.metadata = []
         encoder.audioMix = mix
+        if self.pictures != nil { encoder.videoComposition = try await Self.evenPace(of: composition) }
         encoder.shouldOptimizeForNetworkUse = true
         try await encoder.export(to: output, as: .mp4)
         try Task.checkCancellation()
@@ -64,5 +65,22 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
               try await soundTrack.load(.formatDescriptions).first?.mediaSubType.rawValue == kAudioFormatMPEG4AAC,
               try await imageTrack.load(.formatDescriptions).first?.mediaSubType.rawValue == kCMVideoCodecType_H264
         else { throw RecordingShare.Failure.invalid }
+    }
+
+    /// The export session gives the last picture the length of the one before it, so a picture that stood still at the end
+    /// would go too early. Five pictures a second, as many as a call video has, keep it. The session draws nothing after
+    /// the last change, and the end of an instruction counts as one.
+    private static func evenPace(of composition: AVComposition) async throws -> AVVideoComposition {
+        let paced = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: composition)
+        paced.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
+        paced.frameDuration = CMTime(value: 1, timescale: 5)
+        guard let whole = paced.instructions.last as? AVVideoCompositionInstruction, whole.timeRange.duration > paced.frameDuration,
+              let most = whole.mutableCopy() as? AVMutableVideoCompositionInstruction,
+              let rest = whole.mutableCopy() as? AVMutableVideoCompositionInstruction else { return paced }
+        let cut = whole.timeRange.end - paced.frameDuration
+        most.timeRange = CMTimeRange(start: whole.timeRange.start, end: cut)
+        rest.timeRange = CMTimeRange(start: cut, end: whole.timeRange.end)
+        paced.instructions = paced.instructions.dropLast() + [most, rest]
+        return paced
     }
 }

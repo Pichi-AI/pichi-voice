@@ -8,26 +8,34 @@ enum MeetingVideoFixture {
     private static let timescale: Int32 = 90_000
     private static let width = 320, height = 192
 
+    private struct Frame {
+        let data: Data
+        let isKey: Bool
+    }
+
     static func brightness(_ picture: Int) -> Int { 40 + 30 * picture }
 
-    /// `pictures`, `pausedAt` and `length` count from the first picture, which must be at 0.
+    /// `pictures`, `pauses` and `length` count from the first picture, which must be at 0.
     static func write(
         in directory: URL,
         hostSeconds: Double,
         pictures: [Double] = [0, 1, 2, 3],
-        pausedAt: Double? = nil,
+        pauses: [Double] = [],
         length: Double = 4,
-        isClosed: Bool = true
+        isClosed: Bool = true,
+        hasIndex: Bool? = nil,
+        keyInterval: Int = 1
     ) async throws {
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
         let url = MeetingVideoPlaybackSource.callVideo(in: directory)
-        try await self.encode(pictures, length: length, to: url)
-        let fragments = self.fragments(of: pictures, pausedAt: pausedAt)
-        if !isClosed { try await self.reopen(url, pictures, fragments, pausedAt: pausedAt, length: length) }
+        try? FileManager.default.removeItem(at: url)
+        try await self.encode(pictures, length: length, keyInterval: keyInterval, to: url)
+        let fragments = self.fragments(of: pictures, pauses: pauses)
+        if !(hasIndex ?? isClosed) { try await self.reopen(url, pictures, fragments, pauses: pauses, length: length) }
 
         let origin = self.ticks(hostSeconds)
         var events = fragments.map { (at: pictures[$0.lowerBound], json: #""frames":\#($0.count),"kind":"fragment""#) }
-        if let pausedAt { events.append((pausedAt, #""kind":"gap","reason":"paused""#)) }
+        events += pauses.map { (at: $0, json: #""kind":"gap","reason":"paused""#) }
         events.sort { $0.at < $1.at }
         if isClosed { events.append((length, #""kind":"end""#)) }
         let lines = events.map { #"{"at":\#(origin + self.ticks($0.at)),\#($0.json)}"# }.joined(separator: ",\n")
@@ -59,10 +67,10 @@ enum MeetingVideoFixture {
 
     private static func ticks(_ seconds: Double) -> Int64 { Int64((seconds * Double(self.timescale)).rounded()) }
 
-    private static func fragments(of pictures: [Double], pausedAt: Double?) -> [Range<Int>] {
+    private static func fragments(of pictures: [Double], pauses: [Double]) -> [Range<Int>] {
         pictures.indices.reduce(into: []) { fragments, index in
             guard let last = fragments.last else { return fragments.append(index..<(index + 1)) }
-            let isAfterPause = pausedAt.map { pictures[index - 1] < $0 && $0 <= pictures[index] } ?? false
+            let isAfterPause = pauses.contains { pictures[index - 1] < $0 && $0 <= pictures[index] }
             if isAfterPause || pictures[index] - pictures[last.lowerBound] >= 2 {
                 fragments.append(index..<(index + 1))
             } else {
@@ -71,11 +79,11 @@ enum MeetingVideoFixture {
         }
     }
 
-    private static func encode(_ pictures: [Double], length: Double, to url: URL) async throws {
+    private static func encode(_ pictures: [Double], length: Double, keyInterval: Int, to url: URL) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: self.width, AVVideoHeightKey: self.height,
-            AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: 1, AVVideoAllowFrameReorderingKey: false] as [String: Any],
+            AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: keyInterval, AVVideoAllowFrameReorderingKey: false] as [String: Any],
         ])
         input.mediaTimeScale = self.timescale
         writer.add(input)
@@ -113,7 +121,7 @@ enum MeetingVideoFixture {
         return pixels
     }
 
-    private static func reopen(_ url: URL, _ pictures: [Double], _ fragments: [Range<Int>], pausedAt: Double?, length: Double) async throws {
+    private static func reopen(_ url: URL, _ pictures: [Double], _ fragments: [Range<Int>], pauses: [Double], length: Double) async throws {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try XCTUnwrap(tracks.first)
@@ -127,17 +135,21 @@ enum MeetingVideoFixture {
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
         reader.add(output)
         XCTAssertTrue(reader.startReading())
-        var frames: [Data] = []
+        var frames: [Frame] = []
         while let samples = output.copyNextSampleBuffer() {
             guard samples.numSamples > 0 else { continue }
-            for sample in try samples.singleSampleBuffers() { frames.append(try XCTUnwrap(sample.dataBuffer).dataBytes()) }
+            for sample in try samples.singleSampleBuffers() {
+                let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
+                let isKey = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
+                frames.append(.init(data: try XCTUnwrap(sample.dataBuffer).dataBytes(), isKey: isKey))
+            }
         }
         guard frames.count == pictures.count else { throw CocoaError(.fileReadCorruptFile) }
 
         var file = self.head(configuration)
         for (number, fragment) in fragments.enumerated() {
             let next = number + 1 < fragments.count ? pictures[fragment.upperBound] : length
-            let end = pausedAt.map { $0 > pictures[fragment.upperBound - 1] ? min($0, next) : next } ?? next
+            let end = min(next, pauses.first { $0 > pictures[fragment.upperBound - 1] } ?? next)
             let times = (Array(pictures[fragment]) + [end]).map { self.ticks($0) }
             self.add(Array(frames[fragment]), at: times, number: number + 1, to: &file)
         }
@@ -189,7 +201,7 @@ enum MeetingVideoFixture {
     }
 
     /// `times` holds one more than `frames`, the end of the last one.
-    private static func add(_ frames: [Data], at times: [Int64], number: Int, to out: inout Container.Bytes) {
+    private static func add(_ frames: [Frame], at times: [Int64], number: Int, to out: inout Container.Bytes) {
         let start = out.data.count, dataOffset = 88 + 12 * frames.count + 8 + 4 * frames.count + 8
         out.box("moof") { moof in
             moof.fullBox("mfhd") { $0.u32(UInt32(number)) }
@@ -201,18 +213,18 @@ enum MeetingVideoFixture {
                     run.u32(UInt32(dataOffset))
                     for (index, frame) in frames.enumerated() {
                         run.u32(UInt32(times[index + 1] - times[index]))
-                        run.u32(UInt32(frame.count))
-                        run.u32(0x0200_0000)
+                        run.u32(UInt32(frame.data.count))
+                        run.u32(frame.isKey ? 0x0200_0000 : 0x0101_0000)
                     }
                 }
             }
             moof.box("free") { free in
-                for frame in frames { free.u32(Container.checksum(frame)) }
+                for frame in frames { free.u32(Container.checksum(frame.data)) }
             }
         }
         XCTAssertEqual(out.data.count - start + 8, dataOffset)
         out.box("mdat") { media in
-            for frame in frames { media.data.append(frame) }
+            for frame in frames { media.data.append(frame.data) }
         }
     }
 }
