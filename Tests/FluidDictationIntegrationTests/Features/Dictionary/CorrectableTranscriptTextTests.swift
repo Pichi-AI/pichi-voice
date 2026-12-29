@@ -1731,6 +1731,21 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         XCTAssertEqual(model.played, ["Let", "books", "books"])
     }
 
+    func testDeferredCorrectionFocusDoesNotStealTheNextField() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let other = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))
+        XCTAssertTrue(text.beginInlineEdit(range: NSRange(location: 0, length: 3)))
+        let field = try XCTUnwrap(host.correctionField)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Буква", replacementRange: editor.selectedRange())
+        XCTAssertTrue(host.window.makeFirstResponder(other))
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+        let nextEditor = try XCTUnwrap(other.currentEditor())
+        XCTAssertTrue(host.window.firstResponder === nextEditor)
+        XCTAssertEqual(field.stringValue, "Буква")
+        XCTAssertTrue(model.saved.isEmpty)
+    }
+
     func testCorrectionInsertsEachCyrillicKeyOnceAcrossFocusRestoration() async throws {
         let model = Model()
         model.text = "Тест"
