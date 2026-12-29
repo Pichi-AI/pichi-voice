@@ -1731,6 +1731,79 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         XCTAssertEqual(model.played, ["Let", "books", "books"])
     }
 
+    func testDeferredCorrectionFocusDoesNotStealTheNextField() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let other = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))
+        XCTAssertTrue(text.beginInlineEdit(range: NSRange(location: 0, length: 3)))
+        let field = try XCTUnwrap(host.correctionField)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Буква", replacementRange: editor.selectedRange())
+        XCTAssertTrue(host.window.makeFirstResponder(other))
+        await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+        let nextEditor = try XCTUnwrap(other.currentEditor())
+        XCTAssertTrue(host.window.firstResponder === nextEditor)
+        XCTAssertEqual(field.stringValue, "Буква")
+        XCTAssertTrue(model.saved.isEmpty)
+    }
+
+    func testCorrectionInsertsEachCyrillicKeyOnceAcrossFocusRestoration() async throws {
+        let model = Model()
+        model.text = "Тест"
+        model.teachesDictionary = false
+        model.hasSound = true
+        (model.isPlayerOpen, model.isPlaying) = (true, true)
+        let (host, text) = try await self.open(model)
+
+        // Deliver only these events to this window, without going through the application queue.
+        func sendKey(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(
+                    with: type,
+                    location: .zero,
+                    modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: host.window.windowNumber,
+                    context: nil,
+                    characters: characters,
+                    charactersIgnoringModifiers: characters,
+                    isARepeat: false,
+                    keyCode: code
+                ))
+                host.window.sendEvent(event)
+            }
+        }
+
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        text.selectAll(nil)
+        for (original, replacement) in [("Тест", "ИБ"), ("ИБ", "ИИББ")] {
+            try sendKey(36, "\r")
+            let field = try XCTUnwrap(host.correctionField)
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            XCTAssertEqual(editor.string, original)
+            XCTAssertFalse(model.isPlaying)
+            var expected = ""
+            for letter in replacement {
+                try sendKey(letter == "И" ? 11 : 43, String(letter), modifiers: .shift)
+                expected.append(letter)
+                XCTAssertEqual(editor.string, expected)
+                // The first letter arrives before the field's deferred focus request.
+                await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
+                XCTAssertTrue(host.window.firstResponder === editor)
+                XCTAssertEqual(field.stringValue, expected)
+                XCTAssertEqual(editor.selectedRange(), NSRange(location: expected.utf16.count, length: 0))
+                XCTAssertFalse(model.isPlaying)
+            }
+            try sendKey(36, "\r")
+            await host.settle(timeout: 2) { host.correctionField == nil }
+            XCTAssertNil(host.correctionField)
+            XCTAssertTrue(host.window.firstResponder === text)
+            XCTAssertEqual(text.string, replacement)
+        }
+        XCTAssertEqual(model.saved, ["Тест > ИБ", "ИБ > ИИББ"])
+        XCTAssertTrue(model.isPlayerOpen)
+        XCTAssertFalse(model.isPlaying)
+    }
+
     func testWordsAreCorrectedWithoutAPointer() async throws {
         let model = Model(), (host, text) = try await self.open(model)
         let before = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))

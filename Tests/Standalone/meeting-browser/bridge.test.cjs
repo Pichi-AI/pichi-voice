@@ -73,7 +73,7 @@ function channel() {
 function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
     const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
     const controls = channel();
-    let activeTabs = [{ ...sender.tab, active: true }], delayed;
+    let activeTabs = [{ ...sender.tab, active: true }], delayed, delayedResample, delayedCheck;
     const lifecycle = { onRemoved: channel(), onReplaced: channel(), onUpdated: channel() };
     const chrome = {
         tabs: { ...lifecycle, async query(query) {
@@ -81,6 +81,8 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
             return activeTabs;
         }, sendMessage(id, body, target) {
             calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
+            if (body.confirmStage && delayedCheck) return delayedCheck;
+            if (body.resample && delayedResample) return delayedResample;
             if (delayed) return delayed;
             let result;
             controls.fire(structuredClone(body), { id: extension }, reply => { result = reply; });
@@ -126,6 +128,8 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
     return {
         ports, hosts, sent, time, controls, calls, digests, lifecycle, routes: scope.PichiMeetingRoutes,
         setOffline(value) { runtime.offline = value; },
+        holdConfirmation(value) { delayedCheck = value; },
+        holdResample(value) { delayedResample = value; },
         panel, show(tabs) { activeTabs = tabs; }, delay(value) { delayed = value; },
         async click(tab = { ...sender.tab, active: true }) {
             activeTabs = [tab];
@@ -144,7 +148,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
 
 // Separate worlds connected only through serialized runtime messages. Sensor fixtures are
 // deterministic except in the integration test, which runs the production DOM reader too.
-function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false, initialURL = false } = {}) {
+function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false, initialURL = false, senderURL = null } = {}) {
     const time = clock(), host = worker(t, { wall: time.Date }), messages = [], events = {}, scans = [];
     let id = 0, observer, active = false, options;
     const observed = new Set();
@@ -163,10 +167,19 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         },
         chrome: {
             extension: { inIncognitoContext: incognito },
-            runtime: { id: extension, onMessage: host.controls, sendMessage(message) {
+            runtime: { id: extension, onMessage: {
+                addListener(callback) {
+                    host.controls.addListener((request, source, reply) => callback(request, source, result => {
+                        // Resampling returns its observation only to the requesting worker.
+                        // Record both directions, without forwarding the reply a second time.
+                        if (request.resample && result?.session) messages.push(structuredClone(result));
+                        reply(result);
+                    }));
+                }
+            }, sendMessage(message) {
                 const copy = structuredClone(message);
                 messages.push(copy.navigated || copy);
-                const from = { ...sender, url: initialURL ? href : location.href, origin: location.origin };
+                const from = { ...sender, url: senderURL ?? (initialURL ? href : location.href), origin: location.origin };
                 if (initialURL || copy.navigated) queueMicrotask(() => host.deliver(copy, from));
                 else host.deliver(copy, from);
                 return Promise.resolve();
@@ -229,9 +242,14 @@ test('five supported providers route from the sender URL, without exposing page 
     ]) {
         const page = tab(t, { href });
         assert.deepEqual(page.scans, [{ page: page.document, provider }]);
-        await page.host.flush();
+        await settle(page);
         const expected = { ...plain(1), provider };
-        if (provider === 'google-meet') {
+        if (provider === 'kontur-talk' && href === 'https://sample.ktalk.ru/team-room') {
+            const event = { ...packet(1), provider };
+            assert.equal(page.host.calls[0].body.confirmStage, event.session);
+            assert.deepEqual(page.messages, [event]);
+            assert.deepEqual(page.host.sent, [frame(event, 'sample/team-room')]);
+        } else if (provider === 'google-meet') {
             assert.deepEqual(page.messages, [packet(1)]);
             assert.deepEqual(page.host.sent, [frame(packet(1))]);
         } else {
@@ -551,6 +569,7 @@ test('v2 binds exact room forms to the session without query strings, fragments 
     for (const [href, provider, code] of [
         ['https://meet.google.com/ABC-DEFG-HIJ/?local=1#fragment', 'google-meet', 'abc-defg-hij'],
         ['https://telemost.yandex.ru/j/00123456/#fragment', 'yandex-telemost', '00123456'],
+        ['https://Tenant.ktalk.ru/Room.One_3/?other=1#fragment', 'kontur-talk', 'tenant/Room.One_3'],
         ['https://telemost.yandex.com/j/1234567890123456?synthetic=1', 'yandex-telemost', '1234567890123456']
     ]) {
         const host = worker(t);
@@ -1653,4 +1672,408 @@ test('a refreshed count before a negative ACK cannot suppress the first muted sa
     host.ports.at(-1).onMessage.fire({ ok: true });
     host.time.advance(1000);
     assert.equal(host.sent.length, 2);
+});
+
+test('Kontur Talk sends local device actions immediately and the popup selects only the right room', async t => {
+    for (const locale of ['en', 'ru']) {
+        const page = tab(t, { href: 'https://a-test.ktalk.ru/Weekly_9?x=synthetic#ignored', realDOM: true });
+        const panel = { querySelectorAll: s => s === '.toolbar-buttons' ? [center] : [] };
+        const center = { parentElement: panel, matches: s => s === '._center' };
+        const device = { parentElement: center };
+        const button = (label, isLocal = false) => ({
+            label, parentElement: { matches: s => s === '.main-button' },
+            getAttribute(key) { return key === 'aria-label' ? this.label : null; },
+            matches: selector => selector.includes('button'),
+            closest(selector) {
+                if (selector === '.toolbar-buttons') return center;
+                if (selector === 'conference-toolbar-button') return { parentElement: isLocal ? device : center };
+                if (selector === 'conference-device-button') return isLocal ? device : null;
+                if (selector === 'conference-toolbar') return panel;
+                return null;
+            },
+            checkVisibility: () => true, getBoundingClientRect: () => ({ width: 30, height: 30 })
+        });
+        const mic = button('Turn on microphone', true);
+        const controls = [button('Leave meeting'), mic, button('Turn off camera', true)];
+        page.document.querySelectorAll = selector => selector === 'conference-toolbar' ? [panel] :
+            selector.includes('button') ? controls : [];
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        const observed = { ...empty, phase: 'connected', mute: 'muted' };
+        const event = (n, mute, at) => ({ ...packet(n, { ...observed, mute }, session(1), at), provider: 'kontur-talk' });
+        assert.deepEqual(page.host.sent, [frame(event(1, 'muted', 90), 'a-test/Weekly_9')]);
+        const ui = popup(t, page, locale);
+        await settle(page);
+        assert.equal(ui.node('action').dataset.state, 'choose');
+        assert.match(ui.text('hint'), locale === 'ru' ? /совместим/ : /compatible/);
+        ui.click();
+        await settle(page);
+        assert.match(ui.text('hint'), locale === 'ru' ? /Проверьте синхронизацию/ : /Check microphone sync/);
+        // The popup first refreshes the active tab, then resamples the chosen document.
+        assert.deepEqual(page.host.sent.slice(1), [
+            frame(event(2, 'muted', 90), 'a-test/Weekly_9'),
+            frame(event(3, 'muted', 90), 'a-test/Weekly_9', true)
+        ]);
+        assert.equal(ui.node('action').disabled, true);
+        page.time.advance(10);
+        mic.label = 'Turn off microphone';
+        page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
+        await settle(page);
+        assert.deepEqual(page.host.sent.at(-1), frame(event(4, 'unmuted', 100), 'a-test/Weekly_9', true));
+        page.time.advance(20);
+        mic.label = 'Turn on microphone';
+        page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
+        await settle(page);
+        assert.deepEqual(page.host.sent.at(-1), frame(event(5, 'muted', 120), 'a-test/Weekly_9', true));
+        assert.doesNotMatch(JSON.stringify(page.host.sent), /ktalk[.]ru|a-test|Weekly|synthetic|ignored/);
+        controls.pop();
+        controls.shift();
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).phase, 'unknown');
+        assert.equal(page.host.sent.at(-1).pinned, false);
+        ui.close();
+    }
+});
+
+test('Kontur never selects a service page, a bare domain or a different tenant', async t => {
+    const host = worker(t);
+    const home = 'https://team.ktalk.ru/';
+    const from = { ...sender, url: home, origin: new URL(home).origin };
+    const data = { ...packet(1), provider: 'kontur-talk' };
+    for (const path of ['settings', 'login', 'api', 'test-webrtc', 'new', 'r', 'a..b', 'a%2fb', 'a/b', 'a'.repeat(129)]) {
+        assert.equal(host.routes.room(home + path), null);
+        assert.equal(host.routes.checked(data, from, extension, 'team/' + path), null);
+    }
+    for (const url of ['https://ktalk.ru/room', 'https://app.ktalk.ru/room', 'https://www.ktalk.ru/room',
+        'https://-bad.ktalk.ru/room', 'https://help.ktalk.ru/room', 'https://two.domains.ktalk.ru/room']) {
+        assert.equal(host.routes.room(url), null);
+    }
+    for (const value of ['other/same', 'team/same/extra', 'team/same?other', 'team/same#other', 'team/same/', 'team/same\n']) {
+        assert.equal(host.routes.checked(data, from, extension, value), null);
+    }
+    const page = tab(t, { href: home, initialURL: true });
+    page.location.pathname = '/Weekly';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.deepEqual(page.host.sent, [frame(page.messages[0], 'team/Weekly')]);
+    await page.host.click();
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    page.location.pathname = '/OtherRoom';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    assert.equal(page.host.sent.at(-1).roomTag, frame(page.messages.at(-1), 'team/OtherRoom').roomTag);
+    const panel = await page.host.panel({ panel: 'read' });
+    assert.equal(panel.selected, false);
+});
+
+test('Kontur requires a fresh selection after a second room, a document change or a lost toolbar', async t => {
+    const href = 'https://office.ktalk.ru/RoomOne';
+    const page = tab(t, { href });
+    await settle(page);
+    await page.host.click();
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    const peer = { ...sender, url: 'https://another.ktalk.ru/RoomOne', tab: { ...sender.tab, id: 322 }, documentId: 'peer' };
+    page.host.deliver({ ...packet(1, call, session(2)), provider: 'kontur-talk' }, peer);
+    await settle(page);
+    assert.notEqual(page.host.sent.at(-1).roomTag, page.host.sent[0].roomTag);
+    const panel = await page.host.panel({ panel: 'read' });
+    assert.equal(panel.multiple, true);
+    assert.equal(panel.selected, false);
+    assert.equal(panel.selectable, null);
+    page.host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' });
+    const prior = page.host.sent.length;
+    assert.equal(await page.host.click(), false);
+    assert.equal(page.host.sent.length, prior);
+
+    // A short mute must keep its own timestamp. A delayed open is never delivered.
+    const isolated = worker(t);
+    const emit = (sequence, mute, elapsed) => isolated.deliver(
+        { ...packet(sequence, { ...call, mute }, session(4), elapsed), provider: 'kontur-talk' },
+        { ...sender, url: href });
+    emit(1, 'unmuted', 0);
+    await isolated.flush();
+    isolated.time.advance(15);
+    emit(2, 'muted', 15);
+    isolated.time.advance(650);
+    emit(3, 'unmuted', 35);
+    await isolated.flush();
+    assert.deepEqual(isolated.sent.map(e => [e.sequence, e.mute, e.sampledAtMs - epoch]),
+        [[1, 'unmuted', 0], [2, 'muted', 15]]);
+});
+
+test('a second call clears the actual choice, including any queued heartbeat and later retirement', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/First' });
+    await settle(page);
+    assert.equal(await page.host.click(), true);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    const peer = { ...sender, url: 'https://teams.microsoft.com/v2/', tab: { ...sender.tab, id: 990 } };
+    const other = (n, state) => page.host.deliver({ ...plain(n, state, session(3)), provider: 'microsoft-teams' }, peer);
+    other(1, call);
+    page.snapshot = openMic;
+    page.mutate();
+    page.time.advance(90);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    other(2, empty);
+    const after = await page.host.panel({ panel: 'read' });
+    assert.equal(after.selected, false);
+    assert.equal(after.selectable, session(1));
+    page.time.advance(4000);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    assert.equal(await page.host.click(), true);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+});
+
+test('a delayed Kontur room confirmation preserves an intervening short mute', async t => {
+    const host = worker(t);
+    const href = 'https://team.ktalk.ru/Before';
+    const from = { ...sender, url: href, origin: new URL(href).origin };
+    host.controls.addListener((body, sender, reply) => reply('team/Actual'));
+    const send = (n, state) => host.deliver({ navigated: { ...packet(n, state, session(1),
+        host.time.Date.now() - epoch), provider: 'kontur-talk' } }, from);
+    send(1, openMic);
+    host.time.advance(10);
+    send(2, call);
+    host.time.advance(60);
+    send(3, openMic);
+    await settle({ host });
+    assert.deepEqual(host.sent.map(v => [v.sequence, v.mute, v.sampledAtMs - epoch]),
+        [[2, 'muted', 10], [3, 'unmuted', 70]]);
+    for (const v of host.sent) assert.equal(v.roomTag, frame(v, 'team/Actual').roomTag);
+});
+
+test('a freeze retires a queued open but delivers the preceding close once on the same document', async t => {
+    const host = await awaitingOpen(t);
+    const port = host.ports[0];
+    const mute = packet(2, call, session(1), 13);
+    host.deliver(mute);
+    host.time.advance(20);
+    host.deliver(packet(3, empty, session(1), 33));
+    host.time.advance(20);
+    port.onMessage.fire({ ok: true });
+    assert.deepEqual(host.sent[1], frame(mute));
+    port.onMessage.fire({ ok: true });
+    assert.deepEqual(host.sent[2], frame(packet(3, empty, session(1), 33)));
+    port.onMessage.fire({ ok: true });
+    host.time.advance(1200);
+    assert.equal(host.sent.length, 3);
+});
+
+test('an intermediate Kontur route retires the choice even if the page returns before a timer', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/First', initialURL: true });
+    await settle(page);
+    await page.host.click();
+    await settle(page);
+    const prior = page.host.sent.at(-1);
+    assert.equal(prior.pinned, true);
+    page.location.pathname = '/Second';
+    page.fire('currententrychange');
+    page.location.pathname = '/First';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    assert.notEqual(page.host.sent.at(-1).session, prior.session);
+    assert.notEqual(page.host.sent.at(-1).roomTag, prior.roomTag);
+});
+
+test('a toolbar replaced in a background Kontur tab still reports a sixty millisecond mute', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/First', snapshot: openMic });
+    await settle(page);
+    page.document.hidden = true;
+    const replace = state => {
+        page.snapshot = state;
+        const strip = { matches: s => s.includes('conference-toolbar') };
+        page.mutate({ type: 'childList', addedNodes: [strip], target: { closest: () => null } });
+    };
+    replace(call);
+    page.time.advance(60);
+    replace(openMic);
+    await settle(page);
+    assert.deepEqual(page.host.sent.map(e => [e.mute, e.sampledAtMs - epoch]),
+        [['unmuted', 0], ['muted', 0], ['unmuted', 60]]);
+});
+
+test('while resampling times out no unconfirmed observation is sent as a selected tab', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/First', snapshot: openMic });
+    await settle(page);
+    let resume;
+    const wait = new Promise(resolve => { resume = resolve; });
+    page.host.holdResample(wait);
+    const selecting = page.host.click();
+    await new Promise(setImmediate);
+    page.snapshot = { ...openMic, participants: 5 };
+    page.mutate();
+    page.time.advance(90);
+    await settle(page);
+    page.host.time.advance(900);
+    assert.equal(await selecting, false);
+    assert.equal(page.host.sent.some(e => e.pinned), false);
+    resume(true);
+    await settle(page);
+    assert.equal(page.host.sent.some(e => e.pinned), false);
+});
+
+test('a late Kontur content script gets the actual room even when Chrome reports a prior named room', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/Second', senderURL: 'https://team.ktalk.ru/First' });
+    await settle(page);
+    assert.equal(page.host.calls.length, 1);
+    assert.deepEqual(page.host.calls[0].body, { confirmStage: session(1) });
+    assert.deepEqual(page.host.sent, [frame(page.messages[0], 'team/Second')]);
+    assert.equal(await page.host.click(), true);
+    await settle(page);
+    assert.deepEqual(page.host.sent.at(-1), frame(page.messages.at(-1), 'team/Second', true));
+});
+
+test('a fresh mute at resample is delivered before the selection is confirmed', async t => {
+    const page = tab(t, { href: 'https://team.ktalk.ru/Room', snapshot: openMic });
+    await settle(page);
+    page.time.advance(50);
+    page.snapshot = call;
+    const choice = page.host.click();
+    await settle(page);
+    assert.equal(await choice, true);
+    assert.equal(page.host.sent[1].mute, 'muted');
+    assert.equal(page.host.sent[1].pinned, false);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 50);
+});
+
+test('a stale selection reply cannot undo a brief competing call or a later mute', async t => {
+    for (const conflict of [true, false]) {
+        const page = tab(t, { href: 'https://team.ktalk.ru/First', snapshot: openMic });
+        await settle(page);
+        let finish;
+        page.host.holdResample(new Promise(resolve => { finish = resolve; }));
+        const selecting = page.host.click();
+        await new Promise(setImmediate);
+        assert.equal(page.host.calls.at(-1).body.resample, session(1));
+        const before = page.host.sent.length;
+        if (conflict) {
+            const peer = { ...sender, url: 'https://teams.live.com/v2/', tab: { ...sender.tab, id: 991 } };
+            for (const [n, state] of [[1, call], [2, empty]]) {
+                page.host.deliver({ ...plain(n, state, session(3)), provider: 'microsoft-teams' }, peer);
+            }
+        } else {
+            page.snapshot = call;
+            page.mutate();
+            page.time.advance(90);
+        }
+        await settle(page);
+        finish({ ...packet(2, openMic), provider: 'kontur-talk' });
+        assert.equal(await selecting, false);
+        assert.ok(page.host.sent.slice(before).every(v => !v.pinned && v.mute !== 'unmuted'));
+        assert.equal((await page.host.panel({ panel: 'read' })).selected, false);
+    }
+});
+
+test('repeated closes during initial Kontur verification retain the earliest timestamp', async t => {
+    const host = worker(t);
+    const href = 'https://team.ktalk.ru/Room';
+    host.controls.addListener((body, source, reply) => reply('team/Room'));
+    for (let i = 1; i <= 5; i++) {
+        const changed = { ...call, participants: i };
+        const message = { ...packet(i, changed, session(1), host.time.Date.now() - epoch), provider: 'kontur-talk' };
+        host.deliver({ navigated: message }, { ...sender, url: href, origin: new URL(href).origin });
+        host.time.advance(10);
+    }
+    await settle({ host });
+    assert.deepEqual(host.sent.map(x => [x.sequence, x.sampledAtMs - epoch]), [[1, 0], [5, 40]]);
+});
+
+test('a brief loss and return of controls while awaiting an ACK does not erase the first close', async t => {
+    for (const gap of [false, true]) {
+        const host = worker(t, { autoReply: false });
+        const href = 'https://team.ktalk.ru/Verified';
+        const send = (n, state) => host.deliver({ ...packet(n, state, session(1), host.time.Date.now() - epoch),
+            provider: 'kontur-talk' }, { ...sender, url: href });
+        send(1, openMic);
+        await host.flush();
+        const first = host.ports[0];
+        host.time.advance(10);
+        send(2, call);
+        host.time.advance(20);
+        send(3, empty);
+        host.time.advance(10);
+        send(4, openMic);
+        if (gap) {
+            host.time.advance(70);
+            await host.flush();
+        } else first.onMessage.fire({ ok: true });
+        const close = host.sent[1];
+        assert.equal(close?.mute, 'muted');
+        assert.equal(close.sampledAtMs, epoch + 10);
+        assert.equal(close.sequence, 2);
+        assert.equal(close.pinned, false);
+        const later = host.ports.at(-1);
+        later.onMessage.fire({ ok: true });
+        later.onMessage.fire({ ok: true });
+        if (!gap) assert.deepEqual(host.sent.map(x => x.mute), ['unmuted', 'muted', 'unknown', 'unmuted']);
+        else assert.deepEqual(host.sent.map(x => x.mute), ['unmuted', 'muted']);
+    }
+});
+
+test('a competing room still waiting for its live document forbids selection and revokes the old choice', async t => {
+    for (const initiallyChosen of [true, false]) {
+        const page = tab(t, { href: 'https://team.ktalk.ru/Room', snapshot: call });
+        await settle(page);
+        if (initiallyChosen) assert.equal(await page.host.click(), true);
+        await settle(page);
+        const host = page.host;
+        const peer = { ...sender, url: 'https://other.ktalk.ru/Room', origin: 'https://other.ktalk.ru',
+            documentId: 'peer', tab: { ...sender.tab, id: 991 } };
+        let finish;
+        host.holdConfirmation(new Promise(resolve => { finish = resolve; }));
+        const other = { ...packet(1, call, session(3)), provider: 'kontur-talk' };
+        host.deliver({ navigated: other }, peer);
+        const conflict = await host.panel({ panel: 'read' });
+        assert.equal(conflict.multiple, true);
+        assert.equal(conflict.selected, false);
+        assert.equal(conflict.selectable, null);
+        assert.equal(await host.panel({ select: session(1) }), false);
+        page.snapshot = openMic;
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(host.sent.at(-1).pinned, false);
+        finish('other/Room');
+        await settle(page);
+        assert.equal(host.sent.at(-1).session, session(3));
+        assert.equal(host.sent.at(-1).pinned, false);
+        host.deliver({ navigated: { ...other, ...empty, sequence: 2 } }, peer);
+        await settle(page);
+        assert.equal((await host.panel({ panel: 'read' })).selected, false);
+    }
+});
+
+test('a synchronous port error has not yet posted the muted boundary before a freeze', async t => {
+    for (const resumed of [true, false]) {
+        const host = await awaitingOpen(t);
+        const port = host.ports[0];
+        const close = packet(2, call, session(1), 13);
+        host.deliver(close);
+        host.time.advance(20);
+        host.deliver(packet(3, empty, session(1), 33));
+        if (resumed) host.deliver(packet(4, openMic, session(1), 33));
+        port.failed = true;
+        port.onMessage.fire({ ok: true });
+        host.time.advance(29);
+        assert.equal(host.sent.length, 1);
+        host.time.advance(1);
+        assert.deepEqual(host.sent, [frame(packet(1, openMic)), frame(close)]);
+        host.ports[1].onMessage.fire({ ok: true });
+        host.time.advance(1200);
+        assert.equal(host.sent.length, 2);
+    }
 });

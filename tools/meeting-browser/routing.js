@@ -1,5 +1,19 @@
 (() => {
     'use strict';
+    // Match the native calendar identity. Two tenants can have the same case-sensitive room.
+    const konturServicePaths = new Set(['account', 'admin', 'api', 'auth', 'calendar', 'conference', 'diagnostics', 'download',
+        'help', 'home', 'join', 'login', 'logout', 'meet', 'meetings', 'new', 'oauth', 'placeholder', 'profile', 'redirect',
+        'register', 'rooms', 'settings', 'signin', 'signup', 'support', 'test', 'test-webrtc', 'webinar']);
+    function tenant(host) {
+        const name = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.ktalk\.ru$/.exec(host)?.[1];
+        return name && !['admin', 'api', 'app', 'auth', 'help', 'id', 'login', 'support', 'www'].includes(name) ? name : null;
+    }
+    function konturRoom(host, path) {
+        const name = tenant(host);
+        if (!name) return null;
+        const id = /^\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}[a-zA-Z0-9])\/?$/.exec(path)?.[1];
+        return id && !id.includes('..') && !konturServicePaths.has(id.toLowerCase()) ? name + '/' + id : null;
+    }
     function provider(raw) {
         let url;
         try { url = new URL(raw); } catch { return null; }
@@ -7,10 +21,8 @@
         const { hostname: host, pathname: path } = url;
         if (host === 'meet.google.com' && /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?$/i.test(path)) return 'google-meet';
         if (/^telemost\.yandex\.(ru|com)$/.test(host) && /^\/j\/[\w-]+\/?$/.test(path)) return 'yandex-telemost';
-        if (/^(?:[\da-z-]+\.)?ktalk\.ru$/.test(host) &&
-            !/^(?:admin|login|auth|support|help|id)\./.test(host) &&
-            !/^\/(?:admin|settings|auth|login|account|profile|register|help|support|test|diagnostics|test-webrtc)\/?$/i.test(path) &&
-            /^\/[\w-]+\/?$/.test(path)) return 'kontur-talk';
+        if (konturRoom(host, path) || (/^(?:app\.)?ktalk\.ru$/.test(host) &&
+            /^\/[\w-]+\/?$/.test(path) && !konturServicePaths.has(path.split('/')[1].toLowerCase()))) return 'kontur-talk';
         if (/^teams\.(microsoft|live)\.com$/.test(host) &&
             /^\/(?:v2\/?$|(?:meet|l\/meetup-join|light-meetings|meetup-join)\/[^/]+)/i.test(path)) return 'microsoft-teams';
         if (/^(?:[\da-z-]+\.)*zoom\.us$/.test(host) &&
@@ -19,6 +31,10 @@
     }
     function room(raw) {
         const service = provider(raw);
+        if (service === 'kontur-talk') {
+            const url = new URL(raw);
+            return konturRoom(url.hostname, url.pathname);
+        }
         if (service === 'google-meet') return new URL(raw).pathname.split('/')[1].toLowerCase();
         if (service === 'yandex-telemost') return /^\/j\/(\d{8,16})\/?$/.exec(new URL(raw).pathname)?.[1] ?? null;
         return null;
@@ -38,6 +54,7 @@
             // confirm its exact, canonical room and a connected call.
             const creation = url.hostname === 'meet.google.com' && /^\/new\/?$/.test(url.pathname);
             if (!creation && url.pathname !== '/' && !room(sender.url)) return false;
+            if (tenant(url.hostname)) return 'kontur-talk';
             if (url.hostname === 'meet.google.com') return 'google-meet';
             return /^telemost\.yandex\.(ru|com)$/.test(url.hostname) ? 'yandex-telemost' : false;
         } catch { return false; }
@@ -52,9 +69,17 @@
             service = stageSource(sender, id);
             if (!service || typeof verifiedRoom !== 'string') return null;
             const pattern = service === 'google-meet' ? /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/ : /^\d{8,16}$/;
-            if (!pattern.test(verifiedRoom)) return null;
+            if (service === 'kontur-talk') {
+                const host = new URL(sender.url).hostname;
+                if (verifiedRoom.length > 192 || !verifiedRoom.includes('/')) return null;
+                const path = verifiedRoom.slice(verifiedRoom.indexOf('/'));
+                if (verifiedRoom !== konturRoom(host, path)) return null;
+            } else if (!pattern.test(verifiedRoom)) return null;
             code = verifiedRoom;
         }
+        return observation(message, service, code);
+    }
+    function observation(message, service, code) {
         if (!service || !message || typeof message !== 'object' || Array.isArray(message) ||
             Object.keys(message).length !== fields.length + (code ? 1 : 0) || message.provider !== service ||
             (code && (!Object.hasOwn(message, 'sampledAtMs') || !Number.isSafeInteger(message.sampledAtMs) ||
@@ -73,8 +98,8 @@
                                       participants !== null || activeSpeakers !== null))) return null;
         const event = { version: code ? 2 : 1, provider: service, session, sequence, phase, mute, sharing, participants, activeSpeakers };
         if (code) event.sampledAtMs = message.sampledAtMs;
-        // The local code is separate from the native payload and never supplied by the content script.
+        // The exact room remains inside the extension. Only its session-specific tag crosses the bridge.
         return { event, code };
     }
-    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, stageSource });
+    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, stageSource, observation });
 })();

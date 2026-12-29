@@ -21,7 +21,8 @@
         const provider = names[state?.provider];
         const connected = !!provider && state.phase === 'connected' && ['muted', 'unmuted'].includes(state.mute);
         const lobby = !!provider && state.phase === 'lobby';
-        const timed = provider === 'googleMeet' || provider === 'yandexTelemost';
+        const timed = provider === 'googleMeet' || provider === 'yandexTelemost' ||
+            (provider === 'konturTalk' && !!(state.selectable || state.selected));
         const confirmed = connected && state.delivered;
         const selected = confirmed && state.selected;
         const status = connected ? state.mute : 'idle';
@@ -33,6 +34,7 @@
         else if (state.multiple) hint = 'multipleHint';
         else if (!confirmed) hint = checking ? 'checking' : 'offlineHint';
         else if (!timed) hint = 'basicHint';
+        else if (provider === 'konturTalk') hint = selected ? 'konturSelectedHint' : 'konturChooseHint';
         else if (selected) hint = 'selectedHint';
         else hint = state.selectable ? 'chooseHint' : 'unclearHint';
 

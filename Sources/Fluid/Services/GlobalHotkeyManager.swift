@@ -1160,7 +1160,12 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         return Unmanaged.passUnretained(event)
     }
 
+    #if DEBUG
+    var hasMouseListenerForTesting: Bool { self.mouseObserverTap != nil || self.mouseShortcutTap != nil }
+    #endif
+
     private func reenableMouseTap(_ tap: CFMachPort?, label: String, rebuild: @escaping @MainActor () -> Void) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
         DebugLogger.shared.warning("\(label) tap disabled by macOS, re-enabling", source: "GlobalHotkeyManager")
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: true)
@@ -3010,6 +3015,12 @@ extension GlobalHotkeyManager {
 
 extension GlobalHotkeyManager {
     private func initializeWithDelay(initialDelay: Duration = .milliseconds(1500)) {
+        // Hosted tests drive handleKeyEvent directly. They must never install
+        // another keyboard or mouse filter in the user's login session.
+        guard NSClassFromString("XCTestCase") == nil else {
+            self.listenerStatus = .unavailable
+            return
+        }
         guard self.initializationTask == nil else { return }
         self.listenerStatus = .starting
         self.initializationTask = Task { @MainActor [weak self] in
