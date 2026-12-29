@@ -65,10 +65,9 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
         self.start > self.unfinished && self.lastFinishedWord(heard: self.heard) != nil
     }
 
-    /// A tail draft cannot be saved. A sentence join needs the current word boundaries,
-    /// so run it now. Only a pass from zero can be recovered from a length alone.
+    /// Only a pass from zero can be recovered from its length. A tail draft may
+    /// discover a sentence boundary that makes the following pass worth saving.
     mutating func deferScreenPass(at sampleCount: Int) -> Bool {
-        if self.start > self.unfinished { return !self.finishesSentence }
         guard self.start == 0 else { return false }
         // Later deltas can arrive well before another pass would have finished.
         // Keep the first due prefix instead of moving it up to the rejected final.

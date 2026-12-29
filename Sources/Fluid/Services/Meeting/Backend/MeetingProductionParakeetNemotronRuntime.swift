@@ -1039,6 +1039,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         endOfRecording: (@Sendable (Int) async throws -> Void)? = nil,
         consumePCM: (@Sendable ([Float], Int) async throws -> Void)? = nil
     ) async throws -> MeetingParakeetPhaseResult {
+        let maximumFrames = 320_000
         var samples: [Float] = []
         var output: MeetingParakeetEpochOutput?
         var latest: MeetingParakeetEpochOutput?
@@ -1057,7 +1058,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             }
             guard var update = next else { break }
             try Task.checkCancellation()
-            guard update.totalFrames > 0, update.totalFrames <= 320_000,
+            guard update.totalFrames > 0, update.totalFrames <= maximumFrames,
                   update.totalFrames == samples.count + update.samples.count,
                   !update.samples.isEmpty || update.isFinal,
                   update.samples.allSatisfy(\.isFinite) else {
@@ -1115,7 +1116,11 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     isFinal: false,
                     permitsIntermediateObservations: permitsIntermediateObservations && sessionAllowsObservations)
             if shouldInfer {
-                if !update.isFinal, !draftAllowed, alreadyAcceptedSpeech, phrase.deferScreenPass(at: samples.count) {
+                // Only one prefix can be recovered. Keep looking for sentence boundaries
+                // while another pass at the measured cost fits before the window closes.
+                if !update.isFinal, !draftAllowed, alreadyAcceptedSpeech,
+                   phrase.lastPassSeconds >= Double(maximumFrames - samples.count) / 16_000,
+                   phrase.deferScreenPass(at: samples.count) {
                     continue
                 }
                 let inferenceStarted = ProcessInfo.processInfo.systemUptime
