@@ -26,6 +26,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var pendingPage: MeetingBrowserMuteSample?
     private var boundPage: MeetingBrowserMuteSample?
     private var pageMuted = false
+    private var pageConfirmedByWindow = false
+    private var lastCompetingPage: UInt64?
+    private let hostTime: @Sendable () -> UInt64
     private var ownedChord: CommunicationPushToTalkChord?
     private var lastPublished: MeetingMicrophoneMuteState?
     private var transition = MeetingMuteTransitionState()
@@ -42,9 +45,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
          speakers: MeetingCallSpeakerMonitor? = nil,
+         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() },
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.speakers = speakers
+        self.hostTime = hostTime
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
@@ -57,7 +62,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.queue.async {
             guard !self.running, !self.stopped else { return }
             self.running = true; self.generation &+= 1
-            self.publish(.unmuted, at: mach_absolute_time())
+            self.publish(.unmuted, at: self.hostTime())
         }
     }
 
@@ -70,7 +75,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.running = true
             self.generation &+= 1
             self.consumePage(browser)
-            if self.lastPublished == nil { self.publish(self.transition.state, at: mach_absolute_time()) }
+            if self.lastPublished == nil { self.publish(self.transition.state, at: self.hostTime()) }
         }
     }
 
@@ -85,14 +90,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
               self.selection == nil || self.selection?.bundleIdentifier == "com.google.Chrome",
               self.application?.processID == nil || self.application?.processID == sample.pid else { return }
         let signal = sample.signal
-        let now = mach_absolute_time()
+        let now = self.hostTime()
         let age = MeetingMicrophoneMuteMonitor.elapsed(since: sample.sampledAt, until: now)
-        guard age < 10 else { return }
         if let bound = self.boundPage {
-            guard bound.samePage(as: sample), bound.signal.sequence < signal.sequence,
-                  bound.signal.phase != .ended else { return }
+            // A terminal observation from our bound document still retires
+            // the session if the local delivery queue was delayed. It can
+            // only remove an approval, never authorize a new one.
+            guard age < MeetingBrowserSignals.lifetime || signal.phase == .ended else { return }
+            guard bound.samePage(as: sample) else {
+                if signal.phase == .connected { self.lastCompetingPage = now }
+                return
+            }
+            guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended else { return }
         } else {
-            guard sample.unique, signal.phase == .connected else {
+            guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected else {
                 self.pendingPage = nil
                 return
             }
@@ -155,7 +166,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             if self.transition.temporaryUnmute, let application = self.application, let window = self.windowID,
                !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) {
                 self.ownedChord = nil
-                let now = mach_absolute_time()
+                let now = self.hostTime()
                 if self.transition.retireTemporaryGrant(at: now) { self.publish(.muted, at: now, unsafeStart: now, refine: true) }
             }
             guard !self.pending else { return }
@@ -204,7 +215,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.pollRounds += 1
         if positive.count == 1 { self.oneCallRounds += 1 } else if positive.count > 1 { self.severalCallsRounds += 1 }
         guard positive.count == 1, let observation = positive.first,
-              MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: mach_absolute_time()) <= 0.65 else { return }
+              MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: self.hostTime()) <= 0.65 else { return }
         if self.moduleID != nil {
             guard self.moduleID == observation.evidence.moduleID, self.windowID == observation.snapshot.windowID,
                   self.document == observation.snapshot.documentURL, self.documentVersion == observation.documentVersion else { return }
@@ -253,10 +264,30 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
         case .prejoin, .indeterminate: state = nil
         }
-        if state == .unmuted, self.pageMuted { return }
+        if let page = self.boundPage, let state, observation.evidence.callState == .inCall,
+           page.signal.phase == .connected, page.unique, self.documentVersion?.frames.isEmpty == false,
+           observation.acquiredAtHostTime >= page.sampledAt,
+           MeetingMicrophoneMuteMonitor.elapsed(since: page.receivedAt, until: observation.acquiredAtHostTime) < MeetingBrowserSignals.lifetime,
+           (state == .muted && page.signal.mute == .muted || state == .unmuted && page.signal.mute == .unmuted) {
+            // Both sources agree while the page is still live. Only this
+            // exact AX document may take over if Chrome later goes silent.
+            self.pageConfirmedByWindow = true
+        }
+        if state == .unmuted, self.pageMuted {
+            guard let page = self.boundPage, self.pageConfirmedByWindow,
+                  page.unique, page.signal.phase != .ended,
+                  self.pageEvidenceExpired(at: observation.acquiredAtHostTime, after: page.receivedAt)
+            else { return }
+        }
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
+            if state == .unmuted { self.pageMuted = false }
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
+    }
+
+    private func pageEvidenceExpired(at time: UInt64, after receipt: UInt64) -> Bool {
+        let latest = max(receipt, self.lastCompetingPage ?? 0)
+        return time > latest && MeetingMicrophoneMuteMonitor.elapsed(since: latest, until: time) >= MeetingBrowserSignals.lifetime
     }
 
     private func reportMuteIfShown(_ evidence: CommunicationModuleEvidence) {
@@ -269,7 +300,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.queue.async {
             guard self.running else { return }
             if let rendered = self.rendered { rendered.handleSharedPTT(event); return }
-            let now = mach_absolute_time()
+            let now = self.hostTime()
             switch event {
             case .disabled:
                 self.ownedChord = nil
@@ -325,10 +356,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                          unsafeStart: UInt64? = nil, until: UInt64? = nil, refine: Bool = false) {
         guard self.running, state != self.lastPublished || refine else { return }
         self.lastPublished = state
-        let now = mach_absolute_time()
+        let now = self.hostTime()
         self.handler(.init(state: state, observedAtHostTime: state == .muted ? now : observed,
             generation: self.generation, unsafeStartHostTime: unsafeStart ?? (state == .muted ? observed : nil), refinementUntilHostTime: until))
-        if state == .muted { self.transition.negativeWasProcessed(at: mach_absolute_time()) }
+        if state == .muted { self.transition.negativeWasProcessed(at: self.hostTime()) }
     }
 }
 #endif

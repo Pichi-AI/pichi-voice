@@ -1580,6 +1580,66 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(fixture.observations.writerFailures, 0)
     }
 
+    @MainActor
+    func testMissingChromeConnectorStillRecordsNativeCallTransitionsToDisk() async throws {
+        let fixture = try Fixture(liveClock: true)
+        defer { fixture.removeDirectory() }
+        let root = fixture.directory.appendingPathComponent("no-connector")
+        let source = MeetingBrowserSignals(transport: MeetingBrowserTransport(directory: root.path))
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        let service = MeetingCallObservationService(
+            automaticScheduling: false, browserSignals: source,
+            microphoneFactory: { application, _, onStatus, handler in
+                MeetingModuleMicrophoneObserver(application: application, snapshot: MeetingCommunicationModuleHost.snapshot,
+                                                probe: probe, onStatus: onStatus, handler: handler)
+            },
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        let closed = expectation(description: "Native UI mute closes the writer")
+        let opened = expectation(description: "Native UI unmute restores only new input")
+        let published = BrowserWriterStates([nil, nil, closed, opened])
+        let gate = fixture.gate, writer = fixture.writer
+        let control = MeetingMicrophoneRecordingControl(gate: gate) { published.accept($0) }
+        let observation = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            handler: { control.observe($0) }
+        )
+        try observation.start()
+        func sendMarker(_ marker: Float) async throws -> Bool {
+            try await Task.sleep(for: .milliseconds(40))
+            let now = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time()).seconds
+            let sample = try self.sample(marker: marker, at: now - 0.015)
+            return gate.submit(sample, deliveryQueue: fixture.deliveryQueue) { sample in
+                if gate.permitsReleasedSample(sample) { writer.enqueue(sample) }
+            }
+        }
+        probe.configure([42: ("Turn on microphone", 1)])
+        service.pollOnce()
+        await fulfillment(of: [closed], timeout: 2)
+        let denied = try await sendMarker(0.95)
+        XCTAssertFalse(denied)
+        probe.configure([42: ("Turn off microphone", 1)])
+        service.pollOnce()
+        await fulfillment(of: [opened], timeout: 2)
+        let accepted = try await sendMarker(0.25)
+        XCTAssertTrue(accepted)
+        try await Task.sleep(for: .milliseconds(1050))
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        control.beginFinishing()
+        await observation.stop()
+        await service.shutdown()
+        control.finish()
+        await gate.stop()
+        let track = await writer.stop()
+        let saved = try self.readSamples(track, in: fixture.directory)
+        XCTAssertTrue(saved.contains { abs($0 - 0.25) < 0.02 })
+        XCTAssertFalse(saved.contains { $0 > 0.85 })
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
+        XCTAssertEqual(gate.statistics.retainedBuffers, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
     /// Only the Chrome envelope and audio samples are fixtures. Run the actual
     /// service, observation queue, admission fence, file writer and decoder.
     @MainActor

@@ -6,6 +6,7 @@ import Foundation
 @MainActor
 final class MeetingBrowserSignals: MeetingBrowserSignalListening {
     static let shared = MeetingBrowserSignals()
+    nonisolated static let lifetime: TimeInterval = 10
 
     private struct Entry {
         let pid: Int32
@@ -154,11 +155,11 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
                   previous.signal.sequence < signal.sequence, previous.signal.phase != .ended else { return }
         } else if self.entries.count >= 24 {
             let wasSaturated = self.saturatedUntil > now
-            self.saturatedUntil = now + 10
+            self.saturatedUntil = now + Self.lifetime
             if !wasSaturated { self.changed?() }
             return
         }
-        self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + 10, microphone: sample)
+        self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + Self.lifetime, microphone: sample)
         if var sample {
             for listener in self.listeners.values where listener.pid == nil || listener.pid == pid {
                 sample.unique = now >= self.saturatedUntil && !self.entries.values.contains {

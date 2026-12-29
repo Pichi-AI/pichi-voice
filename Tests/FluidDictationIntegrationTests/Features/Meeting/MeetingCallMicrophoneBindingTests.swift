@@ -5,13 +5,14 @@ import PichiCallObservation
 import XCTest
 @testable import FluidVoice_Debug
 
-private final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
+final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     let bundle: String
     let url: String
     let leave: String
     private let lock = NSLock()
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
+    private let hostTime: @Sendable () -> UInt64
     var requiresFocusedWindow = false
     var unavailablePID: Int32?
     private var readCallback: (@Sendable (Int32) -> Void)?
@@ -20,10 +21,12 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
         set { self.lock.withLock { self.readCallback = newValue } }
     }
 
-    init(bundle: String = "com.apple.Safari", url: String = "https://telemost.yandex.ru/j/fixture", leave: String = "Выйти из встречи") {
+    init(bundle: String = "com.apple.Safari", url: String = "https://telemost.yandex.ru/j/fixture", leave: String = "Выйти из встречи",
+         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() }) {
         self.bundle = bundle
         self.url = url
         self.leave = leave
+        self.hostTime = hostTime
     }
 
     func configure(_ values: [Int32: (String, Int)]) { self.lock.withLock { self.states = values } }
@@ -41,7 +44,7 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
                 // Stand-in AX identities distinguish two documents with exactly the same URL.
                 let frame = AXUIElementCreateApplication(pid_t(frameID))
                 let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
-                completion([.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: mach_absolute_time(), documentVersion: version)])
+                completion([.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: self.hostTime(), documentVersion: version)])
             } else { completion([]) }
         } else { completion([]) }
         self.onRead?(pid)
@@ -103,6 +106,61 @@ nonisolated struct BrowserMuteFixture {
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    func testOnlyFreshCorroboratedNativeControlsCanRecoverAfterTheExtensionDisappears() async throws {
+        for scenario in ["recover", "early", "noControls", "replaced", "lateBinding", "ended", "conflict", "manual"] {
+            let clock = TileBindingClock()
+            let origin = mach_absolute_time()
+            let time: @Sendable () -> UInt64 = {
+                origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+            }
+            let page = BrowserMuteFixture()
+            func evidence(_ key: BrowserMuteFixture, _ sequence: Int, ended: Bool = false) throws -> MeetingBrowserMuteSample {
+                let packet = key.event(sequence, ended ? "unknown" : "muted", pinned: true, phase: ended ? "ended" : "connected")
+                return try XCTUnwrap(MeetingBrowserMuteSample(
+                    pid: 42, signal: JSONDecoder().decode(MeetingBrowserSignal.self, from: packet),
+                    data: packet, received: time()
+                ))
+            }
+            let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij",
+                                     leave: "Leave call", hostTime: time)
+            let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
+                                                   hostTime: time, automaticWatchdog: false)
+            let states = BindingStates([])
+            let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: time, publish: { states.appendState($0) })
+            let observer = MeetingModuleMicrophoneObserver(
+                application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+                snapshot: MeetingCommunicationModuleHost.snapshot, probe: probe, hostTime: time,
+                handler: { control.observe($0) }
+            )
+            func poll(_ label: String?, frame: Int = 1) async {
+                let read = expectation(description: "Read the observed call \(scenario)")
+                probe.onRead = { _ in read.fulfill() }
+                probe.configure(label.map { [42: ($0, frame)] } ?? [:])
+                observer.requestPoll()
+                await fulfillment(of: [read], timeout: 2)
+                probe.onRead = nil
+            }
+            observer.start(browser: try evidence(page, 1))
+            XCTAssertEqual(states.states.last, .muted)
+            clock.set(0.2)
+            await poll(scenario == "lateBinding" ? nil : "Turn on microphone")
+            // onRead is called after the probe queues its answer. A second
+            // poll proves the observer processed the first on the live clock.
+            await poll(scenario == "lateBinding" ? nil : "Turn on microphone")
+            if scenario == "ended" { observer.receiveBrowser(try evidence(page, 2, ended: true)) }
+            if scenario == "manual" { control.setManuallyMuted(true) }
+            clock.set(scenario == "early" ? 9.99 : 11)
+            if scenario == "conflict" { observer.receiveBrowser(try evidence(BrowserMuteFixture(), 1)) }
+            XCTAssertNotEqual(states.states.last, .unmuted, "Elapsed time cannot grant microphone access")
+            await poll(scenario == "noControls" ? nil : "Turn off microphone", frame: scenario == "replaced" ? 2 : 1)
+            await observer.stop()
+            let expected: MeetingMicrophoneMuteState = scenario == "manual" ? .manuallyMuted : scenario == "recover" ? .unmuted : .muted
+            XCTAssertEqual(states.states.last, expected, scenario)
+            control.finish()
+            await gate.stop()
+        }
+    }
+
     @MainActor
     func testVerifiedRoomKeepsFollowingBothPageTransitionsWithoutVisibleAX() async throws {
         let page = BrowserMuteFixture()
