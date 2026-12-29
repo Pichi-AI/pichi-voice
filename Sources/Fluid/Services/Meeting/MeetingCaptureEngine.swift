@@ -517,8 +517,16 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         session: MeetingSession,
         configuration: MeetingCaptureConfiguration
     ) -> [MeetingAudioTrack] {
+        Self.audioTracks(timebase: session.timebase, audioSource: configuration.applicationAudioSource, microphone: configuration.microphone)
+    }
+
+    nonisolated static func audioTracks(
+        timebase: MeetingTimebaseMetadata,
+        audioSource: MeetingApplicationAudioSource?,
+        microphone: MeetingMicrophoneIdentity?
+    ) -> [MeetingAudioTrack] {
         var tracks: [MeetingAudioTrack] = []
-        if let audioSource = configuration.applicationAudioSource {
+        if let audioSource {
             let identifier: String
             let displayName: String
             switch audioSource {
@@ -535,27 +543,28 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 sourceIdentifier: identifier,
                 sourceDisplayName: displayName,
                 format: nil,
-                timebase: session.timebase,
+                timebase: timebase,
                 health: .waiting,
                 chunks: [],
                 captureMethod: .screenCaptureKit
             ))
         }
+        guard let microphone else { return tracks }
         tracks.append(MeetingAudioTrack(
             id: UUID(),
             kind: .microphone,
-            sourceIdentifier: configuration.microphone.captureDeviceID,
-            sourceDisplayName: configuration.microphone.displayName,
+            sourceIdentifier: microphone.captureDeviceID,
+            sourceDisplayName: microphone.displayName,
             format: nil,
-            timebase: session.timebase,
+            timebase: timebase,
             health: .waiting,
             chunks: [],
-            captureMethod: configuration.mode.capturesComputerAudio ? .screenCaptureKit : .avCaptureSession
+            captureMethod: audioSource != nil ? .screenCaptureKit : .avCaptureSession
         ))
         return tracks
     }
 
-    private nonisolated static func requestMicrophonePermissionIfNeeded() async throws {
+    nonisolated static func requestMicrophonePermissionIfNeeded() async throws {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return
@@ -7071,3 +7080,36 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
         }
     }
 }
+
+#if os(macOS)
+extension MeetingCaptureEngine {
+    /// The existing screen audio runtime only adds a microphone output when requested.
+    /// Its secondary writer argument is unused in computer-only mode, as there is no
+    /// microphone callback, microphone clock or route listener to deliver to it.
+    nonisolated static func screenAudioRuntime(
+        source: MeetingApplicationAudioSource?,
+        microphone: MeetingMicrophoneIdentity?,
+        writers: [MeetingAudioTrackKind: MeetingAudioChunkWriter],
+        event: @escaping @Sendable (MeetingCaptureEvent) -> Void
+    ) async throws -> any MeetingCaptureRuntime {
+        if let source, let application = writers[.applicationAudio] {
+            guard microphone == nil || writers[.microphone] != nil else { throw MeetingCaptureError.microphoneUnavailable }
+            return try await ScreenCaptureMeetingRuntime.make(
+                audioSource: source,
+                microphone: microphone ?? .init(captureDeviceID: "", displayName: ""),
+                includeMicrophone: microphone != nil,
+                applicationWriter: application,
+                microphoneWriter: writers[.microphone] ?? application,
+                eventHandler: event,
+                liveAudioHandler: nil
+            )
+        }
+        guard source == nil, let microphone, let writer = writers[.microphone] else {
+            throw MeetingCaptureError.applicationNotSelected
+        }
+        return try InRoomMicrophoneCaptureRuntime(
+            microphone: microphone, writer: writer, eventHandler: event, liveAudioHandler: nil
+        )
+    }
+}
+#endif
