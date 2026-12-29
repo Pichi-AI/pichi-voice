@@ -1,0 +1,85 @@
+#if os(macOS)
+@preconcurrency import AVFoundation
+@testable import FluidVoice_Debug
+import XCTest
+
+@MainActor
+final class MeetingScreenExportTests: XCTestCase {
+    private let origin = CMTime(value: 100, timescale: 1)
+
+    private func audio(_ directory: URL, _ kind: MeetingAudioTrackKind) throws -> MeetingAudioTrack {
+        let path = kind == .microphone ? "tracks/mic.caf" : "tracks/application.caf"
+        let source = directory.appendingPathComponent(path)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        pcm.frameLength = 48_000
+        let frequency = kind == .microphone ? 440.0 : 880.0
+        let samples = try XCTUnwrap(pcm.floatChannelData?[0])
+        for i in 0..<48_000 { samples[i] = Float(0.2 * sin(2 * .pi * frequency * Double(i) / 48_000)) }
+        try AVAudioFile(forWriting: source, settings: format.settings).write(from: pcm)
+        let size = try XCTUnwrap(source.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let chunk = MeetingAudioChunk(id: UUID(), sequence: 0, relativeFilePath: path,
+                                      presentationStart: .init(value: 100, timescale: 1),
+                                      presentationEnd: .init(value: 101, timescale: 1),
+                                      discontinuities: [], sha256: "", byteCount: Int64(size), finalizationState: .finalized)
+        return MeetingAudioTrack(id: UUID(), kind: kind, sourceIdentifier: "test", sourceDisplayName: "Synthetic",
+                                 format: nil, timebase: PichiMeetingUIFixtures.timebase, health: .waiting, chunks: [chunk])
+    }
+
+    private func video(_ directory: URL) async throws {
+        let encoding = MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: directory, origin: origin, encoding: encoding)
+        var frame: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        XCTAssertEqual(CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, attributes, &frame), kCVReturnSuccess)
+        let pixels = try XCTUnwrap(frame)
+        CVPixelBufferLockBaseAddress(pixels, [])
+        memset(try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)), 80, CVPixelBufferGetDataSize(pixels))
+        CVPixelBufferUnlockBaseAddress(pixels, [])
+        try writer.append(pixels, at: origin + CMTime(value: 1, timescale: 4))
+        try writer.append(pixels, at: origin + CMTime(value: 3, timescale: 4))
+        let status = await writer.finish(at: origin + CMTime(value: 1, timescale: 1), reason: .completed)
+        XCTAssertEqual(status, .completed)
+    }
+
+    func testSilentOneAndTwoInputsProduceOnePortableMovie() async throws {
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("MeetingScreenExport")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await video(dir)
+        let tracks = try [audio(dir, .microphone), audio(dir, .applicationAudio)]
+        for count in 0...2 {
+            let target = dir.appendingPathComponent("out-\(count).mov")
+            let url = try await MeetingScreenExport.export(directory: dir, tracks: Array(tracks.prefix(count)),
+                                                           origin: origin, destination: target)
+            let asset = AVURLAsset(url: url)
+            let actual = try await asset.load(.tracks)
+            XCTAssertEqual(actual.filter { $0.mediaType == .audio }.count, count == 0 ? 0 : 1)
+            let picture = try XCTUnwrap(actual.first { $0.mediaType == .video })
+            let formats = try await picture.load(.formatDescriptions)
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(formats.first)), kCMVideoCodecType_HEVC)
+            let duration = try await asset.load(.duration)
+            XCTAssertEqual(duration.seconds, count == 0 ? 0.75 : 1.0, accuracy: 0.05)
+        }
+    }
+
+    func testRefusesMissingVideoAndExistingDestinationWithoutRemovingSources() async throws {
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("ScreenExportFailure")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("out.mov")
+        do {
+            _ = try await MeetingScreenExport.export(directory: dir, tracks: [], origin: origin, destination: target)
+            XCTFail("Missing picture")
+        } catch { XCTAssertFalse(FileManager.default.fileExists(atPath: target.path)) }
+        try await video(dir)
+        let original = Data("existing file".utf8)
+        try original.write(to: target)
+        do {
+            _ = try await MeetingScreenExport.export(directory: dir, tracks: [], origin: origin, destination: target)
+            XCTFail("Existing destination")
+        } catch { XCTAssertEqual(try Data(contentsOf: target), original) }
+        XCTAssertTrue(MeetingWindowMovie.isRegular(MeetingWindowMovie.url(in: dir)))
+    }
+}
+#endif
