@@ -34852,6 +34852,23 @@
         }
       }
     },
+    "Recording your microphone. Call mute sync is unconfirmed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording your microphone. Call mute sync is unconfirmed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Микрофон записывается. Синхронизация со звонком не подтверждена."
+          }
+        }
+      }
+    },
     "Microphone recording enabled": {
       "extractionState": "manual",
       "localizations": {

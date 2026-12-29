@@ -7,6 +7,7 @@ struct MeetingRecordingCanvas: View {
     let liveTranscript: MeetingLiveTranscriptSnapshot
     var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
+    var isWaitingForCallMicrophone = false
     var onToggleMicrophone: (() -> Void)? = nil
     let isStopping: Bool
     var isPaused = false
@@ -220,6 +221,7 @@ struct MeetingRecordingCanvas: View {
             health: self.trackHealth[.microphone] ?? .waiting,
             isPaused: self.isPaused,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
+            isWaitingForCallMicrophone: !self.isStopping && self.isWaitingForCallMicrophone,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
         )
     }
@@ -1685,6 +1687,7 @@ private struct MeetingTrackHealthRow: View {
     let health: MeetingTrackHealth
     let isPaused: Bool
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
+    var isWaitingForCallMicrophone = false
     var onToggleMicrophone: (() -> Void)? = nil
 
     @Environment(\.theme) private var theme
@@ -1698,8 +1701,15 @@ private struct MeetingTrackHealthRow: View {
         .init(state: self.microphoneMuteState)
     }
 
+    private var showsCallWarning: Bool {
+        self.isWaitingForCallMicrophone && !self.isPaused && self.microphoneMuteState == .unmuted && self.health.status == .healthy
+    }
+
     private var statusText: String {
         if self.isPaused { return AppLocalization.text("Meeting recording paused", language: self.language, bundle: .main) }
+        if self.showsCallWarning {
+            return AppLocalization.text("Recording your microphone. Call mute sync is unconfirmed.", language: self.language, bundle: .main)
+        }
         return self.mutePresentation.blocksMicrophone
             ? self.mutePresentation.title(language: self.language)
             : self.health.localizedStatusText(language: self.language)
@@ -1713,6 +1723,7 @@ private struct MeetingTrackHealthRow: View {
     private var statusColor: Color {
         if self.isPaused { return self.theme.palette.secondaryText }
         if self.mutePresentation.blocksMicrophone { return self.theme.look.destructive }
+        if self.showsCallWarning { return self.theme.palette.readableText(self.theme.palette.warning) }
         return switch self.health.status {
         case .healthy: self.theme.palette.success
         case .degraded, .unavailable: self.theme.look.text
@@ -1723,6 +1734,7 @@ private struct MeetingTrackHealthRow: View {
     private var statusIcon: String {
         if self.isPaused { return "pause.circle.fill" }
         if self.mutePresentation.blocksMicrophone { return "lock.circle.fill" }
+        if self.showsCallWarning { return "exclamationmark.triangle.fill" }
         return switch self.health.status {
         case .healthy: "checkmark.circle.fill"
         case .degraded, .unavailable: "exclamationmark.triangle"
@@ -1755,8 +1767,15 @@ private struct MeetingTrackHealthRow: View {
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.statusColor)
                     .accessibilityLabel(self.statusText)
+                    .accessibilityHidden(self.showsCallWarning)
             }
-            if !self.mutePresentation.blocksMicrophone, self.health.status == .degraded || self.health.status == .unavailable {
+            if self.showsCallWarning {
+                Text(self.statusText)
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.statusColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("meeting.microphone.awaiting-call")
+            } else if !self.mutePresentation.blocksMicrophone, self.health.status == .degraded || self.health.status == .unavailable {
                 Text(self.statusText)
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.look.text)

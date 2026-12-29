@@ -1,6 +1,7 @@
 @testable import FluidVoice_Debug
 import CoreMedia
 import Foundation
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -464,6 +465,72 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         }
     }
 
+    func testUnconfirmedCallIsDifferentFromReceivingMicrophoneAudio() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        for dark in [false, true] {
+            let dir = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let capture = ReportingCapture()
+            let mic = self.makeMicrophoneTrack(chunks: [])
+            var remote = self.makeMicrophoneTrack(chunks: [])
+            remote.kind = .applicationAudio
+            capture.startResult = MeetingCaptureStartResult(tracks: [mic, remote], firstPresentationTime: nil)
+            let owner = self.makeCoordinator(store: MeetingSessionStore(rootDirectory: dir), capture: capture, logger: { _ in })
+            var config = self.makeOnlineCallConfiguration()
+            config.followCallMicrophone = true
+            let session = try await owner.startRecording(configuration: config)
+            let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+            notes.show(session)
+            let view = CallBindingCanvas(owner: owner, session: session, notes: notes)
+            let host = PichiMeetingUIHost(view, size: NSSize(width: 760, height: 660), dark: dark)
+            defer { host.close() }
+            let warning = "meeting.microphone.awaiting-call"
+            var health = mic.health
+            health.status = .healthy
+            capture.emit(.trackHealth(trackID: mic.id, health: health))
+            let waiting = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
+            XCTAssertTrue(waiting, "Healthy audio is not proof of a bound call")
+            XCTAssertTrue(owner.isWaitingForCallMicrophone)
+            if let button = AccessibilityTree.element("meeting.microphone.recording-toggle", under: host.view) {
+                AccessibilityTree.press(button)
+                _ = await host.settle { !capture.manualMuteRequests.isEmpty }
+            }
+            XCTAssertEqual(capture.manualMuteRequests, [true])
+            capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
+            let paused = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
+            XCTAssertTrue(paused)
+            capture.emit(.microphoneMuteStateChanged(.unmuted))
+            let waitingAgain = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
+            XCTAssertTrue(waitingAgain)
+            capture.emit(.callMicrophoneObservationBound)
+            let bound = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
+            XCTAssertTrue(bound)
+            XCTAssertFalse(owner.isWaitingForCallMicrophone)
+            XCTAssertEqual(owner.microphoneMuteState, .unmuted)
+            await owner.shutdownForTermination()
+        }
+    }
+
+    private struct CallBindingCanvas: View {
+        @ObservedObject var owner: MeetingSessionCoordinator
+        let session: MeetingSession
+        let notes: MeetingNotesModel
+
+        var body: some View {
+            MeetingRecordingCanvas(
+                session: self.session,
+                trackHealth: self.owner.trackHealth,
+                liveTranscript: .empty,
+                microphoneMuteState: self.owner.microphoneMuteState,
+                isWaitingForCallMicrophone: self.owner.isWaitingForCallMicrophone,
+                onToggleMicrophone: { Task { await self.owner.toggleMicrophoneRecording(expectedSessionID: self.session.id) } },
+                isStopping: false,
+                notes: self.notes,
+                onStop: {}
+            )
+        }
+    }
+
     private func assertFailedStopReportsCallMuteFacts(callMuteSeen: Bool) async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -482,12 +549,14 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             activityReporter: { reports.append($0) }
         )
         _ = try await coordinator.startRecording(configuration: self.makeOnlineCallConfiguration())
+        XCTAssertTrue(coordinator.isWaitingForCallMicrophone)
         capture.emit(.callMicrophoneObservationBound)
         if callMuteSeen { capture.emit(.callMicrophoneMuteSeen) }
         capture.emit(.microphoneMuteStateChanged(.muted))
         capture.emit(.microphoneMuteStateChanged(.unmuted))
         capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
         await self.drainCaptureEvents()
+        XCTAssertFalse(coordinator.isWaitingForCallMicrophone)
         XCTAssertEqual(reports, [], "Nothing is reported while recording")
 
         capture.stopError = NSError(domain: "MeetingProbe", code: 11)

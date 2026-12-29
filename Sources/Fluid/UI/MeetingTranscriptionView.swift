@@ -839,6 +839,7 @@ struct MeetingTranscriptionView: View {
             state: state,
             pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
             microphoneMuteState: self.coordinator.microphoneMuteState,
+            isWaitingForCallMicrophone: self.coordinator.isWaitingForCallMicrophone,
             onToggleMicrophone: self.coordinator.isMicrophoneControlPending ? nil : {
                 Task { await self.coordinator.toggleMicrophoneRecording(expectedSessionID: activeSessionID) }
             },
@@ -2434,6 +2435,7 @@ struct MeetingTranscriptionCanvas: View {
     let state: MeetingTranscriptionCanvasState
     var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
+    var isWaitingForCallMicrophone = false
     var onToggleMicrophone: (() -> Void)? = nil
     let applications: [MeetingApplicationOption]
     let microphones: [MeetingMicrophoneOption]
@@ -2552,6 +2554,7 @@ struct MeetingTranscriptionCanvas: View {
                         liveTranscript: liveTranscript,
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
+                        isWaitingForCallMicrophone: self.isWaitingForCallMicrophone,
                         onToggleMicrophone: isStopping ? nil : self.onToggleMicrophone,
                         isStopping: isStopping,
                         isPaused: self.isPaused,

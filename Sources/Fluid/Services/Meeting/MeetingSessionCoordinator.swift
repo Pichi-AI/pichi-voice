@@ -195,6 +195,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     #if os(macOS)
     @Published private(set) var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     @Published private(set) var isMicrophoneControlPending = false
+    /// The initial bind is a one-way milestone. It never promises a currently
+    /// visible control and it must not change microphone admission.
+    var isWaitingForCallMicrophone: Bool {
+        self.isRecording && self.activeSession?.mode == .onlineCall && self.recordingMute.observation == .notBound
+    }
 
     /// Used by both native microphone buttons. The capture owner applies admission before
     /// publishing state; a retired view cannot change the next recording's local intent.
@@ -544,7 +549,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var processingFailuresReported = 0
     private let onRecordingStarted: (@MainActor () -> Void)?
     private let activityReporter: @MainActor (MeetingActivityReport) -> Void
-    private var recordingMute = MeetingRecordingMuteFacts()
+    @Published private var recordingMute = MeetingRecordingMuteFacts()
     private let calendarProvider: any MeetingRecordingCalendarProviding
     private let isCalendarEnabled: @MainActor () -> Bool
     private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
@@ -4370,13 +4375,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                     self.microphoneMuteState = muteState
                     self.processingLogger("Meeting microphone_mute state=\(muteState.rawValue)")
                 }
-                if muteState == .manuallyMuted { self.recordingMute.manualMuteUsed = true }
+                if muteState == .manuallyMuted, !self.recordingMute.manualMuteUsed { self.recordingMute.manualMuteUsed = true }
                 return // Ephemeral status only; no polling observations are written into meeting history.
             case .callMicrophoneObservationBound:
                 if self.recordingMute.observation == .notBound { self.recordingMute.observation = .bound }
                 return
             case .callMicrophoneMuteSeen:
-                self.recordingMute.callMuteSeen = true
+                if !self.recordingMute.callMuteSeen { self.recordingMute.callMuteSeen = true }
                 return
             #endif
         case let .audioComparisonProbeStarted(probe):
