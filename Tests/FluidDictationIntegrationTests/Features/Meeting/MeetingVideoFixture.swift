@@ -78,14 +78,23 @@ enum MeetingVideoFixture {
             AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: 1, AVVideoAllowFrameReorderingKey: false] as [String: Any],
         ])
         input.mediaTimeScale = self.timescale
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for (index, second) in pictures.enumerated() {
             while !input.isReadyForMoreMediaData, writer.status == .writing { await Task.yield() }
-            let time = CMTime(value: self.ticks(second), timescale: self.timescale)
-            guard adaptor.append(try self.picture(index), withPresentationTime: time) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            let start = self.ticks(second), end = self.ticks(index + 1 < pictures.count ? pictures[index + 1] : length)
+            let pixels = try self.picture(index)
+            let frame = try CMSampleBuffer(
+                imageBuffer: pixels,
+                formatDescription: CMVideoFormatDescription(imageBuffer: pixels),
+                sampleTiming: CMSampleTimingInfo(
+                    duration: CMTime(value: end - start, timescale: self.timescale),
+                    presentationTimeStamp: CMTime(value: start, timescale: self.timescale),
+                    decodeTimeStamp: .invalid
+                )
+            )
+            guard input.append(frame) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         }
         writer.endSession(atSourceTime: CMTime(value: self.ticks(length), timescale: self.timescale))
         input.markAsFinished()

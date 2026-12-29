@@ -156,7 +156,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
     }
 
     func testPicturesFromBeforeTheSoundAreCutAndTheRestStayInTheirPlace() async throws {
-        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5, length: 6)
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5, pictures: [0, 1, 2, 3, 5], length: 6)
         try MeetingVideoFixture.writeTimeline(
             #"{"version":1,"timescale":2,"origin":-3,"events":[{"at":5,"kind":"end"}]}"#,
             in: self.directory
