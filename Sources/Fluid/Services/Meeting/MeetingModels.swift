@@ -335,6 +335,33 @@ nonisolated struct MeetingVideoWindow: Equatable, Sendable {
     let title: String
     let generation: UUID
 
+    /// Only the separate screen recorder sets this. A meeting keeps its title-bound consent.
+    nonisolated struct Bounds: Equatable, Sendable {
+        let rect: CGRect
+        // Standalone consumers of this model import only Foundation.
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.rect.origin.x == rhs.rect.origin.x && lhs.rect.origin.y == rhs.rect.origin.y &&
+                lhs.rect.size.width == rhs.rect.size.width && lhs.rect.size.height == rhs.rect.size.height
+        }
+    }
+
+    nonisolated struct Display: Equatable, Sendable {
+        let id: UInt32
+        let bounds: Bounds
+        var frame: CGRect { bounds.rect }
+        let rotation: Double
+        let serial: UInt32
+    }
+
+    nonisolated enum ScreenSelection: Equatable, Sendable {
+        case display(Display)
+        case region(Display, Bounds)
+        case window(startedMicros: UInt64)
+        case application(Display, startedMicros: UInt64)
+    }
+
+    var screenSelection: ScreenSelection? = nil
+
     func belongs(to source: MeetingApplicationIdentity?) -> Bool {
         guard let source else { return true }
         return source.bundleIdentifier == bundleID && (source.capturesAllInstances == true || source.processID == processID)

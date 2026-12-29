@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CoreGraphics
+import Darwin
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
@@ -63,65 +64,155 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
 
     init(window: MeetingVideoWindow) { self.window = window }
 
-    private static func identity(_ window: SCWindow, generation: UUID) -> MeetingVideoWindow? {
+    private static func identity(_ window: SCWindow, generation: UUID, screen: Bool = false) -> MeetingVideoWindow? {
         guard let owner = window.owningApplication, owner.processID != ProcessInfo.processInfo.processIdentifier,
               !owner.bundleIdentifier.isEmpty, window.isOnScreen, window.windowLayer == 0,
-              window.frame.width >= MeetingWindowSelector.minimumWidth,
-              window.frame.height >= MeetingWindowSelector.minimumHeight,
-              let title = window.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+              window.frame.width >= (screen ? 2 : MeetingWindowSelector.minimumWidth),
+              window.frame.height >= (screen ? 2 : MeetingWindowSelector.minimumHeight) else { return nil }
+        let title = window.title ?? ""
+        guard screen || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return .init(
             id: window.windowID,
             processID: owner.processID,
             bundleID: owner.bundleIdentifier,
             application: owner.applicationName,
-            title: title,
+            title: title.isEmpty ? owner.applicationName : title,
             generation: generation
         )
     }
 
-    private static func visibleWindows() async throws -> [SCWindow] {
+    private static func visibleContent() async throws -> SCShareableContent {
+        try Task.checkCancellation()
         guard CGPreflightScreenCaptureAccess() else { throw Status.permission }
         let result = await MeetingSupervisedTimeout.run(seconds: 5) {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                return Result<[SCWindow], Status>.success(content.windows)
+                return Result<SCShareableContent, Status>.success(content)
             } catch {
                 return .failure(MeetingScreenCaptureRecoveryPolicy.isPermissionFailure(error) ? .permission : .unavailable)
             }
         }
+        try Task.checkCancellation()
         guard let result else { throw Status.unavailable }
         return try result.get()
     }
 
+    private static func visibleContent(profile: PrivateProfileSnapshot) async throws -> SCShareableContent {
+        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { throw Status.profile }
+        let content = try await visibleContent()
+        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { throw Status.profile }
+        return content
+    }
+
     static func choices(for source: MeetingApplicationIdentity?, profile: PrivateProfileSnapshot) async throws -> [MeetingVideoWindow] {
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { throw Status.profile }
-        let windows = try await visibleWindows()
-        try Task.checkCancellation()
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { throw Status.profile }
-        return windows.compactMap { identity($0, generation: profile.generation) }.filter { $0.belongs(to: source) }
+        let content = try await visibleContent(profile: profile)
+        return content.windows.compactMap { identity($0, generation: profile.generation) }.filter { $0.belongs(to: source) }
+    }
+
+    private static func currentDisplay(_ id: UInt32) -> MeetingVideoWindow.Display? {
+        guard CGDisplayIsActive(id) != 0 else { return nil }
+        let frame = CGDisplayBounds(id)
+        guard !frame.isEmpty else { return nil }
+        return .init(id: id, bounds: .init(rect: frame), rotation: CGDisplayRotation(id), serial: CGDisplaySerialNumber(id))
+    }
+
+    private static func processStart(_ pid: Int32) -> UInt64? {
+        var info = proc_bsdinfo()
+        let size = MemoryLayout<proc_bsdinfo>.size
+        guard pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size,
+              info.pbi_pid == UInt32(pid) else { return nil }
+        return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+    }
+
+    /// Called only by the explicit screen picker. The ordinary meeting picker stays scoped to its audio owner.
+    static func screenChoices(profile: PrivateProfileSnapshot) async throws -> [MeetingVideoWindow] {
+        let content = try await visibleContent(profile: profile)
+        let displays = content.displays.compactMap { currentDisplay($0.displayID) }
+        let windows = content.windows.compactMap { window in
+            identity(window, generation: profile.generation, screen: true).map { ($0, window.frame) }
+        }
+        return screenChoices(displays: displays, windows: windows, generation: profile.generation, processStart: processStart)
+    }
+
+    static func screenChoices(displays: [MeetingVideoWindow.Display], windows: [(MeetingVideoWindow, CGRect)],
+                              generation: UUID, processStart: (Int32) -> UInt64?) -> [MeetingVideoWindow] {
+        let eligible = windows.compactMap { window, frame -> (MeetingVideoWindow, CGRect, UInt64)? in
+            guard window.processID > 1, window.generation == generation, let started = processStart(window.processID) else { return nil }
+            return (window, frame, started)
+        }
+        var result: [MeetingVideoWindow] = []
+        for display in displays {
+            let size = display.frame.size
+            let label = "\(Int(size.width)) × \(Int(size.height))"
+            result.append(.init(
+                id: display.id,
+                processID: 0,
+                bundleID: "",
+                application: "",
+                title: label,
+                generation: generation,
+                screenSelection: .display(display)
+            ))
+            var seen = Set<Int32>()
+            for (window, frame, started) in eligible where display.frame.intersects(frame) && seen.insert(window.processID).inserted {
+                result.append(.init(
+                    id: UInt32(window.processID),
+                    processID: window.processID,
+                    bundleID: window.bundleID,
+                    application: window.application,
+                    title: window.application,
+                    generation: generation,
+                    screenSelection: .application(display, startedMicros: started)
+                ))
+            }
+        }
+        for (var window, _, started) in eligible {
+            window.screenSelection = .window(startedMicros: started)
+            result.append(window)
+        }
+        return result
     }
 
     func verify() throws {
         guard CGPreflightScreenCaptureAccess() else { throw Status.permission }
-        // Query just this window. In particular, a tab/title change in a browser is
-        // not consent to keep recording the new content of the same window.
+        let display = window.displayID.flatMap(Self.currentDisplay)
+        let started = window.screenSelection != nil && window.processID > 0 ? Self.processStart(window.processID) : nil
+        guard window.matchesSource(currentDisplay: display, startedMicros: started) else { throw Status.windowChanged }
+        guard window.screenTarget == nil || window.screenTarget == .window else { return }
+        // A meeting binds the title too. Only the explicit screen picker can follow a title change.
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
               rows.count == 1, let row = rows.first,
-              row[kCGWindowNumber as String] as? UInt32 == window.id,
-              row[kCGWindowOwnerPID as String] as? Int32 == window.processID,
+              let id = row[kCGWindowNumber as String] as? UInt32,
+              let pid = row[kCGWindowOwnerPID as String] as? Int32,
               row[kCGWindowIsOnscreen as String] as? Bool == true,
-              row[kCGWindowName as String] as? String == window.title else { throw Status.windowChanged }
+              window.matchesWindow(id: id, pid: pid, title: row[kCGWindowName as String] as? String)
+        else { throw Status.windowChanged }
     }
 
-    func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
-        try verify()
-        let windows = try await Self.visibleWindows()
-        guard let selected = windows.first(where: { $0.windowID == window.id }),
-              Self.identity(selected, generation: window.generation) == window else { throw Status.windowChanged }
-        try verify()
-        guard input.end == nil, PrivateProfileStorage.acceptsNewWork,
-              PrivateProfileStorage.current.generation == window.generation else { throw Status.profile }
-        let encoding = MeetingVideoEncoding(size: selected.frame.size, quality: quality)
+    private func selection(in content: SCShareableContent) throws -> (filter: SCContentFilter, size: CGSize) {
+        if let target = window.display {
+            guard let display = content.displays.first(where: { $0.displayID == target.id && $0.frame == target.frame })
+            else { throw Status.windowChanged }
+            if window.screenTarget == .application {
+                guard let app = content.applications.first(where: {
+                    $0.processID == window.processID && $0.bundleIdentifier == window.bundleID
+                }) else { throw Status.windowChanged }
+                let filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+                filter.includeMenuBar = false
+                return (filter, target.frame.size)
+            }
+            return (SCContentFilter(display: display, excludingWindows: []), target.frame.size)
+        }
+        guard let selected = content.windows.first(where: { $0.windowID == window.id }),
+              let identity = Self.identity(selected, generation: window.generation, screen: window.screenTarget == .window),
+              identity.bundleID == window.bundleID,
+              window.matchesWindow(id: identity.id, pid: identity.processID, title: identity.title),
+              window.screenTarget != nil || identity == window else { throw Status.windowChanged }
+        return (SCContentFilter(desktopIndependentWindow: selected), selected.frame.size)
+    }
+
+    func configuration(size: CGSize, quality: MeetingVideoQuality) -> (SCStreamConfiguration, MeetingVideoEncoding) {
+        let encoding = MeetingVideoEncoding(size: window.sourceRect?.size ?? size, quality: quality)
         let config = SCStreamConfiguration()
         config.width = encoding.width
         config.height = encoding.height
@@ -133,7 +224,18 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         config.capturesAudio = false
         config.captureMicrophone = false
         config.includeChildWindows = false
-        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: selected), configuration: config, delegate: self)
+        if let sourceRect = window.sourceRect { config.sourceRect = sourceRect }
+        return (config, encoding)
+    }
+
+    func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
+        try verify()
+        let selection = try await selection(in: Self.visibleContent())
+        try verify()
+        guard input.end == nil, PrivateProfileStorage.acceptsNewWork,
+              PrivateProfileStorage.current.generation == window.generation else { throw Status.profile }
+        let (config, encoding) = configuration(size: selection.size, quality: quality)
+        let stream = SCStream(filter: selection.filter, configuration: config, delegate: self)
         self.stream = stream
         lock.withLock { self.input = input }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -194,11 +296,9 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
                       origin: CMTime?) -> MeetingWindowVideoCapture? {
         guard let window = configuration.windowVideo else { return nil }
         let profile = PrivateProfileStorage.current
-        guard let origin, configuration.mode == .onlineCall, configuration.audioStorageMode == .retainedFiles,
+        guard let origin, window.permitsVideo(in: configuration),
               session.audioStorageMode == .retainedFiles, session.requiresEncryptedPersistence != true,
-              configuration.requiresEncryptedPersistence != true, session.retention.audioDeletedAt == nil,
-              configuration.effectiveApplicationAudioScope == .systemAudio ||
-                  (configuration.application != nil && window.belongs(to: configuration.application)),
+              session.retention.audioDeletedAt == nil,
               profile.generation == window.generation, (session.profileOwnership ?? .guest).profileID == profile.id
         else { return nil }
         let input = MeetingWindowVideoInput()
