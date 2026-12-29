@@ -89,8 +89,17 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             apiBaseURL: URL(string: "https://api.example")!, clientID: "synthetic",
             apiAudience: "synthetic", bundleIdentifier: "ai.example.voice"),
             browser: ColdHistoryBrowser(), transport: ColdHistoryTransport(), credentials: credentials)
-        let services = AppServices(store: store, settings: SettingsStore(defaults: defaults),
-            meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account)
+        let settings = SettingsStore(defaults: defaults)
+        let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
+        let firstCheck = expectation(description: "The guest can check local resources after admission")
+        let required = MobileRequiredResources(prepareSpeech: { firstCheck.fulfill() }, speakerStore: { _ in nil })
+        var reads = 0
+        let services = AppServices(store: store, settings: settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account,
+            requiredResources: required, wordDictionary: {
+                reads += 1
+                return dictionary
+            })
         let captureID = UUID()
         addTeardownBlock { @MainActor in
             await credentials.release()
@@ -129,14 +138,17 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.hasRestoredAccount)
         XCTAssertEqual(lifetime.mounts, 0, "Opacity must not start private readers before restoration")
         XCTAssertEqual(lifetime.tasks, 0)
+        let launch = Task { await services.signalUIReady() }
         let notification = Task { await services.protectedDataDidBecomeAvailable() }
         await Task.yield()
         XCTAssertFalse(services.hasRestoredAccount)
         await credentials.release()
         await notification.value
+        await launch.value
         let loads = await credentials.loadCount
         XCTAssertEqual(loads, 1, "Protected data became available during the pending guest restore")
-        await fulfillment(of: [read], timeout: 90)
+        await fulfillment(of: [read, firstCheck], timeout: 90)
+        XCTAssertEqual(reads, 1, "Concurrent launch and protected-data callbacks should share the dictionary and history scan")
         XCTAssertTrue(services.hasRestoredAccount)
         XCTAssertEqual(services.privateProfiles.sourceRevision, sourceRevision, "Guest startup performs no profile switch")
         XCTAssertEqual(history.sessions.map(\.id), [saved.id], "The first admitted load reads saved meetings without user refresh")
