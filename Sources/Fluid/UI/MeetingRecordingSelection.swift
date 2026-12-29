@@ -42,6 +42,8 @@ struct MeetingRecordingSelection: Equatable {
         self.quality = quality
     }
 
+    var warnsAboutCallMute: Bool { self.microphone != nil && self.audio == nil && self.video != nil }
+
     /// The existing meeting coordinator owns every microphone recording, including
     /// room + screen. It retains call mute, transcription, calendar and speaker handling.
     var movieWithoutMicrophone: MeetingScreenRecorder.Request? {
@@ -56,6 +58,18 @@ struct MeetingRecordingSelection: Equatable {
         case .automatic, .allInstances: return nil
         }
         return .init(video: video, sound: sound, microphone: nil, quality: self.quality)
+    }
+}
+
+extension MeetingSetupReadiness {
+    /// Repair only the enabled input. In particular, a missing microphone permission
+    /// must never take precedence over screen access when the microphone is off.
+    @MainActor func repairAccess(microphoneOff: Bool, repair: () -> Void, screen: () -> Void) {
+        if microphoneOff {
+            if self.showScreenRecordingSettingsAction { screen() }
+        } else {
+            repair()
+        }
     }
 }
 

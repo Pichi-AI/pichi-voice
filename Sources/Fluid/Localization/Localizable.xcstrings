@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Last recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последняя запись"
+          }
+        }
+      }
+    },
+    "Computer audio is off. Muting the call will not mute the recorded microphone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer audio is off. Muting the call will not mute the recorded microphone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Системный звук выключен. Если выключить микрофон в звонке, приложение продолжит записывать ваш голос."
+          }
+        }
+      }
+    },
+    "Video ends if the selected window closes or its title changes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video ends if the selected window closes or its title changes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео остановится, если окно закроется или его заголовок изменится."
+          }
+        }
+      }
+    },
     "Choose an app under Computer audio or turn it off to record in the room.": {
       "extractionState": "manual",
       "localizations": {

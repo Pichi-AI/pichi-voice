@@ -64,6 +64,13 @@ final class MeetingScreenRecorderTests: XCTestCase {
             XCTAssertEqual(room.video, target)
             XCTAssertEqual(room.microphone, mic)
             XCTAssertNil(room.audio)
+            XCTAssertTrue(room.warnsAboutCallMute)
+            XCTAssertFalse(try XCTUnwrap(selection(target, microphoneOff: true)).warnsAboutCallMute)
+            if target.screenTarget == .window {
+                XCTAssertFalse(try XCTUnwrap(room.video).matchesWindow(id: 4, pid: 33, title: "Other tab"))
+                let silentWindow = try XCTUnwrap(selection(target, microphoneOff: true)?.movieWithoutMicrophone)
+                XCTAssertFalse(silentWindow.video.matchesWindow(id: 4, pid: 33, title: "Other tab"))
+            }
             XCTAssertNil(room.movieWithoutMicrophone)
             let silent = try XCTUnwrap(selection(target, microphoneOff: true)?.movieWithoutMicrophone)
             XCTAssertNoThrow(try silent.validate(for: profile))
@@ -81,6 +88,13 @@ final class MeetingScreenRecorderTests: XCTestCase {
         let call = try XCTUnwrap(selection(window, microphoneOff: false))
         XCTAssertEqual(call.audio, .init(application: sound))
         XCTAssertEqual(call.video, window)
+        XCTAssertFalse(call.warnsAboutCallMute)
+        let muted = try XCTUnwrap(selection(window, microphoneOff: true)?.movieWithoutMicrophone)
+        XCTAssertEqual(call.video, muted.video)
+        XCTAssertTrue(muted.video.matchesWindow(id: 4, pid: 33, title: "Test"))
+        XCTAssertFalse(muted.video.matchesWindow(id: 4, pid: 33, title: "Private tab"))
+        XCTAssertFalse(muted.video.matchesSource(currentDisplay: nil, startedMicros: 9))
+        XCTAssertFalse(system.video.matchesWindow(id: 4, pid: 33, title: "Private tab"))
         XCTAssertNil(call.movieWithoutMicrophone)
         let videoOnly = try XCTUnwrap(selection(app, microphoneOff: true)?.movieWithoutMicrophone)
         guard case let .application(selected) = videoOnly.sound else { return XCTFail("Expected app audio") }
@@ -113,26 +127,42 @@ final class MeetingScreenRecorderTests: XCTestCase {
             generation: UUID(),
             screenSelection: .window(startedMicros: 8)
         )
-        let call = window.forRecording(mode: .onlineCall)
+        let call = window
         XCTAssertTrue(call.matchesWindow(id: 4, pid: 33, title: "Test"))
         XCTAssertFalse(call.matchesWindow(id: 4, pid: 33, title: "Other tab"))
         XCTAssertFalse(call.matchesSource(currentDisplay: nil, startedMicros: 9))
-        XCTAssertTrue(window.forRecording(mode: .inRoom).matchesWindow(id: 4, pid: 33, title: "Changed"))
+        XCTAssertFalse(window.matchesWindow(id: 4, pid: 33, title: "Changed"))
+    }
+
+    func testRepairSkipsDisabledMicrophoneWhenBothPermissionsAreMissing() {
+        var readiness = MeetingSetupReadiness.checking
+        readiness.showMicrophoneSettingsAction = true
+        readiness.showScreenRecordingSettingsAction = true
+        var actions: [String] = []
+        func repair(off: Bool) {
+            readiness.repairAccess(microphoneOff: off, repair: { actions.append("microphone") }, screen: { actions.append("screen") })
+        }
+        repair(off: true)
+        XCTAssertEqual(actions, ["screen"])
+        readiness.showScreenRecordingSettingsAction = false
+        repair(off: true)
+        XCTAssertEqual(actions, ["screen"])
+        repair(off: false)
+        XCTAssertEqual(actions, ["screen", "microphone"])
     }
 
     func testCountdownCommitsOnceAndRejectsCancellationAndLostConsent() async {
         let timer = MeetingRecordingCountdown(tick: { await Task.yield() })
         var count = 0
-        var allowed = true
-        timer.begin(delay: 3, admitted: { allowed }) { count += 1 }
+        timer.begin(delay: 3, admitted: { true }) { count += 1 }
         XCTAssertEqual(timer.seconds, 3)
         timer.begin(delay: 0, admitted: { true }) { count += 100 }
         timer.cancel()
         await Task.yield()
         XCTAssertNil(timer.seconds)
         XCTAssertEqual(count, 0)
-        timer.begin(delay: 3, admitted: { allowed }) { count += 1 }
-        allowed = false
+        var checks = 0
+        timer.begin(delay: 3, admitted: { checks += 1; return checks == 1 }) { count += 1 }
         for _ in 0..<100 where timer.seconds != nil { await Task.yield() }
         XCTAssertNil(timer.seconds)
         XCTAssertEqual(count, 0)

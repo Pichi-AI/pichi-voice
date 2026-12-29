@@ -50,21 +50,13 @@ nonisolated extension MeetingVideoWindow {
     func matchesSource(currentDisplay: Display?, startedMicros: UInt64?) -> Bool {
         guard display == currentDisplay else { return false }
         switch screenSelection {
-        case let .application(_, started), let .window(started, _): return started == startedMicros
+        case let .application(_, started), let .window(started): return started == startedMicros
         case let .region(display, bounds):
             var base = self
             base.screenSelection = .display(display)
             return base.cropping(to: bounds.rect) == self
         case .display, nil: return true
         }
-    }
-
-    /// An online call keeps its title check even when selected through the unified picker.
-    func forRecording(mode: MeetingCaptureMode) -> Self {
-        guard mode.capturesComputerAudio, case let .window(started, _) = self.screenSelection else { return self }
-        var pinned = self
-        pinned.screenSelection = .window(startedMicros: started, bindTitle: true)
-        return pinned
     }
 
     func permitsVideo(in configuration: MeetingCaptureConfiguration) -> Bool {
@@ -77,8 +69,8 @@ nonisolated extension MeetingVideoWindow {
     func matchesWindow(id: UInt32, pid: Int32, title: String?) -> Bool {
         guard self.id == id, processID == pid else { return false }
         switch screenSelection {
-        case nil: return self.title == title
-        case let .window(_, bindTitle): return !bindTitle || self.title == title
+        // The unified picker never grants permission to follow another browser tab.
+        case nil, .window: return self.title == title
         default: return false
         }
     }

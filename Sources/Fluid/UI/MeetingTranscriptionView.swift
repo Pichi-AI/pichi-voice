@@ -888,6 +888,7 @@ struct MeetingTranscriptionView: View {
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: self.repairRecordingSetup,
+            onOpenScreenAccess: self.openScreenRecordingSettings,
             onEditSetup: self.openMeetingSettings,
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
                 && self.summaryActivity.selectionLock == nil,
@@ -1352,7 +1353,7 @@ struct MeetingTranscriptionView: View {
         if let video = self.windowVideo {
             guard MeetingScreenRecorder.allowed, video.generation == PrivateProfileStorage.current.generation,
                   configuration.mode == .onlineCall || video.screenTarget != nil else { return nil }
-            configuration.windowVideo = video.forRecording(mode: configuration.mode)
+            configuration.windowVideo = video
         }
         return self.settings.applyingMeetingRecordingPreferences(to: configuration)
     }
@@ -2462,6 +2463,7 @@ struct MeetingTranscriptionCanvas: View {
     var canEditSession: ((MeetingSessionID) -> Bool)? = nil
     var isWaitingForProcessing: (MeetingSessionID) -> Bool = { _ in false }
     let onRepairSetup: () -> Void
+    var onOpenScreenAccess: () -> Void = {}
     var onEditSetup: (() -> Void)? = nil
     var canRetranscribe: Bool? = nil
     let isRetrying: Bool
@@ -2538,6 +2540,7 @@ struct MeetingTranscriptionCanvas: View {
                         recentSession: recentSession?.isLocalContentConcealed == false ? recentSession : nil,
                         onStart: self.onStart,
                         onRepairSetup: self.onRepairSetup,
+                        onOpenScreenAccess: self.onOpenScreenAccess,
                         onEditSetup: self.onEditSetup ?? self.onRepairSetup
                     )
                 // One branch for both, so Stop keeps the canvas (and its open Notes tab) instead of replacing it.
@@ -2735,6 +2738,7 @@ private struct MeetingSetupCanvas: View {
     let recentSession: MeetingSession?
     let onStart: () -> Void
     let onRepairSetup: () -> Void
+    let onOpenScreenAccess: () -> Void
     let onEditSetup: () -> Void
 
     @Environment(\.theme) private var theme
@@ -2804,8 +2808,24 @@ private struct MeetingSetupCanvas: View {
                     self.inputs
                         .disabled(self.countdown.seconds != nil || self.isStarting || self.recorder.phase.busy)
                     self.message
+                    if self.selection?.warnsAboutCallMute == true {
+                        FluidWarningLabel(AppLocalization.text("Computer audio is off. Muting the call will not mute the recorded microphone."))
+                            .accessibilityIdentifier("meeting.setup.independentMicrophone")
+                    }
                     self.actions
                 }
+            }
+            if let recentSession {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Image(systemName: "clock.arrow.circlepath").accessibilityLabel("Last recording")
+                    Text(verbatim: recentSession.displayTitle).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: self.theme.metrics.spacing.sm)
+                    Text(MeetingTranscriptExporter.durationText(recentSession.duration))
+                        .font(self.theme.typography.codeCaption)
+                        .fixedSize()
+                }
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.look.secondaryText)
             }
         }
         .frame(maxWidth: 610, alignment: .leading)
@@ -2886,15 +2906,25 @@ private struct MeetingSetupCanvas: View {
             ProgressView("Checking your setup…").controlSize(.small)
         } else if self.microphoneOff && self.windowVideo == nil {
             Text("Choose a video source or turn on the microphone.").fluidText(.label)
+        } else if self.microphoneOff && self.readiness.showScreenRecordingSettingsAction {
+            Text("Allow Screen & System Audio access, then refresh sources.").fluidText(.label)
         } else if self.microphoneOff && self.selection == nil {
             Text("Choose an available app or turn off computer audio.").fluidText(.label)
-        } else if !self.canStart, !self.isStarting, let blocked = self.readiness.blockingMessage {
+        } else if self.microphoneOff && !self.readiness.activityReady {
+            FluidWarningLabel(self.readiness.activityStatus)
+        } else if self.microphoneOff && !self.readiness.storageReady {
+            FluidWarningLabel(self.readiness.storageStatus)
+        } else if !self.microphoneOff, !self.canStart, !self.isStarting, let blocked = self.readiness.blockingMessage {
             FluidWarningLabel(blocked)
         } else if self.microphoneOff {
+            if self.windowVideo?.screenTarget == .window {
+                Text("Video ends if the selected window closes or its title changes.")
+                    .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
+            }
             Text("Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
-        } else if self.windowVideo?.screenTarget == .window && self.draft.mode.capturesComputerAudio {
-            Text("Video ends if this window closes or its title changes. Audio continues.")
+        } else if self.windowVideo?.screenTarget == .window {
+            Text("Video ends if the selected window closes or its title changes.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
         } else if self.draft.mode == .inRoom && self.windowVideo == nil {
             Text("Your mic will record the room.").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
@@ -2921,7 +2951,9 @@ private struct MeetingSetupCanvas: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("meeting.setup.begin")
                 if self.readiness.showScreenRecordingSettingsAction || (!self.microphoneOff && !self.readiness.microphoneReady) {
-                    Button("Allow access", action: self.onRepairSetup).fluidAction()
+                    Button("Allow access") {
+                        self.readiness.repairAccess(microphoneOff: self.microphoneOff, repair: self.onRepairSetup, screen: self.onOpenScreenAccess)
+                    }.fluidAction()
                 }
                 Spacer()
                 Button { self.showOptions.toggle() } label: { Image(systemName: "slider.horizontal.3") }
@@ -3009,7 +3041,7 @@ private struct MeetingSetupCanvas: View {
             }
             if self.readiness.showScreenRecordingSettingsAction {
                 Divider()
-                Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onRepairSetup)
+                Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onOpenScreenAccess)
             }
         } label: {
             Text(verbatim: self.sourceLabel).lineLimit(1)

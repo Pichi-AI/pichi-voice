@@ -165,6 +165,8 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             let used = try await MeetingVideoStorage.shared.budget(profile: profile).used
             try self.check(profile)
             _ = try Self.checkSpace(at: files.work, limit: limit, used: used)
+            let source = MeetingWindowScreenSource(window: request.video)
+            try source.verify()
             let startedAt = Date()
             let origin = CMClockGetTime(CMClockGetHostTimeClock())
             let input = MeetingWindowVideoInput()
@@ -177,7 +179,10 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             self.startingInputs = false
             let quality = request.quality
             let video = MeetingWindowVideoCapture(
-                input: input, directory: files.work, origin: origin, source: MeetingWindowScreenSource(window: request.video),
+                input: input,
+                directory: files.work,
+                origin: origin,
+                source: source,
                 quality: { quality },
                 admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) },
                 storage: {
