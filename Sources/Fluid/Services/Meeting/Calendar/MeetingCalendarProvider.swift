@@ -27,6 +27,13 @@ nonisolated protocol MeetingCalendarProviding: Sendable {
     func requestAccess() async throws -> Bool
     func calendars() -> [MeetingCalendarSource]
     func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>) -> [MeetingCalendarEvent]
+    func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>, forPrompt: Bool) -> [MeetingCalendarEvent]
+}
+
+nonisolated extension MeetingCalendarProviding {
+    func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>, forPrompt: Bool) -> [MeetingCalendarEvent] {
+        self.events(from: start, to: end, excludingCalendarIDs: excludingCalendarIDs)
+    }
 }
 
 #if os(macOS)

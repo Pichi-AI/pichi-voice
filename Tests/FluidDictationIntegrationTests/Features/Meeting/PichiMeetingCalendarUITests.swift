@@ -101,6 +101,7 @@ final class PichiMeetingCalendarUITests: XCTestCase {
 
     /// The list of meetings follows this state and asks for it on every visit. The same answer must not build the list again.
     func testAskingTheCalendarAgainPublishesOnlyWhatChanged() async {
+        SettingsStore.shared.meetingCalendarEnabled = true
         let calendar = PichiMeetingUIFakeCalendar(access: .granted)
         calendar.fixedCalendars = [MeetingCalendarSource(id: "work", title: "Work", accountTitle: "Synthetic")]
         let connection = MeetingCalendarConnection(provider: calendar)
@@ -122,6 +123,42 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         await connection.refresh()
         XCTAssertEqual(connection.access, .denied)
         XCTAssertEqual(changes, 2, "Access taken away in System Settings is shown")
+    }
+
+    func testDirectProviderButtonAndCalendarSwitchReadOnlyThatCalendarWithoutApplePermission() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let apple = CalendarTestApple()
+        let browser = CalendarTestBrowser()
+        let http = CalendarTestHTTP([DirectCalendarFixtures.token, DirectCalendarFixtures.lists, DirectCalendarFixtures.google])
+        let settings = DirectCalendarFixtures.settings()
+        let connection = DirectCalendarFixtures.connection(
+            http: http,
+            apple: apple,
+            browser: browser,
+            vault: CalendarTestCredentials(),
+            settings: settings
+        )
+        let controls = MeetingDirectCalendarControls(connection: connection, showSelection: true)
+        let host = PichiMeetingUIHost(VStack { controls; Spacer() }, size: NSSize(width: 560, height: 680))
+        defer { host.close() }
+        let buttonID = "meeting.calendar.connect.google"
+        _ = await host.settle(timeout: 3) { AccessibilityTree.element(buttonID, under: host.view) != nil }
+        XCTAssertTrue(browser.urls.isEmpty)
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(buttonID, under: host.view)))
+        _ = await host.settle(timeout: 3) { AccessibilityTree.switches(under: host.view).count == 2 }
+        XCTAssertTrue(connection.selected.isEmpty)
+        let toggle = try XCTUnwrap(AccessibilityTree.switches(under: host.view).first)
+        AccessibilityTree.press(toggle)
+        _ = await host.settle(timeout: 3) { connection.selected.count == 1 }
+        let start = Date(timeIntervalSince1970: 1_772_928_000)
+        let next = await connection.next(from: start, until: start.addingTimeInterval(86_400))
+        XCTAssertEqual(next?.title, "Synthetic")
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(apple.requests, 0)
+        XCTAssertEqual(apple.eventsRead, 0)
+        await connection.disconnectDirect(try XCTUnwrap(connection.accounts.first))
+        XCTAssertFalse(connection.isConnected)
     }
 
     func testBlockedCalendarPromptStaysAndAnOffCalendarConnectsThroughTheProvider() async throws {
@@ -171,7 +208,7 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         let list = await host.openedWindow()
         let calendars = try XCTUnwrap(list?.contentView, "Connect lists the calendars\n\(host.dump())")
         XCTAssertEqual(undecided.accessRequests, 0, "The list alone asks for nothing")
-        let hint = AppLocalization.text("Add Google, Exchange or Yandex (CalDAV) accounts in Calendar on this Mac. Only invitations with a link to a video meeting appear here.")
+        let hint = AppLocalization.text("Direct sign-in requires a registered app. You can use accounts synced with Apple Calendar.")
         let foundHint = await host.settle(timeout: 3) {
             !AccessibilityTree.plainTexts(hint, under: calendars).isEmpty
         }

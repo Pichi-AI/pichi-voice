@@ -25,7 +25,7 @@ struct MeetingCalendarSettings: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle("Connect Apple Calendar", isOn: Binding(
-                    get: { self.connection.isConnected },
+                    get: { self.connection.appleConnected },
                     set: { isOn in
                         if isOn {
                             Task { await self.connection.connect() }
@@ -43,7 +43,8 @@ struct MeetingCalendarSettings: View {
                 Button("Open Calendar Privacy Settings") { self.connection.openPrivacySettings() }
                     .fluidAction()
             }
-            if self.connection.isConnected, !self.connection.calendars.isEmpty {
+            MeetingDirectCalendarControls(connection: self.connection, showSelection: false)
+            if !self.connection.sources.isEmpty {
                 self.calendarList
             }
         }
@@ -52,13 +53,13 @@ struct MeetingCalendarSettings: View {
             Button("Disconnect", role: .destructive) { self.connection.disconnect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("New recordings won't be named after your meetings or get speaker names from invites. Recordings already linked keep their meeting.")
+            Text("Apple Calendar will no longer be used. Direct connections and recordings already linked are unchanged.")
         }
     }
 
     private var calendarList: some View {
         let calendars = self.rankedCalendars
-        let allOff = calendars.allSatisfy { self.settings.meetingCalendarDisabledIDs.contains($0.id) }
+        let allOff = calendars.allSatisfy { !self.connection.isEnabled($0.id) }
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             VStack(spacing: 0) {
                 ForEach(Array(calendars.enumerated()), id: \.element.id) { index, calendar in
@@ -89,11 +90,11 @@ struct MeetingCalendarSettings: View {
     }
 
     private var rankedCalendars: [MeetingCalendarSource] {
-        MeetingCalendarSource.ranked(self.connection.calendars, order: self.settings.meetingCalendarOrder)
+        MeetingCalendarSource.ranked(self.connection.sources, order: self.settings.meetingCalendarOrder)
     }
 
     private func row(_ calendar: MeetingCalendarSource, rank: Int, count: Int) -> some View {
-        let isOn = !self.settings.meetingCalendarDisabledIDs.contains(calendar.id)
+        let isOn = self.connection.isEnabled(calendar.id)
         return HStack(spacing: 10) {
             Image(systemName: "line.3.horizontal")
                 .font(.fluidSystem(size: 11, weight: .semibold))
@@ -169,12 +170,8 @@ struct MeetingCalendarSettings: View {
 
     private func binding(for calendar: MeetingCalendarSource) -> Binding<Bool> {
         Binding(
-            get: { !self.settings.meetingCalendarDisabledIDs.contains(calendar.id) },
-            set: { isOn in
-                var disabled = self.settings.meetingCalendarDisabledIDs
-                if isOn { disabled.remove(calendar.id) } else { disabled.insert(calendar.id) }
-                self.settings.meetingCalendarDisabledIDs = disabled
-            }
+            get: { self.connection.isEnabled(calendar.id) },
+            set: { self.connection.setEnabled($0, for: calendar.id) }
         )
     }
 }
