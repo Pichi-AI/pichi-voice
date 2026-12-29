@@ -8,7 +8,7 @@ The [Chrome Web Store listing](https://chromewebstore.google.com/detail/pichi-vo
 2. Use a higher numeric Chrome version with up to four components. Run the [browser and connector tests](../README.md#для-разработчика). Build from a clean revision into a new file outside the repository. Use the actual previous uploaded version for an update. This command illustrates packaging 0.3.1 from 0.3.0.
 
 ```sh
-python3 -B -S tools/meeting-browser/package.py --previous-version 0.3.0 --output "$HOME/Downloads/Pichi-Voice-0.3.1.zip"
+python3 -B -S tools/meeting-browser/package.py --previous-version 0.3.2 --output "$HOME/Downloads/Pichi-Voice-0.3.3.zip"
 ```
 
 3. Verify the printed digest, exact file list and root manifest. The archive contains the extension runtime, icons, locales, distribution notice and a verbatim copy of the [project license](../../../LICENSE). Keep the native host, helper installer, tests, editable artwork, credentials and private evidence out of the upload.
