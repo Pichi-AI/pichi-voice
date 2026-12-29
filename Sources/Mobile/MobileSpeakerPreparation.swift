@@ -8,7 +8,7 @@ import os
 /// never waits for it. Only the idle adapter sees this owner, via its task scope.
 @MainActor
 final class MobileSpeakerPreparation {
-    @TaskLocal static var current: MobileSpeakerPreparation?
+    @TaskLocal nonisolated static var current: MobileSpeakerPreparation?
 
     static func makeIfSupported() -> MobileSpeakerPreparation? {
         #if arch(arm64) && !targetEnvironment(simulator)
