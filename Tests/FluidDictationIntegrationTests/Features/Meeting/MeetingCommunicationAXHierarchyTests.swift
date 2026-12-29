@@ -240,6 +240,45 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertNotEqual(state("Включить микрофон", preview: true)?.callState, .inCall)
     }
 
+    func testKonturRequiresTheSameCentralToolbarForLeaveAndMicrophone() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        let profile = try XCTUnwrap(modules.registration(id: "kontur-talk")?.toolbar)
+        // Synthetic AX paths assuming the browser exposes these DOM classes.
+        let classes = [
+            "center": ["toolbar-buttons", "_center"], "otherCenter": ["toolbar-buttons", "_center"],
+            "side": ["toolbar-buttons", "_right"], "exit": ["wrapper", "_negative"],
+            "device": ["wrapper", "_with-toggler", "_grayed"], "second": ["wrapper", "_with-toggler"]
+        ]
+        func control(_ parts: String...) -> Hierarchy.Control {
+            .init(path: ["window", "frameCall", "stage"] + parts, ancestors: [])
+        }
+        func select(_ exits: [Hierarchy.Control], _ buttons: [Hierarchy.Control]) -> [Hierarchy.Control] {
+            Hierarchy.localMicrophone(near: exits, among: buttons, toolbar: profile) { classes[$0] ?? [] }
+        }
+        let leave = control("center", "exit", "mainLeave", "buttonLeave")
+        let mic = control("center", "device", "mainMic", "buttonMic")
+        let duplicate = control("center", "second", "buttonSecondMic")
+        let peer = control("center", "participant", "buttonPeerMic")
+        let side = control("side", "device", "buttonSideMic")
+        let other = control("otherCenter", "device", "buttonOtherMic")
+        XCTAssertEqual(select([leave], [peer, side, mic, other]).map(\.path), [mic.path])
+        XCTAssertEqual(select([leave], [duplicate]).map(\.path), [duplicate.path])
+        XCTAssertTrue(select([leave], [peer, side, other]).isEmpty)
+        XCTAssertTrue(select([leave], [mic, duplicate]).isEmpty)
+        XCTAssertTrue(select([leave, leave], [mic]).isEmpty)
+        XCTAssertTrue(select([control("side", "exit", "buttonLeave")], [side]).isEmpty)
+
+        // Without the wrappers, even a participant action can look like the nearest sibling.
+        let flatExit = control("buttonLeave")
+        let flatPeer = control("participants", "buttonPeerMic")
+        XCTAssertTrue(select([flatExit], [flatPeer]).isEmpty)
+        XCTAssertTrue(select([control("center", "buttonLeave")], [mic]).isEmpty)
+        let telemost = try XCTUnwrap(modules.registration(id: "yandex-telemost")?.toolbar)
+        let flatMic = control("buttonMic")
+        let pair = Hierarchy.localMicrophone(near: [flatExit], among: [flatMic], toolbar: telemost) { _ in [] }
+        XCTAssertEqual(pair.map(\.path), [flatMic.path])
+    }
+
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
         var tree = Tree(links: ["window": ["frameTop"], "frameTop": ["buttonOther", "group"], "group": ["frameCall"],
                                 "frameCall": ["buttonLeave", "buttonMic"]], urls: ["frameTop": self.room, "frameCall": self.room])

@@ -52,6 +52,32 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertEqual(self.evidence(url: url, controls: [leave, mic])?.microphoneState, .unmuted)
     }
 
+    func testKonturLeaveMeetingRequiresOneExplicitMicrophoneAction() {
+        let url = "https://team.ktalk.ru/sample-room"
+        func button(_ labels: String...) -> CommunicationControlSnapshot {
+            .init(role: "AXButton", labels: labels)
+        }
+        let leave = button("Leave meeting")
+        let turnOn = button("Turn on microphone")
+        let turnOff = button("Turn off microphone")
+        let camera = button("Turn off camera")
+        for (mic, state) in [(turnOn, CommunicationMicrophoneState.muted), (turnOff, .unmuted)] {
+            let result = self.evidence(url: url, controls: [leave, camera, mic])
+            XCTAssertEqual(result?.callState, .inCall)
+            XCTAssertEqual(result?.microphoneState, state)
+        }
+        for controls in [
+            [leave, camera], [leave, button("Microphone")], [leave, button("Turn off microphone for participant")],
+            [turnOff], [leave, turnOff, turnOff], [leave, turnOn, turnOff], [leave, leave, turnOff],
+            [leave, button("Turn on microphone", "Turn off microphone")], [button("Leave meeting", "Turn off microphone")],
+            [leave, turnOff, button("Join meeting")], [leave, turnOff, button("Rejoin")]
+        ] {
+            let result = self.evidence(url: url, controls: controls)
+            XCTAssertEqual(result?.callState, .indeterminate)
+            XCTAssertEqual(result?.microphoneState, .indeterminate)
+        }
+    }
+
     func testHostPreviewAndEquipmentCannotBecomeMTSCallsWhenJoinIsMissing() {
         let ownerEnd = CommunicationControlSnapshot(role: "AXButton", labels: ["Завершить встречу"])
         let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])

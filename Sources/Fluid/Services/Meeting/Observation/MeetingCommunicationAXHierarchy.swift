@@ -88,12 +88,16 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             var marked = false
             for node in control.path.dropLast().suffix(7).reversed() {
                 let labels = try classes(node)
-                if contains(labels, toolbar.root) { return marked ? node : nil }
+                if contains(labels, toolbar.root) {
+                    if let section = toolbar.requiredSectionClass, !labels.contains(section) { return nil }
+                    return marked ? node : nil
+                }
                 if contains(labels, marker) { marked = true }
             }
             return nil
         }
         guard let bar = try root(anchor, marker: toolbar.leave) else {
+            guard toolbar.requiredSectionClass == nil else { return [] }
             return localMicrophone(near: anchors, among: buttons)
         }
         let verified = try buttons.filter { try root($0, marker: toolbar.localMicrophone) == bar }
