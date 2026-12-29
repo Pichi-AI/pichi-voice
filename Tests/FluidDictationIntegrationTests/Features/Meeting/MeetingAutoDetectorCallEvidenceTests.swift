@@ -890,6 +890,49 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
     }
 
+    func testKonturTalkV2RequiresTheMatchingRoomAndRechecksTheWindowAtStart() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let page = BrowserMuteFixture(konturRoom: "team/Sample-Room")
+        source.receive(8, data: page.event(1, "unmuted"))
+        h.browserReader.result = BrowserTabURL(
+            host: "team.ktalk.ru",
+            path: "/Sample-Room",
+            callState: .inCall,
+            communicationCallState: .inCall,
+            communicationModuleID: page.provider,
+            verifiedWindowID: 12
+        )
+        await h.detector.pollTick()
+        let offer = try XCTUnwrap(h.prompts.first)
+        XCTAssertEqual(offer.cta, .record)
+        XCTAssertEqual(offer.browserCallEvidence, "team.ktalk.ru/Sample-Room")
+        let matched = await h.detector.verifyStart(episodeID: offer.episodeID)
+        XCTAssertTrue(matched)
+
+        h.browserReader.result?.verifiedWindowID = 13
+        let replaced = await h.detector.verifyStart(episodeID: offer.episodeID)
+        XCTAssertFalse(replaced)
+        h.browserReader.result?.verifiedWindowID = 12
+        h.browserReader.result?.path = "/sample-room"
+        let navigated = await h.detector.verifyStart(episodeID: offer.episodeID)
+        XCTAssertFalse(navigated)
+
+        h.browserReader.result?.path = "/Sample-Room"
+        let other = BrowserMuteFixture(konturRoom: "other/Sample-Room")
+        source.receive(8, data: other.event(1, "unmuted"))
+        XCTAssertEqual(source.evidence(for: 8), .ambiguous)
+        XCTAssertFalse(h.detector.canStart(episodeID: offer.episodeID))
+        source.receive(8, data: page.event(2, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStart(episodeID: offer.episodeID))
+        XCTAssertNil(h.detector.automaticTarget)
+    }
+
     func testOnlyAnIndependentlyMatchedRoomCanContinueThePageEndWatch() async {
         for sameRoom in [false, true] {
             let h = DetectorHarness()

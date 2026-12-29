@@ -50,7 +50,7 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
     }
 
     init?(pid: Int32, signal: MeetingBrowserSignal, data: Data, now: Date = Date(), received: UInt64 = mach_absolute_time()) {
-        guard signal.version == 2, ["google-meet", "yandex-telemost"].contains(signal.provider),
+        guard signal.version == 2, ["google-meet", "yandex-telemost", "kontur-talk"].contains(signal.provider),
               let body = try? JSONDecoder().decode(Envelope.self, from: data),
               body.roomTag.utf8.count == 64, body.roomTag.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { return nil }
@@ -87,7 +87,8 @@ extension MeetingBrowserSignal.Room {
         guard let tag, let document, let url = URL(string: document),
               let link = MeetingCallLink.invitationLink(url), let room = link.room,
               (link.service == .googleMeet && self.provider == "google-meet") ||
-              (link.service == .yandexTelemost && self.provider == "yandex-telemost")
+              (link.service == .yandexTelemost && self.provider == "yandex-telemost") ||
+              (link.service == .konturTalk && self.provider == "kontur-talk")
         else { return nil }
         let input = [self.session.uuidString.lowercased(), self.provider, room].joined(separator: "\n")
         let hash = SHA256.hash(data: Data(input.utf8))

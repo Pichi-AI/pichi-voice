@@ -91,6 +91,11 @@ nonisolated struct BrowserMuteFixture {
         self.room = provider == "google-meet" ? "abc-defg-hij" : "12345678901234"
     }
 
+    init(konturRoom: String) {
+        self.provider = "kontur-talk"
+        self.room = konturRoom
+    }
+
     func event(_ sequence: Int, _ mute: String, pinned: Bool = false, phase: String = "connected", delay: Int = 0) -> Data {
         let message = [self.session.uuidString.lowercased(), self.provider, self.room].joined(separator: "\n")
         let tag = SHA256.hash(data: Data(message.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -356,6 +361,88 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         XCTAssertEqual(source.evidence(for: 42), .absent)
         XCTAssertEqual(states.states, [.muted, .unmuted, .muted, .unmuted])
         await service.shutdown()
+    }
+
+    @MainActor
+    func testKonturTalkFollowsOnlyFreshTransitionsFromTheWindowConfirmedPage() async {
+        let clock = TileBindingClock()
+        let origin = mach_absolute_time()
+        let host: @Sendable () -> UInt64 = {
+            origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+        }
+        let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+        let page = BrowserMuteFixture(konturRoom: "team/sample-room")
+        let probe = BindingProbe(
+            bundle: BrowserMuteFixture.chrome,
+            url: "https://team.ktalk.ru/sample-room",
+            leave: "Leave room",
+            hostTime: host
+        )
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+        let states = BindingStates([])
+        let gate = MeetingMicrophonePrivacyGate(
+            configuration: .init(admissionPolicy: .latchedTransitions),
+            hostTime: host,
+            automaticWatchdog: false
+        )
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host, publish: states.appendState)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: chrome,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: host,
+            handler: control.observe
+        )
+        // An empty probe drains prior events on the observer queue without
+        // supplying native controls while the tab is in the background.
+        func poll(_ label: String? = nil, frame: Int = 1) async {
+            let read = expectation(description: "Kontur Talk window read")
+            probe.configure(label.map { [42: ($0, frame)] } ?? [:])
+            probe.onRead = { _ in read.fulfill() }
+            observer.requestPoll()
+            await fulfillment(of: [read], timeout: 2)
+            probe.onRead = nil
+        }
+
+        let id = UUID()
+        source.start {}
+        source.receive(42, data: page.event(1, "muted"))
+        let initial = source.observeMicrophone(id: id, application: chrome) { observer.receiveBrowser($0) }
+        observer.start(browser: initial)
+        XCTAssertEqual(states.states.last, .muted)
+        clock.set(0.1)
+        await poll("Turn on microphone")
+        await poll()
+
+        clock.set(0.2)
+        let other = BrowserMuteFixture(konturRoom: "other/sample-room")
+        source.receive(42, data: other.event(1, "unmuted", pinned: true))
+        source.receive(42, data: page.event(2, "unmuted"))
+        source.receive(42, data: other.event(2, "unknown", phase: "ended"))
+        source.receive(42, data: page.event(3, "unmuted", delay: 1_000))
+        await poll()
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+
+        clock.set(0.3)
+        source.receive(42, data: page.event(4, "unmuted"))
+        await poll()
+        clock.set(0.4)
+        source.receive(42, data: page.event(5, "muted"))
+        await poll()
+        XCTAssertEqual(states.states, [.unmuted, .muted, .unmuted, .muted])
+
+        // Even after expiry, neither a new document at the same URL nor
+        // a fresh session for that room inherits the original binding.
+        clock.set(11)
+        await poll("Turn off microphone", frame: 2)
+        await poll()
+        source.receive(42, data: BrowserMuteFixture(konturRoom: page.room).event(1, "unmuted", pinned: true))
+        await observer.stop()
+        source.removeMicrophone(id: id)
+        source.stop()
+        control.finish()
+        await gate.stop()
+        XCTAssertEqual(states.states, [.unmuted, .muted, .unmuted, .muted])
     }
 
     @MainActor

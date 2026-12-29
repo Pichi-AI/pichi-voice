@@ -162,6 +162,41 @@ final class MeetingBrowserTransportTests: XCTestCase {
         XCTAssertEqual(source.evidence(for: 42), .absent)
     }
 
+    func testKonturTalkV2MatchesOnlyTheInvitedTenantAndCaseSensitiveRoom() throws {
+        let source = MeetingBrowserSignals(transport: nil)
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let page = BrowserMuteFixture(konturRoom: "team/sample-room")
+        let id = UUID()
+        var updates: [MeetingBrowserMuteSample] = []
+        XCTAssertNil(source.observeMicrophone(id: id, application: chrome) { updates.append($0) })
+        defer { source.removeMicrophone(id: id) }
+
+        source.receive(42, data: page.event(1, "muted", delay: 11_000))
+        source.receive(42, data: page.event(2, "unmuted", delay: 1_000))
+        XCTAssertEqual(source.evidence(for: 42), .absent)
+        source.receive(42, data: page.event(3, "muted", pinned: true))
+        let sample = try XCTUnwrap(updates.first)
+        XCTAssertTrue(sample.pinned)
+        XCTAssertTrue(sample.matches(chrome, moduleID: page.provider, document: "https://TEAM.ktalk.ru/sample-room/?local=1#fragment"))
+        for document in [
+            "https://other.ktalk.ru/sample-room", "https://team.ktalk.ru/Sample-room",
+            "http://team.ktalk.ru/sample-room", "https://team.ktalk.ru:444/sample-room",
+            "https://team.ktalk.ru/other%2Fsample-room", "https://team.ktalk.ru/settings",
+            "https://team.webex.com/meet/sample-room"
+        ] {
+            XCTAssertFalse(sample.matches(chrome, moduleID: page.provider, document: document), document)
+        }
+        // A later packet cannot redirect an existing session to a new room.
+        var changed = try XCTUnwrap(JSONSerialization.jsonObject(with: page.event(4, "unmuted")) as? [String: Any])
+        changed["roomTag"] = String(repeating: "a", count: 64)
+        source.receive(42, data: try JSONSerialization.data(withJSONObject: changed))
+        source.receive(42, data: page.event(2, "unmuted"))
+        source.receive(42, data: page.event(4, "unmuted"))
+        XCTAssertEqual(updates.map(\.signal.sequence), [3, 4])
+        XCTAssertEqual(updates.map(\.signal.mute), [.muted, .unmuted])
+        XCTAssertTrue(sample.samePage(as: try XCTUnwrap(updates.last)))
+    }
+
     func testMicrophoneSubscriptionDoesNotObserveANonbrowserSelection() {
         let source = MeetingBrowserSignals(transport: nil)
         let id = UUID()
