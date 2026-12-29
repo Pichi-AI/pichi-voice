@@ -504,6 +504,44 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertNotNil(saved?.audioTracks[0].chunks.first?.compactAudio)
     }
 
+    func testEmptyInterruptedCheckpointCanStartButCannotUndoDismissalOrDeletion() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.root)
+        var first = MeetingSession(
+            configuration: Self.configuration,
+            startedAt: Date(timeIntervalSince1970: 1_780_000_000),
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+        first.state = .interrupted
+        first.endedAt = first.startedAt.addingTimeInterval(1)
+        first.audioTracks = [Self.track(first.timebase)]
+        try await store.save(first)
+        let saved = try await store.loadTranscript(id: first.id)
+        XCTAssertEqual(saved?.state, .interrupted)
+        XCTAssertEqual(saved?.audioTracks, first.audioTracks)
+
+        var dismissed = first
+        dismissed.recoveryResolvedAt = first.startedAt.addingTimeInterval(2)
+        try await store.save(dismissed)
+        try await MeetingSessionStore(rootDirectory: self.root).save(first)
+        let edited = try await store.loadTranscript(id: first.id)
+        XCTAssertEqual(edited?.recoveryResolvedAt, dismissed.recoveryResolvedAt)
+
+        var cleared = first
+        cleared.retention.audioDeletedAt = first.startedAt.addingTimeInterval(3)
+        try await store.save(cleared)
+        try await MeetingSessionStore(rootDirectory: self.root).save(first)
+        let deleted = try await store.loadTranscript(id: first.id)
+        XCTAssertEqual(deleted?.retention.audioDeletedAt, cleared.retention.audioDeletedAt)
+        XCTAssertEqual(deleted?.recoveryResolvedAt, dismissed.recoveryResolvedAt)
+        try await store.delete(id: first.id)
+        for stale in [dismissed, cleared] {
+            do {
+                try await MeetingSessionStore(rootDirectory: self.root).save(stale)
+                XCTFail("Only an initial interruption may start without sound")
+            } catch MeetingSessionStoreError.sessionDeleted {}
+        }
+    }
+
     func testFirstSaveAfterTheWriterWorksForBothFormatsAndRequiresTheActualSound() async throws {
         for encoding in [MeetingAudioEncoding.linearPCMFloat32CAFV1, .aacLCRecordingV1] {
             let (store, directory, session) = try await self.finishedWithoutManifest(encoding)
@@ -590,12 +628,60 @@ final class MeetingAudioCompactionTests: XCTestCase {
                 XCTAssertFalse(try XCTUnwrap(reopened).hasFinalizedAudio)
             }
             try await store.delete(id: offer.id)
-            do {
-                try await MeetingSessionStore(rootDirectory: self.root).save(dismissed)
-                XCTFail("Editing a dismissed offer cannot recreate a deleted recording")
-            } catch MeetingSessionStoreError.sessionDeleted {}
+            for stale in [offer, dismissed] {
+                do {
+                    try await MeetingSessionStore(rootDirectory: self.root).save(stale)
+                    XCTFail("Editing an old offer cannot recreate a deleted recording")
+                } catch MeetingSessionStoreError.sessionDeleted {}
+            }
             XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
         }
+    }
+
+    func testInterruptedRetryDoesNotInheritDismissalIfItsFirstCheckpointWasLost() async throws {
+        let (store, _, source) = try await self.finishedWithoutManifest(.aacLCRecordingV1)
+        var interrupted = source
+        interrupted.state = .interrupted
+        interrupted.transcriptIsComplete = false
+        interrupted.recoveryResolvedAt = source.startedAt.addingTimeInterval(3)
+        try await store.save(interrupted)
+
+        var retry = interrupted
+        retry.recoveryResolvedAt = nil
+        retry.processingAttempts.append(.init(
+            id: UUID(),
+            startedAt: source.startedAt.addingTimeInterval(4),
+            completedAt: source.startedAt.addingTimeInterval(5),
+            stage: .pending,
+            pipelineVersion: 1,
+            errorCode: "interrupted"
+        ))
+        // No .processing save reached the store before this attempt was interrupted.
+        try await MeetingSessionStore(rootDirectory: self.root).save(retry)
+        do {
+            try await store.save(interrupted)
+            XCTFail("An older dismissal cannot make the retry eligible for audio deletion")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .ESTALE)
+        }
+        let offers = try await store.loadRecoverable()
+        XCTAssertEqual(offers.map(\.id), [retry.id])
+        XCTAssertNil(offers.first?.recoveryResolvedAt)
+        XCTAssertEqual(offers.first?.processingAttempts.last?.id, retry.processingAttempts.last?.id)
+
+        var dismissed = retry
+        dismissed.recoveryResolvedAt = source.startedAt.addingTimeInterval(6)
+        try await store.save(dismissed)
+        interrupted.recoveryResolvedAt = nil
+        do {
+            try await store.save(interrupted)
+            XCTFail("An edit before the retry cannot reopen its dismissed offer")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .ESTALE)
+        }
+        try await MeetingSessionStore(rootDirectory: self.root).save(retry)
+        let afterEdit = try await store.loadRecoverable()
+        XCTAssertTrue(afterEdit.isEmpty)
     }
 
     func testCompletedSaveRefusesUnreadableOrForeignAudioMetadata() async throws {

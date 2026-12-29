@@ -48,6 +48,62 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         XCTAssertEqual(counter.audioReads, 1)
     }
 
+    func testRetentionChangesThatCanExpireSavedAudioRequireConfirmation() throws {
+        typealias Policy = MeetingAudioRetentionPolicy
+        let expected: [Policy: Set<Policy>] = [
+            .never: [.days30, .days7, .afterTranscription],
+            .days30: [.days7, .afterTranscription],
+            .days7: [.afterTranscription],
+            .afterTranscription: [.days7, .days30]
+        ]
+        XCTAssertEqual(Set(expected.keys), Set(Policy.allCases))
+        for from in Policy.allCases {
+            let requested = Set(Policy.allCases.filter { from.requiresConfirmation(to: $0) })
+            XCTAssertEqual(requested, try XCTUnwrap(expected[from]), "Changing from \(from)")
+            for target in requested {
+                XCTAssertTrue(target.changeConfirmationTitle.contains(AppLocalization.text(target.displayName)))
+                XCTAssertFalse(target.changeConfirmationMessage.isEmpty)
+            }
+        }
+        XCTAssertNotEqual(Policy.days7.changeConfirmationMessage, Policy.afterTranscription.changeConfirmationMessage)
+    }
+
+    func testNeverKeepsAndAfterTranscriptionExpiresLegacyAndRetriedAudio() async throws {
+        let library = try await self.library(meetings: 2, startedAgo: 90 * 86_400)
+        let end = Date(timeIntervalSince1970: 1_700_000_000)
+        for (index, original) in library.meetings.enumerated() {
+            var session = original
+            session.title = "Same title"
+            session.startedAt = end.addingTimeInterval(-60)
+            session.endedAt = end
+            session.updatedAt = end
+            if index == 0 {
+                session.transcriptIsComplete = nil
+            } else {
+                session.events = [.init(id: UUID(), occurredAt: end, kind: .transcriptCoverageIncomplete, trackID: nil, detail: "Before successful retry")]
+                session.transcriptIsComplete = true
+            }
+            try await library.store.save(session)
+        }
+        library.settings.meetingAudioRetentionPolicy = .never
+        await library.coordinator.sweepExpiredAudio()
+        for session in library.meetings {
+            let kept = try await library.store.loadTranscript(id: session.id)
+            XCTAssertTrue(kept?.hasFinalizedAudio == true)
+            XCTAssertNil(kept?.retention.audioDeletedAt)
+        }
+        XCTAssertEqual(library.files.removals, 0)
+        library.settings.meetingAudioRetentionPolicy = .afterTranscription
+        await library.coordinator.sweepExpiredAudio()
+        for session in library.meetings {
+            let expired = try await library.store.loadTranscript(id: session.id)
+            XCTAssertNotNil(expired?.retention.audioDeletedAt)
+            XCTAssertFalse(try XCTUnwrap(expired).hasFinalizedAudio)
+        }
+        XCTAssertEqual(library.files.removals, 2)
+        await library.coordinator.shutdownForTermination()
+    }
+
     func testExtendingRetentionDuringPrivacyWorkKeepsPreviouslyExpiredAudio() async throws {
         for replacement in [MeetingAudioRetentionPolicy.never, .days30] {
             let redactor = SweepRedactor()
@@ -160,7 +216,6 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         }
     }
 
-    /// A change of account waits until the sweep has read the library. A sweep that found something to remove forgot it.
     func testRetryOwnsItsAudioDuringAdmissionEvenBeforeItBecomesActive() async throws {
         let arbiter = StubArbiter()
         let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400, arbiter: arbiter)
@@ -227,6 +282,7 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         await library.coordinator.shutdownForTermination()
     }
 
+    /// A change of account waits until the sweep has read the library. A sweep that found something to remove forgot it.
     func testAProfileChangeDuringASweepThatRemovesFilesGoesOn() async throws {
         let library = try await self.library(meetings: 1, startedAgo: 3600)
         let residue = library.directory.appendingPathComponent(library.meetings[0].id.uuidString)

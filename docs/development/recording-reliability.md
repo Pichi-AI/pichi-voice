@@ -114,11 +114,18 @@ Their capture and first transcription never saw compressed sound.
   the recognition results (`MeetingResultFileCompression`): same bytes, size and hash for every reader.
 - When saving a completed, failed or interrupted recording with retained audio, the store checks
   the persisted owner and audio deletion marker, including for AAC and edits without chunks.
-  Late recovery edits preserve the dismissal of an offer after audio deletion. Older CAF snapshots
-  also inherit verified compact locations. Live capture checkpoints skip this lookup.
+  Late edits preserve the dismissal of the same recovery offer even while the sound is kept.
+  Retry starts a new attempt. Older CAF snapshots also inherit verified compact locations.
+  Live capture checkpoints skip this lookup.
 - Use `create` before capture. A first `save` of a completed recording is also supported after
   the writer has placed its sound in the session directory. That save verifies the referenced
-  files and refuses to recreate a deleted directory from metadata alone.
+  files, including negative frame positions within a shared MP4 track's lead-in. A snapshot naming
+  missing sound cannot recreate a deleted recording. Capture interrupted before its first chunk
+  can save an empty initial checkpoint without a prior manifest.
+- An admitted Retry holds the sound while it waits for the audio lease. The "After transcription"
+  policy keeps audio when coverage is known to be incomplete. On older records without an explicit
+  result, a gap or an incomplete coverage event is enough. Dated policies still expire those
+  recordings on schedule.
 - A player or an export holds a `MeetingAudioReading`; captures are not deleted meanwhile.
   Deleting a recording or its sound joins the work first.
 

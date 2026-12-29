@@ -3046,9 +3046,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// A quiescent active slot (resolved offer, parked completed session) is safe to sweep.
-    /// A meeting waiting for its transcription still needs its audio, whatever its age.
+    /// A queued meeting or an admitted retry still needs its audio, even before it has an active slot.
     private func isSafeToSweep(sessionID: MeetingSessionID) -> Bool {
-        guard !self.waitingProcessing.contains(sessionID) else { return false }
+        guard !self.isPipelineSession(sessionID), !self.waitingProcessing.contains(sessionID) else { return false }
         guard self.activeSession?.id == sessionID else { return true }
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
@@ -3059,7 +3059,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // Delete-after-transcription must not cost the audio of a transcript that is known to be
             // incomplete: the saved audio is the only way to retry the missing interval. Dated
             // policies still expire it at their deadline.
-            if policy == .afterTranscription, session.transcriptIsComplete == false { return false }
+            if policy == .afterTranscription, session.hasIncompleteTranscriptCoverage { return false }
             return true
         case .failed, .interrupted:
             // Dismissed wrecks don't keep audio forever; unresolved ones are never swept.

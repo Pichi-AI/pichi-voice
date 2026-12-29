@@ -70,9 +70,43 @@ final class MeetingRecordingStreamTests: XCTestCase {
         }
         meeting.endedAt = meeting.startedAt.addingTimeInterval(4)
         meeting.state = .completed
+        for invalidStart in [Int64.min, Int64.max] {
+            var invalid = meeting
+            invalid.audioTracks[1].chunks[0].captureAnalysisAsset?.startFrame = invalidStart
+            do {
+                try await store.save(invalid)
+                XCTFail("A range outside the microphone track cannot establish a first recording")
+            } catch MeetingSessionStoreError.sessionDeleted {}
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("session.json").path))
+        }
         try await store.save(meeting)
         let reopened = try await MeetingSessionStore(rootDirectory: root).loadTranscript(id: meeting.id)
         XCTAssertEqual(reopened?.audioTracks, meeting.audioTracks)
+    }
+
+    func testExtentChecksTheLeadInAndLastFrameBeforePacketArithmetic() throws {
+        let directory = try self.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(stream, self.microphone, 0..<10)
+        try stream.detach()
+        let url = Stream.url(in: directory)
+        let contents = try self.contents(url)
+        let number = self.microphone.number
+        let track = try XCTUnwrap(contents.tracks.first { $0.number == number })
+        let first = -track.leadIn, end = contents.lastFrame(of: number)
+        XCTAssertLessThan(first, 0)
+        XCTAssertNoThrow(try MeetingRecordingLibrary.extent(of: url, track: number, frames: first..<end))
+        for frames in [(first - 1)..<end, Int64.min..<Int64.min] {
+            XCTAssertThrowsError(try MeetingRecordingLibrary.extent(of: url, track: number, frames: frames)) {
+                XCTAssertEqual($0 as? MeetingRecordingContainer.Failure, .damaged)
+            }
+        }
+        for frames in [first..<(end + 1), (Int64.max - 1)..<Int64.max] {
+            XCTAssertThrowsError(try MeetingRecordingLibrary.extent(of: url, track: number, frames: frames)) {
+                XCTAssertEqual($0 as? MeetingRecordingContainer.Failure, .notYetWritten)
+            }
+        }
     }
 
     func testAKilledRecordingLosesAtMostItsLastSeconds() async throws {

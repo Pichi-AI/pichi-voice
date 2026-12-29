@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SwiftUI
 import XCTest
 
 /// Pichi: a dictation recording owns an admission into its profile's history. Audio-only recordings keep their
@@ -41,6 +42,90 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
             organizationID: "org", workspaceID: "workspace", generation: generation
         )
         return try PrivateProfileStorage.proposed(context: context, generation: generation, legacyRootDirectory: self.root)
+    }
+
+    private func makeStore(writer: TranscriptionHistoryWriter, deleteAllAudioFiles: @escaping () -> Void) -> TranscriptionHistoryStore {
+        TranscriptionHistoryStore(
+            writer: writer,
+            audioStore: DictationAudioHistoryStore(rootDirectory: self.root),
+            deleteAllAudioFiles: deleteAllAudioFiles,
+            audioBudgetBytes: { 1_000_000 },
+            weekendsDontBreakStreak: { false }
+        )
+    }
+
+    func testClearHistoryButtonNeedsFreshConfirmationAfterAnAudioWriterStarts() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: self.root.appendingPathComponent("test.sqlite3"))
+        var clears = 0
+        let store = self.makeStore(writer: writer, deleteAllAudioFiles: { clears += 1 })
+        try await store.waitUntilLoaded()
+        store.addEntry(rawText: "example", processedText: "example", appName: "Test", windowTitle: "")
+        let host = PichiMeetingUIHost(HistoryClearButton(label: Text("Clear History and Reset Stats…"), history: store),
+                                      size: NSSize(width: 700, height: 240))
+        defer { host.close() }
+        let watchdog = PichiModalWatchdog()
+        defer { watchdog.stop() }
+        let name = AppLocalization.text("Clear History and Reset Stats…")
+        await host.press(name)
+        let initial = await host.presentedSheet(timeout: 5)
+        _ = try XCTUnwrap(initial)
+        let write = try store.admitRecordingWrite()
+        let dismissed = await host.settle(timeout: 5) { host.window.attachedSheet == nil }
+        try await write.finish()
+        XCTAssertTrue(dismissed)
+        XCTAssertEqual(clears, 0)
+        XCTAssertEqual(store.entries.count, 1)
+        await host.settle(timeout: 3) {
+            AccessibilityTree.elements(labelled: name, under: host.view).first.flatMap(AccessibilityTree.isEnabled) == true
+        }
+        await host.press(name)
+        let second = await host.presentedSheet(timeout: 5)
+        let current = try XCTUnwrap(second)
+        try XCTUnwrap(PichiMeetingUIHost.actionButton(in: current)).performClick(nil)
+        await host.settle(timeout: 5) { store.entries.isEmpty && host.window.attachedSheet == nil }
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertEqual(clears, 1)
+        await store.finishPendingWrites()
+    }
+
+    func testClearRequestCannotReachNewRowsOrPendingRecordingWriters() async throws {
+        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: self.root.appendingPathComponent("clear.sqlite3"))
+        var audioClears = 0
+        let store = self.makeStore(writer: writer, deleteAllAudioFiles: { audioClears += 1 })
+        try await store.waitUntilLoaded()
+        XCTAssertNil(HistoryClearRequest(store))
+        let first = UUID(), second = UUID()
+        store.addEntry(id: first, rawText: "one", processedText: "one", appName: "Test", windowTitle: "")
+        let original = try XCTUnwrap(HistoryClearRequest(store))
+        XCTAssertEqual(original.count, 1)
+        store.addEntry(id: second, rawText: "two", processedText: "two", appName: "Test", windowTitle: "")
+        original.confirm(in: store)
+        XCTAssertEqual(store.entries.map(\.id), [second, first])
+        store.deleteEntry(id: first)
+        original.confirm(in: store)
+        XCTAssertEqual(store.entries.map(\.id), [second], "A replacement can leave the count unchanged")
+
+        let beforeCapture = try XCTUnwrap(HistoryClearRequest(store))
+        let write = try store.admitRecordingWrite()
+        let blocked = HistoryClearRequest(store) == nil
+        beforeCapture.confirm(in: store)
+        let writerSurvived = store.hasPendingRecordingWrite(for: write.entryID)
+        try await write.finish()
+        XCTAssertTrue(blocked)
+        XCTAssertTrue(writerSurvived)
+        beforeCapture.confirm(in: store)
+        XCTAssertEqual(store.entries.map(\.id), [second], "Finishing a writer cannot revive an old confirmation")
+        XCTAssertEqual(audioClears, 0)
+
+        let current = try XCTUnwrap(HistoryClearRequest(store))
+        current.confirm(in: store)
+        current.confirm(in: store)
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertEqual(audioClears, 1)
+        await store.finishPendingWrites()
+        let reloaded = try await writer.load()
+        XCTAssertTrue(reloaded.isEmpty)
     }
 
     /// A recording that has audio but no recognized text still gets its history row, with the exact reserved WAV.

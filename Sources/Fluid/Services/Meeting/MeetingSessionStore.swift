@@ -327,7 +327,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.prepareRootDirectory()
         let directory = self.sessionDirectoryURL(for: session.id)
         if !self.fileSystem.manager.fileExists(atPath: directory.path) {
-            guard !Self.checksSavedAudio(session) else { throw MeetingSessionStoreError.sessionDeleted }
+            guard !Self.checksSavedAudio(session) || Self.isEmptyInterruptedCheckpoint(session) else {
+                throw MeetingSessionStoreError.sessionDeleted
+            }
             try self.createPrivateDirectory(directory)
             try self.createPrivateDirectory(directory.appendingPathComponent("tracks", isDirectory: true))
         }
@@ -407,6 +409,14 @@ actor MeetingSessionStore: MeetingSessionStoring {
         }
     }
 
+    /// Capture can be interrupted before its first chunk. Only a missing manifest gets this exception.
+    private static func isEmptyInterruptedCheckpoint(_ session: MeetingSession) -> Bool {
+        session.state == .interrupted && session.recoveryResolvedAt == nil
+            && session.retention.audioDeletedAt == nil && session.retention.meetingDeletedAt == nil
+            && session.processingAttempts.isEmpty && session.transcriptSegments.isEmpty
+            && session.audioTracks.allSatisfy { $0.chunks.isEmpty }
+    }
+
     /// Check deletion even when the snapshot has no chunks or all its sound is AAC.
     private func keepingStoredAudio(_ session: MeetingSession) throws -> MeetingSession {
         guard Self.checksSavedAudio(session) else { return session }
@@ -417,7 +427,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
             guard errno == ENOENT else { throw CocoaError(.fileReadUnknown) }
             // The first manifest can follow a finished writer. An old snapshot alone
             // cannot recreate a deleted session after the in-memory tombstone has gone.
-            guard self.hasStoredSound(session, in: directory) else { throw MeetingSessionStoreError.sessionDeleted }
+            guard Self.isEmptyInterruptedCheckpoint(session) || self.hasStoredSound(session, in: directory) else {
+                throw MeetingSessionStoreError.sessionDeleted
+            }
             return session
         }
         guard self.confinedRegularAssetURL(relativePath: "session.json", sessionDirectory: directory) != nil else {
@@ -432,11 +444,18 @@ actor MeetingSessionStore: MeetingSessionStoring {
             throw CocoaError(.fileWriteNoPermission)
         }
         var kept = session
+        if session.state == .failed || session.state == .interrupted,
+           fields.recoveryResolvedAt != session.recoveryResolvedAt {
+            // Retry appends an attempt. An edit from before it cannot dismiss or reopen the new offer.
+            let previous = fields.processingAttempts.last?.id
+            if previous == session.processingAttempts.last?.id {
+                kept.recoveryResolvedAt = fields.recoveryResolvedAt ?? session.recoveryResolvedAt
+            } else if let previous, !session.processingAttempts.contains(where: { $0.id == previous }) {
+                throw POSIXError(.ESTALE)
+            }
+        }
         if let deleted = fields.retention.audioDeletedAt ?? session.retention.audioDeletedAt {
             kept.retention.audioDeletedAt = deleted
-            if session.state == .failed || session.state == .interrupted {
-                kept.recoveryResolvedAt = fields.recoveryResolvedAt ?? session.recoveryResolvedAt
-            }
             for index in kept.audioTracks.indices { kept.audioTracks[index].chunks = [] }
             return kept
         }
@@ -478,7 +497,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                         guard capture.relativeFilePath == MeetingRecordingStreamSink.relativePath,
                               capture.recordingTrack == MeetingRecordingStream.Source(track.kind).number,
                               let start = capture.startFrame, let count = capture.frameCount,
-                              start >= 0, count > 0, start <= Int64.max - count else { return false }
+                              count > 0, start <= Int64.max - count else { return false }
                     }
                     guard self.assetMatchesDisk(capture, sessionDirectory: directory) else { return false }
                 } else {
@@ -667,6 +686,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// What a record says about itself that recovery and the ownership checks look at.
     private nonisolated struct RecoveryFields: Decodable {
         nonisolated struct Failure: Decodable { var recoverable: Bool }
+        nonisolated struct Attempt: Decodable { var id: UUID }
 
         var schemaVersion: Int
         var id: MeetingSessionID
@@ -678,6 +698,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var recoveryResolvedAt: Date?
         var retention: MeetingRetentionState
         var failures: [Failure]
+        var processingAttempts: [Attempt]
 
         init(_ session: MeetingSession) {
             self.schemaVersion = session.schemaVersion
@@ -690,6 +711,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             self.recoveryResolvedAt = session.recoveryResolvedAt
             self.retention = session.retention
             self.failures = session.failures.map { Failure(recoverable: $0.recoverable) }
+            self.processingAttempts = session.processingAttempts.map { Attempt(id: $0.id) }
         }
     }
 

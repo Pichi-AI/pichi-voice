@@ -330,7 +330,8 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
                 let geometry = self.settle { current in
                     self.source.observedTick == revision && (tick + 1 < limit || current.atBottom)
                 }
-                if let geometry, geometry.atBottom { return geometry }
+                guard let geometry else { return nil }
+                if geometry.atBottom { return geometry }
             }
             return nil
         }

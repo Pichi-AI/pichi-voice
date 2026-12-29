@@ -8891,26 +8891,6 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
-    func testRetentionChangesThatCanExpireSavedAudioRequireConfirmation() throws {
-        typealias Policy = MeetingAudioRetentionPolicy
-        let expected: [Policy: Set<Policy>] = [
-            .never: [.days30, .days7, .afterTranscription],
-            .days30: [.days7, .afterTranscription],
-            .days7: [.afterTranscription],
-            .afterTranscription: [.days7, .days30]
-        ]
-        XCTAssertEqual(Set(expected.keys), Set(Policy.allCases))
-        for from in Policy.allCases {
-            let requested = Set(Policy.allCases.filter { from.requiresConfirmation(to: $0) })
-            XCTAssertEqual(requested, try XCTUnwrap(expected[from]), "Changing from \(from)")
-            for target in requested {
-                XCTAssertTrue(target.changeConfirmationTitle.contains(AppLocalization.text(target.displayName)))
-                XCTAssertFalse(target.changeConfirmationMessage.isEmpty)
-            }
-        }
-        XCTAssertNotEqual(Policy.days7.changeConfirmationMessage, Policy.afterTranscription.changeConfirmationMessage)
-    }
-
     func testRetentionIsAppliedRetroactivelyFromCurrentPolicy() async throws {
         // 10 days old: past the 7-day deadline, still under the 30-day one.
         let endedAt = Date().addingTimeInterval(-10 * 24 * 60 * 60)
