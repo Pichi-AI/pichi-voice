@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Some audio may be missing. The original tracks are still available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some audio may be missing. The original tracks are still available."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часть звука могла не записаться. Исходные дорожки сохранены."
+          }
+        }
+      }
+    },
     "Drag to select an area. Press Esc to cancel.": {
       "extractionState": "manual",
       "localizations": {

@@ -6,6 +6,29 @@ import Foundation
 /// Screen-only recording borrows the meeting runtimes and writer without starting
 /// recognition, call observation or a second meeting session.
 actor MeetingScreenAudio {
+    /// A writer may return useful, finalized chunks even after some input
+    /// was lost. Keep a separate, bounded receipt through the delivery drain.
+    nonisolated final class Continuity: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lost = false
+        var incomplete: Bool { self.lock.withLock { self.lost } }
+        func markLost() { self.lock.withLock { self.lost = true } }
+
+        func observe(_ event: MeetingCaptureEvent) {
+            switch event {
+            case let .trackHealth(_, health):
+                if health.droppedSampleCount > 0 || health.status == .unavailable { self.markLost() }
+            case .interrupted(.writerFailure, _, _), .interrupted(.writerBackpressure, _, _),
+                 .interrupted(.permissionRevoked, _, _), .interrupted(.sourceLost, _, _),
+                 .interrupted(.microphoneDisconnected, _, _), .interrupted(.diskExhausted, _, _),
+                 .interrupted(.captureStoppedUnexpectedly, _, _), .sourceApplicationEnded:
+                self.markLost()
+            default: break
+            }
+        }
+    }
+
+    nonisolated let continuity = Continuity()
     typealias Factory = @Sendable (
         MeetingApplicationAudioSource?, MeetingMicrophoneIdentity?,
         [MeetingAudioTrackKind: MeetingAudioChunkWriter],
@@ -68,7 +91,7 @@ actor MeetingScreenAudio {
         )
         let clock = try MeetingRecordingClock(timebase: timebase)
         let tracks = MeetingCaptureEngine.audioTracks(timebase: timebase, audioSource: source, microphone: microphone)
-        let event: @Sendable (MeetingCaptureEvent) -> Void = { _ in }
+        let event: @Sendable (MeetingCaptureEvent) -> Void = { [continuity] event in continuity.observe(event) }
         var byKind = [MeetingAudioTrackKind: MeetingAudioChunkWriter]()
         for track in tracks {
             let writer = try MeetingAudioChunkWriter(
@@ -93,7 +116,7 @@ actor MeetingScreenAudio {
             _ = await self.startup?.result
             self.startup = nil
             // Preserve completed chunks even when the source is no longer available.
-            try? await self.runtime?.stop()
+            do { try await self.runtime?.stop() } catch { self.continuity.markLost() }
             self.runtime = nil
             var tracks: [MeetingAudioTrack] = []
             for writer in self.writers { tracks.append(await writer.stop()) }

@@ -32,6 +32,7 @@ final class AppServices: ObservableObject {
             try profiles.configure(isBusy: { [weak self] in
                 guard let self else { return true }
                 return self._cloudPublicationActivation?.isInstalled != true
+                    || MeetingScreenRecorder.shared.phase.busy
                     || self._meetingSessionCoordinator?.isQuiescent == false
                     || self._asr?.canBeginPrivateProfileTransition == false
                     || self._fileTranscriptionService?.isTranscribing == true
@@ -40,6 +41,7 @@ final class AppServices: ObservableObject {
             }, isCapturing: { [weak self] in
                 guard let self else { return false }
                 return self._meetingSessionCoordinator?.isQuiescent == false || self._asr?.isRunningOrStarting == true
+                    || MeetingScreenRecorder.shared.phase.busy
                     || PrivateProfileService.shared.hasRetainedCaptureStopHandler
                     || TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0
             }, prepare: { [weak self] in
@@ -58,6 +60,8 @@ final class AppServices: ObservableObject {
                 if !self.isTerminating, self.isUIReady { self.refreshFluidMeetAvailability() }
             }, conceal: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
+                // A screen recording may already be audio-only at this point.
+                await MeetingScreenRecorder.shared.finishBeforeExit()
                 let warmup = self.privateAIStartupWarmup
                 warmup?.cancel(); await warmup?.value
                 self.privateAIStartupWarmup = nil

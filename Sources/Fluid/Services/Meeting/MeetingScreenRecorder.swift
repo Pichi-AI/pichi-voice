@@ -46,6 +46,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
     private var input: MeetingWindowVideoInput?
     private var stopSignal: AsyncStream<Void>.Continuation?
     private var stopping = false
+    private var startingInputs = false
     private var currentID: UUID?
     private var resultProfile: PrivateProfileSnapshot?
 
@@ -88,6 +89,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         self.lastMovie = nil
         self.recovery = nil
         self.stopping = false
+        self.startingInputs = true
         self.phase = .starting
         self.showStop()
         self.attempt = Task { await self.record(request, profile: profile, id: id) }
@@ -96,6 +98,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
     func requestStop() {
         guard self.phase.stoppable, !self.stopping else { return }
         self.stopping = true
+        if self.startingInputs { self.attempt?.cancel() }
         self.phase = .finishing
         self.input?.stop(.completed)
         self.stopSignal?.finish()
@@ -132,11 +135,13 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         self.stopSignal = nil
         self.began = nil
         self.attempt = nil
+        self.startingInputs = false
         self.phase = .idle
         self.currentID = nil
     }
 
     private func check(_ profile: PrivateProfileSnapshot) throws {
+        try Task.checkCancellation()
         guard !self.stopping else { throw CancellationError() }
         guard Self.allowed, PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
     }
@@ -172,6 +177,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             try await audio.start(directory: files.work, source: request.sound, microphone: request.microphone, origin: origin)
             hasStarted = true
             try self.check(profile)
+            self.startingInputs = false
             let quality = request.quality
             let video = MeetingWindowVideoCapture(
                 input: input, directory: files.work, origin: origin, source: MeetingWindowScreenSource(window: request.video),
@@ -208,13 +214,14 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             guard PrivateProfileStorage.isReadable(profile), Self.allowed else { throw MeetingWindowMovie.Status.profile }
             if status != .completed { self.failure = status.message }
             guard await MeetingWindowMovie.exists(in: files.work) else { throw status == .completed ? MeetingWindowMovie.Status.unavailable : status }
-            let movie = try await MeetingScreenExport.export(directory: files.work, tracks: tracks, origin: origin, destination: files.movie)
+            let movie = try await MeetingScreenExport.export(
+                directory: files.work, tracks: tracks, origin: origin, destination: files.movie,
+                admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) }
+            )
             guard MeetingWindowMovie.isRegular(movie) else { throw MeetingWindowMovie.Status.codec }
             self.lastMovie = movie
-            let recorded = Set(tracks.filter { !$0.chunks.isEmpty }.map(\.kind))
-            if (request.sound != nil && !recorded.contains(.applicationAudio)) ||
-                (request.microphone != nil && !recorded.contains(.microphone)) {
-                self.failure = AppLocalization.text("One of the selected audio sources produced no audio.")
+            if !Self.audioComplete(tracks, requested: request, loss: audio.continuity.incomplete) {
+                self.failure = AppLocalization.text("Some audio may be missing. The original tracks are still available.")
                 self.recovery = files.work
             } else if status == .completed {
                 try? FileManager.default.removeItem(at: files.work)
@@ -233,6 +240,17 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                     AppLocalization.text("Could not finish the movie. Your original tracks are still available.")
             }
         }
+    }
+
+    static func audioComplete(_ tracks: [MeetingAudioTrack], requested: Request, loss: Bool) -> Bool {
+        guard !loss, tracks.allSatisfy({ track in
+            track.health.droppedSampleCount == 0 && track.health.status != .unavailable && track.health.status != .degraded &&
+                !track.chunks.isEmpty && track.chunks.allSatisfy { $0.finalizationState == .finalized && $0.byteCount > 0 }
+        }) else { return false }
+        let recorded = Set(tracks.map(\.kind))
+        return recorded.count == tracks.count &&
+            recorded.contains(.applicationAudio) == (requested.sound != nil) &&
+            recorded.contains(.microphone) == (requested.microphone != nil)
     }
 
     nonisolated static func hasMedia(in directory: URL) -> Bool {

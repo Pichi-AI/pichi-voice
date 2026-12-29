@@ -60,5 +60,38 @@ final class MeetingScreenAudioTests: XCTestCase {
         XCTAssertTrue(tracks.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
+
+    func testStopDuringAsyncPreparationCannotStartTheLateMicrophone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let capture = Capture()
+        let preparing = expectation(description: "Waiting to start microphone")
+        let audio = MeetingScreenAudio(permission: {}, factory: { _, _, _, _ in
+            preparing.fulfill()
+            do { try await Task.sleep(for: .seconds(4)) } catch {}
+            return capture
+        })
+        let operation = Task {
+            try await audio.start(directory: directory, source: nil,
+                                  microphone: .init(captureDeviceID: "test", displayName: "Mic"),
+                                  origin: CMClockGetTime(CMClockGetHostTimeClock()))
+        }
+        await fulfillment(of: [preparing], timeout: 1)
+        operation.cancel()
+        do { try await operation.value; XCTFail("Cancelled start succeeded") } catch is CancellationError {}
+        _ = try await audio.stop()
+        XCTAssertFalse(capture.log.contains("start"))
+        XCTAssertEqual(capture.log.filter { $0 == "stop" }.count, 1)
+    }
+
+    func testLossReceiptCannotBeErasedByLaterSuccess() {
+        let receipt = MeetingScreenAudio.Continuity()
+        let id = UUID()
+        receipt.observe(.trackHealth(trackID: id, health: .waiting))
+        XCTAssertFalse(receipt.incomplete)
+        receipt.observe(.interrupted(kind: .writerFailure, trackID: id, detail: nil))
+        receipt.observe(.interrupted(kind: .sourceRecovered, trackID: id, detail: nil))
+        XCTAssertTrue(receipt.incomplete)
+    }
 }
 #endif

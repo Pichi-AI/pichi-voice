@@ -42,6 +42,50 @@ final class MeetingScreenExportTests: XCTestCase {
         XCTAssertEqual(status, .completed)
     }
 
+    func testProfileRevocationAtPublicationRetainsOriginalsAndReleasesTemporaryExport() async throws {
+        final class Admission: @unchecked Sendable {
+            private let lock = NSLock()
+            private var allowed = true
+            func once() -> Bool { self.lock.withLock { defer { self.allowed = false }; return self.allowed } }
+        }
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("MeetingScreenExport")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        try await video(dir)
+        let input = try audio(dir, .microphone)
+        let target = dir.appendingPathComponent("output.mov")
+        let admission = Admission()
+        do {
+            _ = try await MeetingScreenExport.export(directory: dir, tracks: [input], origin: origin, destination: target,
+                                                     admitted: { admission.once() })
+            XCTFail("Publication must check the profile after encoding")
+        } catch MeetingWindowMovie.Status.profile {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertTrue(MeetingWindowMovie.isRegular(MeetingWindowMovie.url(in: dir)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("tracks/mic.caf").path))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.hasPrefix(".screen-") })
+    }
+
+    func testPartialAudioRequiresRecoveryEvenWhenTheMovieCanBeExported() throws {
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("MeetingScreenExport")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        let screen = MeetingVideoWindow(id: 1, processID: 33, bundleID: "test", application: "Test", title: "Test",
+                                        generation: UUID(), screenSelection: .window(startedMicros: 2))
+        let request = MeetingScreenRecorder.Request(video: screen, sound: nil,
+            microphone: .init(captureDeviceID: "input", displayName: "Test"), quality: .p720)
+        var track = try audio(dir, .microphone)
+        XCTAssertTrue(MeetingScreenRecorder.audioComplete([track], requested: request, loss: false))
+        XCTAssertFalse(MeetingScreenRecorder.audioComplete([], requested: request, loss: false))
+        XCTAssertFalse(MeetingScreenRecorder.audioComplete([track], requested: request, loss: true))
+        track.chunks.append(track.chunks[0])
+        track.chunks[1].finalizationState = .failed
+        XCTAssertFalse(MeetingScreenRecorder.audioComplete([track], requested: request, loss: false))
+        track.chunks[1].finalizationState = .finalized
+        track.chunks[1].byteCount = 0
+        XCTAssertFalse(MeetingScreenRecorder.audioComplete([track], requested: request, loss: false))
+    }
+
     func testSilentOneAndTwoInputsProduceOnePortableMovie() async throws {
         let dir = PichiMeetingUIFixtures.temporaryDirectory("MeetingScreenExport")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)

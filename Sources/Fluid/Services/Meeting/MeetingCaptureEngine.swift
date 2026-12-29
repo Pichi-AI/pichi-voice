@@ -1050,6 +1050,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 debugDisabled: !Self.directAEC3Available
             )
             do {
+                try Task.checkCancellation()
                 try await self.applySettledRouteDisposition(disposition, revision: baselineRevision)
             } catch {
                 await installedListener?.stop()
@@ -1067,10 +1068,12 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             throw MeetingCaptureError.captureStartFailed("The audio route changed during AEC setup.")
         }
         do {
+            try Task.checkCancellation()
             try await currentStream.startCapture()
         } catch {
             await installedListener?.stop()
             self.stateLock.withLock { self.outputRouteListener = nil }
+            if error is CancellationError { throw error }
             throw MeetingCaptureError.captureStartFailed(error.localizedDescription)
         }
         var stalePipeline: MeetingAECPipeline?

@@ -6,8 +6,10 @@ import Foundation
 /// Finalize a local screen recording without transcoding HEVC. Only the
 /// selected audio is encoded, once, as a single QuickTime-compatible mix.
 nonisolated enum MeetingScreenExport {
-    static func export(directory: URL, tracks: [MeetingAudioTrack], origin: CMTime, destination: URL) async throws -> URL {
+    static func export(directory: URL, tracks: [MeetingAudioTrack], origin: CMTime, destination: URL,
+                       admitted: @Sendable () -> Bool = { true }) async throws -> URL {
         try Task.checkCancellation()
+        guard admitted() else { throw MeetingWindowMovie.Status.profile }
         let manager = FileManager.default
         let movie = MeetingWindowMovie.url(in: directory)
         guard origin.isNumeric, destination.isFileURL, directory.isFileURL,
@@ -67,6 +69,7 @@ nonisolated enum MeetingScreenExport {
         guard MeetingWindowMovie.isRegular(ready) else { throw CocoaError(.fileWriteUnknown) }
         // The staging folder and final file share a volume. No replacing a
         // destination that appeared between the preflight and publication.
+        guard admitted() else { throw MeetingWindowMovie.Status.profile }
         guard renamex_np(ready.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             throw CocoaError(errno == EEXIST ? .fileWriteFileExists : .fileWriteUnknown)
         }
