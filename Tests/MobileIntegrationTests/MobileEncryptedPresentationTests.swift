@@ -189,8 +189,15 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         saved.endedAt = saved.startedAt.addingTimeInterval(30)
         saved.audioStorageMode = .memoryOnly
         saved.transcriptTimeDomain = .meetingRelative
-        saved.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic",
-            sourceDisplayName: "Synthetic", format: nil, timebase: saved.timebase, health: .waiting, chunks: [])]
+        saved.audioTracks = [.init(
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic",
+            format: nil,
+            timebase: saved.timebase,
+            health: .waiting,
+            chunks: [])]
         try await writer.create(saved)
         let meetings = PrivateProfileMeetingStore()
         let keyRequested = expectation(description: "The first attempt waits for the local recording key")
