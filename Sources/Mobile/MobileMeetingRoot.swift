@@ -560,8 +560,11 @@ struct MobileMeetingRoot: View {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
                 if finishing {
                     HStack(spacing: theme.metrics.spacing.sm) {
-                        if reduceMotion { Image(systemName: "hourglass").accessibilityHidden(true) }
-                        else { ProgressView().accessibilityHidden(true) }
+                        if reduceMotion {
+                            Image(systemName: "hourglass").accessibilityHidden(true)
+                        } else {
+                            ProgressView().accessibilityHidden(true)
+                        }
                         Text(AppLocalization.text("Finishing recording…"))
                             .fixedSize(horizontal: false, vertical: true)
                     }
