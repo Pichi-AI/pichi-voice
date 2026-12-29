@@ -1503,6 +1503,63 @@ test('a second room never inherits the tag or choice of a stale messaging contex
     assert.deepEqual(page.host.sent, [frame(page.messages[0])]);
 });
 
+test('Meet creation pages can attest to a later joined room in exactly the same active document', async t => {
+    for (const href of ['https://meet.google.com/new', 'https://meet.google.com/new/?authuser=1']) {
+        const page = tab(t, { href, initialURL: true, snapshot: { ...empty, phase: 'lobby' } });
+        assert.equal(page.observing(), false);
+        assert.equal(page.host.routes.provider(href), null);
+        assert.equal(page.host.routes.room(href), null);
+        assert.equal(page.host.hosts.length, 0);
+        page.location.pathname = '/abc-defg-hij';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.host.hosts.length, 0);
+        page.snapshot = call;
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.host.calls.length, 1);
+        assert.deepEqual(page.host.calls[0].target, { frameId: 0, documentId: sender.documentId });
+        assert.deepEqual(page.host.sent, [frame(page.messages[0])]);
+        assert.equal(await page.host.click(), true);
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).pinned, true);
+        for (const mute of ['unmuted', 'muted']) {
+            page.snapshot = { ...call, mute };
+            page.mutate();
+            page.time.advance(90);
+            await settle(page);
+            assert.deepEqual(page.host.sent.at(-1), frame(page.messages.at(-1), 'abc-defg-hij', true));
+        }
+        page.location.pathname = '/new';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.observing(), false);
+        assert.equal(page.host.sent.at(-1).phase, 'unknown');
+        assert.equal(page.host.sent.at(-1).pinned, false);
+    }
+});
+
+test('creating a room alone cannot prove a call or relax the origin and document restrictions', async t => {
+    const href = 'https://meet.google.com/new';
+    const page = tab(t, { href, initialURL: true });
+    page.host.deliver({ navigated: packet(1) }, { ...sender, origin: 'https://meet.google.com', url: href });
+    await settle(page);
+    assert.equal(page.host.sent.length, 0);
+    assert.equal(page.host.hosts.length, 0);
+    for (const url of ['https://meet.google.com/settings', 'https://meet.google.com/new/extra',
+        'https://telemost.yandex.ru/new', 'https://other.meet.google.com/new', 'http://meet.google.com/new']) {
+        assert.equal(page.host.routes.stageSource({ ...sender, origin: new URL(url).origin, url }, extension), false);
+    }
+    for (const patch of [{ documentId: '' }, { documentLifecycle: 'cached' }, { frameId: 5 },
+        { tab: { ...sender.tab, incognito: true } }, { origin: 'https://other.invalid' }]) {
+        const from = { ...sender, origin: 'https://meet.google.com', url: href, ...patch };
+        assert.equal(page.host.routes.stageSource(from, extension), false);
+    }
+});
+
 test('background replacement of the local microphone button preserves a 60 ms mute without timers', async t => {
     for (const service of ['google-meet', 'yandex-telemost']) {
         const stage = service === 'google-meet' ? { page: tab(t, { snapshot: openMic }) } : stageFixture(t);
