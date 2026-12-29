@@ -769,10 +769,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         #else
         let cacheDirectory = AppBrand.modelsDirectory
         #endif
-        let modelCacheDirectory = self.meetingConfiguration?.asrArtifactDirectory
-            ?? descriptor.cacheDirectory(in: cacheDirectory)
-        if let pinnedDirectory = self.meetingConfiguration?.asrArtifactDirectory,
-           !descriptor.artifactsAreComplete(at: pinnedDirectory) {
+        let pinnedDirectory = self.meetingConfiguration?.asrArtifactDirectory
+        let modelCacheDirectory = pinnedDirectory ?? descriptor.cacheDirectory(in: cacheDirectory)
+        if let pinnedDirectory, !descriptor.artifactsAreComplete(at: pinnedDirectory) {
             // A frozen external attempt is read-only. Setup owns installation/repair.
             throw NSError(domain: "FluidAudioProvider", code: -4, userInfo: [
                 NSLocalizedDescriptionKey: "The pinned meeting model artifacts are unavailable. Restore them or start a new processing run.",
@@ -811,7 +810,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 return installedHash
             }
             try Task.checkCancellation()
-            if FileManager.default.fileExists(atPath: modelCacheDirectory.path),
+            // An export can disappear after the completeness check. A pinned meeting
+            // may fail validation, but must never remove or repair the installation.
+            if pinnedDirectory == nil, FileManager.default.fileExists(atPath: modelCacheDirectory.path),
                !inspectionDescriptor.artifactsAreComplete(at: modelCacheDirectory)
             {
                 try FileManager.default.removeItem(at: modelCacheDirectory)
@@ -824,7 +825,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             inspection.cancel()
         }
         try Task.checkCancellation()
-        if self.dictationCaptureOptions == nil, installedHash == nil, descriptor.supportsWeightUpdates {
+        if pinnedDirectory == nil, self.dictationCaptureOptions == nil, installedHash == nil, descriptor.supportsWeightUpdates {
             // Keep an installed checkpoint usable without a network wait. Only a
             // first download needs the bounded signed-catalog freshness check.
             await CompactSpeechModelReleaseCatalog.shared.refreshIfNeeded()
@@ -864,10 +865,10 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         // Download and load models
         let models: AsrModels
         do {
-            if self.meetingConfiguration?.asrArtifactDirectory != nil {
+            if let pinnedDirectory {
                 progressRelay.report(.loading)
                 models = try await LocalParakeetModelLoader.load(
-                    from: modelCacheDirectory,
+                    from: pinnedDirectory,
                     version: asrModelVersion,
                     archiveSHA256: installedHash ?? descriptor.archiveSHA256,
                     configuration: Self.platformModelConfiguration

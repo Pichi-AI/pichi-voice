@@ -20,6 +20,7 @@ struct MobileSettingsRoot: View {
     let microphones: [MeetingMicrophoneIdentity]
     @ObservedObject var required: MobileRequiredResources
     @ObservedObject var privacyActivation: MobilePrivacyActivation
+    let publications: MobilePrivatePublicationTasks
     /// Setup replaces the meeting interface, so it is offered only while no meeting, export or
     /// model operation is running.
     let canReplaySetup: Bool
@@ -125,8 +126,13 @@ struct MobileSettingsRoot: View {
                     case .dictionary: MobileWordDictionarySettings { open(.words($0)) }
                     case let .words(list): MobileWordListPage(list: list)
                     case .privacy:
-                        MobilePrivacySettings(activation: privacyActivation, accountSession: accountSession,
-                            cloudPublication: cloudPublication, cloudInteraction: cloudInteraction)
+                        MobilePrivacySettings(
+                            activation: privacyActivation,
+                            accountSession: accountSession,
+                            publications: publications,
+                            cloudPublication: cloudPublication,
+                            cloudInteraction: cloudInteraction
+                        )
                     case .connectedApps:
                         if let bridge = AppServices.shared.localAPI { MobileLocalAPISettings(bridge: bridge) }
                     case .kiosk:
@@ -494,45 +500,98 @@ private struct MobileVoiceEngineSettings: View {
     }
 }
 
+/// Changing the setting schedules the existing audio sweep. Keep a destructive choice
+/// out of SettingsStore until the exact request has been confirmed in the same profile.
+@MainActor
+struct MobileAudioRetentionSelection {
+    struct Request {
+        let id = UUID()
+        let original: MeetingAudioRetentionPolicy
+        let proposed: MeetingAudioRetentionPolicy
+        let admission: MobilePrivatePublicationTasks.Admission
+    }
+
+    private(set) var pending: Request?
+    var isPresented = false
+
+    mutating func select(_ proposed: MeetingAudioRetentionPolicy, settings: SettingsStore, publications: MobilePrivatePublicationTasks) {
+        cancel()
+        let original = settings.meetingAudioRetentionPolicy
+        guard original != proposed, let admission = publications.admit(), publications.canPublish(admission) else { return }
+        if original.requiresConfirmation(to: proposed) {
+            pending = Request(original: original, proposed: proposed, admission: admission)
+            isPresented = true
+        } else {
+            settings.meetingAudioRetentionPolicy = proposed
+        }
+    }
+
+    mutating func confirm(_ request: Request, settings: SettingsStore, publications: MobilePrivatePublicationTasks) {
+        guard pending?.id == request.id else { return }
+        cancel()
+        guard publications.canPublish(request.admission), settings.meetingAudioRetentionPolicy == request.original else { return }
+        settings.meetingAudioRetentionPolicy = request.proposed
+    }
+
+    mutating func cancel() {
+        pending = nil
+        isPresented = false
+    }
+}
+
 /// Audio storage, transcript data cleanup with its private dictionary, and recording protection.
 /// Each explanation is its section footer; the audio footer follows the Save audio recordings choice.
 private struct MobilePrivacySettings: View {
     @ObservedObject var activation: MobilePrivacyActivation
     @ObservedObject var accountSession: AccountSessionService
+    let publications: MobilePrivatePublicationTasks
     var cloudPublication: PichiCloudPublicationService?
     var cloudInteraction: MobileCloudInteraction?
     @ObservedObject private var settings = SettingsStore.shared
     @State private var dictionaryEdit: MobileSensitiveDictionaryEdit?
     @State private var audioOverride: MobileAudioStorageOverride?
+    @State private var retention = MobileAudioRetentionSelection()
     @ObservedObject private var privateProfile = PrivateProfileService.shared
+
+    private var retentionPolicy: Binding<MeetingAudioRetentionPolicy> {
+        Binding(get: { settings.meetingAudioRetentionPolicy }, set: { proposed in
+            retention.select(proposed, settings: settings, publications: publications)
+        })
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
         Form {
             Section {
                 MobileAudioPrivacyControls(asFormRows: true, cloudPublication: cloudPublication)
-                // The retention period also governs audio saved earlier, so it stays reachable.
-                if settings.meetingSaveAudio {
-                    Picker(AppLocalization.text("Keep recordings"), selection: $settings.meetingAudioRetentionPolicy) {
-                        ForEach(MeetingAudioRetentionPolicy.allCases, id: \.rawValue) { policy in
-                            Text(AppLocalization.text(policy.displayName)).tag(policy)
-                        }
-                    }.accessibilityIdentifier("privacy.retention")
+                // Even if new recordings are memory-only, earlier ones may still have audio.
+                Picker(AppLocalization.text("Keep recordings"), selection: retentionPolicy) {
+                    ForEach(MeetingAudioRetentionPolicy.allCases, id: \.rawValue) { policy in
+                        Text(AppLocalization.text(policy.displayName)).tag(policy)
+                    }
                 }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("privacy.retention")
+                .alert(
+                    retention.pending?.proposed.changeConfirmationTitle ?? "",
+                    isPresented: $retention.isPresented,
+                    presenting: retention.pending
+                ) { request in
+                    Button(AppLocalization.text("Change"), role: .destructive) {
+                        retention.confirm(request, settings: settings, publications: publications)
+                    }.accessibilityIdentifier("privacy.retention.confirm")
+                    Button(AppLocalization.text("Cancel"), role: .cancel) { retention.cancel() }
+                } message: { request in Text(request.proposed.changeConfirmationMessage) }
             } header: {
                 Text(AppLocalization.text("Audio storage"))
             } footer: {
-                if let audioOverride {
-                    MobileSettingsFooter(settings.meetingSaveAudio
-                        ? [audioOverride.explanation, AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept.")]
-                            .joined(separator: " ")
-                        : audioOverride.explanation)
-                } else if settings.meetingSaveAudio {
-                    MobileSettingsFooter(AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept."),
-                        MobileAudioPrivacyControls.retainedAudioExplanation(maskSavedVoices: settings.meetingMaskSavedVoices))
-                } else {
-                    MobileSettingsFooter(MobileAudioPrivacyControls.memoryOnlyExplanation)
-                }
+                let explanation = audioOverride?.explanation ?? (settings.meetingSaveAudio
+                    ? MobileAudioPrivacyControls.retainedAudioExplanation(maskSavedVoices: settings.meetingMaskSavedVoices)
+                    : MobileAudioPrivacyControls.memoryOnlyExplanation)
+                MobileSettingsFooter(
+                    AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept."),
+                    explanation
+                )
             }
             Section {
                 MobilePrivacyActivationControls(activation: activation, asFormRows: true)
@@ -556,10 +615,15 @@ private struct MobilePrivacySettings: View {
             }
         }.mobileSettingsPage().navigationTitle(AppLocalization.text("Privacy")).accessibilityIdentifier("settings.privacy.detail")
             .trackingAudioStorageOverride($audioOverride, publication: cloudPublication, settings: settings)
+            .onChange(of: settings.meetingAudioRetentionPolicy) { _, _ in retention.cancel() }
             .onReceive(NotificationCenter.default.publisher(for: SettingsStore.privateProfileWillChange)) { _ in
+                retention.cancel()
                 dictionaryEdit = nil
             }
-            .onDisappear { dictionaryEdit = nil }
+            .onDisappear {
+                retention.cancel()
+                dictionaryEdit = nil
+            }
         }
     }
 }

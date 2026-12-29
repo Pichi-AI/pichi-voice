@@ -46,6 +46,49 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testVoiceDeletionWaitsForRetirementOfTheParkedEnrollment() async throws {
+        let restoreProfile = admitSyntheticEnrollmentProfile()
+        defer { restoreProfile() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingOwnerVoiceProfileStore(fileURL: root.appendingPathComponent("profile.json"))
+        let vector = [Float(1)] + [Float](repeating: 0, count: 255)
+        try store.save(.init(
+            metadata: .init(generation: UUID(), enrolledAt: Date()),
+            encoderFingerprint: MeetingOwnerVoiceProfileStore.encoderFingerprint,
+            embeddings: [vector, vector]
+        ))
+        let residency = MeetingModelResidencyCoordinator()
+        let owner = MeetingIdlePreparedResourceOwner(residency: residency)
+        let resource = EnrollmentIdleRetirementProbe()
+        let parked = try await owner.prepare(identity: resource.configurationIdentity) { resource }
+        let token = try XCTUnwrap(parked)
+        let audio = EnrollmentAudioLeaseProbe(residency: residency)
+        let model = MeetingOwnerVoiceEnrollmentModel(
+            audioArbiter: audio,
+            service: MeetingOwnerVoiceProfileService(store: store),
+            modelResidency: residency
+        )
+        await model.refresh()
+        XCTAssertTrue(model.hasProfile)
+        model.delete()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !(await resource.cleanupStarted), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let began = await resource.cleanupStarted
+        XCTAssertTrue(began)
+        XCTAssertNil(try store.load())
+        XCTAssertEqual(model.phase, .saving)
+        await resource.finishCleanup()
+        await self.waitForEnrollmentCleanup(model)
+        await owner.cancel(token)
+        XCTAssertFalse(model.hasProfile)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(audio.acquisitions, 0)
+    }
+
+    @MainActor
     func testEnrollmentAdmissionRejectsQueuedIdleAndReleasesTokenBeforeAudio() async {
         let restoreProfile = admitSyntheticEnrollmentProfile()
         defer { restoreProfile() }

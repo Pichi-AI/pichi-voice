@@ -585,8 +585,8 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             let text = try XCTUnwrap(host.transcript(showing: shown), host.dump()), place = try host.point(of: "Vera", in: text)
             XCTAssertNotNil(text.sound, "The file is found")
             host.click(try host.point(of: "Vera", in: text), throughApplication: true)
-            await host.settle(timeout: 10) { host.playerSays("Pause recording") }
-            XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+            await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+            XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
             XCTAssertTrue((5...8).contains(try XCTUnwrap(host.playerSecond)), "\(String(describing: host.playerSecond))")
             XCTAssertFalse(host.playerSays("Approximate place"))
             XCTAssertEqual(try host.point(of: "Vera", in: text), place, "The player moves no word")
@@ -597,15 +597,15 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             host.pressReturn()
             await host.settle(timeout: 5) { host.correctionField == nil && text.string.contains("Vera Lane") }
             host.click(try host.point(of: "today", in: text), throughApplication: true)
-            await host.settle(timeout: 5) { host.playerSays("Pause recording") && (host.playerSecond ?? 0) >= 6 }
+            await host.settle(timeout: 5) { host.playerSays("Pause playback") && (host.playerSecond ?? 0) >= 6 }
             XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 6)
             XCTAssertFalse(host.playerSays("Approximate place"), "A corrected word does not move the others")
             try await host.closePlayer()
             // Its owner gives the file another name while the transcript is open.
             if id == plain.id { try FileManager.default.moveItem(at: recorded, to: renamed) }
             host.click(try host.point(of: "ask", in: text), throughApplication: true)
-            await host.settle(timeout: 10) { host.playerSays("Pause recording") }
-            XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+            await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+            XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
         }
 
         // Without its file a transcript is read and corrected as before. Another recording that was saved under the same

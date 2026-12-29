@@ -398,7 +398,18 @@ extension MeetingSessionStoreCheckpointTests {
             end: .init(value: 1_800, timescale: 1), sourceTrackID: shadowTrackID, speakerID: nil,
             text: String(repeating: "Я думаю о вопросе, почему возникает этот вопрос. ", count: 60),
             revision: 0, status: .final, overlap: .none, completeness: .complete)]
-        try await bStore.save(foreignShadow)
+        // Saving an edit must refuse an unreadable manifest. Stage the independent
+        // foreign-record case directly, just as the damaged record above was staged.
+        do {
+            try await bStore.save(foreignShadow)
+            check(false, "An edit cannot overwrite unreadable retention metadata")
+        } catch {
+            check(true, "Unreadable retention metadata blocks a late save")
+        }
+        check(try Data(contentsOf: shadowManifest) == Data("invalid current-profile manifest".utf8), "The original damaged bytes survive")
+        let shadowEncoder = JSONEncoder()
+        shadowEncoder.dateEncodingStrategy = MeetingSessionDateCodec.encodingStrategy
+        try shadowEncoder.encode(foreignShadow).write(to: shadowManifest, options: .atomic)
         let foreignTitleBytes = try Data(contentsOf: shadowManifest)
         check(try await store.load(id: explicit.id) == nil,
             "A foreign-owned current-root record cannot expose its guest sibling through fallback")

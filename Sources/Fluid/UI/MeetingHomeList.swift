@@ -71,8 +71,7 @@ struct MeetingHomeList: View {
 
     /// Words said are still being looked up, so an empty list is not yet "no match".
     private var isSearchingTranscripts: Bool {
-        let query = MeetingListSearch.normalized(self.searchText)
-        return !query.isEmpty && query != self.transcriptSearch.query
+        self.transcriptSearch.isSearching(self.searchText, in: self.sessions)
     }
 
     /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
