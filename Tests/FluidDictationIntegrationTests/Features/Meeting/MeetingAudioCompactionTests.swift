@@ -658,6 +658,18 @@ final class MeetingAudioCompactionTests: XCTestCase {
         ))
         // No .processing save reached the store before this attempt was interrupted.
         try await MeetingSessionStore(rootDirectory: self.root).save(retry)
+        var oldEdit = interrupted
+        oldEdit.recoveryResolvedAt = nil
+        oldEdit.title = "Previous attempt"
+        do {
+            try await store.save(oldEdit)
+            XCTFail("Identical dismissal flags must not let an old edit replace a newer retry")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .ESTALE)
+        }
+        let newest = try await store.loadTranscript(id: source.id)
+        XCTAssertEqual(newest?.processingAttempts.last?.id, retry.processingAttempts.last?.id)
+        XCTAssertEqual(newest?.title, retry.title)
         do {
             try await store.save(interrupted)
             XCTFail("An older dismissal cannot make the retry eligible for audio deletion")

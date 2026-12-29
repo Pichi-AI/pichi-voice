@@ -560,6 +560,15 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         })
         XCTAssertEqual(reports, Array(repeating: MeetingFailureOperation.save, count: refusals))
         XCTAssertFalse(lines.contains { $0.contains("Typed title") }, "Logs must not carry the title")
+
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        await coordinator.sweepExpiredAudio()
+        let afterExpiry = try await store.load(id: session.id)
+        XCTAssertNotNil(afterExpiry?.retention.audioDeletedAt)
+        XCTAssertEqual(coordinator.latestCompletedSession?.title, "Typed title")
+        XCTAssertEqual(afterExpiry?.title, "Typed title")
+        XCTAssertEqual(afterExpiry?.transcriptSegments.map(\.text), ["Final transcript after processing"])
+        await coordinator.shutdownForTermination()
     }
 
     // MARK: - Background processing
