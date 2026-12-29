@@ -1,4 +1,5 @@
 #if os(macOS)
+import EventKit
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -119,6 +120,59 @@ final class MeetingCalendarAdmissionTests: XCTestCase {
             call: .init(service: .zoom),
             calendarOrder: ["work"]
         ), .matched(b))
+    }
+
+    /// A calendar of the test. It asks for no access and never reads the calendars of this Mac.
+    private final class Store: EKEventStore, @unchecked Sendable {
+        var kept: [EKCalendar] = []
+        var saved: [EKEvent] = []
+        var searched: [[String]] = []
+        override func calendars(for _: EKEntityType) -> [EKCalendar] { self.kept }
+        override func predicateForEvents(withStart _: Date, end _: Date, calendars: [EKCalendar]?) -> NSPredicate {
+            self.searched.append((calendars ?? []).map(\.calendarIdentifier))
+            return NSPredicate(value: true)
+        }
+
+        override func events(matching _: NSPredicate) -> [EKEvent] { self.saved }
+    }
+
+    func testOnlyInvitationsOfTheChosenCalendarsAndTheAskedTimeAreRead() throws {
+        let store = Store()
+        store.kept = (0..<2).map { _ in EKCalendar(for: .event, eventStore: store) }
+        let work = try XCTUnwrap(store.kept.first), hidden = try XCTUnwrap(store.kept.last)
+        let hiddenID = hidden.calendarIdentifier
+        XCTAssertNotEqual(work.calendarIdentifier, hiddenID)
+        func add(_ title: String, _ calendar: EKCalendar, offset: Double, link: Bool = true, allDay: Bool = false) {
+            let event = EKEvent(eventStore: store)
+            event.title = title
+            event.calendar = calendar
+            event.startDate = self.start.addingTimeInterval(offset)
+            event.endDate = self.start.addingTimeInterval(offset + 1800)
+            event.isAllDay = allDay
+            if link { event.location = self.room }
+            store.saved.append(event)
+        }
+        add("Running", work, offset: -600)
+        add("Next", work, offset: 600)
+        add("Private", hidden, offset: 600)
+        add("Yesterday", work, offset: -86400)
+        add("Tomorrow", work, offset: 86400)
+        add("Lunch", work, offset: 600, link: false)
+        add("Holiday", work, offset: 600, allDay: true)
+        func titles(excluding ids: Set<String> = [], people: Bool = true, upcoming: Bool = false, hours: Double = 1) -> [String] {
+            EventKitMeetingCalendarProvider.invites(
+                in: store, from: self.start, to: self.start.addingTimeInterval(hours * 3600), excluding: ids,
+                includePeople: people, upcoming: upcoming
+            ).map(\.title)
+        }
+        XCTAssertEqual(titles(), ["Running", "Next", "Private"])
+        XCTAssertEqual(titles(excluding: [hiddenID]), ["Running", "Next"])
+        XCTAssertEqual(store.searched.last, [work.calendarIdentifier])
+        XCTAssertEqual(titles(excluding: [hiddenID], people: false, upcoming: true), ["Next"])
+        let searches = store.searched.count
+        XCTAssertEqual(titles(excluding: [hiddenID, work.calendarIdentifier]), [])
+        XCTAssertEqual(titles(hours: 0), [])
+        XCTAssertEqual(store.searched.count, searches, "No calendar chosen must not become every calendar")
     }
 }
 #endif

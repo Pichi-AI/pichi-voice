@@ -104,5 +104,27 @@ final class MeetingScreenHistoryTests: XCTestCase {
         changed.profileOwnership = nil
         XCTAssertThrowsError(try changed.validateForPersistence())
     }
+
+    func testTheProfileStoreAcceptsOnlyAMovieOfTheProfileThatRecordedIt() async throws {
+        let original = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(original) }
+        let guest = try PrivateProfileStorage.proposed(
+            context: nil, generation: UUID(), legacyRootDirectory: root.appendingPathComponent("Profile")
+        )
+        PrivateProfileStorage.select(guest)
+        let facade = PrivateProfileMeetingStore()
+        let movie = try await MeetingScreenHistory.session(movie: source, id: UUID(), startedAt: nil, profile: guest)
+        var foreign = movie
+        foreign.id = UUID()
+        foreign.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        do {
+            try await facade.createScreenRecording(foreign, movie: source, profile: guest)
+            XCTFail("A movie of another profile was saved")
+        } catch AccountError.staleOperation {}
+        try await facade.createScreenRecording(movie, movie: source, profile: guest)
+        let saved = try await MeetingSessionStore(rootDirectory: guest.directory("Meetings")).loadHistoryList()
+        XCTAssertEqual(saved.map(\.id), [movie.id])
+        XCTAssertTrue(MeetingWindowMovie.isRegular(source))
+    }
 }
 #endif
