@@ -54,6 +54,7 @@ final class CalendarTestBrowser: AccountBrowserAuthenticating {
 actor CalendarTestHTTP: AccountHTTPRequesting {
     var requests = [URLRequest]()
     var stopped = false
+    private(set) var cancelledRequests = 0
     private var replies: [String]
     private let delayed: Bool
 
@@ -66,7 +67,10 @@ actor CalendarTestHTTP: AccountHTTPRequesting {
         self.requests.append(request)
         guard !self.replies.isEmpty else { throw AccountError.networkUnavailable }
         if self.delayed, self.requests.count == 3 {
-            try await Task.sleep(for: .milliseconds(180))
+            do { try await Task.sleep(for: .milliseconds(180)) } catch {
+                self.cancelledRequests += 1
+                throw error
+            }
         }
         return Data(self.replies.removeFirst().utf8)
     }

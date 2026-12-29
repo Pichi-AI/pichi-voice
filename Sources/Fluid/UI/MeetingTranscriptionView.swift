@@ -582,6 +582,9 @@ struct MeetingTranscriptionView: View {
                 self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
                 self.regenerateDefaultTitleIfNeeded()
             }
+            .onReceive(MeetingCalendarConnection.shared.$revision) { _ in
+                self.coordinator.removeUnavailableCalendarChoices()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSetupDidSave)) { _ in
                 guard self.privateState.capture() != nil else { return }
                 self.privateState.pendingBackupSetupRefresh = true

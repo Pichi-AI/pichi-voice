@@ -155,6 +155,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     @TaskLocal static var keepsDisplacedOffer = false
     @Published private(set) var state: MeetingCoordinatorState = .idle {
         didSet {
+            if !self.isRecording, let lookup = self.calendarMatchTask {
+                self.calendarMatchTask = nil
+                lookup.cancel()
+                self.calendarChoices = []
+            }
             // Pichi: however a recording ends, it joins those waiting for an address, and a lookup
             // that its start interrupted goes on.
             if oldValue.holdsRecording, !self.state.holdsRecording { self.addressBackfill?.add(self.currentSession) }
@@ -228,6 +233,12 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    private var calendarMatchTask: Task<Void, Never>?
+
+    func removeUnavailableCalendarChoices() {
+        let available = self.calendarChoices.filter { self.calendarProvider.acceptsRecordingEvent($0) }
+        if available != self.calendarChoices { self.calendarChoices = available }
+    }
     #if os(macOS)
     @Published private(set) var isPauseRequested = false
     #endif
@@ -5621,9 +5632,10 @@ extension MeetingSessionCoordinator {
 
     /// Runs beside capture so a slow calendar read can never delay recording.
     private func scheduleCalendarMatch(for session: MeetingSession) {
+        self.calendarMatchTask?.cancel()
         self.calendarChoices = []
         guard self.isCalendarEnabled() else { return }
-        Task { @MainActor [weak self] in
+        self.calendarMatchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var call: MeetingCallLink?
             var savedCall: MeetingCallLink?
@@ -5643,8 +5655,8 @@ extension MeetingSessionCoordinator {
                 if call == nil { call = await self.currentCall(for: session) }
                 guard self.canLinkCalendarEvent(to: session.id), !Task.isCancelled else { return }
                 guard let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil) else { continue }
-                guard self.canLinkCalendarEvent(to: session.id) else {
-                    if !self.isCalendarEnabled() { self.calendarChoices = [] }
+                guard !Task.isCancelled, self.canLinkCalendarEvent(to: session.id) else {
+                    if self.activeSession?.id == session.id, !self.isCalendarEnabled() { self.calendarChoices = [] }
                     return
                 }
                 let match = MeetingCalendarEventMatcher.match(
@@ -5661,7 +5673,7 @@ extension MeetingSessionCoordinator {
                 switch match {
                 case let .matched(event):
                     await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
-                    if self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
+                    if self.activeSession?.id == session.id, self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
                     return
                 case .none, .choices:
                     if call != savedCall {
@@ -5706,7 +5718,7 @@ extension MeetingSessionCoordinator {
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
         guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
         _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
-            guard self.isCalendarEnabled(), $0.calendarLink == nil, $0.calendarLinkDeclined != true,
+            guard !Task.isCancelled, self.isCalendarEnabled(), $0.calendarLink == nil, $0.calendarLinkDeclined != true,
                   event.map({ self.calendarProvider.acceptsRecordingEvent($0) }) ?? true
             else { throw CancellationError() }
             $0.callLink = call

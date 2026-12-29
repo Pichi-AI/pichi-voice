@@ -153,6 +153,10 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_772_928_000)
         let next = await connection.next(from: start, until: start.addingTimeInterval(86_400))
         XCTAssertEqual(next?.title, "Synthetic")
+        XCTAssertTrue(connection.recordingCalendarEnabled)
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: host.view).first))
+        _ = await host.settle(timeout: 3) { connection.selected.isEmpty }
+        XCTAssertFalse(connection.recordingCalendarEnabled)
         let requests = await http.requests
         XCTAssertEqual(requests.count, 3)
         XCTAssertEqual(apple.requests, 0)

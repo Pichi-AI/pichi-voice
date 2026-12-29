@@ -3385,6 +3385,8 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         let event = try XCTUnwrap(harness.coordinator.calendarChoices.first)
         XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
         connection.setEnabled(false, for: event.calendarID)
+        harness.coordinator.removeUnavailableCalendarChoices()
+        XCTAssertTrue(harness.coordinator.calendarChoices.isEmpty)
         do {
             try await harness.coordinator.chooseCalendarEvent(event, sessionID: session.id)
             XCTFail("Selection changed before the user committed the choice")
@@ -3416,6 +3418,77 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         let completed = try await harness.coordinator.stopAndTranscribe()
         XCTAssertNil(completed.calendarLink)
         XCTAssertTrue(harness.coordinator.calendarChoices.isEmpty)
+        XCTAssertEqual(apple.eventsRead, 0)
+    }
+
+    func testStoppingDoesNotRestoreACancelledDirectOccurrenceFromApple() async throws {
+        let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) - 60)
+        let end = start.addingTimeInterval(600)
+        let apple = CalendarTestApple()
+        apple.permission = .granted
+        let room = MeetingCallLink(service: .zoom, room: "12345678901")
+        apple.invites = [MeetingCalendarEvent(
+            id: "same|\(start.timeIntervalSince1970)",
+            calendarID: "local",
+            title: "Stale invitation",
+            start: start,
+            end: end,
+            callLinks: [room],
+            attendees: []
+        )]
+        let removed = """
+        {"items":[{"id":"removed","iCalUID":"same","status":"cancelled","originalStartTime":{"dateTime":"\(start.ISO8601Format())"}}]}
+        """
+        let settings = DirectCalendarFixtures.settings()
+        settings.meetingCalendarEnabled = true
+        let http = CalendarTestHTTP([DirectCalendarFixtures.token, DirectCalendarFixtures.lists, removed])
+        let connection = DirectCalendarFixtures.connection(
+            http: http,
+            apple: apple,
+            browser: CalendarTestBrowser(),
+            vault: CalendarTestCredentials(),
+            settings: settings
+        )
+        await connection.connectDirect(.google)
+        connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+        let harness = self.makeHarness(
+            calendarProvider: connection,
+            calendarEnabled: connection.recordingCalendarEnabled,
+            call: room,
+            calendarRetryDelays: []
+        )
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.activeSession?.callLink != nil }
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(completed.calendarLink)
+        XCTAssertNotEqual(completed.title, "Stale invitation")
+        XCTAssertEqual(apple.eventsRead, 1)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    func testStopCancelsInFlightDirectLookupWithoutWaitingForTheResponse() async throws {
+        let (connection, http, apple) = try await self.directRecordingSource(delayed: true)
+        let harness = self.makeHarness(
+            calendarProvider: connection,
+            calendarEnabled: connection.recordingCalendarEnabled,
+            call: .init(service: .zoom, room: "12345678901"),
+            calendarRetryDelays: []
+        )
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        for _ in 0..<100 {
+            if await http.requests.count == 3 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        for _ in 0..<100 {
+            if await http.cancelledRequests > 0 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let cancelled = await http.cancelledRequests
+        XCTAssertEqual(cancelled, 1)
+        XCTAssertNil(completed.calendarLink)
         XCTAssertEqual(apple.eventsRead, 0)
     }
 

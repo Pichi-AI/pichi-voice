@@ -372,7 +372,10 @@ extension MeetingCalendarConnection: MeetingRecordingCalendarProviding {
         let version = self.revision
         let disabled = self.settings.meetingCalendarDisabledIDs
         let order = self.settings.meetingCalendarOrder
-        if finishing || self.selected.isEmpty {
+        // A partial local re-read would resurrect cancelled or moved copies
+        // suppressed by a direct source during the call. Keep the live result.
+        if finishing, !self.selected.isEmpty { return ([], order) }
+        if self.selected.isEmpty {
             guard self.appleConnected else { return nil }
             let local = await self.provider.recordingInvitations(
                 from: start, to: end, finishing: finishing, excluding: disabled, order: order

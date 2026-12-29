@@ -2,7 +2,7 @@
 
 The home page, call prompt and live recorder can use selected direct calendars without enabling Apple Calendar. Apple remains a separate opt-in. When a direct invitation is eligible, automatic linking requires a verified room. The user can pick a meeting manually when a room cannot be verified. The recording keeps the meeting title, time and canonical room without the invitation body, login parameters or remote guest list. An invitation does not identify a speaker.
 
-The live lookup runs alongside recording. Cancelled reads and deselected calendars cannot supply a new link. Finishing or reprocessing a recording never requests a new remote calendar range. The existing local Apple lookup can still run when the user has enabled it. A direct link chosen while recording stays with that recording after disconnect.
+The live lookup runs alongside recording and is cancelled when capture stops. Cancelled reads and deselected calendars cannot supply a new link. Finishing or reprocessing a recording never requests a new remote calendar range. With direct sources selected, the recorder keeps the live result to avoid relinking stale Apple copies. Apple-only setups keep the existing final lookup. A direct link chosen while recording stays with that recording after disconnect.
 
 The starting point was FluidVoice `095024f96ce58501488c25822e9a8132c02e32ac`. Its synchronous `MeetingCalendarProviding` reads EventKit. Remote authorization and paged requests require async work. `MeetingCalendarConnection` runs those reads alongside the Apple provider, then uses the same invitation filter, event type and matcher. The next card and call prompt receive titles and times. No remote attendee roster is imported.
 
