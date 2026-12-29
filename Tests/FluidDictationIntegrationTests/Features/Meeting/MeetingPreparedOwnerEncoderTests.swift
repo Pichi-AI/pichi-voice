@@ -1,8 +1,12 @@
 import AVFoundation
 import CoreMedia
-@testable import FluidVoice_Debug
 import Foundation
 import XCTest
+#if os(iOS)
+@testable import PichiVoiceMobile
+#else
+@testable import FluidVoice_Debug
+#endif
 
 @MainActor
 final class MeetingPreparedOwnerEncoderTests: XCTestCase {

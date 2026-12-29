@@ -223,10 +223,13 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
         if self.openedRow?.id == session.id { self.openedRow = nil }
         let session = self.read == nil || self.keepsTranscript(of: session.id) ? session : session.listed
+        // Editing one of the visible rows says nothing about missing pages.
+        if self.recent == nil {
+            self.errorMessage = nil
+            self.hasLoaded = true
+        }
         guard self.keepsConcealed || !session.isLocalContentConcealed else {
             self.saved.removeAll { $0.id == session.id }
-            self.errorMessage = nil
-            if self.recent == nil { self.hasLoaded = true }
             if self.refreshTask != nil { self.refreshRequested = true }
             return
         }
@@ -237,8 +240,6 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             self.saved.sort(by: MeetingSession.historyPrecedes)
         }
         if self.unreadableID == session.id { self.unreadableID = nil }
-        self.errorMessage = nil
-        if self.recent == nil { self.hasLoaded = true }
         // An older in-flight disk read cannot overwrite the committed local value.
         // Its existing owner performs the follow-up, without blocking this action.
         if self.refreshTask != nil { self.refreshRequested = true }

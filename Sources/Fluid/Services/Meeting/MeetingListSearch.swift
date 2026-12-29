@@ -22,13 +22,23 @@ nonisolated enum MeetingListSearch {
     struct Found: Equatable, Sendable {
         var query = ""
         var sessionIDs: Set<UUID> = []
-        var revisions: [Revision] = []
+        private var revisions: [UUID: Revision]
+
+        init(query: String = "", sessionIDs: Set<UUID> = [], revisions: [Revision] = []) {
+            self.query = query
+            self.sessionIDs = sessionIDs
+            self.revisions = Dictionary(revisions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+
+        func contains(_ session: MeetingSession) -> Bool {
+            self.sessionIDs.contains(session.id) && self.revisions[session.id] == Revision(session)
+        }
 
         /// Even for a stable query, a newly arrived page needs its own search.
         func isSearching(_ text: String, in sessions: [MeetingSession]) -> Bool {
             let text = MeetingListSearch.normalized(text)
             return !text.isEmpty && (text != self.query || self.revisions.count != sessions.count
-                || !self.revisions.elementsEqual(sessions.lazy.map(Revision.init)))
+                || sessions.contains { self.revisions[$0.id] != Revision($0) })
         }
     }
 
@@ -45,7 +55,7 @@ nonisolated enum MeetingListSearch {
     static func includes(_ session: MeetingSession, query: String, found: Found) -> Bool {
         let query = self.normalized(query)
         let isNamed = { (speaker: MeetingSessionSpeaker) in speaker.displayName.localizedCaseInsensitiveContains(query) }
-        return query.isEmpty || (self.stillApplies(found, to: query) && found.sessionIDs.contains(session.id))
+        return query.isEmpty || (self.stillApplies(found, to: query) && found.contains(session))
             || session.displayTitle.localizedCaseInsensitiveContains(query)
             || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true
             // Finding who actually spoke reads the whole transcript, so only a matching name asks for it.

@@ -41,7 +41,7 @@ final class MeetingListSearchTests: XCTestCase {
 
         let ids = MeetingListSearch.transcriptMatches("  БЮДЖЕТ ", in: all)
         XCTAssertEqual(ids, [said.id])
-        let found = MeetingListSearch.Found(query: "БЮДЖЕТ", sessionIDs: ids)
+        let found = MeetingListSearch.Found(query: "БЮДЖЕТ", sessionIDs: ids, revisions: all.map(MeetingListSearch.Revision.init))
         XCTAssertEqual(all.filter { MeetingListSearch.includes($0, query: "бюджет", found: found) }.map(\.id), [said.id, titled.id])
         XCTAssertEqual(all.filter { MeetingListSearch.includes($0, query: " ", found: .init()) }.count, 3)
         XCTAssertTrue(MeetingListSearch.transcriptMatches("", in: all).isEmpty)
@@ -56,10 +56,25 @@ final class MeetingListSearchTests: XCTestCase {
 
     func testMatchesForReplacedWordsAreNotShownWhileTheNewOnesAreSearched() {
         let said = self.session(said: ["Обсудили бюджет на квартал."])
-        let found = MeetingListSearch.Found(query: "бюджет", sessionIDs: [said.id])
+        let found = MeetingListSearch.Found(query: "бюджет", sessionIDs: [said.id], revisions: [.init(said)])
         XCTAssertTrue(MeetingListSearch.includes(said, query: "бюджет на", found: found), "Still typing")
         XCTAssertTrue(MeetingListSearch.includes(said, query: "бюдж", found: found), "Erasing")
         XCTAssertFalse(MeetingListSearch.includes(said, query: "отпуск", found: found))
+    }
+
+    func testAnOlderMatchCannotMoveToAnotherOwnerOrEditedRecording() {
+        let said = self.session(said: ["План на неделю"])
+        let found = MeetingListSearch.Found(query: "план", sessionIDs: [said.id], revisions: [.init(said)])
+        var edited = said
+        edited.updatedAt.addTimeInterval(1)
+        edited.transcriptSegments[0].text = "Прогноз"
+        var other = edited
+        other.updatedAt = said.updatedAt
+        other.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        for session in [edited, other] {
+            XCTAssertTrue(found.isSearching("план", in: [session]))
+            XCTAssertFalse(MeetingListSearch.includes(session, query: "план", found: found))
+        }
     }
 
     func testEchoEarlierTextAndConcealedMeetingsAreNotSearched() {

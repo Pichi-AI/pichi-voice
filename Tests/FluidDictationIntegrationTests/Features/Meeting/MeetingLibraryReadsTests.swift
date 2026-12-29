@@ -166,6 +166,29 @@ final class MeetingLibraryReadsTests: XCTestCase {
     }
 
     @MainActor
+    func testLocalRenameCannotHideFailureToReadTheWholeList() async {
+        let first = self.meeting("Preview")
+        var succeeds = false
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                guard succeeds else { throw MeetingSessionStoreError.historyUnavailable }
+                return [first]
+            },
+            recent: { [first] }
+        )
+        await snapshot.refresh()
+        XCTAssertNotNil(snapshot.errorMessage)
+        var saved = first
+        saved.title = "Saved"
+        snapshot.applyCommitted(saved)
+        XCTAssertEqual(snapshot.sessions, [saved])
+        XCTAssertNotNil(snapshot.errorMessage)
+        succeeds = true
+        await snapshot.refresh()
+        XCTAssertNil(snapshot.errorMessage)
+    }
+
+    @MainActor
     func testFirstPagePreservesEditsBeforeTheCompleteCatalogAndClearsOnTransition() async throws {
         var latest = self.meeting("On disk")
         let stale = latest, more = self.meeting("Earlier", hoursLater: -1)

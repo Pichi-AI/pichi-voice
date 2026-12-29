@@ -1,8 +1,12 @@
 #if arch(arm64)
 import FluidAudio
-@testable import FluidVoice_Debug
 import Foundation
 import XCTest
+#if os(iOS)
+@testable import PichiVoiceMobile
+#else
+@testable import FluidVoice_Debug
+#endif
 
 @MainActor
 final class ParakeetInstalledIdleTests: XCTestCase {
