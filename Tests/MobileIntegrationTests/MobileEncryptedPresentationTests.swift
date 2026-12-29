@@ -174,6 +174,82 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         #endif
     }
 
+    func testTwoWindowsShareOneRetryForAnInitiallyLockedEncryptedLibrary() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let fixture = try SharedGuestNativeFixture()
+        addTeardownBlock { @MainActor in try fixture.cleanup() }
+        PrivateProfileStorage.select(fixture.guest)
+        let cipher = try MeetingRecordingCipher(profileID: fixture.guest.id, key: Data(repeating: 0x41, count: 32))
+        let writer = MeetingSessionStore(rootDirectory: fixture.guest.directory("Meetings"), encryptionCipher: cipher)
+        var saved = session(title: "Synthetic encrypted recording", concealed: true)
+        saved.profileOwnership = .guest
+        saved.state = .completed
+        try await writer.create(saved)
+        let meetings = PrivateProfileMeetingStore()
+        let keyRequested = expectation(description: "The first attempt waits for the local recording key")
+        let retry = expectation(description: "Unlock retries the local key")
+        let ready = expectation(description: "Startup checks resources after opening the guest library")
+        let gate = AsyncStream<Void>.makeStream()
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
+        let account = AccountSessionService(configuration: nil, browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(), credentials: SavedAccountUnusedCredentials())
+        var attempts = 0, checks = 0
+        let required = MobileRequiredResources(prepareSpeech: {
+            checks += 1
+            if checks == 1 { ready.fulfill() }
+        }, speakerStore: { _ in nil })
+        let services = AppServices(
+            store: meetings,
+            settings: fixture.settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            recordingCipher: { profile in
+                XCTAssertEqual(profile.id, cipher.profileID)
+                attempts += 1
+                if attempts == 1 {
+                    keyRequested.fulfill()
+                    for await _ in gate.stream {}
+                    throw MeetingRecordingCipher.Failure.unavailableKey
+                }
+                if attempts == 2 { retry.fulfill() }
+                return cipher
+            },
+            requiredResources: required,
+            wordDictionary: { dictionary })
+        let initial = Task { await services.signalUIReady() }
+        addTeardownBlock { @MainActor in
+            gate.continuation.finish()
+            await initial.value
+            await services.shutdownForTermination()
+            await meetings.finishProfileTransition()
+        }
+        await fulfillment(of: [keyRequested], timeout: 8)
+        XCTAssertFalse(services.hasRestoredAccount)
+        XCTAssertEqual(checks, 0)
+        let waiting = expectation(description: "Both windows receive the same protected-data notification")
+        waiting.expectedFulfillmentCount = 2
+        let unlocks = (0..<2).map { _ in
+            Task { @MainActor in
+                waiting.fulfill()
+                await services.protectedDataDidBecomeAvailable()
+            }
+        }
+        await fulfillment(of: [waiting], timeout: 5)
+        gate.continuation.finish()
+        await initial.value
+        for unlock in unlocks { await unlock.value }
+        await fulfillment(of: [retry, ready], timeout: 8)
+        XCTAssertTrue(services.hasRestoredAccount)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(checks, 1)
+        let history = try await meetings.loadHistoryList()
+        XCTAssertEqual(history.map(\.id), [saved.id])
+        XCTAssertEqual(history.first?.displayTitle, saved.displayTitle)
+        #endif
+    }
+
     /// A signed-in person sees the saved profile at once. The server's answer comes afterwards.
     func testSavedAccountOpensBeforeTheServerAnswers() async throws {
         #if !targetEnvironment(simulator)
