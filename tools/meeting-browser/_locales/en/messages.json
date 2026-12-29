@@ -1,0 +1,125 @@
+{
+  "description": {
+    "message": "Check your microphone and meeting status in Chrome and send changes to Pichi Voice on your Mac."
+  },
+  "actionTitle": {
+    "message": "Pichi Voice"
+  },
+  "check": {
+    "message": "Check this tab"
+  },
+  "retry": {
+    "message": "Check again"
+  },
+  "choose": {
+    "message": "Select this meeting"
+  },
+  "selected": {
+    "message": "Meeting selected"
+  },
+  "checking": {
+    "message": "Checking this tab…"
+  },
+  "idleTitle": {
+    "message": "No meeting detected"
+  },
+  "idleHint": {
+    "message": "Open a call in Google Meet, Yandex Telemost, Kontur Talk, Microsoft Teams or Zoom, then check this tab again."
+  },
+  "lobbyTitle": {
+    "message": "Waiting for you to join"
+  },
+  "lobbyHint": {
+    "message": "Join the call to see the microphone status. A preview does not count as a meeting."
+  },
+  "unclearTitle": {
+    "message": "Controls unavailable"
+  },
+  "unclearHint": {
+    "message": "Show the meeting controls and check again. If you are recording, use the microphone button in Pichi Voice on your Mac."
+  },
+  "muted": {
+    "message": "Microphone off"
+  },
+  "unmuted": {
+    "message": "Microphone on"
+  },
+  "unknownMic": {
+    "message": "Microphone unknown"
+  },
+  "participants": {
+    "message": "Participants"
+  },
+  "speakers": {
+    "message": "Speaking now"
+  },
+  "sharing": {
+    "message": "Sharing your screen"
+  },
+  "desktop": {
+    "message": "Mac connection"
+  },
+  "online": {
+    "message": "Delivered"
+  },
+  "offline": {
+    "message": "Not confirmed"
+  },
+  "pending": {
+    "message": "Checking…"
+  },
+  "konturChooseHint": {
+    "message": "Choose this tab and check the microphone link in Pichi Voice on your Mac. Kontur Talk requires a compatible app version."
+  },
+  "konturSelectedHint": {
+    "message": "Tab selected. Check microphone sync in Pichi Voice on your Mac. To speak privately, pause microphone recording in the app."
+  },
+  "chooseHint": {
+    "message": "Select this tab so Pichi Voice can follow its microphone in the background. Check the recording indicator on your Mac."
+  },
+  "selectedHint": {
+    "message": "This tab sent its status to Pichi Voice. Use the Mac app to start recording or pause your microphone."
+  },
+  "multipleHint": {
+    "message": "More than one meeting is open. Leave other calls before selecting this one. Control your recording in the Mac app."
+  },
+  "offlineHint": {
+    "message": "Open Pichi Voice on your Mac and enable browser detection. Until delivery is confirmed, use the microphone control in the app."
+  },
+  "basicHint": {
+    "message": "Check the meeting status here. Use the microphone control in the Mac app for this service."
+  },
+  "staleHint": {
+    "message": "The meeting changed. Check this tab again before selecting it."
+  },
+  "privacyTitle": {
+    "message": "What does Pichi Voice share?"
+  },
+  "privacyText": {
+    "message": "On supported sites, the extension checks the room address, call controls and activity indicators. It sends status, counts, timing and temporary identifiers only to the local Mac app. It does not record audio or video, read chat or send names or links."
+  },
+  "privacyApp": {
+    "message": "The Mac app has separate recording, sharing and diagnostic settings."
+  },
+  "help": {
+    "message": "Support"
+  },
+  "meter": {
+    "message": "Meeting details"
+  },
+  "googleMeet": {
+    "message": "Google Meet"
+  },
+  "yandexTelemost": {
+    "message": "Yandex Telemost"
+  },
+  "konturTalk": {
+    "message": "Kontur Talk"
+  },
+  "microsoftTeams": {
+    "message": "Microsoft Teams"
+  },
+  "zoom": {
+    "message": "Zoom"
+  }
+}

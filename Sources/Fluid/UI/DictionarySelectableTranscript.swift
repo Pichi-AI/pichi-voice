@@ -1042,8 +1042,12 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         // onBeginEdit can schedule a SwiftUI update in the same event cycle.
         // Restore focus only for this still-current editor after that update.
         DispatchQueue.main.async { [weak self, weak field] in
-            guard let self, let field, self.inlineEditor === field, self.isFieldOpen else { return }
-            self.window?.makeFirstResponder(field)
+            // AppKit selects all again when an already editing field becomes first
+            // responder. A first keystroke or marked text may already be there.
+            guard let self, let field, self.inlineEditor === field, self.isFieldOpen,
+                  let window = self.window, field.currentEditor() == nil,
+                  window.firstResponder === self || window.firstResponder === window else { return }
+            window.makeFirstResponder(field)
         }
         self.needsDisplay = true
         return true
