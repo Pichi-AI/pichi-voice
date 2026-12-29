@@ -10639,7 +10639,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Приложение может сразу удалить аудио и видео звонков прошлых записей без возможности восстановления. Текст сохранится."
+                  "value": "Приложение может сразу удалить аудио и видео звонков из прошлых записей без возможности восстановления. Текст сохранится."
                 }
               }
             }
@@ -33596,13 +33596,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Includes past meetings. Video and transcripts are kept separately."
+            "value": "Includes past meetings and their call videos. Transcripts and videos whose source you chose are kept separately."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Включая прошедшие встречи. Видео и расшифровки хранятся отдельно."
+            "value": "Включая прошедшие встречи и видео звонков. Расшифровки и видео с выбранным вами источником хранятся отдельно."
           }
         }
       }
