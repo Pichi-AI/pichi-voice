@@ -73,7 +73,7 @@ function channel() {
 function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
     const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
     const controls = channel();
-    let activeTabs = [{ ...sender.tab, active: true }], delayed, delayedResample;
+    let activeTabs = [{ ...sender.tab, active: true }], delayed, delayedResample, delayedCheck;
     const lifecycle = { onRemoved: channel(), onReplaced: channel(), onUpdated: channel() };
     const chrome = {
         tabs: { ...lifecycle, async query(query) {
@@ -81,6 +81,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
             return activeTabs;
         }, sendMessage(id, body, target) {
             calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
+            if (body.confirmStage && delayedCheck) return delayedCheck;
             if (body.resample && delayedResample) return delayedResample;
             if (delayed) return delayed;
             let result;
@@ -127,6 +128,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
     return {
         ports, hosts, sent, time, controls, calls, digests, lifecycle, routes: scope.PichiMeetingRoutes,
         setOffline(value) { runtime.offline = value; },
+        holdConfirmation(value) { delayedCheck = value; },
         holdResample(value) { delayedResample = value; },
         panel, show(tabs) { activeTabs = tabs; }, delay(value) { delayed = value; },
         async click(tab = { ...sender.tab, active: true }) {
@@ -1988,4 +1990,69 @@ test('repeated closes during initial Kontur verification retain the earliest tim
     }
     await settle({ host });
     assert.deepEqual(host.sent.map(x => [x.sequence, x.sampledAtMs - epoch]), [[1, 0], [5, 40]]);
+});
+
+test('a brief loss and return of controls while awaiting an ACK does not erase the first close', async t => {
+    for (const gap of [false, true]) {
+        const host = worker(t, { autoReply: false });
+        const href = 'https://team.ktalk.ru/Verified';
+        const send = (n, state) => host.deliver({ ...packet(n, state, session(1), host.time.Date.now() - epoch),
+            provider: 'kontur-talk' }, { ...sender, url: href });
+        send(1, openMic);
+        await host.flush();
+        const first = host.ports[0];
+        host.time.advance(10);
+        send(2, call);
+        host.time.advance(20);
+        send(3, empty);
+        host.time.advance(10);
+        send(4, openMic);
+        if (gap) {
+            host.time.advance(70);
+            await host.flush();
+        } else first.onMessage.fire({ ok: true });
+        const close = host.sent[1];
+        assert.equal(close?.mute, 'muted');
+        assert.equal(close.sampledAtMs, epoch + 10);
+        assert.equal(close.sequence, 2);
+        assert.equal(close.pinned, false);
+        const later = host.ports.at(-1);
+        later.onMessage.fire({ ok: true });
+        later.onMessage.fire({ ok: true });
+        if (!gap) assert.deepEqual(host.sent.map(x => x.mute), ['unmuted', 'muted', 'unknown', 'unmuted']);
+        else assert.deepEqual(host.sent.map(x => x.mute), ['unmuted', 'muted']);
+    }
+});
+
+test('a competing room still waiting for its live document forbids selection and revokes the old choice', async t => {
+    for (const initiallyChosen of [true, false]) {
+        const page = tab(t, { href: 'https://team.ktalk.ru/Room', snapshot: call });
+        await settle(page);
+        if (initiallyChosen) assert.equal(await page.host.click(), true);
+        await settle(page);
+        const host = page.host;
+        const peer = { ...sender, url: 'https://other.ktalk.ru/Room', origin: 'https://other.ktalk.ru',
+            documentId: 'peer', tab: { ...sender.tab, id: 991 } };
+        let finish;
+        host.holdConfirmation(new Promise(resolve => { finish = resolve; }));
+        const other = { ...packet(1, call, session(3)), provider: 'kontur-talk' };
+        host.deliver({ navigated: other }, peer);
+        const conflict = await host.panel({ panel: 'read' });
+        assert.equal(conflict.multiple, true);
+        assert.equal(conflict.selected, false);
+        assert.equal(conflict.selectable, null);
+        assert.equal(await host.panel({ select: session(1) }), false);
+        page.snapshot = openMic;
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(host.sent.at(-1).pinned, false);
+        finish('other/Room');
+        await settle(page);
+        assert.equal(host.sent.at(-1).session, session(3));
+        assert.equal(host.sent.at(-1).pinned, false);
+        host.deliver({ navigated: { ...other, ...empty, sequence: 2 } }, peer);
+        await settle(page);
+        assert.equal((await host.panel({ panel: 'read' })).selected, false);
+    }
 });
