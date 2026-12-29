@@ -73,13 +73,20 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
         }
     }
 
-    func stop() async {
+    /// A terminal call event can arrive well before the user stops the recorder.
+    /// Close admission synchronously. The observation owner still joins the task on stop.
+    @discardableResult
+    func retire() -> Task<Void, Never>? {
         let pending = self.lock.withLock {
             self.stopped = true
             return self.pending
         }
         pending?.cancel()
-        await pending?.value
+        return pending
+    }
+
+    func stop() async {
+        await self.retire()?.value
     }
 
     func takeTimeline() -> MeetingCallSpeakerTimeline? {

@@ -196,6 +196,11 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             try token.start()
             XCTAssertEqual(states.states, [.muted])
             func poll(_ label: String, _ frame: Int) async {
+                if scenario == "end" {
+                    probe.configure([42: (label, frame)])
+                    service.pollOnce()
+                    return
+                }
                 let read = expectation(description: "Window \(scenario)")
                 probe.onRead = { _ in read.fulfill() }
                 probe.configure([42: (label, frame)])
@@ -218,6 +223,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             await token.stop()
             await service.shutdown()
             source.stop()
+            if scenario == "end" { XCTAssertTrue(probe.visited.isEmpty) }
             XCTAssertEqual(states.states, scenario == "confirmed" ? [.muted, .unmuted] : [.muted], scenario)
         }
     }
@@ -268,8 +274,14 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             clock.set(scenario == "early" ? 9.99 : 11)
             if scenario == "conflict" { observer.receiveBrowser(try evidence(BrowserMuteFixture(), 1)) }
             XCTAssertNotEqual(states.states.last, .unmuted, "Elapsed time cannot grant microphone access")
-            await poll(scenario == "noControls" ? nil : "Turn off microphone", frame: scenario == "replaced" ? 2 : 1)
+            if scenario == "ended" {
+                probe.configure([42: ("Turn off microphone", 1)])
+                observer.requestPoll()
+            } else {
+                await poll(scenario == "noControls" ? nil : "Turn off microphone", frame: scenario == "replaced" ? 2 : 1)
+            }
             await observer.stop()
+            if scenario == "ended" { XCTAssertEqual(probe.visited, [42, 42]) }
             let expected: MeetingMicrophoneMuteState = scenario == "manual" ? .manuallyMuted : scenario == "recover" ? .unmuted : .muted
             XCTAssertEqual(states.states.last, expected, scenario)
             control.finish()
@@ -431,6 +443,123 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         await observation.stop()
         XCTAssertEqual(states.states, [.unmuted, .muted])
         await service.shutdown()
+    }
+
+    @MainActor
+    func testEndedPageCannotReadNamesFromReopenedRoomBeforeFirstWindowProbe() async throws {
+        for provider in ["google-meet", "yandex-telemost"] {
+            for pinned in [true, false] {
+                let page = BrowserMuteFixture(provider)
+                let google = provider == "google-meet"
+                let source = MeetingBrowserSignals(transport: nil)
+                let probe = BindingProbe(
+                    bundle: BrowserMuteFixture.chrome,
+                    url: google ? "https://meet.google.com/abc-defg-hij" : "https://telemost.yandex.ru/j/12345678901234",
+                    leave: google ? "Leave call" : "Выйти из встречи"
+                )
+                let time = TileBindingClock()
+                let speakers = MeetingCallSpeakerMonitor(sessionID: UUID(), clock: { time.now }, readPage: { _, _, _ in
+                    _ = time.recordRead()
+                    return [.init(name: "Different call", isSpeaking: true)]
+                })
+                let application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+                let states = BindingStates([])
+                let observer = MeetingModuleMicrophoneObserver(
+                    application: application,
+                    snapshot: MeetingCommunicationModuleHost.snapshot,
+                    probe: probe,
+                    speakers: speakers,
+                    handler: { states.append($0) }
+                )
+                let token = UUID()
+                source.start {}
+                source.receive(42, data: page.event(1, "muted", pinned: pinned))
+                let initial = source.observeMicrophone(id: token, application: application) { observer.receiveBrowser($0) }
+                observer.start(browser: try XCTUnwrap(initial))
+                source.receive(42, data: page.event(2, "unknown", phase: "ended"))
+                source.receive(42, data: BrowserMuteFixture(provider).event(1, "unmuted", pinned: true))
+                probe.configure([42: (google ? "Turn off microphone" : "Выключить микрофон", 2)])
+                observer.requestPoll()
+                observer.requestPoll()
+                await observer.stop()
+                await speakers.joinCurrentRead()
+                XCTAssertEqual(probe.visited, [], "The retired call must no longer probe the window")
+                XCTAssertEqual(time.reads, 0)
+                XCTAssertEqual(states.states, [.muted])
+                await speakers.stop()
+                XCTAssertNil(speakers.takeTimeline())
+                source.removeMicrophone(id: token)
+                source.stop()
+            }
+        }
+    }
+
+    @MainActor
+    func testEndingTheBoundCallCancelsPendingNamesAndPreservesEarlierSpeech() async throws {
+        let source = MeetingBrowserSignals(transport: nil)
+        let page = BrowserMuteFixture()
+        let application = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let clock = TileBindingClock()
+        let names = MeetingCallSpeakerMonitor(sessionID: UUID(), clock: { clock.now })
+        let states = BindingStates([])
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: BindingProbe(),
+            speakers: names,
+            handler: { states.append($0) }
+        )
+        let id = UUID()
+        source.start {}
+        source.receive(42, data: page.event(1, "unmuted", pinned: true))
+        let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
+        observer.start(browser: try XCTUnwrap(initial))
+        for second in 0...3 {
+            clock.set(100 + Double(second))
+            names.request { [.init(name: "Earlier", isSpeaking: true)] }
+            await names.joinCurrentRead()
+        }
+        let started = AsyncStream<Void>.makeStream()
+        let pending = AsyncStream<Void>.makeStream()
+        clock.set(104)
+        names.request {
+            started.continuation.yield()
+            for await _ in pending.stream { break }
+            XCTAssertTrue(Task.isCancelled)
+            return [.init(name: "Earlier", isSpeaking: true)]
+        }
+        for await _ in started.stream { break }
+        source.receive(42, data: page.event(2, "unknown", phase: "ended"))
+        // Drain only the microphone queue. The recorder still owns the speaker worker.
+        await observer.stop()
+        pending.continuation.finish()
+        started.continuation.finish()
+        await names.joinCurrentRead()
+        names.setPaused(true)
+        names.setPaused(false)
+        clock.set(105)
+        names.request { XCTFail("An ended room cannot start another speaker read"); return [] }
+        await names.joinCurrentRead()
+        await names.stop()
+        XCTAssertEqual(names.takeTimeline()?.turns, [.init(name: "Earlier", start: 100, end: 103)])
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+        source.removeMicrophone(id: id)
+        source.stop()
+    }
+
+    func testCancelledSpeakerReadStopsBeforeTheNextAccessibilityQuery() async throws {
+        let task = Task.detached {
+            var reader = MeetingMuteControlLocator.Reader()
+            let nodes = reader.nodesRemaining
+            let attributes = reader.attributesRemaining
+            let fixture = AXUIElementCreateApplication(999_999)
+            withUnsafeCurrentTask { $0?.cancel() }
+            XCTAssertThrowsError(try reader.visit()) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertThrowsError(try reader.value(fixture, kAXTitleAttribute as String)) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(reader.nodesRemaining, nodes)
+            XCTAssertEqual(reader.attributesRemaining, attributes)
+        }
+        try await task.value
     }
 
     func testOnlyBoundBrowserDocumentSuppliesTilesAndStopRetiresReader() async throws {

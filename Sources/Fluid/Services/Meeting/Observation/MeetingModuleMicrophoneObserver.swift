@@ -26,6 +26,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var pendingPage: MeetingBrowserMuteSample?
     private var unverifiedMute: MeetingBrowserMuteSample?
     private var boundPage: MeetingBrowserMuteSample?
+    private var pageEnded: Bool { (self.boundPage ?? self.unverifiedMute)?.signal.phase == .ended }
     private var pageMuted = false
     private var pageConfirmedByWindow = false
     private var lastCompetingPage: UInt64?
@@ -110,6 +111,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 if signal.phase == .ended {
                     self.pendingPage = nil
                     self.unverifiedMute = sample
+                    self.speakers?.retire()
                     return
                 }
             }
@@ -145,6 +147,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         }
         let previous = self.boundPage
         self.boundPage = sample
+        // A new document can reuse the room URL. Neither an outstanding AX
+        // read nor a resumed recorder may carry naming across that boundary.
+        if signal.phase == .ended { self.speakers?.retire() }
         if signal.phase == .ended || signal.mute == .muted {
             self.pageMuted = true
             self.observePageMute(sample, now: now)
@@ -174,7 +179,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     func requestPoll() {
         self.queue.async {
-            guard self.running else { return }
+            guard self.running, !self.pageEnded else { return }
             if let rendered = self.rendered { rendered.requestPoll(); return }
             if self.transition.temporaryUnmute, let application = self.application, let window = self.windowID,
                !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) {
@@ -210,7 +215,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.probe.request(application: target, boundWindowID: self.windowID, boundDocument: self.document,
                            allowFocusedBrowserWindow: self.selection != nil || self.windowID != nil, modules: self.modules) { [weak self] rows in
             self?.queue.async { [weak self] in
-                guard let self, self.running, generation == self.generation else { return }
+                guard let self, self.running, generation == self.generation, !self.pageEnded else { return }
                 guard let rows else { self.probeFailures += 1; self.pending = false; return }
                 let valid = rows.filter { row in
                     row.snapshot.processID == target.processID && row.snapshot.bundleIdentifier == target.bundleIdentifier
@@ -312,7 +317,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {
         self.queue.async {
-            guard self.running else { return }
+            guard self.running, !self.pageEnded else { return }
             if let rendered = self.rendered { rendered.handleSharedPTT(event); return }
             let now = self.hostTime()
             switch event {
