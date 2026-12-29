@@ -31,8 +31,10 @@ final class MeetingVideoDownloadTests: XCTestCase {
 
     private func originals() throws -> [String: Data] {
         let tracks = self.directory.appendingPathComponent("tracks")
-        let names = try FileManager.default.contentsOfDirectory(atPath: tracks.path)
-        return try Dictionary(uniqueKeysWithValues: names.map { ($0, try Data(contentsOf: tracks.appendingPathComponent($0))) })
+        let files = try FileManager.default.subpathsOfDirectory(atPath: tracks.path).filter {
+            try tracks.appendingPathComponent($0).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }
+        return try Dictionary(uniqueKeysWithValues: files.map { ($0, try Data(contentsOf: tracks.appendingPathComponent($0))) })
     }
 
     private func downloads() throws -> [String] {
