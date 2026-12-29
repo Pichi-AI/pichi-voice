@@ -22,6 +22,16 @@ Cloud speech or text providers process content you send to them under their poli
 
 Optional location or other protected capabilities have their own product settings and OS permissions. Grant only the capabilities you want to use.
 
+### Calendar connections on Mac
+
+In builds with direct connections, you can sign in to Google Calendar, Outlook or Yandex Calendar from Pichi Meet. Apple Calendar is a separate choice. You can record without connecting any calendar.
+
+Pichi Voice asks the service for read access to the calendar list and events. It lists available calendars after sign-in and reads events only from calendars you select. The provider receives calendar identifiers and the requested time range. The app checks invitation fields, including times, locations, descriptions and conference links, on your Mac to find video meetings. It cannot edit events or send invitations.
+
+Only events with a link to a specific meeting room appear. When a recording matches a room, or you choose the event yourself, the app can keep its title, time, room reference and an opaque identifier with that recording. It does not copy the invitation body or guest list from a direct connection. Calendar information can appear in the recording title, so review the title before sharing.
+
+Connection credentials are stored in the Mac Keychain for the current profile. Disconnect in Pichi Meet to stop reads and remove the local credential. If removal fails, access stays paused while you retry. Use **Manage access** at the provider to revoke permission there. Existing recording titles and links remain in your local history until you change or remove them.
+
 ### Saving and sharing a meeting
 
 Choosing a window for local video does not upload it. When you explicitly save a meeting to Pichi,
@@ -60,6 +70,10 @@ An analytics-enabled build may also ask two short questions: how likely you are 
 When a transcript is ready, an analytics-enabled build may ask how the recording turned out, in a small floating window and on the page of the meeting. Nothing is sent unless you press **Send**; a comment is optional. The rating goes to the same PostHog project and the team's Slack channel with the call service, the app version and the platform. It contains no recording, transcript, meeting title or participants, gets a new random ID and is not linked to your usage analytics. It does not depend on **Share daily usage** or **Share detailed analytics**. The list of meetings already rated or dismissed stays on your Mac.
 
 ## Meeting microphones
+
+If computer sound is off, the microphone records independently of the mute button in a call. Switch the microphone off in Pichi Voice if you want a silent video. With a microphone-free screen recording, any selected computer sound is part of the movie and remains until you delete the recording. An exported copy stays where you saved it.
+
+Window capture follows the chosen window. A change of title stops capture, but two browser tabs can use the same title. For privacy, keep the tab you want in its own window. Capturing an entire display or application can include other visible content.
 
 Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.
 

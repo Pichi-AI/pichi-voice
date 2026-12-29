@@ -8,6 +8,11 @@ struct MeetingDirectCalendarControls: View {
     @Environment(\.theme) private var theme
     @State private var removing: DirectCalendarAccount?
     @State private var enrollment: Task<Void, Never>?
+    @State private var presenter = PresentationWindow()
+
+    private final class PresentationWindow {
+        weak var window: NSWindow?
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
@@ -23,7 +28,14 @@ struct MeetingDirectCalendarControls: View {
                                 .fluidAction()
                         } else {
                             Button("Connect directly") {
-                                self.enrollment = Task { await self.connection.connectDirect(provider) }
+                                let source = self.presenter
+                                self.enrollment = Task { @MainActor in
+                                    // The attachment callback is scheduled by AppKit on the first layout.
+                                    // Capture the originating view, then take its window before leaving MainActor.
+                                    if source.window == nil { await Task.yield() }
+                                    guard !Task.isCancelled else { return }
+                                    await self.connection.connectDirect(provider, presenting: source.window)
+                                }
                             }
                             .fluidAction()
                             .disabled(self.connection.connecting != nil || self.connection.isConnecting)
@@ -52,6 +64,7 @@ struct MeetingDirectCalendarControls: View {
                 self.accountRow(account)
             }
         }
+        .background(ReleaseHighlightsWindowReader { self.presenter.window = $0 })
         .onDisappear { self.enrollment?.cancel() }
         .alert(
             "Disconnect this calendar account?",

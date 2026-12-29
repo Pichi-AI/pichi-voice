@@ -23,7 +23,7 @@ final class MeetingCalendarConnection: ObservableObject {
     let clients: [DirectCalendarProvider: DirectCalendarClient]
     private let provider: any MeetingCalendarProviding
     private let settings: SettingsStore
-    private let browser: any AccountBrowserAuthenticating
+    private let makeBrowser: @MainActor (NSWindow?) -> any AccountBrowserAuthenticating
     private let makeReader: (DirectCalendarAccount, DirectCalendarClient?) -> DirectCalendarReader
     private var readers: [UUID: DirectCalendarReader] = [:]
     private var pending: Task<Void, Never>?
@@ -33,13 +33,17 @@ final class MeetingCalendarConnection: ObservableObject {
         provider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(),
         settings: SettingsStore? = nil,
         clients: [DirectCalendarProvider: DirectCalendarClient] = [:],
-        browser: (any AccountBrowserAuthenticating)? = nil,
+        makeBrowser: (@MainActor (NSWindow?) -> any AccountBrowserAuthenticating)? = nil,
         makeReader: ((DirectCalendarAccount, DirectCalendarClient?) -> DirectCalendarReader)? = nil
     ) {
         self.provider = provider
         self.settings = settings ?? .shared
         self.clients = clients
-        self.browser = browser ?? AccountSystemBrowser()
+        self.makeBrowser = makeBrowser ?? { window in
+            AccountSystemBrowser(presentationAnchor: { [weak window] in
+                Self.presentationWindow(from: window)
+            })
+        }
         self.makeReader = makeReader ?? { account, client in
             let service = PrivateProfileStorage.current.credentialService
             let vault = DirectCalendarKeychain(service: service, account: account.id)
@@ -117,20 +121,34 @@ final class MeetingCalendarConnection: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    func connectDirect(_ provider: DirectCalendarProvider) async {
+    /// A SwiftUI pop-up is a child window. While another app is active both
+    /// application-level window references can be nil, including for AX presses.
+    static func presentationWindow(from source: NSWindow?) -> NSWindow? {
+        func available(_ window: NSWindow) -> Bool {
+            window.isVisible && !window.isMiniaturized && window.alphaValue > 0.01
+        }
+        if let source {
+            guard available(source) else { return nil }
+            return source
+        }
+        return NSApp.windows.first { MainWindowIdentity.matches($0) && available($0) }
+    }
+
+    func connectDirect(_ provider: DirectCalendarProvider, presenting window: NSWindow? = nil) async {
         guard !self.suspended, self.pending == nil, let client = self.clients[provider] else { return }
         self.directError = nil
         self.connecting = provider
         let number = (self.accounts.filter { $0.provider == provider }.map(\.number).max() ?? 0) + 1
         let account = DirectCalendarAccount(id: UUID(), provider: provider, number: number)
         let reader = self.makeReader(account, client)
+        let browser = self.makeBrowser(window)
         let task = Task {
             defer {
                 self.pending = nil
                 self.connecting = nil
             }
             do {
-                let sources = try await reader.connect(browser: self.browser)
+                let sources = try await reader.connect(browser: browser)
                 try Task.checkCancellation()
                 guard !self.suspended else { throw CancellationError() }
                 try self.save(self.accounts + [account])
@@ -142,12 +160,30 @@ final class MeetingCalendarConnection: ObservableObject {
                     return
                 }
                 if !Task.isCancelled, !(error is CancellationError), error as? AccountError != .cancelled {
-                    self.directError = "Couldn’t connect. Try again."
+                    self.directError = Self.signInMessage(error)
                 }
             }
         }
         self.pending = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    static func signInMessage(_ error: Error) -> String {
+        if let issue = error as? AccountSystemBrowser.PresentationFailure {
+            switch issue {
+            case .missingWindow: return "Open the Pichi Voice window before connecting a calendar."
+            case .invalidContext: return "Close the calendar window and open it again to sign in."
+            case .refused, .browserUnavailable: return "macOS couldn’t open the sign-in window. Check your default browser."
+            }
+        }
+        switch error as? AccountError {
+        case .invalidCallback, .invalidState: return "Couldn’t confirm the sign-in response. Start again."
+        case .credentialsUnavailable: return "Couldn’t save calendar access in Keychain."
+        case .permissionDenied: return "No readable calendars. Check the permissions for this account."
+        case .networkUnavailable: return "Calendar service unavailable. Check your connection."
+        case .reauthenticationRequired, .invalidToken: return "Calendar sign-in expired. Sign in again."
+        default: return "Couldn’t connect. Try again."
+        }
     }
 
     func cancelConnection() {

@@ -231,7 +231,7 @@ enum DirectCalendarFixtures {
     }
 
     static func connection(http: any AccountHTTPRequesting, apple: CalendarTestApple, browser: CalendarTestBrowser, vault: CalendarTestCredentials, settings: SettingsStore) -> MeetingCalendarConnection {
-        MeetingCalendarConnection(provider: apple, settings: settings, clients: self.clients, browser: browser) { account, client in
+        MeetingCalendarConnection(provider: apple, settings: settings, clients: self.clients, makeBrowser: { _ in browser }) { account, client in
             DirectCalendarReader(account: account, client: client, credentials: vault, http: http)
         }
     }
@@ -408,7 +408,7 @@ final class DirectCalendarTests: XCTestCase {
         let outlook = CalendarTestHTTP([Fixture.token, #"{"value":[{"id":"layer","name":"Work"}]}"#, graphRoom])
         let telemost = Fixture.yandex.replacingOccurrences(of: "telemost.yandex.ru/j/1234567890", with: "meet.google.com/abc-defg-hij")
         let yandex = CalendarTestHTTP([Fixture.token, #"{"items":[{"calendar_id":"layer","name":"Team"}]}"#, telemost])
-        let connection = MeetingCalendarConnection(provider: apple, settings: settings, clients: Fixture.clients, browser: CalendarTestBrowser()) { account, client in
+        let connection = MeetingCalendarConnection(provider: apple, settings: settings, clients: Fixture.clients, makeBrowser: { _ in CalendarTestBrowser() }) { account, client in
             let http = account.provider == .google ? google : (account.provider == .outlook ? outlook : yandex)
             return DirectCalendarReader(account: account, client: client, credentials: CalendarTestCredentials(), http: http)
         }
@@ -547,7 +547,7 @@ final class DirectCalendarTests: XCTestCase {
         let apple = CalendarTestApple()
         apple.permission = .granted
         let browser = CalendarTestBrowser()
-        let connection = MeetingCalendarConnection(provider: apple, settings: Fixture.settings(), browser: browser)
+        let connection = MeetingCalendarConnection(provider: apple, settings: Fixture.settings(), makeBrowser: { _ in browser })
         await connection.refresh()
         for provider in DirectCalendarProvider.allCases { await connection.connectDirect(provider) }
         let events = await connection.invitations(from: self.start, to: self.end)

@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import AppKit
+import AuthenticationServices
 import SwiftUI
 import XCTest
 
@@ -123,6 +124,75 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         await connection.refresh()
         XCTAssertEqual(connection.access, .denied)
         XCTAssertEqual(changes, 2, "Access taken away in System Settings is shown")
+    }
+
+    func testEachCalendarActionPassesItsOwnWindowToAnEphemeralAuthenticationSession() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let apple = CalendarTestApple()
+        let http = CalendarTestHTTP([])
+        var origins = [NSWindow?]()
+        var presented = [NSWindow?]()
+        let connection = MeetingCalendarConnection(
+            provider: apple,
+            settings: DirectCalendarFixtures.settings(),
+            clients: DirectCalendarFixtures.clients,
+            makeBrowser: { window in
+                origins.append(window)
+                return AccountSystemBrowser(presentationAnchor: { MeetingCalendarConnection.presentationWindow(from: window) }) { session in
+                    XCTAssertTrue(session.prefersEphemeralWebBrowserSession)
+                    presented.append(session.presentationContextProvider?.presentationAnchor(for: session))
+                    return false
+                }
+            },
+            makeReader: { account, client in
+                DirectCalendarReader(account: account, client: client, credentials: CalendarTestCredentials(), http: http)
+            }
+        )
+        let controls = MeetingDirectCalendarControls(connection: connection, showSelection: true)
+        let host = PichiMeetingUIHost(VStack { controls; Spacer() }, size: NSSize(width: 560, height: 680))
+        defer { host.close() }
+        for (index, provider) in DirectCalendarProvider.allCases.enumerated() {
+            let id = "meeting.calendar.connect." + provider.rawValue
+            _ = await host.settle(timeout: 3) { AccessibilityTree.element(id, under: host.view) != nil }
+            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(id, under: host.view)))
+            _ = await host.settle(timeout: 3) { presented.count > index && connection.connecting == nil }
+            XCTAssertEqual(origins.count, index + 1)
+            XCTAssertEqual(presented.count, index + 1)
+            XCTAssertTrue(origins.last.flatMap { $0 } === host.window, "Wrong button window for \(provider)")
+            XCTAssertTrue(presented.last.flatMap { $0 } === host.window, "Wrong browser window for \(provider)")
+            XCTAssertEqual(connection.directError, MeetingCalendarConnection.signInMessage(AccountSystemBrowser.PresentationFailure.refused))
+        }
+        XCTAssertTrue(connection.accounts.isEmpty)
+        let requests = await http.requests
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(apple.eventsRead + apple.requests, 0)
+    }
+
+    func testClosedCalendarSurfaceCannotLaunchInAnotherWindowOrLeakAnErrorResponse() async throws {
+        let host = PichiMeetingUIHost(Text("Synthetic"), size: NSSize(width: 400, height: 200))
+        defer { host.close() }
+        host.window.orderOut(nil)
+        let browser = AccountSystemBrowser(presentationAnchor: {
+            MeetingCalendarConnection.presentationWindow(from: host.window)
+        }) { _ in
+            XCTFail("A closed settings window cannot start another session")
+            return false
+        }
+        do {
+            _ = try await browser.authenticate(url: try XCTUnwrap(URL(string: "https://example.invalid/login")), callbackScheme: "unit-test")
+            XCTFail("Expected a local presentation failure")
+        } catch let problem as AccountSystemBrowser.PresentationFailure {
+            XCTAssertEqual(problem, .missingWindow)
+        }
+        let cancelled = AccountSystemBrowser.presentationError(ASWebAuthenticationSessionError(.canceledLogin))
+        XCTAssertEqual(cancelled as? AccountError, .cancelled)
+        let invalid = AccountSystemBrowser.presentationError(ASWebAuthenticationSessionError(.presentationContextInvalid))
+        XCTAssertEqual(invalid as? AccountSystemBrowser.PresentationFailure, .invalidContext)
+        let underlying = NSError(domain: "example.invalid", code: 7, userInfo: [NSLocalizedDescriptionKey: "DO_NOT_DISPLAY"])
+        let unknown = AccountSystemBrowser.presentationError(underlying)
+        XCTAssertEqual(unknown as? AccountSystemBrowser.PresentationFailure, .browserUnavailable)
+        XCTAssertFalse(MeetingCalendarConnection.signInMessage(unknown).contains("DO_NOT_DISPLAY"))
+        XCTAssertNotEqual(MeetingCalendarConnection.signInMessage(invalid), MeetingCalendarConnection.signInMessage(unknown))
     }
 
     func testDirectProviderButtonAndCalendarSwitchReadOnlyThatCalendarWithoutApplePermission() async throws {

@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Open the Pichi Voice window before connecting a calendar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Pichi Voice window before connecting a calendar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте окно Pichi Voice и попробуйте подключить календарь ещё раз."
+          }
+        }
+      }
+    },
+    "Close the calendar window and open it again to sign in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the calendar window and open it again to sign in."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закройте окно подключения календаря и откройте его снова для входа."
+          }
+        }
+      }
+    },
+    "macOS couldn’t open the sign-in window. Check your default browser.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS couldn’t open the sign-in window. Check your default browser."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS не удалось открыть окно входа. Проверьте браузер по умолчанию."
+          }
+        }
+      }
+    },
+    "Couldn’t confirm the sign-in response. Start again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm the sign-in response. Start again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить ответ сервиса. Начните вход заново."
+          }
+        }
+      }
+    },
+    "Couldn’t save calendar access in Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save calendar access in Keychain."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить доступ к календарю в Связке ключей."
+          }
+        }
+      }
+    },
+    "No readable calendars. Check the permissions for this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No readable calendars. Check the permissions for this account."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет доступных для чтения календарей. Проверьте разрешения этого аккаунта."
+          }
+        }
+      }
+    },
+    "Calendar service unavailable. Check your connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar service unavailable. Check your connection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервис календаря недоступен. Проверьте соединение."
+          }
+        }
+      }
+    },
+    "Calendar sign-in expired. Sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar sign-in expired. Sign in again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Срок доступа к календарю истёк. Войдите снова."
+          }
+        }
+      }
+    },
     "Last recording": {
       "extractionState": "manual",
       "localizations": {
