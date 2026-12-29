@@ -10598,15 +10598,51 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
+                }
+              },
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This may permanently delete audio and call videos from earlier recordings right away. Transcripts will be kept."
+                }
+              }
+            }
           }
         },
         "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
+                }
+              },
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио и видео звонков прошлых записей без возможности восстановления. Текст сохранится."
+                }
+              }
+            }
           }
         }
       }
@@ -10615,15 +10651,51 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
+                }
+              },
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Audio and call videos older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
+                }
+              }
+            }
           }
         },
         "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
+                }
+              },
+              "iphone": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Приложение может сразу удалить аудио и видео звонков старше этого срока, даже если расшифровка неполная. Восстановить их будет нельзя. Текст сохранится."
+                }
+              }
+            }
           }
         }
       }
