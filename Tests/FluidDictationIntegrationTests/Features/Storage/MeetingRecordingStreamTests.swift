@@ -41,11 +41,22 @@ final class MeetingRecordingStreamTests: XCTestCase {
         let root = try self.makeDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MeetingSessionStore(rootDirectory: root)
-        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
-                                               machTimebaseDenominator: 1, firstPresentationTime: nil)
-        var meeting = MeetingSession(configuration: .init(
-            mode: .onlineCall, title: "Test", applicationAudioScope: .systemAudio,
-            microphone: .init(captureDeviceID: "test", displayName: "Test"), audioStorageMode: .retainedFiles), timebase: timebase)
+        let timebase = MeetingTimebaseMetadata(
+            startedHostTime: 0,
+            machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1,
+            firstPresentationTime: nil
+        )
+        var meeting = MeetingSession(
+            configuration: .init(
+                mode: .onlineCall,
+                title: "Test",
+                applicationAudioScope: .systemAudio,
+                microphone: .init(captureDeviceID: "test", displayName: "Test"),
+                audioStorageMode: .retainedFiles
+            ),
+            timebase: timebase
+        )
         let directory = try await store.sessionDirectory(for: meeting.id)
         let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
         let call = try self.feed(stream, self.application, 10..<40, channels: 2)
@@ -56,17 +67,41 @@ final class MeetingRecordingStreamTests: XCTestCase {
             let source = Stream.Source(kind)
             let extent = try MeetingRecordingLibrary.extent(of: Stream.url(in: directory), track: source.number, frames: frames)
             let path = MeetingRecordingStreamSink.relativePath
-            let audio = MeetingAudioAsset(role: .captureAnalysis, encoding: .aacLCRecordingV1, presence: .ready,
-                                          relativeFilePath: path, byteCount: extent.byteCount, sha256: extent.sha256,
-                                          sampleRate: extent.sampleRate, channelCount: extent.channelCount,
-                                          frameCount: Int64(frames.count), recordingTrack: source.number, startFrame: frames.lowerBound)
-            var chunk = MeetingAudioChunk(id: UUID(), sequence: 0, relativeFilePath: path,
+            let audio = MeetingAudioAsset(
+                role: .captureAnalysis,
+                encoding: .aacLCRecordingV1,
+                presence: .ready,
+                relativeFilePath: path,
+                byteCount: extent.byteCount,
+                sha256: extent.sha256,
+                sampleRate: extent.sampleRate,
+                channelCount: extent.channelCount,
+                frameCount: Int64(frames.count),
+                recordingTrack: source.number,
+                startFrame: frames.lowerBound
+            )
+            var chunk = MeetingAudioChunk(
+                id: UUID(),
+                sequence: 0,
+                relativeFilePath: path,
                 presentationStart: .init(value: 48_000 + frames.lowerBound, timescale: 48_000),
                 presentationEnd: .init(value: 48_000 + frames.upperBound, timescale: 48_000),
-                discontinuities: [], sha256: extent.sha256, byteCount: extent.byteCount, finalizationState: .finalized)
+                discontinuities: [],
+                sha256: extent.sha256,
+                byteCount: extent.byteCount,
+                finalizationState: .finalized
+            )
             chunk.captureAnalysisAsset = audio
-            meeting.audioTracks.append(.init(id: UUID(), kind: kind, sourceIdentifier: source.name, sourceDisplayName: source.name,
-                                             format: nil, timebase: timebase, health: .waiting, chunks: [chunk]))
+            meeting.audioTracks.append(.init(
+                id: UUID(),
+                kind: kind,
+                sourceIdentifier: source.name,
+                sourceDisplayName: source.name,
+                format: nil,
+                timebase: timebase,
+                health: .waiting,
+                chunks: [chunk]
+            ))
         }
         meeting.endedAt = meeting.startedAt.addingTimeInterval(4)
         meeting.state = .completed

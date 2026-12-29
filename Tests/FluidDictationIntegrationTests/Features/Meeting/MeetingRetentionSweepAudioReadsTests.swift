@@ -259,8 +259,13 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
             if index == 0 {
                 session.transcriptCoverageGaps = [.init(trackID: session.audioTracks[0].id, start: 0, end: 0.5, reason: .processingFailed)]
             } else {
-                session.events = [.init(id: UUID(), occurredAt: session.startedAt, kind: .transcriptCoverageIncomplete,
-                                        trackID: nil, detail: "Synthetic gap")]
+                session.events = [.init(
+                    id: UUID(),
+                    occurredAt: session.startedAt,
+                    kind: .transcriptCoverageIncomplete,
+                    trackID: nil,
+                    detail: "Synthetic gap"
+                )]
             }
             XCTAssertTrue(session.hasIncompleteTranscriptCoverage)
             try await library.store.save(session)
