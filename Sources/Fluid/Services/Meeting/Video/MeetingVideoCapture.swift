@@ -8,7 +8,7 @@ nonisolated protocol MeetingVideoCaptureStream: AnyObject, Sendable {
 }
 
 nonisolated enum MeetingVideoCaptureEvent: @unchecked Sendable {
-    /// The system captures the window. A minimized one may send no picture for long after it.
+    /// The system captures the source. A minimized window may send no picture for long after it.
     case started
     /// The time is on the host clock.
     case picture(CVPixelBuffer, capturedAt: CMTime)
@@ -18,7 +18,7 @@ nonisolated enum MeetingVideoCaptureEvent: @unchecked Sendable {
 
 nonisolated enum MeetingVideoCapture {
     /// Returns before the capture runs: starting is slow, and so its errors come as events. Any thread may send events.
-    typealias Open = @Sendable (MeetingVideoWindow, @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) throws -> any MeetingVideoCaptureStream
+    typealias Open = @Sendable (MeetingVideoSource, @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) throws -> any MeetingVideoCaptureStream
 
     /// The sound's capture does not come back after these either.
     static func finalAbsence(code: Int) -> MeetingVideoAbsence? {
@@ -29,15 +29,15 @@ nonisolated enum MeetingVideoCapture {
         }
     }
 
-    static let system = MeetingVideoSystemCapture.open(among: MeetingVideoSystemWindow.all)
+    static let system = MeetingVideoSystemCapture.open(among: MeetingVideoSystemContent.all)
 
-    /// Where a window goes in the recorded picture: whole, undistorted, as large as fits, in the middle.
+    /// Where a window or a monitor goes in the recorded picture: whole, undistorted, as large as fits, in the middle.
     /// Nil when nothing of it could be seen. Points or pixels give the same answer.
-    static func placement(of window: CGSize, in picture: CGSize = MeetingVideoEncoder.pictureSize) -> CGRect? {
-        guard window.width > 0, window.height > 0, window.width.isFinite, window.height.isFinite else { return nil }
-        let scale = min(picture.width / window.width, picture.height / window.height)
+    static func placement(of source: CGSize, in picture: CGSize = MeetingVideoEncoder.pictureSize) -> CGRect? {
+        guard source.width > 0, source.height > 0, source.width.isFinite, source.height.isFinite else { return nil }
+        let scale = min(picture.width / source.width, picture.height / source.height)
         // Color is stored once for every 2×2 pixels: an odd edge would mix with the background.
-        let width = (window.width * scale / 2).rounded() * 2, height = (window.height * scale / 2).rounded() * 2
+        let width = (source.width * scale / 2).rounded() * 2, height = (source.height * scale / 2).rounded() * 2
         guard width > 0, height > 0 else { return nil }
         return CGRect(
             x: ((picture.width - width) / 4).rounded(.down) * 2,
@@ -57,19 +57,73 @@ nonisolated protocol MeetingVideoSystemStream: AnyObject {
 
 nonisolated extension SCStream: MeetingVideoSystemStream {}
 
-/// A window that the system can capture.
 nonisolated struct MeetingVideoSystemWindow {
-    typealias Find = @Sendable (@escaping @Sendable ([Self], (any Error)?) -> Void) -> Void
-
     let window: MeetingVideoWindow
     let size: CGSize
     let makeStream: (SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
+}
+
+nonisolated struct MeetingVideoSystemDisplay {
+    let displayID: UInt32
+    let size: CGSize
+    /// The windows of the given programs are left out, also those opened later.
+    let makeStream: ([MeetingVideoSystemProgram], SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
+}
+
+nonisolated struct MeetingVideoSystemProgram: Equatable {
+    let processID: Int32
+    let bundleIdentifier: String
+}
+
+/// What the system can capture now.
+nonisolated struct MeetingVideoSystemContent {
+    typealias Find = @Sendable (@escaping @Sendable (Self, (any Error)?) -> Void) -> Void
+    typealias Subject = (
+        size: CGSize,
+        showsCursor: Bool,
+        makeStream: (SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
+    )
+
+    static let notificationCenter = "com.apple.notificationcenterui"
+
+    var windows: [MeetingVideoSystemWindow] = []
+    var displays: [MeetingVideoSystemDisplay] = []
+    var programs: [MeetingVideoSystemProgram] = []
 
     /// Minimized windows too: their capture starts at once and sends pictures when they are back.
     static let all: Find = { reply in
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
-            reply(content?.windows.compactMap(Self.init) ?? [], error)
+            reply(content.map(Self.init) ?? .init(), error)
         }
+    }
+
+    func subject(of source: MeetingVideoSource) -> Subject? {
+        switch source {
+        case let .window(window):
+            return self.windows.first { $0.window.isSameWindow(as: window) }.map { ($0.size, false, $0.makeStream) }
+        case let .display(display):
+            guard let found = self.displays.first(where: { $0.displayID == display.displayID }) else { return nil }
+            let hidden = self.programs.filter {
+                $0.processID == display.callProcessID || [display.callBundleIdentifier, Self.notificationCenter].contains($0.bundleIdentifier)
+            }
+            return (found.size, true, { try found.makeStream(hidden, $0, $1) })
+        }
+    }
+}
+
+private nonisolated extension MeetingVideoSystemContent {
+    init(_ content: SCShareableContent) {
+        self.init(
+            windows: content.windows.compactMap(MeetingVideoSystemWindow.init),
+            displays: content.displays.map { .init($0, among: content.applications) },
+            programs: content.applications.map(MeetingVideoSystemProgram.init)
+        )
+    }
+}
+
+private nonisolated extension MeetingVideoSystemProgram {
+    init(_ application: SCRunningApplication) {
+        self.init(processID: application.processID, bundleIdentifier: application.bundleIdentifier)
     }
 }
 
@@ -80,14 +134,32 @@ private nonisolated extension MeetingVideoSystemWindow {
             window: .init(windowID: window.windowID, processID: owner.processID, bundleIdentifier: owner.bundleIdentifier),
             size: window.frame.size
         ) { configuration, capture in
-            let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration, delegate: capture)
-            try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
-            return stream
+            try capture.makeSystemStream(SCContentFilter(desktopIndependentWindow: window), configuration)
         }
     }
 }
 
-/// One capture of one window. It never moves on to another window: when this one is gone, the capture has failed.
+private nonisolated extension MeetingVideoSystemDisplay {
+    init(_ display: SCDisplay, among applications: [SCRunningApplication]) {
+        self.init(displayID: display.displayID, size: display.frame.size) { hidden, configuration, capture in
+            let excluded = applications.filter { hidden.contains(.init($0)) }
+            return try capture.makeSystemStream(
+                SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: []),
+                configuration
+            )
+        }
+    }
+}
+
+private nonisolated extension MeetingVideoSystemCapture {
+    func makeSystemStream(_ filter: SCContentFilter, _ configuration: SCStreamConfiguration) throws -> SCStream {
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
+        return stream
+    }
+}
+
+/// One capture of one window or monitor. It never moves on to another: when this one is gone, the capture has failed.
 final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCaptureStream, @unchecked Sendable {
     let queue = DispatchQueue(label: "ai.pichi.voice.meeting-video-capture", qos: .utility)
     private let report: @Sendable (MeetingVideoCaptureEvent) -> Void
@@ -96,20 +168,21 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
     private var isRunning = false
     private var isOver = false
     private var place = CGRect(origin: .zero, size: MeetingVideoEncoder.pictureSize)
+    private var showsCursor = false
 
     private init(report: @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) { self.report = report }
 
-    static func open(among findWindows: @escaping MeetingVideoSystemWindow.Find, longestStart: Double = 10) -> MeetingVideoCapture.Open {
-        { window, report in
+    static func open(among findContent: @escaping MeetingVideoSystemContent.Find, longestStart: Double = 10) -> MeetingVideoCapture.Open {
+        { source, report in
             let capture = MeetingVideoSystemCapture(report: report)
-            findWindows { windows, error in capture.start(windows.first { $0.window.isSameWindow(as: window) }, error) }
+            findContent { content, error in capture.start(content.subject(of: source), error) }
             // The system leaves a request without any answer when its capture service is interrupted.
             capture.queue.asyncAfter(deadline: .now() + longestStart) { [weak capture] in capture?.giveUpStarting() }
             return capture
         }
     }
 
-    static func configuration(place: CGRect) -> SCStreamConfiguration {
+    static func configuration(place: CGRect, showsCursor: Bool) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(MeetingVideoEncoder.pictureSize.width)
         configuration.height = Int(MeetingVideoEncoder.pictureSize.height)
@@ -121,7 +194,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         // Otherwise the part of the window beyond the edge of the screen is black.
         configuration.ignoreGlobalClipSingleWindow = true
         configuration.backgroundColor = .black
-        configuration.showsCursor = false
+        configuration.showsCursor = showsCursor
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         // The curve that players expect. With the one of `itur_709` they show the picture too light.
         configuration.colorSpaceName = CGColorSpace.coreMedia709
@@ -146,12 +219,13 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         stream.stopCapture { _ in withExtendedLifetime(stream) {} }
     }
 
-    private func start(_ found: MeetingVideoSystemWindow?, _ error: (any Error)?) {
+    private func start(_ found: MeetingVideoSystemContent.Subject?, _ error: (any Error)?) {
         guard !self.lock.withLock({ self.isOver }) else { return }
         guard let found else { return self.fail(error ?? SCStreamError(.noCaptureSource)) }
         do {
             self.place = MeetingVideoCapture.placement(of: found.size) ?? self.place
-            let stream = try found.makeStream(Self.configuration(place: self.place), self)
+            self.showsCursor = found.showsCursor
+            let stream = try found.makeStream(Self.configuration(place: self.place, showsCursor: self.showsCursor), self)
             let isWanted = self.lock.withLock {
                 if !self.isOver { self.stream = stream }
                 return !self.isOver
@@ -196,14 +270,14 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         self.report(.picture(picture, capturedAt: sample.presentationTimeStamp))
     }
 
-    /// The system fits a window that has changed into the old place: whole and undistorted, but small or aside.
+    /// The system fits a source that has changed into the old place: whole and undistorted, but small or aside.
     private func follow(_ size: CGSize) {
         // A new place changes the reported size by a fraction, and rounding must not ask for another place forever.
         guard let place = MeetingVideoCapture.placement(of: size),
               abs(place.width - self.place.width) > 2 || abs(place.height - self.place.height) > 2,
               let stream = self.lock.withLock({ self.isRunning ? self.stream : nil }) else { return }
         self.place = place
-        stream.updateConfiguration(Self.configuration(place: place), completionHandler: nil)
+        stream.updateConfiguration(Self.configuration(place: place, showsCursor: self.showsCursor), completionHandler: nil)
     }
 }
 

@@ -23,7 +23,7 @@ nonisolated struct MeetingVideoSources: Sendable {
     }
 }
 
-/// Records the window of one meeting into its file.
+/// Records the call window of one meeting, or what is shared instead of it, into its file.
 ///
 /// The methods may be called from the main thread: they note the time, shut the capture and leave the rest to a queue
 /// of this meeting. A hung capture, encoder or disk therefore holds up only this video.
@@ -70,7 +70,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
     private var directory: URL?
     private var admission = MeetingVideoAdmission<CVPixelBuffer>()
     private var status: Status?
-    private var window: MeetingVideoWindow?
+    private var source: MeetingVideoSource?
     private var isPaused: Bool
     private var isOver = false
 
@@ -104,10 +104,10 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
 
     func begin(in directory: URL?) { self.queue.async { self.start(in: directory) } }
 
-    func show(_ window: MeetingVideoWindow?, absence: MeetingVideoAbsence = .windowNotFound) {
+    func show(_ source: MeetingVideoSource?, absence: MeetingVideoAbsence = .windowNotFound) {
         self.interrupt(.sourceUnavailable) {
-            self.window = window
-            if window == nil { self.show(.init(absence: absence)) }
+            self.source = source
+            if source == nil { self.show(.init(absence: absence)) }
         }
     }
 
@@ -206,7 +206,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
         self.step()
     }
 
-    private func open(_ window: MeetingVideoWindow, at now: CMTime) {
+    private func open(_ source: MeetingVideoSource, at now: CMTime) {
         self.captureCount += 1
         let id = self.captureCount
         self.isCapturing = true
@@ -219,7 +219,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
             if self.gate.pendingStops == 0 { self.gate.openCapture = id }
         }
         do {
-            let stream = try self.sources.openCapture(window) { [weak self] event in self?.receive(event, from: id) }
+            let stream = try self.sources.openCapture(source) { [weak self] event in self?.receive(event, from: id) }
             let isWanted = self.lock.withLock {
                 guard self.gate.openCapture == id else { return false }
                 self.gate.stream = stream
@@ -282,8 +282,8 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
     private func step() {
         let now = self.sources.now()
         guard !self.isOver, self.lock.withLock({ self.gate.pendingStops == 0 }) else { return self.cancelWake() }
-        if !self.isCapturing, !self.isPaused, self.file != nil, let window = self.window, self.retryAt.map({ $0 <= now }) ?? true {
-            self.open(window, at: now)
+        if !self.isCapturing, !self.isPaused, self.file != nil, let source = self.source, self.retryAt.map({ $0 <= now }) ?? true {
+            self.open(source, at: now)
         }
         for admitted in self.admission.release(at: now) where self.isCapturing {
             self.compress(admitted.picture, at: admitted.time, now: now)
@@ -395,7 +395,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
         guard let error = status.diskError else { return self.diskRefusal = nil }
         let now = self.sources.now(), refusal = self.diskRefusal ?? (now, false)
         self.diskRefusal = refusal
-        guard self.window != nil, !refusal.isShown, status.needsKeyFrame || now - refusal.since >= Self.longestQuietRefusal else { return }
+        guard self.source != nil, !refusal.isShown, status.needsKeyFrame || now - refusal.since >= Self.longestQuietRefusal else { return }
         self.diskRefusal?.isShown = true
         self.log("disk", Int(error))
         self.show(.init(absence: .failed))

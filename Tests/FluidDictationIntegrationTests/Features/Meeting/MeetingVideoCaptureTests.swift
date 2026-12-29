@@ -62,7 +62,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         for (listed, asked) in [("", window.bundleIdentifier), (window.bundleIdentifier, "")] {
             let found = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: listed)
             let wanted = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: asked)
-            let capture = SystemCapture(of: wanted, windows: [found])
+            let capture = SystemCapture(of: .window(wanted), windows: [found])
             XCTAssertEqual(capture.events, ["started"])
             XCTAssertEqual(capture.system.opened, [found])
         }
@@ -220,6 +220,53 @@ final class MeetingVideoCaptureTests: XCTestCase {
             XCTAssertEqual(configuration.pixelFormat, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
         }
     }
+
+    // MARK: - A monitor
+
+    func testOnlyTheCallProgramAndNotificationsAreLeftOutOfTheMonitor() {
+        let call = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: "")
+        let callHelper = MeetingVideoSystemProgram(processID: 43, bundleIdentifier: MeetingVideoWindowFixture.calls)
+        let notifications = MeetingVideoSystemProgram(processID: 50, bundleIdentifier: "com.apple.notificationcenterui")
+        let others = [
+            MeetingVideoSystemProgram(processID: ProcessInfo.processInfo.processIdentifier, bundleIdentifier: "ai.pichi.voice"),
+            MeetingVideoSystemProgram(processID: 77, bundleIdentifier: MeetingVideoWindowFixture.other),
+            MeetingVideoSystemProgram(processID: 78, bundleIdentifier: ""),
+        ]
+        let lists: [(programs: [MeetingVideoSystemProgram], hidden: [MeetingVideoSystemProgram])] = [
+            ([call] + others + [callHelper, notifications], [call, callHelper, notifications]), (others + [call], [call]), (others, []),
+        ]
+        for (programs, hidden) in lists {
+            let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [2, 1], programs: programs)
+            XCTAssertEqual(capture.events, ["started"])
+            XCTAssertEqual(capture.system.openedDisplays, [1])
+            XCTAssertEqual(capture.system.hidden, [hidden])
+            XCTAssertEqual(capture.system.opened, [])
+        }
+    }
+
+    func testTheWholeMonitorIsAskedForWithItsCursorAndPlacedOnce() throws {
+        let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [1], size: .init(width: 1512, height: 982))
+        let place = CGRect(x: 128, y: 0, width: 1662, height: 1080)
+        for second in 1...5 { try capture.system.send(size: .init(width: 1662.9, height: 1080), at: Double(second)) }
+        XCTAssertEqual(capture.system.places, [place])
+        for second in 6...10 { try capture.system.send(size: .init(width: 1440, height: 1080), at: Double(second)) }
+        XCTAssertEqual(capture.system.places, [place, .init(x: 240, y: 0, width: 1440, height: 1080)], "Another resolution of the monitor")
+        for configuration in capture.system.configurations {
+            XCTAssertTrue(configuration.showsCursor)
+            XCTAssertEqual(configuration.width, 1920)
+            XCTAssertEqual(configuration.height, 1080)
+            XCTAssertEqual(configuration.minimumFrameInterval, CMTime(value: 1, timescale: 5))
+            XCTAssertFalse(configuration.capturesAudio)
+            XCTAssertFalse(configuration.captureMicrophone)
+        }
+    }
+
+    func testAMonitorThatIsGoneIsNotReplacedByAnother() {
+        let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [2])
+        XCTAssertEqual(capture.events, ["failed -3815"])
+        XCTAssertEqual(capture.system.openedDisplays, [])
+        XCTAssertEqual(capture.system.opened, [])
+    }
 }
 
 /// The real capture over a system in the test's hands.
@@ -230,8 +277,10 @@ private final class SystemCapture {
     var events: [String] { self.log.all }
 
     init(
-        of window: MeetingVideoWindow = MeetingVideoWindowFixture.window,
+        of source: MeetingVideoSource = .window(MeetingVideoWindowFixture.window),
         windows: [MeetingVideoWindow] = [MeetingVideoWindowFixture.window],
+        displays: [UInt32] = [],
+        programs: [MeetingVideoSystemProgram] = [],
         size: CGSize = .init(width: 1920, height: 1080),
         findError: (any Error)? = nil,
         makeError: (any Error)? = nil,
@@ -240,7 +289,7 @@ private final class SystemCapture {
         longestStart: Double = 600,
         onEvent: @escaping @Sendable (String) -> Void = { _ in }
     ) {
-        let system = VideoTestSystem(windows: windows, size: size), log = VideoTestEvents(onEvent: onEvent)
+        let system = VideoTestSystem(windows: windows, displays: displays, programs: programs, size: size), log = VideoTestEvents(onEvent: onEvent)
         system.findError = findError
         system.makeError = makeError
         system.answersFind = answersFind
@@ -248,7 +297,7 @@ private final class SystemCapture {
         self.system = system
         self.log = log
         do {
-            self.stream = try MeetingVideoSystemCapture.open(among: system.find, longestStart: longestStart)(window, log.add)
+            self.stream = try MeetingVideoSystemCapture.open(among: system.find, longestStart: longestStart)(source, log.add)
         } catch {
             fatalError("Opening does not throw")
         }
@@ -311,6 +360,9 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
     private var known: [MeetingVideoWindow]
     private var streams: [Stream] = []
     private var made: [MeetingVideoWindow] = []
+    private var knownDisplays: [UInt32]
+    private var programs: [MeetingVideoSystemProgram]
+    private var madeOfDisplays: [(displayID: UInt32, hidden: [MeetingVideoSystemProgram])] = []
     private var asked: [SCStreamConfiguration] = []
     private var started = 0
     private var stopped = 0
@@ -323,37 +375,62 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
     var answersStart = true
     var onStop: @Sendable () -> Void = {}
 
-    init(windows: [MeetingVideoWindow], size: CGSize = .init(width: 1920, height: 1080)) {
+    init(
+        windows: [MeetingVideoWindow] = [],
+        displays: [UInt32] = [],
+        programs: [MeetingVideoSystemProgram] = [],
+        size: CGSize = .init(width: 1920, height: 1080)
+    ) {
         self.known = windows
+        self.knownDisplays = displays
+        self.programs = programs
         self.size = size
     }
 
     var opened: [MeetingVideoWindow] { self.lock.withLock { self.made } }
+    var openedDisplays: [UInt32] { self.lock.withLock { self.madeOfDisplays.map(\.displayID) } }
+    var hidden: [[MeetingVideoSystemProgram]] { self.lock.withLock { self.madeOfDisplays.map(\.hidden) } }
     var configurations: [SCStreamConfiguration] { self.lock.withLock { self.asked } }
     var places: [CGRect] { self.configurations.map(\.destinationRect) }
     var starts: Int { self.lock.withLock { self.started } }
     var stops: Int { self.lock.withLock { self.stopped } }
 
-    var find: MeetingVideoSystemWindow.Find {
+    var find: MeetingVideoSystemContent.Find {
         { reply in
-            let answer = { reply(self.lock.withLock { self.known }.map(self.window), self.findError) }
+            let answer = { reply(self.content(), self.findError) }
             if self.answersFind { answer() } else { self.lock.withLock { self.waitingFind = answer } }
         }
     }
 
     func show(_ windows: [MeetingVideoWindow]) { self.lock.withLock { self.known = windows } }
+    func show(displays: [UInt32]) { self.lock.withLock { self.knownDisplays = displays } }
+
+    private func content() -> MeetingVideoSystemContent {
+        let (windows, displays, programs) = self.lock.withLock { (self.known, self.knownDisplays, self.programs) }
+        return .init(windows: windows.map(self.window), displays: displays.map(self.display), programs: programs)
+    }
 
     private func window(_ window: MeetingVideoWindow) -> MeetingVideoSystemWindow {
         .init(window: window, size: self.size) { configuration, output in
-            if let error = self.makeError { throw error }
-            let stream = Stream(self, output)
-            self.lock.withLock {
-                self.made.append(window)
-                self.asked.append(configuration)
-                self.streams.append(stream)
-            }
-            return stream
+            try self.makeStream(configuration, output) { self.made.append(window) }
         }
+    }
+
+    private func display(_ displayID: UInt32) -> MeetingVideoSystemDisplay {
+        .init(displayID: displayID, size: self.size) { hidden, configuration, output in
+            try self.makeStream(configuration, output) { self.madeOfDisplays.append((displayID, hidden)) }
+        }
+    }
+
+    private func makeStream(_ configuration: SCStreamConfiguration, _ output: MeetingVideoSystemCapture, note: () -> Void) throws -> Stream {
+        if let error = self.makeError { throw error }
+        let stream = Stream(self, output)
+        self.lock.withLock {
+            note()
+            self.asked.append(configuration)
+            self.streams.append(stream)
+        }
+        return stream
     }
 
     private func start(_ reply: Reply?) {

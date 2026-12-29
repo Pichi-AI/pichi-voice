@@ -18,7 +18,7 @@ nonisolated enum MeetingVideoStatus: Equatable {
     }
 }
 
-/// Follows the recorded meeting and gives it a video of the call's window. Its sound never waits for this and never fails with it.
+/// Follows the recorded meeting and gives it a video of the call's window, or of what is shared instead of it. Its sound never waits for this and never fails with it.
 @MainActor
 final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionParticipant {
     typealias FindDirectory = @MainActor (MeetingSession) async throws -> URL?
@@ -157,8 +157,8 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
         } else if self.observation == nil {
             let observation = self.makeObservation(application) { [weak writer] status in
                 switch status {
-                case let .source(.window(window)): writer?.show(window)
-                case .source(.display), .waiting: writer?.show(nil)
+                case let .source(source): writer?.show(source)
+                case .waiting: writer?.show(nil)
                 case .accessibilityDenied: writer?.show(nil, absence: .accessibilityDenied)
                 }
             }
