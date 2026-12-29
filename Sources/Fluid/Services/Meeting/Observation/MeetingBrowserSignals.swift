@@ -17,6 +17,7 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
 
     private struct Listener {
         let pid: Int32?
+        let activity = MeetingBrowserMuteSample.Activity()
         let notify: (MeetingBrowserMuteSample) -> Void
     }
 
@@ -24,6 +25,7 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         "version", "provider", "session", "sequence", "phase", "mute", "sharing", "participants", "activeSpeakers"
     ]
     private let transport: MeetingBrowserTransport?
+    private let hostTime: () -> UInt64
     private let now: () -> TimeInterval
     private var entries: [UUID: Entry] = [:]
     private var changed: (() -> Void)?
@@ -35,8 +37,10 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         self.init(transport: MeetingBrowserTransport())
     }
 
-    init(transport: MeetingBrowserTransport?, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(transport: MeetingBrowserTransport?, hostTime: @escaping () -> UInt64 = { mach_absolute_time() },
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.transport = transport
+        self.hostTime = hostTime
         self.now = now
     }
 
@@ -84,14 +88,18 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
     ) -> MeetingBrowserMuteSample? {
         guard application == nil || application?.bundleIdentifier == "com.google.Chrome" else { return nil }
         let pid = application?.capturesAllInstances == true ? nil : application?.processID
-        self.listeners[id] = Listener(pid: pid, notify: notify)
+        let listener = Listener(pid: pid, notify: notify)
+        self.listeners[id] = listener
         self.listen()
         let now = self.now()
         guard now >= self.saturatedUntil else { return nil }
         let active = self.entries.values.filter {
             $0.expires > now && $0.signal.phase == .connected && (pid == nil || pid == $0.pid)
         }
-        return active.count == 1 ? active[0].microphone : nil
+        guard active.count == 1, var initial = active[0].microphone else { return nil }
+        self.updateActivity(now: now)
+        initial.activity = listener.activity
+        return initial
     }
 
     func removeMicrophone(id: UUID) {
@@ -101,6 +109,24 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
 
     func forget(_ pid: Int32) {
         self.entries = self.entries.filter { $0.value.pid != pid }
+        self.updateActivity(now: self.now())
+    }
+
+    /// Include every active protocol and the overflow fence. On expiration,
+    /// the native observer still requires fresh evidence in its original window.
+    private func updateActivity(now: TimeInterval) {
+        guard !self.listeners.isEmpty else { return }
+        let host = self.hostTime()
+        for listener in self.listeners.values {
+            var until = self.saturatedUntil
+            for entry in self.entries.values where entry.signal.phase == .connected &&
+                (listener.pid == nil || listener.pid == entry.pid) {
+                until = max(until, entry.expires)
+            }
+            let remaining = max(0, min(Self.lifetime, until - now))
+            let ticks = MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(remaining * 1_000_000_000))
+            listener.activity.update(until: host &+ ticks)
+        }
     }
 
     func evidence(for pid: Int32) -> MeetingBrowserEvidence {
@@ -142,7 +168,7 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
             sample = nil
         case 2:
             guard Set(fields.keys) == Self.keys.union(["sampledAtMs", "roomTag", "pinned"]),
-                  let value = MeetingBrowserMuteSample(pid: pid, signal: signal, data: data) else { return }
+                  let value = MeetingBrowserMuteSample(pid: pid, signal: signal, data: data, received: self.hostTime()) else { return }
             sample = value
         default: return
         }
@@ -156,12 +182,15 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         } else if self.entries.count >= 24 {
             let wasSaturated = self.saturatedUntil > now
             self.saturatedUntil = now + Self.lifetime
+            self.updateActivity(now: now)
             if !wasSaturated { self.changed?() }
             return
         }
         self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + Self.lifetime, microphone: sample)
+        self.updateActivity(now: now)
         if var sample {
             for listener in self.listeners.values where listener.pid == nil || listener.pid == pid {
+                sample.activity = listener.activity
                 sample.unique = now >= self.saturatedUntil && !self.entries.values.contains {
                     (listener.pid == nil || listener.pid == $0.pid) && $0.signal.phase == .connected &&
                         $0.signal.session != signal.session

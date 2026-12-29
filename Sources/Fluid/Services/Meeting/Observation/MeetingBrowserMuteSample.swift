@@ -18,6 +18,18 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
     let roomTag: String
     let pinned: Bool
     var unique = true
+    var activity: Activity?
+
+    /// The observer runs off the main actor. A v2 sample's original uniqueness
+    /// cannot describe v1 calls or overflow reported after that sample arrived.
+    /// Share only a deadline, never a page address or a list of participants.
+    final nonisolated class Activity: @unchecked Sendable {
+        private let lock = NSLock()
+        private var busyUntil: UInt64 = 0
+
+        func update(until deadline: UInt64) { self.lock.withLock { self.busyUntil = deadline } }
+        func isQuiet(at time: UInt64) -> Bool { self.lock.withLock { time >= self.busyUntil } }
+    }
 
     init?(pid: Int32, signal: MeetingBrowserSignal, data: Data, now: Date = Date(), received: UInt64 = mach_absolute_time()) {
         guard signal.version == 2, ["google-meet", "yandex-telemost"].contains(signal.provider),

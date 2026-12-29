@@ -106,6 +106,122 @@ nonisolated struct BrowserMuteFixture {
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    @MainActor
+    func testNativeRecoveryRequiresCurrentBrowserSilenceIncludingV1AndOverflow() async throws {
+        for scenario in ["otherLive", "otherExpired", "overflow", "otherProcess"] {
+            let clock = TileBindingClock()
+            let origin = mach_absolute_time()
+            let host: @Sendable () -> UInt64 = {
+                origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+            }
+            let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+            let page = BrowserMuteFixture()
+            let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij", leave: "Leave call", hostTime: host)
+            let application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+            let states = BindingStates([])
+            let observer = MeetingModuleMicrophoneObserver(
+                application: application,
+                snapshot: MeetingCommunicationModuleHost.snapshot,
+                probe: probe,
+                hostTime: host,
+                handler: { states.append($0) }
+            )
+            let id = UUID()
+            source.start {}
+            source.receive(42, data: page.event(1, "muted", pinned: true))
+            let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
+            observer.start(browser: initial)
+            func poll(_ label: String) async {
+                // The observer enqueues each result before onRead. The second
+                // request confirms the preceding result ran on this clock.
+                for _ in 0..<2 {
+                    let read = expectation(description: "Read \(scenario)")
+                    probe.configure([42: (label, 1)])
+                    probe.onRead = { _ in read.fulfill() }
+                    observer.requestPoll()
+                    await fulfillment(of: [read], timeout: 2)
+                    probe.onRead = nil
+                }
+            }
+            clock.set(0.1)
+            await poll("Turn on microphone")
+            clock.set(5)
+            for _ in 0..<(scenario == "overflow" ? 24 : 1) {
+                let v1 = Data("""
+                {"version":1,"provider":"microsoft-teams","session":"\(UUID().uuidString)","sequence":1,
+                "phase":"connected","mute":"unmuted","sharing":"unknown","participants":null,"activeSpeakers":null}
+                """.utf8)
+                source.receive(scenario == "overflow" || scenario == "otherProcess" ? 99 : 42, data: v1)
+            }
+            if scenario == "otherExpired" {
+                source.receive(42, data: page.event(2, "muted", pinned: true))
+            }
+            clock.set(11)
+            await poll("Turn off microphone")
+            if scenario != "otherProcess" { XCTAssertEqual(states.states, [.muted], scenario) }
+            if scenario == "otherExpired" || scenario == "overflow" {
+                clock.set(16)
+                XCTAssertEqual(states.states, [.muted], "Expiry alone cannot unmute")
+                await poll("Turn off microphone")
+            }
+            await observer.stop()
+            source.removeMicrophone(id: id)
+            source.stop()
+            XCTAssertEqual(states.states, scenario == "otherLive" ? [.muted] : [.muted, .unmuted], scenario)
+        }
+    }
+
+    @MainActor
+    func testUnverifiedInitialMuteCannotBeLiftedByAnotherOrContradictoryTab() async throws {
+        for scenario in ["differentURL", "sameURL", "replacement", "end", "confirmed"] {
+            let page = BrowserMuteFixture()
+            let source = MeetingBrowserSignals(transport: nil)
+            let states = BindingStates([])
+            let room = scenario == "differentURL" ? "xyz-abcd-xyz" : page.room
+            let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/\(room)", leave: "Leave call")
+            let service = MeetingCallObservationService(
+                automaticScheduling: false,
+                browserSignals: source,
+                microphoneFactory: { application, _, _, handler in
+                    MeetingModuleMicrophoneObserver(application: application, snapshot: MeetingCommunicationModuleHost.snapshot,
+                                                    probe: probe, handler: handler)
+                },
+                keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+            )
+            source.start {}
+            source.receive(42, data: page.event(1, "muted"))
+            let token = service.makeMicrophoneObservation(
+                application: .init(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome"), handler: { states.append($0) }
+            )
+            try token.start()
+            XCTAssertEqual(states.states, [.muted])
+            func poll(_ label: String, _ frame: Int) async {
+                let read = expectation(description: "Window \(scenario)")
+                probe.onRead = { _ in read.fulfill() }
+                probe.configure([42: (label, frame)])
+                service.pollOnce()
+                await fulfillment(of: [read], timeout: 2)
+                probe.onRead = nil
+            }
+            if scenario == "end" { source.receive(42, data: page.event(2, "unknown", phase: "ended")) }
+            await poll(scenario == "confirmed" ? "Turn on microphone" : "Turn off microphone", 1)
+            await poll("Turn off microphone", scenario == "replacement" ? 2 : 1)
+            XCTAssertEqual(states.states, [.muted], scenario)
+            if scenario == "confirmed" {
+                try await Task.sleep(for: .milliseconds(10))
+                source.receive(42, data: page.event(2, "unmuted"))
+                for _ in 0..<50 where states.states.count == 1 { try await Task.sleep(for: .milliseconds(5)) }
+            } else {
+                source.receive(42, data: BrowserMuteFixture().event(1, "unmuted", pinned: true))
+                await poll("Turn off microphone", 1)
+            }
+            await token.stop()
+            await service.shutdown()
+            source.stop()
+            XCTAssertEqual(states.states, scenario == "confirmed" ? [.muted, .unmuted] : [.muted], scenario)
+        }
+    }
+
     func testOnlyFreshCorroboratedNativeControlsCanRecoverAfterTheExtensionDisappears() async throws {
         for scenario in ["recover", "early", "noControls", "replaced", "lateBinding", "ended", "conflict", "manual"] {
             let clock = TileBindingClock()

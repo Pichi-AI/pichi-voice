@@ -24,6 +24,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var nextDiscovery = -Double.infinity
     private var moduleID: String?
     private var pendingPage: MeetingBrowserMuteSample?
+    private var unverifiedMute: MeetingBrowserMuteSample?
     private var boundPage: MeetingBrowserMuteSample?
     private var pageMuted = false
     private var pageConfirmedByWindow = false
@@ -98,11 +99,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             // only remove an approval, never authorize a new one.
             guard age < MeetingBrowserSignals.lifetime || signal.phase == .ended else { return }
             guard bound.samePage(as: sample) else {
-                if signal.phase == .connected { self.lastCompetingPage = now }
+                if signal.phase == .connected, bound.activity == nil { self.lastCompetingPage = now }
                 return
             }
             guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended else { return }
         } else {
+            if let veto = self.unverifiedMute {
+                guard veto.samePage(as: sample), veto.signal.phase != .ended,
+                      signal.sequence >= veto.signal.sequence else { return }
+                if signal.phase == .ended {
+                    self.pendingPage = nil
+                    self.unverifiedMute = sample
+                    return
+                }
+            }
             guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected else {
                 self.pendingPage = nil
                 return
@@ -123,11 +133,14 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 // A lone muted Chrome room can veto initial intake for Chrome.
                 // It cannot supply a positive grant until its identity is bound.
                 if selectedChrome, signal.mute == .muted, confirmation == nil {
+                    self.unverifiedMute = sample
+                    self.pageMuted = true
                     self.observePageMute(sample, now: now)
                 }
                 return
             }
             self.pendingPage = nil
+            self.unverifiedMute = nil
             if self.moduleID == nil { self.onStatus(.bound) }
         }
         let previous = self.boundPage
@@ -223,7 +236,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
-            if let page = self.boundPage,
+            if let page = self.boundPage ?? self.unverifiedMute,
                !page.matches(bound, moduleID: observation.evidence.moduleID, document: source.documentURL) { return }
             self.application = bound
             self.moduleID = observation.evidence.moduleID
@@ -275,7 +288,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         }
         if state == .unmuted, self.pageMuted {
             guard let page = self.boundPage, self.pageConfirmedByWindow,
-                  page.unique, page.signal.phase != .ended,
+                  page.signal.phase != .ended,
+                  page.activity?.isQuiet(at: observation.acquiredAtHostTime) ?? page.unique,
                   self.pageEvidenceExpired(at: observation.acquiredAtHostTime, after: page.receivedAt)
             else { return }
         }
@@ -344,6 +358,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 }
                 self.running = false; self.stopped = true; self.generation &+= 1
                 self.pendingPage = nil
+                self.unverifiedMute = nil
                 self.boundPage = nil
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)
