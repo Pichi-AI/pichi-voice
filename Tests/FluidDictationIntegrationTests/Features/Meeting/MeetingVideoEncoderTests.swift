@@ -118,10 +118,13 @@ final class MeetingVideoEncoderTests: XCTestCase {
         let recording = Recording(self.directory)
         try await recording.show(at: 0)
         recording.sessions[0].breakEncoder()
-        try await recording.show(at: 1)
-        XCTAssertEqual(recording.failures.count, 1)
+        var thrown: [MeetingVideoEncoder.Failure] = []
+        do { try await recording.show(at: 1) } catch let failure as MeetingVideoEncoder.Failure { thrown.append(failure) }
+        XCTAssertEqual((thrown + recording.failures).count, 1)
         try await recording.show(at: 2)
+        XCTAssertEqual(recording.sessions.map(\.isInvalidated), [true, false])
         try recording.close(at: 3)
+        XCTAssertEqual((thrown + recording.failures).count, 1)
         let shown = try await recording.shown()
         XCTAssertEqual(shown.frames, [0, 2])
     }
@@ -289,13 +292,11 @@ private nonisolated final class Recording: @unchecked Sendable {
     func refuseSessions(_ count: Int) { self.lock.withLock { self.refusals = count } }
 
     func encode(at index: Int) throws -> Bool {
-        let gray = UInt8(20 + 10 * index)
-        return try self.encoder.encode(VideoFrames.buffer((gray, gray, gray), width: 1920, height: 1080), at: MeetingVideoFileTests.time(index))
+        try self.encoder.encode(VideoFrames.buffer(VideoFrames.color(index), width: 1920, height: 1080), at: MeetingVideoFileTests.time(index))
     }
 
     func show(at index: Int) async throws {
-        let gray = UInt8(20 + 10 * index)
-        try await self.show((gray, gray, gray), at: index)
+        try await self.show(VideoFrames.color(index), at: index)
     }
 
     func show(_ color: VideoFrames.Color, at index: Int, width: Int = 1920, isBT601: Bool = false) async throws {
@@ -306,10 +307,11 @@ private nonisolated final class Recording: @unchecked Sendable {
     func show(_ picture: CVPixelBuffer, at index: Int) async throws {
         let isAnswered = XCTestExpectation(description: "picture \(index)")
         self.answered = { isAnswered.fulfill() }
-        XCTAssertTrue(try self.encoder.encode(picture, at: MeetingVideoFileTests.time(index)))
+        defer { self.answered = nil }
+        let isTaken = try self.encoder.encode(picture, at: MeetingVideoFileTests.time(index))
+        XCTAssertTrue(isTaken)
         let result = await XCTWaiter().fulfillment(of: [isAnswered], timeout: 20)
         XCTAssertEqual(result, .completed)
-        self.answered = nil
     }
 
     func close(at index: Int) throws {
@@ -318,7 +320,7 @@ private nonisolated final class Recording: @unchecked Sendable {
     }
 
     func shown() async throws -> (frames: [Int], keys: [Int]) {
-        (try await VideoFrames.pictures(self.url).map { Int(((Double($0.green) - 20) / 10).rounded()) }, try await VideoFrames.keys(self.url))
+        (try await VideoFrames.pictures(self.url).map(VideoFrames.index), try await VideoFrames.keys(self.url))
     }
 }
 

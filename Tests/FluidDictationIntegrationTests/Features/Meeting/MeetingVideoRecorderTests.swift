@@ -545,31 +545,33 @@ final class MeetingVideoRecorderTests: XCTestCase {
     }
 
     func testFailedEncoderIsReplacedAndTheFileGoesOn() async throws {
-        let call = try VideoCall(self)
-        call.begin()
-        await call.findWindow()
-        await call.show(0, at: 0.1)
-        await call.advance(to: 1)
-        call.encoder.answer(with: -12903)
-        await call.show(5, at: 1)
-        await call.advance(to: 1.5)
-        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
-        call.encoder.answer(with: noErr)
-        call.encoder.refuseToStart(1)
-        await call.advance(to: 3.5)
-        XCTAssertEqual(call.capture.count, 2)
-        await call.show(5, at: 3.5)
-        await call.advance(to: 4)
-        await call.advance(to: 8)
-        XCTAssertEqual(call.capture.count, 3)
-        await call.show(1, at: 8.1)
-        await call.advance(to: 9)
-        XCTAssertEqual(call.recorder.status, .recording)
-        call.end()
-        await call.settle()
-        let shown = try await call.shown()
-        XCTAssertEqual(shown.pictures, [0, 1])
-        XCTAssertEqual(try call.gaps(), ["encodingFailed 1.5"])
+        for isThrown in [false, true] {
+            let call = try VideoCall(self)
+            call.begin()
+            await call.findWindow()
+            await call.show(0, at: 0.1)
+            await call.advance(to: 1)
+            call.encoder.answer(with: -12903, isThrown: isThrown)
+            await call.show(5, at: 1)
+            await call.advance(to: 1.5)
+            XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+            call.encoder.answer(with: noErr)
+            call.encoder.refuseToStart(1)
+            await call.advance(to: 3.5)
+            XCTAssertEqual(call.capture.count, 2)
+            await call.show(5, at: 3.5)
+            await call.advance(to: 4)
+            await call.advance(to: 8)
+            XCTAssertEqual(call.capture.count, 3)
+            await call.show(1, at: 8.1)
+            await call.advance(to: 9)
+            XCTAssertEqual(call.recorder.status, .recording)
+            call.end()
+            await call.settle()
+            let shown = try await call.shown()
+            XCTAssertEqual(shown.pictures, [0, 1])
+            XCTAssertEqual(try call.gaps(), ["encodingFailed 1.5"])
+        }
     }
 
     func testFileThatCannotBeCreatedIsTriedAgain() async throws {
@@ -1057,7 +1059,7 @@ final class MeetingVideoRecorderTests: XCTestCase {
         let call = try VideoCall(self)
         try autoreleasepool {
             let file = MeetingVideoFile(sessionDirectory: try XCTUnwrap(call.folder))
-            for frame in try VideoFrames.gray(12) { try file.append(frame) }
+            for frame in try VideoFrames.numbered(12) { try file.append(frame) }
         }
         let url = MeetingVideoFile.url(in: try XCTUnwrap(call.folder))
         let torn = try Data(contentsOf: url)
@@ -1943,6 +1945,8 @@ private final nonisolated class VideoTestEncoder: @unchecked Sendable {
             case .leftOut:
                 reply(noErr, nil)
                 return noErr
+            case let .refused(status):
+                return status
             case let .failure(status):
                 reply(status, nil)
                 return noErr
@@ -1966,7 +1970,7 @@ private final nonisolated class VideoTestEncoder: @unchecked Sendable {
         func invalidate() { self.system.invalidate() }
     }
 
-    private enum Answer { case frame, late, leftOut, held, failure(OSStatus) }
+    private enum Answer { case frame, late, leftOut, held, failure(OSStatus), refused(OSStatus) }
 
     private let lock = NSLock()
     private var made = 0
@@ -1974,6 +1978,7 @@ private final nonisolated class VideoTestEncoder: @unchecked Sendable {
     private var length = 0
     private var leftOut = 0
     private var status = noErr
+    private var isThrown = false
     private var refusals = 0
     private var isHolding = false
     private var isLate = false
@@ -1997,7 +2002,13 @@ private final nonisolated class VideoTestEncoder: @unchecked Sendable {
 
     func enlarge(to length: Int) { self.lock.withLock { self.length = length } }
     func leaveOut(_ count: Int) { self.lock.withLock { self.leftOut = count } }
-    func answer(with status: OSStatus) { self.lock.withLock { self.status = status } }
+    func answer(with status: OSStatus, isThrown: Bool = false) {
+        self.lock.withLock {
+            self.status = status
+            self.isThrown = isThrown
+        }
+    }
+
     func refuseToStart(_ count: Int) { self.lock.withLock { self.refusals = count } }
     func hold() { self.lock.withLock { self.isHolding = true } }
     func answerOnlyWhenFinishing() { self.lock.withLock { self.isLate = true } }
@@ -2034,7 +2045,7 @@ private final nonisolated class VideoTestEncoder: @unchecked Sendable {
                 self.leftOut -= 1
                 return .leftOut
             }
-            guard self.status == noErr else { return .failure(self.status) }
+            guard self.status == noErr else { return self.isThrown ? .refused(self.status) : .failure(self.status) }
             return self.isLate ? .late : .frame
         }
     }

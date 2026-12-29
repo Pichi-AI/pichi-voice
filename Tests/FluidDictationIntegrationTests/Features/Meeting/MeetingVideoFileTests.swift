@@ -20,7 +20,7 @@ final class MeetingVideoFileTests: XCTestCase {
     // MARK: - An ordinary recording
 
     func testClosedFileShowsEveryFrameAtItsTimeAndSaysWhenOnTheHostClock() async throws {
-        let frames = try VideoFrames.gray(50)
+        let frames = try VideoFrames.numbered(50)
         let file = File(sessionDirectory: self.directory)
         for frame in frames { try file.append(frame) }
         try file.close(at: Self.time(50))
@@ -64,7 +64,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testPictureStaysWhileNothingIsRecordedAndTheReasonIsKept() async throws {
-        let frames = try VideoFrames.gray(23)
+        let frames = try VideoFrames.numbered(23)
         let file = File(sessionDirectory: self.directory)
         for frame in frames[..<13] { try file.append(frame) }
         try file.interrupt(.paused, at: Self.time(13))
@@ -116,7 +116,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testProcessKilledBetweenAnyTwoWritesLeavesAPlayableFile() async throws {
-        let frames = try VideoFrames.gray(24)
+        let frames = try VideoFrames.numbered(24)
         let disk = Disk()
         let file = File(sessionDirectory: self.directory, write: disk.write)
         for frame in frames[..<11] { try file.append(frame) }
@@ -147,7 +147,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testPowerLostWhileFinishingLeavesAFileThatCanBeFinishedAgain() async throws {
-        let frames = try VideoFrames.gray(24)
+        let frames = try VideoFrames.numbered(24)
         let file = File(sessionDirectory: self.directory)
         for frame in frames { try file.append(frame) }
         try file.close(at: Self.time(24))
@@ -172,7 +172,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testRecoveryLeavesARunningFileAndAForeignFileAlone() throws {
-        let frames = try VideoFrames.gray(24)
+        let frames = try VideoFrames.numbered(24)
         let file = File(sessionDirectory: self.directory)
         for frame in frames { try file.append(frame) }
         let running = try Data(contentsOf: self.url)
@@ -202,7 +202,7 @@ final class MeetingVideoFileTests: XCTestCase {
     // MARK: - A refusing disk
 
     func testDiskThatRefusesOrTakesPartsLosesNothing() async throws {
-        let frames = try VideoFrames.gray(50)
+        let frames = try VideoFrames.numbered(50)
         let expected = try self.closedFile(frames)
         let starts = Self.fragmentStarts(expected.video)
         for budget in [0, 50, 400, starts[2] - starts[1] - 100, starts[2] - starts[1] + 200] {
@@ -232,7 +232,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testDiskThatRefusesFromTheFirstByteGetsTheWholeFileLater() throws {
-        let frames = try VideoFrames.gray(24)
+        let frames = try VideoFrames.numbered(24)
         let expected = try self.closedFile(frames)
         let disk = Disk()
         disk.refuse(after: 10)
@@ -244,7 +244,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testFullMemoryRefusesFramesUntilAKeyFrameFits() async throws {
-        let frames = try VideoFrames.gray(50, keys: [0, 30, 40])
+        let frames = try VideoFrames.numbered(50, keys: [0, 30, 40])
         let disk = Disk()
         let file = File(sessionDirectory: self.directory, write: disk.write)
         for frame in frames[..<12] { try file.append(frame) }
@@ -272,7 +272,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testLongRecordingKeepsNothingInMemoryAndRewritesNothing() throws {
-        let format = try XCTUnwrap(VideoFrames.gray(1).first).format
+        let format = try XCTUnwrap(VideoFrames.numbered(1).first).format
         let disk = Disk()
         let file = File(sessionDirectory: self.directory, write: disk.write)
         var most = 0
@@ -290,7 +290,7 @@ final class MeetingVideoFileTests: XCTestCase {
     // MARK: - Closing
 
     func testRefusedCloseCanBeTriedAgainAndASecondCloseChangesNothing() async throws {
-        let frames = try VideoFrames.gray(24)
+        let frames = try VideoFrames.numbered(24)
         let expected = try self.closedFile(frames)
         for budget in [0, expected.video.count - self.contentLength(expected.video) - 10] {
             let disk = Disk()
@@ -318,12 +318,12 @@ final class MeetingVideoFileTests: XCTestCase {
         try file.flush(at: Self.time(1))
         try file.close(at: Self.time(2))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: self.tracks.path), [])
-        XCTAssertThrowsError(try file.append(VideoFrames.gray(1)[0])) { XCTAssertEqual($0 as? File.Failure, .closed) }
+        XCTAssertThrowsError(try file.append(VideoFrames.numbered(1)[0])) { XCTAssertEqual($0 as? File.Failure, .closed) }
         try File.recover(sessionDirectory: self.directory)
     }
 
     func testDeletedSoundOrMeetingNeverComesBack() throws {
-        let frames = try VideoFrames.gray(40)
+        let frames = try VideoFrames.numbered(40)
         for deleted in [self.tracks, self.directory] {
             for closesAtOnce in [true, false] {
                 try FileManager.default.createDirectory(at: self.tracks, withIntermediateDirectories: true)
@@ -344,14 +344,14 @@ final class MeetingVideoFileTests: XCTestCase {
     func testFirstFrameAfterDeletionCreatesNoFolder() throws {
         let file = File(sessionDirectory: self.directory)
         try FileManager.default.removeItem(at: self.tracks)
-        XCTAssertThrowsError(try file.append(VideoFrames.gray(1)[0])) { XCTAssertEqual($0 as? File.Failure, .cannotOpen(ENOENT)) }
+        XCTAssertThrowsError(try file.append(VideoFrames.numbered(1)[0])) { XCTAssertEqual($0 as? File.Failure, .cannotOpen(ENOENT)) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: self.tracks.path))
     }
 
     // MARK: - Frames that do not fit
 
     func testFramesOutOfOrderAreRefusedUntilAKeyFrame() async throws {
-        let frames = try VideoFrames.gray(20, keys: [0, 10])
+        let frames = try VideoFrames.numbered(20, keys: [0, 10])
         let file = File(sessionDirectory: self.directory)
         XCTAssertTrue(try file.append(frames[1]).needsKeyFrame, "A file begins with a key frame")
         for frame in frames[..<5] { XCTAssertFalse(try file.append(frame).needsKeyFrame) }
@@ -363,7 +363,7 @@ final class MeetingVideoFileTests: XCTestCase {
     }
 
     func testRestartedEncoderGoesOnInTheSameFileAndAnotherFormatDoesNot() async throws {
-        let first = try VideoFrames.gray(5), restarted = try VideoFrames.gray(12), larger = try VideoFrames.gray(1, width: 640)
+        let first = try VideoFrames.numbered(5), restarted = try VideoFrames.numbered(12), larger = try VideoFrames.numbered(1, width: 640)
         let file = File(sessionDirectory: self.directory)
         for frame in first { try file.append(frame) }
         XCTAssertThrowsError(try file.append(larger[0].moved(by: 5))) { XCTAssertEqual($0 as? File.Failure, .formatChanged) }
@@ -413,7 +413,7 @@ final class MeetingVideoFileTests: XCTestCase {
     /// What a killed process leaves: the writer goes away without closing, and its files stay.
     private func unclosedFile(frames count: Int) throws -> Data {
         let file = File(sessionDirectory: self.directory)
-        for frame in try VideoFrames.gray(count) { try file.append(frame) }
+        for frame in try VideoFrames.numbered(count) { try file.append(frame) }
         return try Data(contentsOf: self.url)
     }
 
@@ -441,7 +441,7 @@ final class MeetingVideoFileTests: XCTestCase {
     private func shown(_ url: URL) async throws -> (frames: [Int], seconds: [Double], keys: [Int], duration: Double) {
         let pictures = try await VideoFrames.pictures(url)
         let duration = try await AVURLAsset(url: url).load(.duration)
-        return (pictures.map { VideoFrames.index(ofGray: $0.green) }, pictures.map { ($0.time.seconds * 1000).rounded() / 1000 },
+        return (pictures.map { VideoFrames.index(of: $0) }, pictures.map { ($0.time.seconds * 1000).rounded() / 1000 },
                 try await VideoFrames.keys(url), duration.seconds)
     }
 }
@@ -483,11 +483,15 @@ nonisolated enum VideoFrames {
 
     struct Picture { var time: CMTime; var red: UInt8; var green: UInt8; var blue: UInt8 }
 
-    private static func gray(_ index: Int) -> UInt8 { UInt8(20 + 4 * index) }
-    static func index(ofGray value: UInt8) -> Int { Int(((Double(value) - 20) / 4).rounded()) }
+    static func color(_ index: Int) -> Color { (UInt8(20 + 20 * (index / 10)), UInt8(20 + 20 * (index % 10)), 120) }
 
-    static func gray(_ count: Int, keys: Set<Int> = [0], width: Int = 320) throws -> [MeetingVideoFile.Frame] {
-        try self.encode((0..<count).map { (self.gray($0), self.gray($0), self.gray($0)) }, keys: keys, width: width)
+    static func index(of picture: Picture) -> Int {
+        let digits = [picture.red, picture.green].map { Int(((Double($0) - 20) / 20).rounded()) }
+        return digits[0] * 10 + digits[1]
+    }
+
+    static func numbered(_ count: Int, keys: Set<Int> = [0], width: Int = 320) throws -> [MeetingVideoFile.Frame] {
+        try self.encode((0..<count).map(self.color), keys: keys, width: width)
     }
 
     static func encode(_ colors: [Color], keys: Set<Int> = [0], width: Int = 320, isTaggedInStream: Bool = true) throws -> [MeetingVideoFile.Frame] {
