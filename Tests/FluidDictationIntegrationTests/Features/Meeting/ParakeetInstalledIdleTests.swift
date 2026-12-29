@@ -272,7 +272,7 @@ final class ParakeetInstalledIdleTests: XCTestCase {
             XCTAssertThrowsError(try parked.take(matching: configuration)) { XCTAssertTrue($0 is CancellationError) }
             await parked.cleanup()
         }
-        await cancelled.value
+        try await cancelled.value
         await parked.cleanup()
         XCTAssertEqual(speech.releases, 1)
         XCTAssertThrowsError(try parked.take(matching: configuration))
