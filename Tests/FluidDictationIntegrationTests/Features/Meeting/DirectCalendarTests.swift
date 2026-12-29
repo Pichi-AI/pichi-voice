@@ -57,14 +57,17 @@ actor CalendarTestHTTP: AccountHTTPRequesting {
     private(set) var cancelledRequests = 0
     private var replies: [String]
     private let delayed: Bool
+    private let failures: [Int: AccountError]
 
-    init(_ replies: [String], delayed: Bool = false) {
+    init(_ replies: [String], delayed: Bool = false, failures: [Int: AccountError] = [:]) {
         self.replies = replies
         self.delayed = delayed
+        self.failures = failures
     }
 
     func request(_ request: URLRequest) async throws -> Data {
         self.requests.append(request)
+        if let failure = self.failures[self.requests.count] { throw failure }
         guard !self.replies.isEmpty else { throw AccountError.networkUnavailable }
         if self.delayed, self.requests.count == 3 {
             do { try await Task.sleep(for: .milliseconds(180)) } catch {
@@ -80,7 +83,7 @@ actor CalendarTestHTTP: AccountHTTPRequesting {
 
 /// Simulates both cooperative URLSession requests and a late, non-cancellable reply.
 private actor CalendarDelayedHTTP: AccountHTTPRequesting {
-    enum Delay { case catalog, refresh, first, second, neither }
+    enum Delay { case catalog, refresh, first, second, authorizationCheck, neither }
     private let delay: Delay
     private let duration: Duration
     private let cooperative: Bool
@@ -121,7 +124,11 @@ private actor CalendarDelayedHTTP: AccountHTTPRequesting {
             self.inflight -= 1
             if Task.isCancelled { self.cancelled += 1 }
         }
-        if kind == self.delay {
+        if self.delay == .authorizationCheck {
+            if kind == .first { throw AccountError.reauthenticationRequired }
+            if kind == .second { try await Task.sleep(for: .milliseconds(250)) }
+            if kind == .catalog, self.starts.count > 2 { try await Task.sleep(for: self.duration) }
+        } else if kind == self.delay {
             if self.cooperative {
                 try await Task.sleep(for: self.duration)
             } else {
@@ -543,6 +550,158 @@ final class DirectCalendarTests: XCTestCase {
         XCTAssertTrue(retry.accounts.isEmpty)
     }
 
+    func testRejectedEventsAndCatalogRetireOnlyThatAccountUntilExplicitDisconnect() async throws {
+        let apple = CalendarTestApple()
+        let vault = CalendarTestCredentials()
+        let browser = CalendarTestBrowser()
+        let settings = Fixture.settings()
+        let http = CalendarTestHTTP(
+            [Fixture.token, Fixture.lists, Fixture.google],
+            failures: [4: .reauthenticationRequired, 5: .reauthenticationRequired]
+        )
+        let connection = Fixture.connection(http: http, apple: apple, browser: browser, vault: vault, settings: settings)
+        await connection.connectDirect(.google)
+        let id = try XCTUnwrap(connection.sources.first?.id)
+        connection.setEnabled(true, for: id)
+        let original = try XCTUnwrap(connection.accounts.first)
+        let first = await connection.invitations(from: self.start, to: self.end)
+        let previous = try XCTUnwrap(first.first)
+        XCTAssertTrue(connection.acceptsRecordingEvent(previous))
+        let invalid = await connection.invitations(from: self.start, to: self.end)
+        XCTAssertTrue(invalid.isEmpty)
+        XCTAssertEqual(connection.needsSignIn, [original.id])
+        XCTAssertTrue(connection.sources.isEmpty)
+        XCTAssertTrue(connection.selected.isEmpty)
+        XCTAssertFalse(connection.recordingCalendarEnabled)
+        XCTAssertFalse(connection.acceptsRecordingEvent(previous))
+        XCTAssertEqual(connection.accounts, [original], "A transport rejection must not erase preferences")
+        XCTAssertNotNil(vault.stored)
+        await connection.refresh()
+        _ = await connection.invitations(from: self.start, to: self.end)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 5)
+        XCTAssertEqual(requests.last?.url?.lastPathComponent, "calendarList")
+        let stopped = await http.stopped
+        XCTAssertTrue(stopped)
+        await connection.prepareForProfileChange()
+        XCTAssertTrue(connection.needsSignIn.isEmpty)
+        let nextHTTP = CalendarTestHTTP([])
+        let restored = Fixture.connection(http: nextHTTP, apple: apple, browser: browser, vault: vault, settings: settings)
+        await restored.refresh()
+        _ = await restored.invitations(from: self.start, to: self.end)
+        XCTAssertEqual(restored.needsSignIn, [original.id])
+        XCTAssertFalse(restored.isEnabled(id))
+        let restoredRequests = await nextHTTP.requests
+        XCTAssertTrue(restoredRequests.isEmpty)
+        XCTAssertEqual(browser.urls.count, 1)
+        await restored.disconnectDirect(original)
+        XCTAssertTrue(restored.accounts.isEmpty)
+        XCTAssertTrue(restored.needsSignIn.isEmpty)
+        XCTAssertNil(vault.stored)
+    }
+
+    func testExpiredOrRejectedRefreshPausesWithoutLoginOrLosingOtherCalendars() async throws {
+        for provider in [DirectCalendarProvider.google, .yandex] {
+            let browser = CalendarTestBrowser()
+            let vault = CalendarTestCredentials()
+            let failed = CalendarTestHTTP([Fixture.token, Fixture.lists], failures: [3: .reauthenticationRequired])
+            let working = CalendarTestHTTP([Fixture.token, #"{"value":[{"id":"work","name":"Work"}]}"#, Fixture.outlook], delayed: true)
+            let connection = MeetingCalendarConnection(
+                provider: CalendarTestApple(), settings: Fixture.settings(), clients: Fixture.clients, makeBrowser: { _ in browser }
+            ) { account, client in
+                DirectCalendarReader(
+                    account: account,
+                    client: client,
+                    credentials: account.provider == provider ? vault : CalendarTestCredentials(),
+                    http: account.provider == provider ? failed : working
+                )
+            }
+            await connection.connectDirect(provider)
+            let broken = try XCTUnwrap(connection.accounts.first)
+            let source = try XCTUnwrap(connection.sources.first)
+            connection.setEnabled(true, for: source.id)
+            await connection.connectDirect(.outlook)
+            let other = try XCTUnwrap(connection.sources.last)
+            connection.setEnabled(true, for: other.id)
+            let old = try XCTUnwrap(vault.stored)
+            vault.stored = DirectCalendarGrant(clientID: old.clientID, access: old.access, refresh: old.refresh, expires: .distantPast)
+            let batch = await connection.recordingInvitations(from: self.start, to: self.end, finishing: false, excluding: [], order: [])
+            XCTAssertEqual(batch?.events.map(\.calendarID), [other.id])
+            XCTAssertEqual(connection.needsSignIn, [broken.id])
+            XCTAssertEqual(connection.sources, [other])
+            XCTAssertEqual(connection.selected, [other.id])
+            XCTAssertTrue(connection.recordingCalendarEnabled)
+            let requests = await failed.requests
+            XCTAssertEqual(requests.count, provider == .yandex ? 2 : 3)
+            if provider == .google { XCTAssertEqual(requests.last?.url?.lastPathComponent, "token") }
+            XCTAssertEqual(browser.urls.count, 2)
+            await connection.prepareForProfileChange()
+        }
+    }
+
+    func testCatalogRejectionBlocksInFlightResultsAndDoesNotRetireNewLogin() async throws {
+        let vault = CalendarTestCredentials()
+        let browser = CalendarTestBrowser()
+        let first = CalendarTestHTTP([Fixture.token, Fixture.lists, Fixture.google], delayed: true, failures: [4: .reauthenticationRequired])
+        let second = CalendarTestHTTP([Fixture.token, Fixture.lists, Fixture.google])
+        var isFirstAttempt = true
+        let connection = MeetingCalendarConnection(
+            provider: CalendarTestApple(), settings: Fixture.settings(), clients: Fixture.clients, makeBrowser: { _ in browser }
+        ) { account, client in
+            defer { isFirstAttempt = false }
+            return DirectCalendarReader(account: account, client: client, credentials: vault, http: isFirstAttempt ? first : second)
+        }
+        await connection.connectDirect(.google)
+        let account = try XCTUnwrap(connection.accounts.first)
+        connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+        let pending = Task { await connection.invitations(from: self.start, to: self.end) }
+        for _ in 0..<200 {
+            if await first.requests.count == 3 { break }
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        await connection.refresh()
+        XCTAssertEqual(connection.needsSignIn, [account.id])
+        let retired = await pending.value
+        XCTAssertTrue(retired.isEmpty)
+        XCTAssertTrue(connection.sources.isEmpty)
+        XCTAssertEqual(browser.urls.count, 1)
+        await connection.disconnectDirect(account)
+        XCTAssertNil(vault.stored)
+        await connection.connectDirect(.google)
+        XCTAssertTrue(connection.needsSignIn.isEmpty)
+        XCTAssertTrue(connection.selected.isEmpty)
+        XCTAssertEqual(browser.urls.count, 2)
+        connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+        let next = await connection.next(from: self.start, until: self.end)
+        XCTAssertEqual(next?.title, "Synthetic")
+    }
+
+    func testOneInvalidEventQueryAndTransientFailuresPreserveAccessAndSelection() async throws {
+        let vault = CalendarTestCredentials()
+        let http = CalendarTestHTTP(
+            [Fixture.token, Fixture.lists, Fixture.lists, Fixture.google],
+            failures: [3: .reauthenticationRequired, 5: .permissionDenied, 6: .networkUnavailable, 7: .networkUnavailable]
+        )
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: vault, settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        let source = try XCTUnwrap(connection.sources.first)
+        connection.setEnabled(true, for: source.id)
+        for _ in 0..<3 {
+            let unavailable = await connection.next(from: self.start, until: self.end)
+            XCTAssertNil(unavailable)
+            XCTAssertTrue(connection.needsSignIn.isEmpty)
+            XCTAssertTrue(connection.recordingCalendarEnabled)
+        }
+        await connection.refresh()
+        let recovered = await connection.next(from: self.start, until: self.end)
+        XCTAssertEqual(recovered?.title, "Synthetic")
+        XCTAssertTrue(connection.unavailable.isEmpty)
+        XCTAssertEqual(connection.selected, [source.id])
+        XCTAssertNotNil(vault.stored)
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 8)
+    }
+
     func testNoProviderOrConsentMeansNoAccountOrAppleCalendarRead() async {
         let apple = CalendarTestApple()
         apple.permission = .granted
@@ -637,6 +796,20 @@ final class DirectCalendarTests: XCTestCase {
         await connection.prepareForProfileChange()
         let pending = await http.inflight
         XCTAssertEqual(pending, 0)
+    }
+
+    func testSlowAuthorizationCheckKeepsAnotherCalendarsResultAndDoesNotPauseOnCancellation() async throws {
+        let http = CalendarDelayedHTTP(.authorizationCheck)
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        for source in connection.sources { connection.setEnabled(true, for: source.id) }
+        let events = await connection.invitations(from: self.start, to: self.end, forPrompt: true)
+        XCTAssertEqual(events.map(\.calendarID), [try XCTUnwrap(connection.sources.last).id])
+        XCTAssertTrue(connection.needsSignIn.isEmpty)
+        XCTAssertEqual(connection.selected.count, 2)
+        await connection.prepareForProfileChange()
+        let cancelled = await http.cancelled
+        XCTAssertEqual(cancelled, 1)
     }
 
     func testPromptDeadlineAlsoAppliesToColdCatalog() async throws {

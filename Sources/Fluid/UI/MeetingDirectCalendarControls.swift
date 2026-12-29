@@ -98,6 +98,7 @@ struct MeetingDirectCalendarControls: View {
                 Spacer()
                 Button("Disconnect") { self.removing = account }
                     .fluidAction()
+                    .accessibilityIdentifier("meeting.calendar.disconnect." + account.id.uuidString)
             }
             HStack {
                 if let url = URL(string: account.provider.permissionsPage) {
@@ -110,6 +111,9 @@ struct MeetingDirectCalendarControls: View {
             .fluidText(.label)
             if account.removalPending {
                 FluidWarningLabel("Calendar access is paused. Retry disconnecting to remove the saved key.")
+            } else if self.connection.needsSignIn.contains(account.id) {
+                FluidWarningLabel("Calendar access is paused. Disconnect the account and sign in again.")
+                    .accessibilityIdentifier("meeting.calendar.paused." + account.id.uuidString)
             } else if self.connection.unavailable.contains(account.id) {
                 FluidWarningLabel("Calendar unavailable. Check your connection or disconnect and sign in again.")
             }

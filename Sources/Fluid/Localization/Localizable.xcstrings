@@ -698,6 +698,40 @@
         }
       }
     },
+    "Calendar access is paused. Disconnect the account and sign in again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar access is paused. Disconnect the account and sign in again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступ к календарю приостановлен. Отключите аккаунт и войдите заново."
+          }
+        }
+      }
+    },
+    "Manage calendars": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage calendars"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление календарями"
+          }
+        }
+      }
+    },
     "Calendar unavailable. Check your connection or disconnect and sign in again.": {
       "extractionState": "manual",
       "localizations": {

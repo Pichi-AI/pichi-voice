@@ -237,6 +237,39 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
+    func testRejectedCalendarHidesSwitchesAndOffersExplicitDisconnectWithoutOpeningLogin() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let browser = CalendarTestBrowser()
+        let vault = CalendarTestCredentials()
+        let http = CalendarTestHTTP([DirectCalendarFixtures.token, DirectCalendarFixtures.lists], failures: [3: .reauthenticationRequired])
+        let connection = DirectCalendarFixtures.connection(
+            http: http, apple: CalendarTestApple(), browser: browser, vault: vault, settings: DirectCalendarFixtures.settings()
+        )
+        let controls = MeetingDirectCalendarControls(connection: connection, showSelection: true)
+        let host = PichiMeetingUIHost(VStack { controls; Spacer() }, size: NSSize(width: 560, height: 690))
+        defer { host.close() }
+        let button = "meeting.calendar.connect.google"
+        _ = await host.settle(timeout: 3) { AccessibilityTree.element(button, under: host.view) != nil }
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(button, under: host.view)))
+        _ = await host.settle(timeout: 3) { AccessibilityTree.switches(under: host.view).count == 2 }
+        let account = try XCTUnwrap(connection.accounts.first)
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: host.view).first))
+        _ = await host.settle(timeout: 3) { connection.recordingCalendarEnabled }
+        XCTAssertTrue(connection.recordingCalendarEnabled)
+        await connection.refresh()
+        let warning = "meeting.calendar.paused." + account.id.uuidString
+        let hidden = await host.settle(timeout: 3) {
+            AccessibilityTree.switches(under: host.view).isEmpty && AccessibilityTree.element(warning, under: host.view) != nil
+        }
+        XCTAssertTrue(hidden)
+        XCTAssertNotNil(AccessibilityTree.element("meeting.calendar.disconnect." + account.id.uuidString, under: host.view))
+        XCTAssertFalse(connection.recordingCalendarEnabled)
+        XCTAssertEqual(browser.urls.count, 1)
+        XCTAssertNotNil(vault.stored)
+        await connection.disconnectDirect(account)
+        XCTAssertNil(vault.stored)
+    }
+
     func testBlockedCalendarPromptStaysAndAnOffCalendarConnectsThroughTheProvider() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         // Denied by macOS after the user turned matching on: the prompt can't be dismissed.

@@ -20,9 +20,12 @@ struct MeetingCalendarConnectBanner: View {
         Group {
             if self.connection.isConnected {
                 if !self.connection.appleConnected && self.connection.selected.isEmpty {
-                    MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("Choose which calendars to read.")) {
-                        Button("Choose calendars") { self.showsProviders = true }
+                    let paused = !self.connection.needsSignIn.isEmpty
+                    let detail = paused ? "Calendar access is paused. Disconnect the account and sign in again." : "Choose which calendars to read."
+                    MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text(detail)) {
+                        Button(AppLocalization.text(paused ? "Manage calendars" : "Choose calendars")) { self.showsProviders = true }
                             .fluidAction()
+                            .accessibilityIdentifier("meeting.calendar.manage")
                     }
                 } else {
                     MeetingNextCalendarCard(connection: self.connection, excluded: self.settings.meetingCalendarDisabledIDs)
