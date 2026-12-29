@@ -89651,19 +89651,19 @@
         }
       }
     },
-    "Transcript, speakers, notes and summaries": {
+    "Transcript, speakers, notes and summaries. Agents can also read a call while it is recording": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Transcript, speakers, notes and summaries"
+            "value": "Transcript, speakers, notes and summaries. Agents can also read a call while it is recording"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расшифровка, участники, заметки и сводки"
+            "value": "Расшифровка, участники, заметки и сводки. Агенты также могут читать звонок, пока он идёт"
           }
         }
       }
@@ -89719,19 +89719,19 @@
         }
       }
     },
-    "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer.": {
+    "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. With meetings open they can also read a call while it is recording. What an agent reads is sent to its developer.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
+            "value": "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. With meetings open they can also read a call while it is recording. What an agent reads is sent to its developer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Агенты читают только то, что вы открыли. Если открыты расшифровки файлов, они ещё могут попросить приложение расшифровать файл. Прочитанное отправляется разработчику агента."
+            "value": "Агенты читают только то, что вы открыли. Если открыты расшифровки файлов, они ещё могут попросить приложение расшифровать файл. Если открыты встречи, они ещё могут читать звонок, пока он идёт. Прочитанное отправляется разработчику агента."
           }
         }
       }
@@ -95343,19 +95343,19 @@
         }
       }
     },
-    "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now.": {
+    "Agents ask this app to transcribe a file, or to read a call that is recording, through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+            "value": "Agents ask this app to transcribe a file, or to read a call that is recording, through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Агенты просят приложение расшифровать файл через его локальный API. Если включить его, весь локальный API откроется для любых программ на этом Mac, и они смогут читать историю диктовок и встречи. Сейчас он выключен."
+            "value": "Агенты просят приложение расшифровать файл или отдать текст идущего звонка через его локальный API. Если включить его, весь локальный API откроется любой программе на этом Mac, и она сможет также читать историю диктовок и встречи. Сейчас он выключен."
           }
         }
       }
