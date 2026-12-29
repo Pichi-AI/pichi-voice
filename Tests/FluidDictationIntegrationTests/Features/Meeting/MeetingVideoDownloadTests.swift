@@ -75,39 +75,54 @@ final class MeetingVideoDownloadTests: XCTestCase {
         }
     }
 
-    private func assertOneFileWithPictureAndWholeSound(_ movie: URL, file: StaticString = #filePath, line: UInt = #line) async throws {
+    private func assertOneFileWithPictureAndWholeSound(
+        _ movie: URL,
+        lasting seconds: Double = 13,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
         XCTAssertEqual(try self.downloads(), [movie.lastPathComponent], file: file, line: line)
         XCTAssertEqual(movie.pathExtension, "mp4", file: file, line: line)
         let asset = AVURLAsset(url: movie)
         let (duration, tracks) = try await asset.load(.duration, .tracks)
-        XCTAssertEqual(duration.seconds, 13, accuracy: 0.1, file: file, line: line)
+        XCTAssertEqual(duration.seconds, seconds, accuracy: 0.1, file: file, line: line)
         XCTAssertEqual(tracks.count, 2, file: file, line: line)
         XCTAssertEqual(tracks.filter { $0.mediaType == .video }.count, 1, file: file, line: line)
         let sound = try XCTUnwrap(tracks.first { $0.mediaType == .audio }, file: file, line: line)
         let time = try await sound.load(.timeRange)
         XCTAssertEqual(time.start.seconds, 0, accuracy: 0.01, file: file, line: line)
-        XCTAssertEqual(time.duration.seconds, 13, accuracy: 0.1, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(time.duration.seconds, 12.9, file: file, line: line)
+        XCTAssertLessThanOrEqual(time.duration.seconds, seconds + 0.1, file: file, line: line)
     }
 
-    private func firstPictureSecond(of movie: URL) async throws -> Double {
+    private func pictureTime(of movie: URL) async throws -> (start: Double, end: Double) {
         let asset = AVURLAsset(url: movie)
         let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let time = try await track.load(.timeRange)
         let output = AVAssetReaderTrackOutput(
-            track: try XCTUnwrap(tracks.first),
+            track: track,
             outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         )
         let reader = try AVAssetReader(asset: asset)
         reader.add(output)
         XCTAssertTrue(reader.startReading())
         defer { reader.cancelReading() }
+        var start: Double?
         while let frame = output.copyNextSampleBuffer() {
             guard let pixels = CMSampleBufferGetImageBuffer(frame) else { continue }
             CVPixelBufferLockBaseAddress(pixels, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
             let level = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).load(as: UInt8.self)
-            if level > 20 { return CMSampleBufferGetPresentationTimeStamp(frame).seconds }
+            let second = CMSampleBufferGetPresentationTimeStamp(frame).seconds
+            if level > 20 {
+                start = start ?? second
+            } else if let start {
+                return (start, second)
+            }
         }
-        throw CocoaError(.fileReadCorruptFile)
+        XCTAssertEqual(reader.status, .completed)
+        return (try XCTUnwrap(start), time.end.seconds)
     }
 
     private func writeWindowMovie(brightness: Int32) async throws {
@@ -131,20 +146,37 @@ final class MeetingVideoDownloadTests: XCTestCase {
         let before = try self.originals()
         let movie = try await self.download()
         try await self.assertOneFileWithPictureAndWholeSound(movie)
-        let first = try await self.firstPictureSecond(of: movie)
-        XCTAssertEqual(first, 3, accuracy: 0.05)
+        let picture = try await self.pictureTime(of: movie)
+        XCTAssertEqual(picture.start, 3, accuracy: 0.05)
         try await self.assertPictures([(3.5, 0), (4.5, 1), (5.5, 2), (6.5, 3)], in: movie)
         XCTAssertEqual(try self.originals(), before)
         XCTAssertFalse(MeetingAudioReading.isActive(self.session.id))
     }
 
     func testPicturesFromBeforeTheSoundAreCutAndTheRestStayInTheirPlace() async throws {
-        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5)
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5, length: 6)
+        try MeetingVideoFixture.writeTimeline(
+            #"{"version":1,"timescale":2,"origin":-3,"events":[{"at":5,"kind":"end"}]}"#,
+            in: self.directory
+        )
         let movie = try await self.download()
         try await self.assertOneFileWithPictureAndWholeSound(movie)
-        let first = try await self.firstPictureSecond(of: movie)
-        XCTAssertEqual(first, 0, accuracy: 0.05)
+        let picture = try await self.pictureTime(of: movie)
+        XCTAssertEqual(picture.start, 0, accuracy: 0.05)
+        XCTAssertEqual(picture.end, 2.5, accuracy: 0.25)
         try await self.assertPictures([(0.25, 1), (1, 2), (2, 3)], in: movie)
+    }
+
+    func testPicturesFromAfterTheSoundAreKeptWithTheWholeSound() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 11)
+        let before = try self.originals()
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie, lasting: 15)
+        let picture = try await self.pictureTime(of: movie)
+        XCTAssertEqual(picture.start, 11, accuracy: 0.05)
+        XCTAssertEqual(picture.end, 15, accuracy: 0.25)
+        try await self.assertPictures([(11.5, 0), (12.5, 1), (13.5, 2), (14.5, 3)], in: movie)
+        XCTAssertEqual(try self.originals(), before)
     }
 
     func testVideoThatEndedBeforeTheSoundIsNotDownloaded() async throws {
@@ -181,8 +213,8 @@ final class MeetingVideoDownloadTests: XCTestCase {
         try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
         let window = try await self.download()
         try await self.assertOneFileWithPictureAndWholeSound(window)
-        let first = try await self.firstPictureSecond(of: window)
-        XCTAssertEqual(first, 1, accuracy: 0.05)
+        let picture = try await self.pictureTime(of: window)
+        XCTAssertEqual(picture.start, 1, accuracy: 0.05)
         let brightness = try await MeetingVideoFixture.brightness(of: AVURLAsset(url: window), at: 1.5)
         XCTAssertEqual(brightness, 220, accuracy: 14)
         try FileManager.default.removeItem(at: window)
