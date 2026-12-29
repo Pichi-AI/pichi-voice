@@ -126,7 +126,7 @@ async function drain() {
     }
 }
 
-// Resolve same-document Meet and Telemost navigation once per document
+// Resolve same-document Meet, Telemost and Kontur navigation once per document
 // and session. A URL from the page, an outer widget or a reply from another
 // document must never be enough to authorize a microphone transition.
 async function confirmStage(message, sender) {

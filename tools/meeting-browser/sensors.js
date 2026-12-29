@@ -18,7 +18,7 @@
             muted: labels(...turnOn), unmuted: labels(...turnOff)
         },
         'kontur-talk': {
-            leave: labels('leave call', 'leave conference', 'leave room', 'выйти из конференции',
+            leave: labels('leave call', 'leave conference', 'leave room', 'leave meeting', 'выйти из конференции',
                 'завершить звонок', 'покинуть конференцию', 'покинуть комнату'),
             join: labels('присоединиться', 'присоединиться к встрече', 'подключиться', 'join now', 'join meeting'),
             muted: labels(...turnOn), unmuted: labels(...turnOff)
@@ -161,6 +161,28 @@
         return total ? active : null;
     }
 
+    // Kontur Talk's web client uses custom elements, without a toolbar role.
+    // Its split buttons have a separate settings toggle. Only the main device
+    // action in the central strip can describe our microphone.
+    function konturGroup(doc, exit) {
+        const panels = doc.querySelectorAll('conference-toolbar');
+        if (!panels.length) return null;
+        if (panels.length !== 1) return false;
+        const bar = exit.closest('.toolbar-buttons');
+        const centers = panels[0].querySelectorAll('.toolbar-buttons');
+        if (!bar || centers.length > 16 || Array.from(centers).filter(n => n.matches('._center')).length !== 1 ||
+            !bar.matches('._center') || bar.parentElement !== panels[0] ||
+            !exit.matches('button') || !exit.parentElement?.matches('.main-button') ||
+            exit.closest('conference-toolbar-button')?.parentElement !== bar) return false;
+        return bar;
+    }
+
+    function konturMicrophone(node, bar) {
+        const device = node.closest('conference-device-button');
+        return node.matches('button') && node.parentElement?.matches('.main-button') &&
+            device?.parentElement === bar && node.closest('conference-toolbar-button')?.parentElement === device;
+    }
+
     function read(doc, provider, profile) {
         const telemost = provider === 'yandex-telemost';
         const frame = telemost && doc.defaultView?.frameElement;
@@ -214,7 +236,12 @@
         }
 
         const exit = exits[0];
-        const bar = telemost ? wrapper(exit, /(?:^|\s)toolbar[_-]/) : exit.closest(toolbar);
+        const kontur = provider === 'kontur-talk' ? konturGroup(doc, exit) : null;
+        // The new command is also used by other conferencing clients. Accept it
+        // only on the verified web toolbar. Keep earlier controls compatible.
+        if (kontur === false || (provider === 'kontur-talk' && !kontur && captions(exit).includes('leave meeting'))) return empty();
+        const bar = kontur || (telemost ? wrapper(exit, /(?:^|\s)toolbar[_-]/) : exit.closest(toolbar));
+        if (provider === 'kontur-talk' && !bar) return empty();
         if (telemost && (!bar || !bar.contains(wrapper(exit, /(?:^|\s)endCallButtonWrapper[_-]/)))) return empty();
         // Some Meet builds have an unlabelled controls strip. Limit the fallback to a
         // compact group with its own camera and exit, never the meeting stage or body.
@@ -230,12 +257,14 @@
             }
         }
         if (!group) return empty();
-        const local = node => node !== exit && (telemost ? wrapper(node, /(?:^|\s)toolbar[_-]/) === group :
+        const local = node => node !== exit && (kontur ? node.closest('.toolbar-buttons') === kontur :
+            telemost ? wrapper(node, /(?:^|\s)toolbar[_-]/) === group :
             bar ? node.closest(toolbar) === group : !node.closest(toolbar) && group.contains(node));
         const microphones = mics.filter(m => local(m.node) &&
             (!telemost || group.contains(wrapper(m.node, /(?:^|\s)MicrophoneButton[_-]/))));
         if (microphones.length !== 1 || microphones[0].muted === microphones[0].unmuted) return empty();
         const mic = microphones[0];
+        if (kontur && !konturMicrophone(mic.node, kontur)) return empty();
         if (provider === 'google-meet') {
             const flag = mic.node.getAttribute('data-is-muted');
             if (flag !== null && flag !== String(mic.muted)) return empty();
