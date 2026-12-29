@@ -127,6 +127,18 @@ final class MeetingSoundWaveTests: XCTestCase {
         XCTAssertNotNil(wave.powers[5], "The other pieces are shown")
     }
 
+    func testEmptyOrShortReadsMustNotBeCachedAsComplete() async throws {
+        let url = try self.file(seconds: 2)
+        for start in [2.0, 1.0] {
+            let wave = try await MeetingSoundWave.read(
+                AVURLAsset(url: url), stretches: [.init(position: 0, elapsed: start, duration: 2)], duration: 2
+            ) { _ in }
+            XCTAssertFalse(wave.isComplete, "The reader reached EOF before the requested interval was covered")
+            XCTAssertNil(wave.powers.last ?? nil)
+            if start == 1 { XCTAssertNotNil(wave.powers[0], "The readable prefix must remain visible") }
+        }
+    }
+
     func testARecordingWithoutSoundIsFlat() async throws {
         let empty = try await MeetingSoundWave.read(AVMutableComposition(), stretches: [.init(position: 0, elapsed: 0, duration: 1)], duration: 1) { _ in }
         XCTAssertEqual(empty, MeetingSoundWave(duration: 1))
