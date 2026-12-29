@@ -193,6 +193,7 @@
         const counts = new Set();
         let inLobby = false, hasEnded = false, canRejoin = false, paused = false;
         for (const node of controls) {
+            if (provider === 'kontur-talk' && node.closest('.participant-info,.participant-icon,.participant-info-content')) continue;
             if (node.closest(excluded) || (telemost && (node.closest('.yamb-call-widget-placement') ||
                 wrapper(node, /(?:^|\s)selfView[_-]/)))) continue;
             if (provider === 'google-meet') {
@@ -265,6 +266,8 @@
         if (microphones.length !== 1 || microphones[0].muted === microphones[0].unmuted) return empty();
         const mic = microphones[0];
         if (kontur && !konturMicrophone(mic.node, kontur)) return empty();
+        if (provider === 'kontur-talk' && !kontur &&
+            (exit.parentElement !== group || mic.node.parentElement !== group)) return empty();
         if (provider === 'google-meet') {
             const flag = mic.node.getAttribute('data-is-muted');
             if (flag !== null && flag !== String(mic.muted)) return empty();

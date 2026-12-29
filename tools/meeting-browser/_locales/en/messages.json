@@ -68,6 +68,12 @@
   "pending": {
     "message": "Checking…"
   },
+  "konturChooseHint": {
+    "message": "Choose this tab and check the microphone link in Pichi Voice on your Mac. Kontur Talk requires a compatible app version."
+  },
+  "konturSelectedHint": {
+    "message": "Tab selected. Check microphone sync in Pichi Voice on your Mac. To speak privately, pause microphone recording in the app."
+  },
   "chooseHint": {
     "message": "Select this tab so Pichi Voice can follow its microphone in the background. Check the recording indicator on your Mac."
   },
