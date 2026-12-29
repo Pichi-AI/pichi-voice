@@ -231,14 +231,17 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.isWholeRecording)
         try await page.wait("the sound") { playback.progress.elapsed > 0.1 }
         XCTAssertEqual(playback.progress.duration, 8, accuracy: 0.05)
-        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
-        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
+        let player = try XCTUnwrap(playback.player)
 
         playback.seek(to: 4.4)
         XCTAssertEqual(playback.activeSegmentID, first)
-        try await page.wait("the next paragraph") { page.spoken(1) == "Хорошо" && page.spoken(0) == nil }
+        XCTAssertEqual(playback.progress.elapsed, 4.4, accuracy: 0.001)
+        // A seek changes the active paragraph before the text views clear their old marks.
+        try await page.wait("the next paragraph") {
+            playback.activeSegmentID == second && page.spoken(1) == "Хорошо" && page.spoken(0) == nil
+        }
         XCTAssertTrue(playback.progress.isPlaying, "The end of a paragraph is not the end of the recording")
-        XCTAssertEqual(playback.activeSegmentID, second)
+        XCTAssertGreaterThan(player.currentTime().seconds, 4.4)
 
         playback.togglePause()
         playback.seek(to: 2.3)
@@ -258,6 +261,10 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("the beginning again") { playback.progress.elapsed > 0.1 && playback.progress.elapsed < 4 }
         XCTAssertEqual(playback.activeSegmentID, first)
         XCTAssertTrue(playback.progress.isPlaying)
+
+        // Check the wave after the transition. Reading it can take longer than the first paragraph.
+        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
+        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
         playback.stop()
         XCTAssertFalse(playback.isWholeRecording)
     }
