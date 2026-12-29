@@ -987,6 +987,91 @@
         }
       }
     },
+    "Delete video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить видео"
+          }
+        }
+      }
+    },
+    "Delete video?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete video?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить видео?"
+          }
+        }
+      }
+    },
+    "The audio and transcript stay; the video is deleted from this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The audio and transcript stay; the video is deleted from this Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Звук и расшифровка останутся, а видео будет удалено с этого Mac."
+          }
+        }
+      }
+    },
+    "Could not delete the video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete the video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить видео."
+          }
+        }
+      }
+    },
+    "The video is in use. Close the player and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video is in use. Close the player and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео сейчас используется. Закройте плеер и попробуйте ещё раз."
+          }
+        }
+      }
+    },
     "Some audio may be missing. The original tracks are still available.": {
       "extractionState": "manual",
       "localizations": {
