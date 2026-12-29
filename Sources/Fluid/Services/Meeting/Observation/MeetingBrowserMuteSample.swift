@@ -5,6 +5,8 @@ import Foundation
 /// An optional, per-document observation. This is not permission to record or
 /// a source selection. A room tag only correlates two local observations.
 nonisolated struct MeetingBrowserMuteSample: Sendable {
+    private static let unmuteLifetime: TimeInterval = 0.6
+
     private struct Envelope: Decodable {
         let sampledAtMs: Int64
         let roomTag: String
@@ -23,11 +25,18 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
     }
     private var pairRevision: UInt64?
 
-    /// Recheck after an asynchronous tile read. A transient competing call or
-    /// saturation invalidates the old count even if it has already disappeared.
+    /// A transient competitor or overflow invalidates the sample even if it
+    /// disappears before the observer queue or an asynchronous tile read catches up.
     var currentPairRevision: UInt64? {
         guard self.unique, let activity, let pairRevision, activity.pairRevision == pairRevision else { return nil }
         return pairRevision
+    }
+
+    /// The listener stamps every v2 sample, including unpinned calls without a roster.
+    func canUnmute(at time: UInt64) -> Bool {
+        self.signal.phase == .connected && self.signal.mute == .unmuted &&
+            MeetingMicrophoneMuteMonitor.elapsed(since: self.sampledAt, until: time) < Self.unmuteLifetime &&
+            self.currentPairRevision != nil
     }
 
     /// The observer runs off the main actor. A v2 sample's original uniqueness
@@ -57,7 +66,7 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
         let age = now.timeIntervalSince1970 * 1_000 - Double(body.sampledAtMs)
         // Use the local clock for admission. The page timestamp can only move
         // the safety boundary earlier or disqualify a delayed positive.
-        guard age >= -2, age < 10_000, signal.mute != .unmuted || age < 600 else { return nil }
+        guard age >= -2, age < 10_000, signal.mute != .unmuted || age < Self.unmuteLifetime * 1_000 else { return nil }
         let elapsed = MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(max(0, age) * 1_000_000))
         guard elapsed < received else { return nil }
         self.pid = pid
