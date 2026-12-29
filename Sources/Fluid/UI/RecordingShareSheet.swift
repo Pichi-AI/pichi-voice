@@ -131,7 +131,7 @@ struct RecordingSharePanel: View {
                     Spacer()
                     Button(AppLocalization.text("Save to Pichi")) { flow.save() }
                         .disabled(!flow.canSave)
-                        .buttonStyle(.borderedProminent).accessibilityIdentifier("recordingShare.save")
+                        .shareAction().accessibilityIdentifier("recordingShare.save")
                 }
             }
         case .saved:
@@ -146,7 +146,7 @@ struct RecordingSharePanel: View {
                 if let bytes = saved.media?.size { Text(verbatim: size(bytes)) }
                 Link(AppLocalization.text("Open in Pichi"), destination: url)
                 Button(AppLocalization.text("Share via Pichi")) { flow.manage() }
-                    .buttonStyle(.borderedProminent).accessibilityIdentifier("recordingShare.manage")
+                    .shareAction().accessibilityIdentifier("recordingShare.manage")
                 Divider()
                 Button(AppLocalization.text("Delete from Pichi"), role: .destructive) { asksToDelete = true }
                     .accessibilityIdentifier("recordingShare.delete")
@@ -163,7 +163,7 @@ struct RecordingSharePanel: View {
                     Button(AppLocalization.text("Back")) { flow.back() }
                     Spacer()
                     Button(AppLocalization.text("Grant access")) { flow.share() }
-                        .buttonStyle(.borderedProminent).accessibilityIdentifier("recordingShare.grant")
+                        .shareAction().accessibilityIdentifier("recordingShare.grant")
                 }
             }
         case .deleted: Text(AppLocalization.text("The Pichi copy and its links were deleted."))
@@ -293,5 +293,16 @@ private extension RecordingShareFlow.Activity {
         case .revoking: AppLocalization.text("Revoking access")
         case .deleting: AppLocalization.text("Deleting the Pichi copy")
         }
+    }
+}
+
+private extension View {
+    /// The Mac draws the main button like every other one in the app; the phone keeps the system's.
+    @ViewBuilder func shareAction() -> some View {
+        #if os(macOS)
+        self.fluidAction(.primary)
+        #else
+        self.buttonStyle(.borderedProminent)
+        #endif
     }
 }
