@@ -47,14 +47,16 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
                      show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
         var wave = MeetingSoundWave(duration: duration)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
-        guard duration > 0, let track = tracks.first else { return wave }
+        guard duration.isFinite, duration > 0, !stretches.isEmpty, let track = tracks.first else { return wave }
         var sums = [Double](repeating: 0, count: self.steps), counts = [Int](repeating: 0, count: self.steps)
         let clock = ContinuousClock()
         var began = clock.now, unread = stretches.count
         for stretch in stretches {
             try Task.checkCancellation()
             // One damaged minute stays flat, the others are shown.
-            guard let reader = try? AVAssetReader(asset: asset) else { continue }
+            guard stretch.position.isFinite, stretch.position >= 0, stretch.position < duration,
+                  stretch.elapsed.isFinite, stretch.elapsed >= 0, stretch.duration.isFinite, stretch.duration > 0,
+                  let reader = try? AVAssetReader(asset: asset) else { continue }
             reader.timeRange = CMTimeRange(start: CMTime(seconds: stretch.elapsed, preferredTimescale: 48_000),
                                            duration: CMTime(seconds: stretch.duration, preferredTimescale: 48_000))
             var settings: [String: Any] = [
@@ -74,10 +76,23 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
             reader.add(output)
             guard reader.startReading() else { continue }
             defer { reader.cancelReading() }
+            // A completed reader can still have returned no data or stopped at a
+            // short source. Track each requested interval independently of the
+            // deliberate gaps between them.
+            var through = stretch.elapsed
+            var continuous = true
+            var tolerance: TimeInterval = 0
             while let buffer = output.copyNextSampleBuffer() {
                 try Task.checkCancellation()
-                let start = buffer.presentationTimeStamp.seconds - stretch.elapsed + stretch.position
-                self.add(buffer, at: start, of: duration, to: &sums, counts: &counts)
+                let origin = buffer.presentationTimeStamp.seconds
+                let start = origin - stretch.elapsed + stretch.position
+                guard let rate = self.add(buffer, at: start, of: duration, to: &sums, counts: &counts) else {
+                    continuous = false
+                    continue
+                }
+                tolerance = 1 / rate + 1.0 / 48_000
+                if origin > through + tolerance { continuous = false }
+                through = max(through, origin + Double(buffer.numSamples) / rate)
                 guard clock.now - began > .milliseconds(200) else { continue }
                 wave.powers = self.powers(sums, counts)
                 await show(wave)
@@ -85,7 +100,8 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
                 try await Task.sleep(for: .milliseconds(200))
                 began = clock.now
             }
-            if reader.status == .completed { unread -= 1 }
+            if reader.status == .completed, continuous, through > stretch.elapsed,
+               through + tolerance >= stretch.elapsed + stretch.duration { unread -= 1 }
         }
         wave.powers = self.powers(sums, counts)
         wave.isComplete = unread == 0
@@ -96,24 +112,32 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
         zip(sums, counts).map { $1 == 0 ? nil : Float($0 / Double($1)) }
     }
 
-    private static func add(_ buffer: CMSampleBuffer, at start: Double, of duration: Double, to sums: inout [Double], counts: inout [Int]) {
-        guard let description = buffer.formatDescription?.audioStreamBasicDescription, description.mSampleRate > 0, start.isFinite else { return }
+    /// Return the rate only when every frame was read as interleaved Float32.
+    private static func add(
+        _ buffer: CMSampleBuffer, at start: Double, of duration: Double, to sums: inout [Double], counts: inout [Int]
+    ) -> Double? {
+        guard let description = buffer.formatDescription?.audioStreamBasicDescription,
+              description.mSampleRate.isFinite, description.mSampleRate > 0, buffer.numSamples > 0,
+              description.mChannelsPerFrame > 0, start.isFinite else { return nil }
         let channels = Int(description.mChannelsPerFrame), step = duration / Double(self.steps)
-        try? buffer.withAudioBufferList { list, _ in
-            guard let data = list.first?.mData?.assumingMemoryBound(to: Float.self) else { return }
+        let rate = description.mSampleRate
+        return try? buffer.withAudioBufferList { list, _ -> Double? in
+            guard list.count == 1, let audio = list.first, audio.mNumberChannels == description.mChannelsPerFrame,
+                  buffer.numSamples <= Int(audio.mDataByteSize) / MemoryLayout<Float>.size / channels,
+                  let data = audio.mData?.assumingMemoryBound(to: Float.self) else { return nil }
             var frame = 0
             while frame < buffer.numSamples {
-                let index = min(self.steps - 1, max(0, Int((start + Double(frame) / description.mSampleRate) / step)))
-                let end = Int(((Double(index + 1) * step - start) * description.mSampleRate).rounded(.up))
+                let index = Int(min(Double(self.steps - 1), max(0, (start + Double(frame) / rate) / step)))
+                let end = Int(min(Double(buffer.numSamples), max(0, ((Double(index + 1) * step - start) * rate).rounded(.up))))
                 let next = index == self.steps - 1 ? buffer.numSamples : min(buffer.numSamples, max(frame + 1, end))
                 var sum: Float = 0
                 vDSP_svesq(data + frame * channels, 1, &sum, vDSP_Length((next - frame) * channels))
-                if sum.isFinite {
-                    sums[index] += Double(sum)
-                    counts[index] += (next - frame) * channels
-                }
+                guard sum.isFinite else { return nil }
+                sums[index] += Double(sum)
+                counts[index] += (next - frame) * channels
                 frame = next
             }
+            return rate
         }
     }
 }

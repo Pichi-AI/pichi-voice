@@ -263,8 +263,12 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.progress.isPlaying)
 
         // Check the wave after the transition. Reading it can take longer than the first paragraph.
-        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
-        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
+        try await page.wait("a completed reading of the sound") { playback.progress.wave?.isComplete == true }
+        let wave = try XCTUnwrap(playback.progress.wave)
+        let missing = wave.powers.indices.filter { wave.powers[$0] == nil }
+        XCTAssertEqual(wave.powers.count, MeetingSoundWave.steps)
+        XCTAssertTrue(missing.isEmpty, "Missing \(missing.count) intervals, beginning with \(missing.prefix(10))")
+        XCTAssertEqual(wave.duration, playback.progress.duration)
         playback.stop()
         XCTAssertFalse(playback.isWholeRecording)
     }
@@ -481,6 +485,9 @@ private final class Page {
         ) { _ in }
         let playback = MeetingSegmentPlayback(store: store, audioSession: self.audio), session = self.session, words = self.words
         self.playback = playback
+        // XCTest runs teardown in reverse order. Join the detached readers
+        // before the earlier block removes the test recording.
+        test.addTeardownBlock { @MainActor in try await playback.prepareForPrivateProfileTransition() }
         let following = self.following
         following.follow(playback)
         XCTAssertEqual(words.paragraphs.map(\.text), ["Добрый день. Начнём с планов.", "Хорошо. Остальное завтра."])
@@ -572,7 +579,13 @@ private final class Page {
             )))
             _ = await writer.snapshot()
         }
-        session.audioTracks = [await writer.stop()]
+        let finished = await writer.stop()
+        XCTAssertEqual(finished.health.droppedSampleCount, 0)
+        XCTAssertEqual(finished.chunks.count, 1)
+        let chunk = try XCTUnwrap(finished.chunks.first)
+        XCTAssertEqual(chunk.finalizationState, .finalized)
+        XCTAssertEqual(chunk.presentationEnd.seconds - chunk.presentationStart.seconds, 8, accuracy: 1.0 / 16_000)
+        session.audioTracks = [finished]
         session.speakerLabelsEnabled = true
         session.speakers = ["Анна", "Борис"].map { name in
             var person = MeetingSessionSpeaker(
