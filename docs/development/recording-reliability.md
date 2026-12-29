@@ -26,7 +26,8 @@ Audio may follow a call across windows and processes. Video uses a fixed
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
 start and title even if either sound input is off. A change ends window video.
-The recording does not follow another browser tab. When computer sound is off,
+A window ID and title cannot distinguish two browser tabs with the same title.
+Use a dedicated window when only one tab should be visible. When computer sound is off,
 call mute does not control the room microphone. Warn before recording it with video.
 Memory-only and encrypted recordings never create video files.
 
