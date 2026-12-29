@@ -766,6 +766,161 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.nudges, 0)
     }
 
+    func testExpiredPageFallsBackToCurrentCallWithoutGrantingOrRepeatingTheSetupOffer() async throws {
+        for version in [1, 2] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            let room = BrowserMuteFixture()
+            source.receive(8, data: version == 2 ? room.event(1, "muted") : page(room.session, 1, provider: room.provider))
+            await h.detector.pollTick()
+            let offer = try XCTUnwrap(h.prompts.first)
+            XCTAssertEqual(offer.cta, .setup)
+            let reads = h.browserReader.readPIDs.count
+            h.browserReader.result = call
+            h.browserReader.result?.verifiedWindowID = 12
+            h.advance(10)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.browserReader.readPIDs.count, reads + 1)
+            XCTAssertNil(h.detector.browserObservation(for: 8))
+            XCTAssertFalse(h.detector.canStart(episodeID: offer.episodeID))
+            XCTAssertNil(h.detector.automaticTarget)
+            h.advance(2)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.prompts.count, 1)
+            h.browserReader.result?.path = "/zyx-wvut-srq"
+            h.advance(2)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.prompts.count, 2)
+            let next = try XCTUnwrap(h.prompts.last)
+            XCTAssertEqual(next.browserCallEvidence, "meet.google.com/zyx-wvut-srq")
+            XCTAssertNotEqual(next.episodeID, offer.episodeID)
+            XCTAssertEqual(next.cta, .record)
+            let valid = await h.detector.verifyStart(episodeID: next.episodeID)
+            XCTAssertTrue(valid)
+        }
+    }
+
+    func testFirstNativeReadAfterLossRecognizesADifferentRoomEvenInTheSameService() async throws {
+        for provider in ["google-meet", "yandex-telemost"] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil)
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            let room = BrowserMuteFixture(provider)
+            source.receive(8, data: room.event(1, "muted"))
+            await h.detector.pollTick()
+            let old = try XCTUnwrap(h.prompts.first)
+            var withdrawn: [UUID] = []
+            h.detector.onEpisodeInvalidated = { withdrawn.append($0) }
+            h.browserReader.result = call
+            h.browserReader.result?.path = "/zyx-wvut-srq"
+            h.browserReader.result?.verifiedWindowID = 14
+            source.receive(8, data: room.event(2, "unknown", phase: "unknown"))
+            await h.detector.pollTick()
+            XCTAssertEqual(withdrawn, [old.episodeID])
+            XCTAssertEqual(h.prompts.count, 2)
+            XCTAssertFalse(h.detector.canStart(episodeID: old.episodeID))
+            let next = try XCTUnwrap(h.prompts.last)
+            XCTAssertNotEqual(old.episodeID, next.episodeID)
+            XCTAssertEqual(next.communicationModuleID, "google-meet")
+            XCTAssertEqual(next.cta, .record)
+            XCTAssertTrue(h.detector.canStart(episodeID: next.episodeID))
+            XCTAssertEqual(h.nudges, 0)
+        }
+    }
+
+    func testExpiredPageDoesNotTurnSettingsOrPreviewIntoACall() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        source.receive(8, data: BrowserMuteFixture("yandex-telemost").event(1, "muted"))
+        await h.detector.pollTick()
+        let old = try XCTUnwrap(h.prompts.first)
+        h.advance(10)
+        for tab in [
+            BrowserTabURL(host: "example.invalid", path: "/settings"),
+            BrowserTabURL(host: call.host, path: call.path, communicationCallState: .prejoin, communicationModuleID: "google-meet"),
+            BrowserTabURL(host: call.host, path: call.path)
+        ] {
+            h.browserReader.result = tab
+            await h.detector.pollTick()
+            XCTAssertEqual(h.prompts.count, 1)
+            XCTAssertFalse(h.detector.canStart(episodeID: old.episodeID))
+            XCTAssertNil(h.detector.automaticTarget)
+            h.advance(2)
+        }
+        h.browserReader.result = call
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 2)
+        XCTAssertEqual(h.prompts.last?.cta, .record)
+    }
+
+    func testActivePageForAnotherRoomVetoesAnOtherwiseValidShortcut() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/zyx-wvut-srq"
+        h.browserReader.result?.verifiedWindowID = 12
+        let room = BrowserMuteFixture()
+        source.receive(8, data: room.event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        source.receive(8, data: room.event(2, "unknown", phase: "unknown"))
+        await h.detector.pollTick()
+        let offered = try XCTUnwrap(h.prompts.first)
+        XCTAssertTrue(h.detector.canStart(episodeID: offered.episodeID))
+        source.receive(8, data: room.event(3, "unmuted"))
+        XCTAssertFalse(h.detector.canStart(episodeID: offered.episodeID))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testOnlyAnIndependentlyMatchedRoomCanContinueThePageEndWatch() async {
+        for sameRoom in [false, true] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            let room = BrowserMuteFixture()
+            source.receive(8, data: room.event(1, "muted"))
+            await h.detector.pollTick()
+            h.gate.isIdle = false
+            h.detector.recordingStarted(sessionID: MeetingSessionID(), application: .init(
+                bundleIdentifier: chrome, processID: 8, displayName: "Chrome"
+            ))
+            h.advance(10)
+            h.browserReader.result = call
+            if !sameRoom { h.browserReader.result?.path = "/zyx-wvut-srq" }
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0)
+            h.advance(2)
+            h.browserReader.result?.callState = .ended
+            h.browserReader.result?.communicationCallState = .ended
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0)
+            h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, sameRoom ? 1 : 0)
+        }
+    }
+
     func testIndependentlyVerifiedCallStillUsesNativeChecksWithExtensionPresent() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)

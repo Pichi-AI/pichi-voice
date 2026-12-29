@@ -330,8 +330,18 @@ nonisolated struct MeetingBrowserSignal: Decodable, Equatable {
     let sharing: Share
     let participants: Int?
     let activeSpeakers: Int?
+    var roomTag: String? = nil
 
     var key: String { "page:" + self.session.uuidString }
+
+    /// A short-lived comparison key. No URL, controls, or roster are kept by the episode.
+    nonisolated struct Room {
+        let session: UUID
+        let provider: String
+        let tag: String?
+    }
+
+    var room: Room { Room(session: self.session, provider: self.provider, tag: self.version == 2 ? self.roomTag : nil) }
 }
 
 nonisolated enum MeetingBrowserEvidence: Equatable {
@@ -345,6 +355,7 @@ protocol MeetingBrowserSignalListening: AnyObject {
     func forget(_ pid: Int32)
     func evidence(for pid: Int32) -> MeetingBrowserEvidence
     func ended(_ key: String, pid: Int32) -> Bool
+    func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool?
 }
 
 @MainActor
@@ -389,6 +400,12 @@ extension DetectionActivityGate {
 }
 
 // MARK: - Live implementations
+
+extension MeetingBrowserSignals {
+    func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool? {
+        room.matches(document: document)
+    }
+}
 
 extension MeetingProcessInputEvents: MeetingProcessInputObserving {}
 
