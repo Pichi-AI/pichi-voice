@@ -268,7 +268,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if observation.evidence.callState == .inCall, let speakers = self.speakers,
            let page = self.modules.registration(id: observation.evidence.moduleID)?.speakerPage,
            let version = self.documentVersion, let document = self.document {
-            speakers.request(page, document: document, version: version, confirmedPair: self.hasConfirmedPair(at: observation.acquiredAtHostTime))
+            speakers.request(page, document: document, version: version, pair: self.confirmedPair(at: observation.acquiredAtHostTime))
         }
         self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?
@@ -307,13 +307,14 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// Two visible tiles alone cannot tell a pair from a cropped group.
     /// A pinned browser page must supply an independent count for the same
     /// verified room within one heartbeat. Never infer speech from this count.
-    private func hasConfirmedPair(at time: UInt64) -> Bool {
-        guard let page = self.boundPage, page.unique, page.pinned, self.pageConfirmedByWindow,
+    private func confirmedPair(at time: UInt64) -> MeetingBrowserMuteSample? {
+        guard let page = self.boundPage, page.pairIsCurrent, page.pinned, self.pageConfirmedByWindow,
               page.signal.phase == .connected, page.signal.participants == 2,
               page.signal.activeSpeakers == 0, page.signal.sharing == .inactive,
               time >= page.sampledAt, (self.lastCompetingPage ?? 0) < page.sampledAt,
-              MeetingMicrophoneMuteMonitor.elapsed(since: page.sampledAt, until: time) <= 4.5 else { return false }
-        return page.matches(self.application, moduleID: self.moduleID, document: self.document)
+              MeetingMicrophoneMuteMonitor.elapsed(since: page.sampledAt, until: time) <= 4.5,
+              page.matches(self.application, moduleID: self.moduleID, document: self.document) else { return nil }
+        return page
     }
 
     private func pageEvidenceExpired(at time: UInt64, after receipt: UInt64) -> Bool {
@@ -329,7 +330,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event) {
         self.queue.async {
-            guard self.running, !self.pageEnded else { return }
+            guard self.running else { return }
             if let rendered = self.rendered { rendered.handleSharedPTT(event); return }
             let now = self.hostTime()
             switch event {
@@ -343,6 +344,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             case let .key(held, timestamp, code, flags):
                 guard let moduleID = self.moduleID, let chords = self.modules.registration(id: moduleID)?.module.descriptor.pushToTalkChords else { return }
                 if held {
+                    // A delayed key-up still narrows the PCM boundary after an
+                    // end event, but that document cannot own a new key-down.
+                    guard !self.pageEnded else { return }
                     guard let chord = MeetingPTTChordMatcher.chord(in: chords, keyCode: code, flags: flags) else { return }
                     guard let application = self.application, let window = self.windowID,
                           self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) else { return }
@@ -361,6 +365,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         guard let observation = self.transition.releaseObservation(
             eventTime: timestamp.map(MeetingMicrophoneMuteMonitor.hostTime(nanoseconds:)),
             processedAt: now, generation: self.generation) else { return }
+        guard !self.pageEnded || observation.state == .muted else { return }
         self.publish(observation.state, at: observation.observedAtHostTime,
                      unsafeStart: observation.unsafeStartHostTime,
                      until: observation.refinementUntilHostTime, refine: true)

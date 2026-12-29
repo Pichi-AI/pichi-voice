@@ -107,7 +107,15 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
     }
 
     private static func canAttribute(_ people: [MeetingZoomParticipant]) -> Bool {
-        people.count >= 2 && people.lazy.filter(\.isOwn).count == 1
+        guard people.count >= 2, people.lazy.filter(\.isOwn).count == 1 else { return false }
+        // A status-only renderer and a named AX group can describe the same
+        // tile. An explicit speech marker cannot disambiguate that geometry.
+        var seen = Set<CGRect>()
+        for person in people {
+            guard let rect = person.frame, !rect.isEmpty else { continue }
+            guard seen.insert(rect).inserted else { return false }
+        }
+        return true
     }
 
     static func tiles(_ people: [MeetingZoomParticipant], outlines: [MeetingZoomSpeakerFrame.Outline]?) -> [MeetingCallSpeakerTile] {

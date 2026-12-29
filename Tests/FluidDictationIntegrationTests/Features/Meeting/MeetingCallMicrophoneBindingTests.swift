@@ -14,6 +14,7 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
     private var requests: [Int32] = []
     private let hostTime: @Sendable () -> UInt64
     var requiresFocusedWindow = false
+    var simulateOwnedFocus = false
     var unavailablePID: Int32?
     private var readCallback: (@Sendable (Int32) -> Void)?
     var onRead: (@Sendable (Int32) -> Void)? {
@@ -49,7 +50,9 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
         } else { completion([]) }
         self.onRead?(pid)
     }
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool { false }
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool {
+        self.simulateOwnedFocus && application.processID == 42 && windowID == 7 && boundDocument == self.url
+    }
 }
 
 private final nonisolated class TileBindingClock: @unchecked Sendable {
@@ -456,7 +459,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
 
     @MainActor
     func testOnlyAFreshPinnedCountFromTheSameConfirmedRoomCanSupportPairContext() async throws {
-        for variant in ["meet", "telemost", "three", "presenting", "unknown", "unselected", "stale", "active"] {
+        for variant in ["meet", "telemost", "three", "presenting", "unknown", "unselected", "stale", "active", "competing", "legacy", "overflow"] {
             let clock = TileBindingClock()
             let origin = mach_absolute_time()
             let host: @Sendable () -> UInt64 = {
@@ -501,6 +504,21 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             observer.start(browser: try XCTUnwrap(initial))
             for index in reads.indices {
                 clock.set(Double(index) + (variant == "stale" ? 5 : 0.1))
+                if index == 2 {
+                    if variant == "competing" {
+                        let second = BrowserMuteFixture()
+                        source.receive(42, data: second.event(1, "muted"))
+                        source.receive(42, data: second.event(2, "unknown", phase: "ended"))
+                    } else if variant == "legacy" || variant == "overflow" {
+                        for _ in 0..<(variant == "legacy" ? 1 : 24) {
+                            let message = Data("""
+                            {"version":1,"provider":"microsoft-teams","session":"\(UUID().uuidString)","sequence":1,
+                            "phase":"connected","mute":"unmuted","sharing":"unknown","participants":null,"activeSpeakers":null}
+                            """.utf8)
+                            source.receive(variant == "legacy" ? 42 : 99, data: message)
+                        }
+                    }
+                }
                 observer.requestPoll()
                 await fulfillment(of: [reads[index]], timeout: 2)
                 await names.joinCurrentRead()

@@ -18,16 +18,34 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
     let roomTag: String
     let pinned: Bool
     var unique = true
-    var activity: Activity?
+    var activity: Activity? {
+        didSet { self.pairRevision = self.activity?.pairRevision }
+    }
+    private var pairRevision: UInt64?
+
+    /// Recheck after an asynchronous tile read. A transient competing call or
+    /// saturation invalidates the old count even if it has already disappeared.
+    var pairIsCurrent: Bool {
+        guard self.unique, let activity, let pairRevision else { return false }
+        return activity.pairRevision == pairRevision
+    }
 
     /// The observer runs off the main actor. A v2 sample's original uniqueness
     /// cannot describe v1 calls or overflow reported after that sample arrived.
-    /// Share only a deadline, never a page address or a list of participants.
+    /// Share a deadline and a change counter, never a page address or roster.
     final nonisolated class Activity: @unchecked Sendable {
         private let lock = NSLock()
         private var busyUntil: UInt64 = 0
 
-        func update(until deadline: UInt64) { self.lock.withLock { self.busyUntil = deadline } }
+        private var revision: UInt64 = 0
+        var pairRevision: UInt64 { self.lock.withLock { self.revision } }
+
+        func update(until deadline: UInt64, pairStillPossible: Bool) {
+            self.lock.withLock {
+                self.busyUntil = deadline
+                if !pairStillPossible { self.revision &+= 1 }
+            }
+        }
         func isQuiet(at time: UInt64) -> Bool { self.lock.withLock { time >= self.busyUntil } }
     }
 

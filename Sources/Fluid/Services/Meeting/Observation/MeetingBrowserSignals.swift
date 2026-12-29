@@ -119,13 +119,19 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         let host = self.hostTime()
         for listener in self.listeners.values {
             var until = self.saturatedUntil
+            var count = 0
+            var twoPeople = false
             for entry in self.entries.values where entry.signal.phase == .connected &&
                 (listener.pid == nil || listener.pid == entry.pid) {
                 until = max(until, entry.expires)
+                guard entry.expires > now else { continue }
+                count += 1
+                twoPeople = entry.microphone?.pinned == true && entry.signal.participants == 2 &&
+                    entry.signal.activeSpeakers == 0 && entry.signal.sharing == .inactive
             }
             let remaining = max(0, min(Self.lifetime, until - now))
             let ticks = MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(remaining * 1_000_000_000))
-            listener.activity.update(until: host &+ ticks)
+            listener.activity.update(until: host &+ ticks, pairStillPossible: count == 1 && twoPeople && now >= self.saturatedUntil)
         }
     }
 

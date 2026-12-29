@@ -129,6 +129,25 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         }
     }
 
+    func testOneTileExposedByTwoRenderersCannotSupplyAnActiveRemoteName() async throws {
+        let frame = CGRect(x: 0, y: 0, width: 600, height: 360)
+        var local = try XCTUnwrap(Labels.renderer(description: "Computer audio unmuted", value: nil))
+        local.frame = frame
+        var alias = try XCTUnwrap(Labels.tile("Local, Computer audio unmuted, Active speaker"))
+        alias.frame = frame
+        let sample = MeetingZoomParticipantMonitor.tiles([local, alias], outlines: nil)
+        XCTAssertTrue(sample[0].isOwn)
+        XCTAssertFalse(sample[1].isSpeaking)
+        XCTAssertTrue(sample[1].ambiguousSelf)
+        let read = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { [local, alias] in [local, alias] }) {
+            XCTFail("Duplicate tiles should not require image capture")
+            return nil
+        }
+        XCTAssertEqual(read, sample)
+        alias.frame = frame.offsetBy(dx: frame.width, dy: 0)
+        XCTAssertTrue(MeetingZoomParticipantMonitor.tiles([local, alias], outlines: nil)[1].isSpeaking)
+    }
+
     func testUnverifiedGallerySkipsImageAndCannotUseAFrameAsRemoteProof() async throws {
         let people = SyntheticZoomWindow.tiles.enumerated().map { index, rect in
             MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: rect)

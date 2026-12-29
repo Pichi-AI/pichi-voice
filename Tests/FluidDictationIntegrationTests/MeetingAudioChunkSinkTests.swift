@@ -1516,6 +1516,81 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         func stop() {}
     }
 
+    @MainActor
+    func testLateOwnedSpaceReleaseCanStillNarrowWriterSamplesAfterBrowserEnd() async throws {
+        let fixture = try Fixture(admissionPolicy: .latchedTransitions)
+        defer { fixture.removeDirectory() }
+        let clock = fixture.clock, gate = fixture.gate, writer = fixture.writer
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: { clock.now() }, publish: { _ in })
+        let opened = expectation(description: "Observed the held-key grant")
+        let refined = expectation(description: "The real key-up narrows the last open interval")
+        let page = BrowserMuteFixture()
+        let probe = BindingProbe(
+            bundle: BrowserMuteFixture.chrome,
+            url: "https://meet.google.com/abc-defg-hij",
+            leave: "Leave call",
+            hostTime: { clock.now() }
+        )
+        probe.simulateOwnedFocus = true
+        let application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+        let release = Clock.ticks(1_000.6)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: { clock.now() },
+            handler: { event in
+                control.observe(event)
+                if event.state == .unmuted { opened.fulfill() }
+                if event.state == .muted, event.unsafeStartHostTime == release { refined.fulfill() }
+            }
+        )
+        let source = MeetingBrowserSignals(transport: nil, hostTime: { clock.now() })
+        let id = UUID()
+        source.start {}
+        source.receive(42, data: page.event(1, "muted", pinned: true))
+        let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
+        observer.start(browser: try XCTUnwrap(initial))
+        probe.configure([42: ("Turn on microphone", 1)])
+        clock.set(1_000.05)
+        let bound = expectation(description: "Confirmed the call window")
+        probe.onRead = { _ in bound.fulfill() }
+        observer.requestPoll()
+        await fulfillment(of: [bound], timeout: 2)
+        clock.set(1_000.15)
+        observer.handleSharedPTT(.key(held: true, timestampNanoseconds: 1_000_100_000_000))
+        source.receive(42, data: page.event(2, "unmuted", pinned: true))
+        await fulfillment(of: [opened], timeout: 2)
+        func offer(_ marker: Float, at time: Double) throws {
+            clock.set(time + 0.02)
+            let buffer = try self.sample(marker: marker, at: time)
+            _ = gate.submit(buffer, deliveryQueue: fixture.deliveryQueue) { sample in
+                if gate.permitsReleasedSample(sample) { writer.enqueue(sample) }
+            }
+        }
+        try offer(0.25, at: 1_000.3)
+        try offer(0.9, at: 1_000.7)
+        XCTAssertEqual(gate.statistics.retainedBuffers, 2)
+        clock.set(1_000.9)
+        source.receive(42, data: page.event(3, "unknown", phase: "ended"))
+        observer.handleSharedPTT(.key(held: false, timestampNanoseconds: 1_000_600_000_000))
+        observer.handleSharedPTT(.key(held: true, timestampNanoseconds: 1_000_850_000_000))
+        await observer.stop()
+        await fulfillment(of: [refined], timeout: 2)
+        source.removeMicrophone(id: id)
+        source.stop()
+        clock.set(1_002)
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        control.finish()
+        await gate.stop()
+        let track = await writer.stop()
+        let samples = try self.readSamples(track, in: fixture.directory)
+        XCTAssertEqual(samples.count, 480)
+        XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.1 })
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
+    }
+
     func testManualAndMeetingMuteExcludeRealWriterAndDiagnosticsThenResumeWithoutReplay() async throws {
         let finalized = self.expectation(description: "The first real PCM epoch finalized")
         finalized.assertForOverFulfill = false
