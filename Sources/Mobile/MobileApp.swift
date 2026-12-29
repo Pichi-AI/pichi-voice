@@ -501,9 +501,11 @@ final class AppServices: ObservableObject {
         await idlePreparation.update(.init(isSceneActive: isSceneActive, isUIReady: isUIReady && hasRestoredInitialState && PrivateProfileStorage.acceptsNewWork,
             preparationEnabled: enabled, configurationIdentity: identity,
             hasRecordingActivity: meetingActivity, hasOtherModelWork: otherWork, resourceRevision: idleResourceRevision))
-        if !isSceneActive || !PrivateProfileStorage.acceptsNewWork || !settings.meetingSpeakerLabelsEnabled ||
+        if !PrivateProfileStorage.acceptsNewWork || !settings.meetingSpeakerLabelsEnabled ||
             settings.meetingSpeakerProcessingMode(for: .inRoom) != .streaming {
             await speakerPreparation?.retire()
+        } else if !isSceneActive && !meetingActivity {
+            await speakerPreparation?.retire(keepFile: true)
         }
     }
 

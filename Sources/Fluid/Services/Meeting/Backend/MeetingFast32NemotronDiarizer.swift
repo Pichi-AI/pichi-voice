@@ -34,11 +34,11 @@ final nonisolated class Fast32NemotronDiarizerFactory: MeetingNemotronDiarizerFa
     }
 
     #if os(iOS)
-    private var firstGraph: MobileSpeakerPreparation.Graph?
+    private var initialSlot: MobileSpeakerPreparation.Slot?
 
-    func useInitialLayout(_ graph: MobileSpeakerPreparation.Graph) {
+    func useInitialLayout(_ slot: MobileSpeakerPreparation.Slot) {
         self.lock.withLock {
-            if self.sessions.isEmpty { self.firstGraph = graph }
+            if self.sessions.isEmpty { self.initialSlot = slot }
         }
     }
     #endif
@@ -47,8 +47,8 @@ final nonisolated class Fast32NemotronDiarizerFactory: MeetingNemotronDiarizerFa
         try Task.checkCancellation()
         #if os(iOS)
         var selected = self.models
-        if let graph = self.lock.withLock({ defer { self.firstGraph = nil }; return self.firstGraph }) {
-            selected.firstPrediction = try? MobileSpeakerShortPrediction(graph: graph)
+        if let slot = self.lock.withLock({ defer { self.initialSlot = nil }; return self.initialSlot }) {
+            selected.firstPrediction = try? MobileSpeakerShortPrediction(slot: slot)
         }
         #else
         let selected = self.models
@@ -63,7 +63,7 @@ final nonisolated class Fast32NemotronDiarizerFactory: MeetingNemotronDiarizerFa
         let sessions = self.lock.withLock {
             let sessions = self.sessions
             #if os(iOS)
-            self.firstGraph = nil
+            self.initialSlot = nil
             #endif
             self.sessions.removeAll()
             return sessions

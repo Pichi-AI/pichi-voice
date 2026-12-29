@@ -286,6 +286,7 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
     // Only a production idle task injects a preparation. Detached loads,
     // recovery and offline passes cannot acquire the optional layout.
     let shortPreparation = MobileSpeakerPreparation.current
+    let shortSlot = MobileSpeakerPreparation.Slot()
 
     func parkOwnerGraph(_ graph: MeetingSpeakerVoiceEncoder.Prepared, for selection: MeetingSpeakerVoiceEncoder.IdleGraph.Selection) {
         self.lock.withLock {
@@ -337,6 +338,9 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
             self.ownerGraph = .init()
             #endif
         }
+        #if os(iOS) && arch(arm64)
+        await self.shortPreparation?.release(self.shortSlot)
+        #endif
         await self.speakerScope?.cleanup()
         await self.asr.cleanup()
     }
@@ -662,7 +666,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 throw MeetingNemotronModelReadinessError.artifactChanged(path: artifact.packageURL.path)
             }
             #if os(iOS)
-            await resources.shortPreparation?.prepare(artifact)
+            await resources.shortPreparation?.prepare(artifact, for: resources.shortSlot)
             #endif
             DebugLogger.shared.info("idle_preparation=ready resources=streaming", source: "MeetingPCMRuntime")
             return resources
@@ -828,9 +832,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     var sessions: [MeetingAudioTrackID: MeetingPreparedStreamingRuntime] = [:]
                     do {
                         #if os(iOS) && arch(arm64)
-                        if trackIDs.count == 1, let artifact, let native = factory as? Fast32NemotronDiarizerFactory,
-                           let graph = await idleResources?.shortPreparation?.claim(artifact) {
-                            native.useInitialLayout(graph)
+                        if trackIDs.count == 1, let idleResources, idleResources.shortPreparation != nil,
+                           let native = factory as? Fast32NemotronDiarizerFactory {
+                            native.useInitialLayout(idleResources.shortSlot)
                         }
                         #endif
                         for trackID in trackIDs {

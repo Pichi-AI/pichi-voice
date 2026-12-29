@@ -13,6 +13,7 @@ final class MobileSpeakerPreparation {
     static func makeIfSupported() -> MobileSpeakerPreparation? {
         #if arch(arm64) && !targetEnvironment(simulator)
         guard supports(device: MobileAppDetails.current.device, system: ProcessInfo.processInfo.operatingSystemVersion) else { return nil }
+        _ = Self.pruneInterruptedWork
         return MobileSpeakerPreparation()
         #else
         return nil
@@ -21,81 +22,134 @@ final class MobileSpeakerPreparation {
 
     /// Other devices keep the ordinary layout until their CPU results are verified.
     static func supports(device: String, system: OperatingSystemVersion) -> Bool {
-        device == "iPad7,1" && system.majorVersion == 17
+        device == "iPad7,1" && system.majorVersion == 17 && system.minorVersion == 7
     }
 
     #if arch(arm64)
+    // Static initialization runs once in this process, before any production
+    // loader starts. Only remove folders in the dedicated scratch namespace.
+    private static let pruneInterruptedWork: Void = {
+        let folders = abandonedWork(in: FileManager.default.temporaryDirectory)
+        MobileCompiledModelCache.remove(folders)
+    }()
+    private nonisolated static let prefix = "initial-speaker-work-"
+
+    static func abandonedWork(in parent: URL) -> [URL] {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
+        return entries.filter {
+            let name = $0.lastPathComponent
+            return name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+        }
+    }
+
     /// Keep the compiler's private output alive until all users have released it.
     final nonisolated class Compiled: Sendable {
         let artifact: MeetingNemotronModelArtifact
-        let url: URL
-        init(artifact: MeetingNemotronModelArtifact, url: URL) {
+        private let directory: URL
+        var url: URL { self.directory.appendingPathComponent("Initial.mlmodelc", isDirectory: true) }
+
+        init(artifact: MeetingNemotronModelArtifact, parent: URL) throws {
             self.artifact = artifact
-            self.url = url
+            self.directory = parent.appendingPathComponent(MobileSpeakerPreparation.prefix + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
-        deinit { try? FileManager.default.removeItem(at: self.url) }
+
+        deinit { try? FileManager.default.removeItem(at: self.directory) }
+    }
+
+    /// Only this idle resource and its matching recording can consume the graph.
+    /// The first prediction must choose without waiting for the loader or a UI hop.
+    final nonisolated class Slot: @unchecked Sendable {
+        private let lock = NSLock()
+        private var graph: Graph?
+        private var closed = false
+
+        var isOpen: Bool { self.lock.withLock { !self.closed } }
+
+        func publish(_ graph: Graph) {
+            self.lock.withLock {
+                if !self.closed, self.graph == nil { self.graph = graph }
+            }
+        }
+
+        /// A miss is final. A late load cannot switch the layout during capture.
+        func take() -> Graph? {
+            self.lock.withLock {
+                defer { self.graph = nil; self.closed = true }
+                return self.graph
+            }
+        }
     }
 
     /// A prepared graph is moved to one serial session. Only the compiled file is reusable.
     final nonisolated class Graph: @unchecked Sendable {
         let source: Compiled
         let model: MLModel
-        init(_ source: Compiled) throws {
+        init(source: Compiled, model: MLModel) {
+            self.model = model
+            self.source = source
+        }
+
+        convenience init(_ source: Compiled) throws {
             let options = MLModelConfiguration()
             options.computeUnits = .cpuOnly
-            self.model = try MLModel(contentsOf: source.url, configuration: options)
-            self.source = source
+            try self.init(source: source, model: MLModel(contentsOf: source.url, configuration: options))
         }
     }
 
-    private var available: Graph?
+    typealias Loader = @Sendable (MeetingNemotronModelArtifact, Compiled?) async throws -> Graph
+    private let load: Loader
+    private var active: Slot?
     private var compiled: Compiled?
-    private var preparation: Task<Void, Never>?
-    private var generation = UUID()
-    private var draining = false
+    private(set) var preparation: Task<Void, Never>?
     private var closed = false
-    private var attempted: MeetingNemotronModelArtifact?
 
-    func prepare(_ artifact: MeetingNemotronModelArtifact) {
-        guard !self.closed, !self.draining, !Task.isCancelled, self.preparation == nil,
-              artifact.profile == MobileSpeakerShortLayout.profile,
-              self.available?.source.artifact != artifact, self.attempted != artifact else { return }
-        self.available = nil
+    init(load: Loader? = nil) {
+        self.load = load ?? { try await Self.open($0, previous: $1) }
+    }
+
+    func prepare(_ artifact: MeetingNemotronModelArtifact, for slot: Slot) {
+        guard !self.closed, !Task.isCancelled, self.active == nil, slot.isOpen,
+              artifact.profile == MobileSpeakerShortLayout.profile else { return }
         if self.compiled?.artifact != artifact { self.compiled = nil }
         let prior = self.compiled
-        let id = UUID()
-        self.generation = id
-        self.attempted = artifact
+        let load = self.load
+        self.active = slot
         self.preparation = Task { [weak self] in
             let worker = Task.detached(priority: .utility) {
-                try await Self.open(artifact, previous: prior)
+                try Task.checkCancellation()
+                guard slot.isOpen else { throw CancellationError() }
+                return try await load(artifact, prior)
             }
             let result = await withTaskCancellationHandler {
                 await worker.result
             } onCancel: {
                 worker.cancel()
             }
-            guard let self, self.generation == id else { return }
-            self.preparation = nil
-            guard !Task.isCancelled else { return }
-            if case let .success(graph) = result {
+            guard let self, self.active === slot, !Task.isCancelled else { return }
+            if case let .success(graph) = result, graph.source.artifact == artifact {
                 self.compiled = graph.source
-                self.available = graph
+                slot.publish(graph)
                 DebugLogger.shared.info("streaming_short_layout=ready", source: "MeetingPCMRuntime")
             } else {
+                // Retry only on a fresh idle grant, including after thermal pressure.
+                self.compiled = nil
                 DebugLogger.shared.info("streaming_short_layout=unavailable", source: "MeetingPCMRuntime")
             }
         }
     }
 
-    /// Never enqueue a capture behind the optional compiler. Availability is
-    /// frozen before constructing the streaming session, including on a miss.
-    func claim(_ artifact: MeetingNemotronModelArtifact) -> Graph? {
-        guard !self.closed, !self.draining, !Task.isCancelled, let graph = self.available,
-              graph.source.artifact == artifact else { return nil }
-        self.available = nil
-        self.attempted = nil
-        return graph
+    /// The original idle claim fences all model work. A duplicate release of
+    /// an earlier grant cannot drain the next recording's preparation.
+    func release(_ slot: Slot) async {
+        _ = slot.take()
+        guard self.active === slot else { return }
+        self.preparation?.cancel()
+        await self.preparation?.value
+        if self.active === slot {
+            self.preparation = nil
+            self.active = nil
+        }
     }
 
     private nonisolated static func open(_ artifact: MeetingNemotronModelArtifact, previous: Compiled?) async throws -> Graph {
@@ -119,14 +173,15 @@ final class MobileSpeakerPreparation {
                   let url = Bundle.main.url(forResource: "nemotron-fast128-228", withExtension: "recipe") else {
                 throw MobileSpeakerShortLayout.Failure.insufficientResources
             }
-            let folder = temp.appendingPathComponent("speaker-" + UUID().uuidString, isDirectory: true)
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            defer { try? fm.removeItem(at: folder) }
-            let package = folder.appendingPathComponent("Initial.mlpackage", isDirectory: true)
+            source = try Compiled(artifact: artifact, parent: temp)
+            let package = source.url.deletingLastPathComponent().appendingPathComponent("Initial.mlpackage", isDirectory: true)
+            defer { try? fm.removeItem(at: package) }
             try MobileSpeakerShortLayout.stage(artifact, in: package, recipe: Data(contentsOf: url))
             try Task.checkCancellation()
             let output = try await MLModel.compileModel(at: package)
-            source = Compiled(artifact: artifact, url: output)
+            defer { try? fm.removeItem(at: output) }
+            try Task.checkCancellation()
+            try fm.moveItem(at: output, to: source.url)
         }
         try Task.checkCancellation()
         guard try locator.recheck(artifact) == artifact else { throw MobileSpeakerShortLayout.Failure.invalidLayout }
@@ -135,22 +190,13 @@ final class MobileSpeakerPreparation {
         return graph
     }
 
-    /// Cancelling a compiler may not interrupt native code. Its output must be
-    /// released before another operation takes the slot.
-    func retire(terminating: Bool = false) async {
+    /// Memory pressure, profile retirement and termination also drop the file.
+    func retire(terminating: Bool = false, keepFile: Bool = false) async {
         self.closed = self.closed || terminating
-        if self.draining { await self.preparation?.value; return }
-        self.draining = true
-        self.generation = UUID()
-        self.preparation?.cancel()
-        self.available = nil
-        self.compiled = nil
-        self.attempted = nil
-        await self.preparation?.value
-        self.preparation = nil
-        self.draining = false
+        if !keepFile || self.closed { self.compiled = nil }
+        if let active { await self.release(active) }
     }
     #else
-    func retire(terminating _: Bool = false) async {}
+    func retire(terminating _: Bool = false, keepFile _: Bool = false) async {}
     #endif
 }

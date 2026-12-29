@@ -5,11 +5,12 @@ import Foundation
 /// Attempt-local first windows only. This route receives the same three arrays
 /// as the standard model, after frontend and before the one streaming updater.
 final nonisolated class MobileSpeakerShortPrediction {
+    private var slot: MobileSpeakerPreparation.Slot?
     private var graph: MobileSpeakerPreparation.Graph?
     private let positions: MLMultiArray
 
-    init(graph: MobileSpeakerPreparation.Graph) throws {
-        self.graph = graph
+    init(slot: MobileSpeakerPreparation.Slot) throws {
+        self.slot = slot
         self.positions = try MLMultiArray(shape: [NSNumber(value: MobileSpeakerShortLayout.rows)], dataType: .int32)
     }
 
@@ -52,6 +53,10 @@ final nonisolated class MobileSpeakerShortPrediction {
         config: Nemotron3Config, state: Nemotron3StreamingState, mel: Int, chunk: MLMultiArray,
         cache: MLMultiArray, fifo: MLMultiArray, start: TimeInterval, detailed: Bool
     ) throws -> Nemotron3Models.Output? {
+        if let slot {
+            self.graph = slot.take()
+            self.slot = nil
+        }
         guard let graph else { return nil }
         guard let rows = Self.indices(config: config, cache: state.spkcacheLength, fifo: state.fifoLength, mel: mel) else {
             self.graph = nil
