@@ -56,9 +56,9 @@ When you share and Zoom hides the call window, the video shows what you share in
 
 - **Your whole screen:** the video gets everything visible on that screen, including other programs, Pichi itself and the pointer. Zoom's own windows are left out, and so is Notification Center when macOS lets Pichi identify it.
 - **One window:** the video gets only that window, even when other windows cover it.
-- **Part of a screen, several windows or a minimized window:** the last picture stays, and your screen is not recorded. The same happens when you minimize the call window without sharing.
+- **Part of a screen, several windows or a minimized window:** the last picture stays, and your screen is not recorded. A window that fills the whole screen can be an exception, see below. The same happens when you minimize the call window without sharing.
 
-Right after you stop sharing a screen, and while the sharing is paused in Zoom, the video can get whatever is open on that screen. After the sharing ends this usually lasts about a second, and up to two or three seconds when Pichi does not follow the call's microphone. Sharing a window in full screen can also let the desktop into the video. Look through the video before you send it to anyone.
+Right after you stop sharing a screen, and while the sharing is paused in Zoom, the video can get whatever is open on that screen. After the sharing ends this usually lasts about a second, and up to two or three seconds when Pichi does not follow the call's microphone. If you share a window that fills the whole screen and then leave or minimize it, the video can also get whatever is open on that screen. Look through the video before you send it to anyone.
 
 There is no video when the meeting is encrypted, which includes automatic sending to a Pichi account, when it removes sensitive data or does not save audio, and in an in-room recording. The video also needs Screen Recording access, Accessibility access to find the call window, and enough free disk space. A missing or failed video does not stop the sound.
 

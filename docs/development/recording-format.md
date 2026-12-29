@@ -88,7 +88,7 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 
-## Video of the call window
+## Call video
 
 With call video on, the Mac app writes the picture into a file of its own, `tracks/video.mp4`, and its times
 into `tracks/video.json`. It is not a track of `recording.mp4`: the reader of the sound stops at the first
