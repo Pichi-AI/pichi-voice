@@ -2093,25 +2093,25 @@ final class MobileLocalAPITests: XCTestCase {
 
     /// Clients know the port only from the start answer, so the server returns to the same one.
     func testTheServerKeepsItsPortWhenAnotherAppIsDisconnected() async throws {
-        let first = try await Self.unusedPort()
-        let holder = MobileLocalAPIServer(router: MobileLocalAPIRouter(host: try Fixture().bridge))
-        holder.start(ports: [first])
-        let held = await holder.waitUntilReady()
-        XCTAssertEqual(held, first)
+        let holder = try await Self.heldPort()
+        defer { holder.listener.cancel() }
         let second = try await Self.unusedPort()
-        let fixture = try Fixture(ports: [first, second])
-        let other = MobileLocalAPI.Grant(returnScheme: "otherapp", profileID: "guest",
-                                         tokenSHA256: MobileLocalAPI.tokenDigest(MobileLocalAPI.makeToken()), createdAt: Date())
-        try fixture.store.save(other)
-        fixture.bridge.setSceneActive(true)
-        _ = try await fixture.startRecording()
-        try await waitUntil(timeout: .seconds(5)) { fixture.bridge.servingPort == second }
+        XCTAssertNotEqual(holder.port, second)
+        let fixture = try Fixture(ports: [holder.port, second])
+        let other = try fixture.connect("otherapp")
 
-        await holder.stop().value
-        fixture.bridge.revoke(other)
-        try await waitUntil { fixture.bridge.servingPort == nil }
+        // Keep the first port busy until the caller has actually received the second one.
+        let answer = try await fixture.start("external_id=visit-1")
+        let announced = try XCTUnwrap(answer["port"].flatMap { UInt16($0) })
+        guard announced == second else { return XCTFail("Start returned \(announced), expected \(second)") }
+        try await waitUntil(timeout: .seconds(5)) { fixture.bridge.servingPort == second }
+        guard fixture.bridge.servingPort == second else { return }
+
+        await Self.releasePort(holder.listener)
+        fixture.bridge.revoke(other.grant)
+        XCTAssertNil(fixture.bridge.servingPort, "revoking access clears the advertised port immediately")
         try await waitUntil(timeout: .seconds(5)) { fixture.bridge.servingPort != nil }
-        XCTAssertEqual(fixture.bridge.servingPort, second, "not the first port, although it is free now")
+        XCTAssertEqual(fixture.bridge.servingPort, announced, "the first port is free, but the caller only knows the second")
         XCTAssertEqual(fixture.bridge.grants.map(\.returnScheme), ["myapp"])
         try await fixture.recorder.stop()
     }
@@ -2855,12 +2855,16 @@ final class MobileLocalAPITests: XCTestCase {
 
     static func unusedPort() async throws -> UInt16 {
         let held = try await heldPort()
-        let states = AsyncStream<NWListener.State> { continuation in
-            held.listener.stateUpdateHandler = { continuation.yield($0) }
-        }
-        held.listener.cancel()
-        for await state in states { if case .cancelled = state { break } }
+        await releasePort(held.listener)
         return held.port
+    }
+
+    private static func releasePort(_ listener: NWListener) async {
+        let states = AsyncStream<NWListener.State> { continuation in
+            listener.stateUpdateHandler = { continuation.yield($0) }
+        }
+        listener.cancel()
+        for await state in states { if case .cancelled = state { break } }
     }
 
     private func request(_ target: String, method: String = "GET", token: String?,
@@ -2901,10 +2905,11 @@ final class MobileLocalAPITests: XCTestCase {
         return try XCTUnwrap(next, "the stream ended early", file: file, line: line)
     }
 
-    private func waitUntil(timeout: Duration = .seconds(15), _ condition: @MainActor () -> Bool) async throws {
+    private func waitUntil(timeout: Duration = .seconds(15), file: StaticString = #filePath, line: UInt = #line,
+                           _ condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
-            guard ContinuousClock.now < deadline else { return XCTFail("condition not met in time") }
+            guard ContinuousClock.now < deadline else { return XCTFail("condition not met in time", file: file, line: line) }
             try await Task.sleep(for: .milliseconds(10))
         }
     }
