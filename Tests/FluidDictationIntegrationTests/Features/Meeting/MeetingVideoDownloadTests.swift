@@ -201,7 +201,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
                 in: self.directory,
                 hostSeconds: 2,
                 pictures: [0, 1, 6],
-                pauses: [2],
+                pauses: [2, 6.5],
                 length: 7,
                 isClosed: isClosed,
                 hasIndex: hasIndex

@@ -192,6 +192,19 @@ final class MeetingVideoPlaybackSourceTests: XCTestCase {
         }
     }
 
+    func testLastPictureStaysUntilTheEndWhenTheFileWithoutAnIndexIsShorter() async throws {
+        let cases: [(pictures: [Double], pauses: [Double], expected: [(second: Double, picture: Int)])] = [
+            ([0, 1, 6], [2, 6.5], [(1.5, 1), (5.9, 1), (6.2, 2), (8.9, 2)]),
+            ([0], [1], [(0.5, 0), (8.9, 0)]),
+        ]
+        for (pictures, pauses, expected) in cases {
+            try await MeetingVideoFixture.write(in: self.folder, hostSeconds: 5001, pictures: pictures, pauses: pauses, length: 9, hasIndex: false)
+            let source = try await self.found(in: self.meeting(startedAt: 5000, soundUntil: 20))
+            XCTAssertEqual(source.endSeconds, 10)
+            try await self.assertPictures(expected, of: source, lasting: 9)
+        }
+    }
+
     func testFileWithAnIndexIsReadAsItIs() async throws {
         for isClosed in [true, false] {
             try await MeetingVideoFixture.write(
