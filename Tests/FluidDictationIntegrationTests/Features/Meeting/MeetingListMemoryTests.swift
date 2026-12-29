@@ -362,10 +362,14 @@ final class MeetingListMemoryTests: XCTestCase {
         let current = changed
         let reads = Reads()
         let gate = AsyncStream.makeStream(of: Void.self)
-        let snapshot = MeetingHistorySnapshot(load: {
-            for await _ in gate.stream {}
-            return [current.listed]
-        }, read: { try await reads.read($0) }, recent: { [first.listed] })
+        let snapshot = MeetingHistorySnapshot(
+            load: {
+                for await _ in gate.stream {}
+                return [current.listed]
+            },
+            read: { try await reads.read($0) },
+            recent: { [first.listed] }
+        )
         let task = Task { await snapshot.refresh() }
         await self.wait { snapshot.sessions == [first.listed] }
         snapshot.open(first.id)
@@ -387,14 +391,18 @@ final class MeetingListMemoryTests: XCTestCase {
         let reads = Reads()
         let gate = AsyncStream.makeStream(of: Void.self)
         var loads = 0
-        let snapshot = MeetingHistorySnapshot(load: { @MainActor in
-            loads += 1
-            if loads == 1 {
-                for await _ in gate.stream {}
-                return [first.listed]
-            }
-            throw Refused()
-        }, read: { try await reads.read($0) }, recent: { @MainActor in loads == 0 ? [first.listed] : [] })
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                loads += 1
+                if loads == 1 {
+                    for await _ in gate.stream {}
+                    return [first.listed]
+                }
+                throw Refused()
+            },
+            read: { try await reads.read($0) },
+            recent: { @MainActor in loads == 0 ? [first.listed] : [] }
+        )
         let task = Task { await snapshot.refresh() }
         await self.wait { loads == 1 && snapshot.sessions == [first.listed] }
         snapshot.open(first.id)
