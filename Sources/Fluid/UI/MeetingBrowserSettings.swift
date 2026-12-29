@@ -33,15 +33,15 @@ final class MeetingBrowserSetup: ObservableObject {
         var action: String {
             switch self {
             case .absent: "Install in Chrome"
-            case .ready, .openFailed: "Open Chrome Web Store"
-            case .connected, .other: "Check connection"
+            case .openFailed: "Open Chrome Web Store"
+            case .ready, .connected, .other: "Check connection"
             default: "Check again"
             }
         }
 
         var busy: Bool { self == .checking || self == .preparing }
 
-        var showsListing: Bool { self == .connected || self == .other || self == .listingFailed }
+        var showsListing: Bool { self == .ready || self == .connected || self == .other || self == .listingFailed }
     }
 
     @Published private(set) var state = State.checking
@@ -84,7 +84,7 @@ final class MeetingBrowserSetup: ObservableObject {
 
     func perform() async {
         guard !self.state.busy, !Task.isCancelled else { return }
-        guard self.state == .absent || self.state == .ready || self.state == .openFailed else {
+        guard self.state == .absent || self.state == .openFailed else {
             await self.refresh()
             return
         }
@@ -126,12 +126,17 @@ final class MeetingBrowserSetup: ObservableObject {
 }
 
 struct MeetingBrowserSettings: View {
+    @Environment(\.theme) private var theme
     @StateObject private var setup = MeetingBrowserSetup()
     @State private var action: Task<Void, Never>?
     @State private var refreshID = 0
 
     var body: some View {
-        FluidManagementGroup(title: "Browser") {
+        FluidManagementGroup(title: "Browser extension (optional)") {
+            Text("Recording, window video and speaker detection work without the extension. It adds meeting details and microphone updates from background tabs in Google Meet and Telemost.")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             MeetingAdaptiveSetupRow(title: "Pichi Voice for Chrome", detail: self.setup.state.detail, trailingSwitch: true) {
                 VStack(alignment: .trailing) {
                     Button(AppLocalization.text(self.setup.state.action)) {
@@ -163,8 +168,7 @@ struct MeetingBrowserSettings: View {
     private func startAction(listingOnly: Bool = false) {
         guard self.action == nil else { return }
         self.action = Task {
-            if listingOnly { await self.setup.visitListing() }
-            else { await self.setup.perform() }
+            if listingOnly { await self.setup.visitListing() } else { await self.setup.perform() }
             if !Task.isCancelled { self.action = nil }
         }
     }

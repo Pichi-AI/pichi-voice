@@ -71,6 +71,10 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         await model.perform()
         XCTAssertEqual(model.state, .ready)
         XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(model.state.action, "Check connection")
+        XCTAssertTrue(model.state.showsListing)
+        await model.perform()
+        XCTAssertEqual(attempts, 2, "A status check must not open Chrome or reinstall anything")
         XCTAssertEqual(try Data(contentsOf: fixture.receipt), identity)
         let packet = """
         {"version":1,"provider":"google-meet","session":"\(UUID().uuidString)","sequence":1,
@@ -122,8 +126,9 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         try original.write(to: fixture.manifest)
         XCTAssertEqual(chmod(fixture.manifest.path, 0o600), 0)
         var openings: [URL] = []
-        let model = MeetingBrowserSetup(registration: fixture.registration, signals: MeetingBrowserSignals(transport: nil),
-                                        browser: { fixture.root }) { url, _ in
+        let model = MeetingBrowserSetup(
+            registration: fixture.registration, signals: MeetingBrowserSignals(transport: nil), browser: { fixture.root }
+        ) { url, _ in
             openings.append(url)
             if openings.count == 1 { throw CocoaError(.fileReadUnknown) }
         }

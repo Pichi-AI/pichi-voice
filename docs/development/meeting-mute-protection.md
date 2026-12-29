@@ -11,6 +11,8 @@ and local action through localized help and accessibility. A new recording reset
 
 ## Observation paths
 
+Chrome integration is optional. Without a registered host the app still uses the ordinary native observer, recording and video pipeline. During a call, loss of an extension heartbeat is never an unmute or a hangup. A fresh positive from the same bound native window may resume a previously page-muted microphone after the page evidence has expired only if both sources agreed while live. A different document with the same URL, another active room, an explicit page end or a manual pause cannot grant access. A background tab can hide changes from macOS. For sensitive speech use Pichi's microphone pause.
+
 | Source | Transition evidence | No new usable observation |
 | --- | --- | --- |
 | Zoom desktop | Own enabled `onMuteAudio:` command in the Meeting menu of the bound focused call window, exact status-only Computer audio state, temporary-unmute HUD, microphone control semantics and local icon proof | Retain last state |

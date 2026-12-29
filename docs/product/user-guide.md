@@ -25,9 +25,11 @@ Rejecting a substitution provides negative feedback without deleting the diction
 
 ## Meetings on Mac
 
-### Connect Chrome
+You can detect supported calls, record sound and a selected window, transcribe and distinguish speakers without a browser extension. On Mac, Pichi Voice can follow the local microphone control when the meeting app exposes it. When a browser hides the controls, Pichi may miss a change. To keep your own voice out of a recording, pause your microphone in Pichi Voice.
 
-Open **Settings > Pichi Meet > Integrations > Browser** or search Settings for **Chrome**. Click **Install in Chrome** and confirm the extension in the Chrome Web Store. The Mac app prepares the local connector for your user account. If it is already prepared, use **Open Chrome Web Store** to add the extension in the current profile. A separate developer installation is left intact.
+### Connect Chrome (optional)
+
+Open **Settings > Pichi Meet > Integrations > Browser extension (optional)** or search Settings for **Chrome**. Click **Install in Chrome** and confirm the extension in the Chrome Web Store. The Mac app prepares the local connector for your user account. If it is already prepared, use **Open Chrome Web Store** to add the extension in the current profile. A separate developer installation is left intact.
 
 Open the Pichi Voice extension during a Google Meet or Yandex Telemost call and choose **Select this meeting**. Keep one meeting open. Select the meeting again after a reload or a room change. If the panel cannot confirm delivery, check the microphone in Pichi Voice before speaking. You can pause your microphone in the Mac app even while the call continues. [How the extension works](../../tools/meeting-browser/README.md) · [Privacy](../../tools/meeting-browser/store/PRIVACY.md)
 

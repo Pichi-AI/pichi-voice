@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Browser extension (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser extension (optional)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расширение браузера (необязательно)"
+          }
+        }
+      }
+    },
+    "Recording, window video and speaker detection work without the extension. It adds meeting details and microphone updates from background tabs in Google Meet and Telemost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording, window video and speaker detection work without the extension. It adds meeting details and microphone updates from background tabs in Google Meet and Telemost."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись звука, видео окна и определение говорящих работают без расширения. Оно добавляет сведения о встрече и состоянии микрофона в фоновых вкладках Google Meet и Телемоста."
+          }
+        }
+      }
+    },
     "Browser extension": {
       "extractionState": "manual",
       "localizations": {
