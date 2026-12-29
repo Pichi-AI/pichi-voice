@@ -199,10 +199,14 @@ final class MobileEncryptedPresentationTests: XCTestCase {
                 XCTFail("Terminated services opened the dictionary")
                 return MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
             })
-        PrivateProfileStorage.closeAdmission()
         await services.shutdownForTermination()
+        // A successful shutdown can commit the guest. The subsequent
+        // notification must not reopen an admission closed after that handoff.
+        PrivateProfileStorage.closeAdmission()
+        let afterShutdown = PrivateProfileStorage.current
         await services.protectedDataDidBecomeAvailable()
         XCTAssertFalse(services.hasRestoredAccount)
+        XCTAssertEqual(PrivateProfileStorage.current, afterShutdown)
         XCTAssertFalse(PrivateProfileStorage.acceptsNewWork)
         XCTAssertFalse(required.isPreparing)
         #endif
