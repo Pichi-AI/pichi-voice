@@ -107,6 +107,28 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         XCTAssertEqual(self.source(rows, current: .window(self.sharedWindow)), .window(next.window))
     }
 
+    func testAWindowIsKnownByItsNumberAndProcessWhateverItsBundleIdentifier() {
+        let shared = MeetingVideoSource.window(self.sharedWindow), moved = self.windowArea.offsetBy(dx: 120, dy: 40)
+        for bundle in ["", "com.example.unknown"] {
+            let call = self.own(8382, self.windowArea, title: "Call", bundle: bundle)
+            XCTAssertEqual(self.source([self.frame(self.main.frame), call]), .window(self.callWindow), bundle)
+            XCTAssertEqual(self.source([self.frame(self.windowArea), self.foreign(moved, bundle: bundle)], current: shared), shared, bundle)
+        }
+    }
+
+    func testTwoWindowsOfTheFrameLeaveTheChoiceToTheMonitorOrTheKeptWindow() {
+        let whole = [self.frame(self.main.frame), self.foreign(self.main.frame), self.foreign(self.main.frame, windowID: 8100, processID: 78)]
+        XCTAssertEqual(self.source(whole), self.display(1))
+        let part = [self.frame(self.windowArea), self.foreign(self.windowArea), self.foreign(self.windowArea, windowID: 8100, processID: 78)]
+        XCTAssertEqual(self.source(part, current: .window(self.sharedWindow)), .window(self.sharedWindow))
+        XCTAssertEqual(self.source(part, current: .window(part[2].window)), .window(part[2].window))
+    }
+
+    func testTwoMonitorsInOnePlaceAreNotChosen() {
+        let twin = MeetingVideoMonitor(displayID: 3, frame: self.main.frame)
+        XCTAssertEqual(self.source([self.frame(self.main.frame)], otherMonitors: [twin]), .window(self.callWindow))
+    }
+
     func testTheSharedOneOfTwoMonitorsIsChosen() {
         XCTAssertEqual(self.source([self.frame(self.main.frame)], otherMonitors: [self.left]), self.display(1))
         XCTAssertEqual(self.source([self.frame(self.left.frame)], otherMonitors: [self.left]), self.display(2))
@@ -154,8 +176,15 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         self.own(8484, area, title: self.frameTitle, layer: 96)
     }
 
-    private func own(_ id: UInt32, _ area: CGRect, title: String?, layer: Int = 0, isOnScreen: Bool = true) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: id, processID: 42, bundleIdentifier: "com.example.calls")
+    private func own(
+        _ id: UInt32,
+        _ area: CGRect,
+        title: String?,
+        layer: Int = 0,
+        isOnScreen: Bool = true,
+        bundle: String = "com.example.calls"
+    ) -> MeetingVideoListedWindow {
+        let window = MeetingVideoWindow(windowID: id, processID: 42, bundleIdentifier: bundle)
         return .init(window: window, layer: layer, frame: area, title: title, isOnScreen: isOnScreen)
     }
 
@@ -165,9 +194,10 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         processID: Int32 = 77,
         title: String? = "Notes",
         layer: Int = 0,
-        isOnScreen: Bool = true
+        isOnScreen: Bool = true,
+        bundle: String = "com.example.notes"
     ) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: windowID, processID: processID, bundleIdentifier: "com.example.notes")
+        let window = MeetingVideoWindow(windowID: windowID, processID: processID, bundleIdentifier: bundle)
         return .init(window: window, layer: layer, frame: area, title: title, isOnScreen: isOnScreen)
     }
 }

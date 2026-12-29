@@ -27,7 +27,7 @@ nonisolated enum MeetingVideoShareSelector {
         monitors: [MeetingVideoMonitor]
     ) -> MeetingVideoSource {
         let visible = windows.filter(\.isOnScreen)
-        guard let sharingFrameTitle, !visible.contains(where: { $0.window == callWindow }) else { return .window(callWindow) }
+        guard let sharingFrameTitle, !visible.contains(where: { $0.window.isSameWindow(as: callWindow) }) else { return .window(callWindow) }
         let frames = visible.filter { $0.window.processID == callWindow.processID && $0.title == sharingFrameTitle }
         guard frames.count == 1 else { return .window(callWindow) }
         let frame = frames[0].frame
@@ -46,7 +46,7 @@ nonisolated enum MeetingVideoShareSelector {
         }
 
         // The frame lags behind a window that is being moved.
-        if shareable.contains(where: { .window($0.window) == current }) { return current }
+        if case let .window(kept) = current, shareable.contains(where: { $0.window.isSameWindow(as: kept) }) { return current }
         return .window(callWindow)
     }
 

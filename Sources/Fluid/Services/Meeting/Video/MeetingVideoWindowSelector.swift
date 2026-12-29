@@ -5,6 +5,9 @@ nonisolated struct MeetingVideoWindow: Equatable {
     let windowID: UInt32
     let processID: Int32
     let bundleIdentifier: String
+
+    /// The system's window list has no bundle identifier, and looking it up can fail.
+    func isSameWindow(as other: Self) -> Bool { self.windowID == other.windowID && self.processID == other.processID }
 }
 
 nonisolated enum MeetingVideoWindowStatus: Equatable {
