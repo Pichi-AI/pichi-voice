@@ -199,6 +199,153 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         }
     }
 
+    func testSameIDReplacementFromDidPersistRetiresOnlyThePreviousWord() async throws {
+        let previous = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Previous")
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Worker passed the replacement")
+        var receipts: [Receipt] = []
+        XCTAssertTrue(self.worker.enqueue(entry: previous,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(previous) },
+            didPersist: { first in
+                receipts.append(first)
+                XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+                    evidenceID: self.request,
+                    isValid: { true },
+                    didPersist: { receipts.append($0) },
+                    didFail: { XCTFail("Replacing the old word must not trigger a fallback") },
+                    prepare: { evidence }))
+                // Drain past a silently discarded replacement too.
+                XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+                    evidenceID: UUID(),
+                    isValid: { true },
+                    prepare: { finished.fulfill(); return nil }))
+            },
+            prepare: { evidence }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(receipts.map(\.entry), [previous, self.entry])
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
+        XCTAssertEqual(self.warmed, [evidence.modelKey, evidence.modelKey])
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
+        let sample = try XCTUnwrap(profiles.first?.enrollments.first)
+        XCTAssertEqual(sample.originalAudioID, receipts.first?.id)
+        let clip = try await self.store.originalAudioSamples(for: sample, entryID: self.entry.id)
+        XCTAssertEqual(clip, [0.25, -0.25])
+        let staleUndo = try await self.worker.undoSavedCorrection(XCTUnwrap(receipts.first))
+        XCTAssertFalse(staleUndo)
+        let undone = try await self.worker.undoSavedCorrection(XCTUnwrap(receipts.last))
+        XCTAssertTrue(undone)
+    }
+
+    func testWarmupInvalidationCannotSplitPublicationFromItsReceipt() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Published the new target")
+        var receipt: Receipt?
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { self.warmed.isEmpty },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(self.entry) },
+            didPublishTarget: {
+                XCTAssertTrue(self.warmed.isEmpty)
+                XCTAssertEqual(receipt?.entry, self.entry)
+                finished.fulfill()
+            },
+            didPersist: { receipt = $0 },
+            didFail: { XCTFail("Published audio must not fall back") },
+            prepare: { evidence }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        let saved = try XCTUnwrap(receipt)
+        XCTAssertTrue(saved.audioWasSaved)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.flatMap(\.enrollments).compactMap(\.originalAudioID), [saved.id])
+        let undone = try await self.worker.undoSavedCorrection(saved)
+        XCTAssertTrue(undone)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+
+    func testProfileSwitchInDidPersistSuppressesOldPublicationAndWarmup() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let next = try PrivateProfileStorage.proposed(context: nil, generation: UUID())
+        let received = expectation(description: "Current guest received its receipt")
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(self.entry) },
+            didPublishTarget: { XCTFail("Old target announced to the next guest") },
+            didPersist: { receipt in
+                XCTAssertTrue(receipt.isCurrent)
+                PrivateProfileStorage.select(next)
+                XCTAssertFalse(receipt.isCurrent)
+                received.fulfill()
+            },
+            didFail: { XCTFail("The old guest's work must not fall back") },
+            prepare: { evidence }))
+        await fulfillment(of: [received], timeout: 3)
+        XCTAssertTrue(self.warmed.isEmpty)
+        XCTAssertEqual(self.worker.pendingCount, 0)
+    }
+
+    func testInvalidatedPublicationSuppressesBothCallbacksAndFallback() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Worker passed the invalidated publication")
+        var valid = true
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { valid },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                let result = self.worker.publishHistoryTarget(self.entry)
+                valid = false
+                return result
+            },
+            didPublishTarget: { XCTFail("Stale target announced") },
+            didPersist: { _ in XCTFail("Stale receipt delivered") },
+            didFail: { XCTFail("Committed work triggered a fallback") },
+            prepare: { evidence }))
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            prepare: { finished.fulfill(); return nil }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertFalse(valid)
+        XCTAssertTrue(self.warmed.isEmpty)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
+    }
+
+    func testPreemptedPreparationReturningNilRetriesWithoutFallback() async {
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Preempted preparation resolved")
+        var attempts = 0
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            didPersist: { _ in finished.fulfill() },
+            didFail: { XCTFail("Recording preemption triggered a fallback"); finished.fulfill() },
+            prepare: {
+                attempts += 1
+                if attempts == 1 {
+                    self.worker.cancelForRecording()
+                    XCTAssertTrue(Task.isCancelled)
+                    return nil
+                }
+                return evidence
+            }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        XCTAssertEqual(self.worker.pendingCount, 0)
+    }
+
     func testDiscardBeforeWorkerStartSkipsRevokedPreparationAndKeepsReplacement() async throws {
         XCTAssertTrue(self.worker.enqueue(entry: self.entry,
             evidenceID: self.request,
