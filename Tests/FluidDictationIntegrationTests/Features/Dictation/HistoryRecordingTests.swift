@@ -1,6 +1,6 @@
-@testable import FluidVoice_Debug
 import AppKit
 import Combine
+@testable import FluidVoice_Debug
 import SwiftUI
 import XCTest
 
@@ -8,30 +8,38 @@ import XCTest
 /// The recordings here are silent, so a run makes no sound.
 @MainActor
 final class HistoryRecordingTests: XCTestCase {
-    private let store = TranscriptionHistoryStore.shared
+    // Only the page and playback tests need the host's profile. XCTest can construct
+    // the cases long before they run, while a different profile owns the stores.
+    private lazy var store: TranscriptionHistoryStore = {
+        let store = TranscriptionHistoryStore.shared
+        let previousSelection = store.selectedEntryID
+        self.addTeardownBlock { @MainActor [self] in
+            for id in self.notes { store.deleteEntry(id: id) }
+            store.selectedEntryID = previousSelection
+        }
+        return store
+    }()
     private var notes: [UUID] = []
-    private var previousSelection: UUID?
 
     override func setUp() async throws {
         PichiHostedAccessibility.turnOn(for: self)
-        self.previousSelection = self.store.selectedEntryID
-    }
-
-    override func tearDown() async throws {
-        for id in self.notes { self.store.deleteEntry(id: id) }
-        self.store.selectedEntryID = self.previousSelection
     }
 
     /// A note at the top of History, with silence as its recording.
     private func addNote(model: String? = nil, seconds: Int = 1) throws -> TranscriptionHistoryEntry {
+        let note = try self.addNote(to: self.store, audioStore: .shared, model: model, seconds: seconds)
+        self.notes.append(note.id)
+        return note
+    }
+
+    private func addNote(to store: TranscriptionHistoryStore, audioStore: DictationAudioHistoryStore,
+                         model: String? = nil, seconds: Int = 1) throws -> TranscriptionHistoryEntry {
         let id = UUID()
         let silence = DictationAudioSnapshot(samples: [Float](repeating: 0, count: seconds * 16_000), sampleRate: 16000, channels: 1)
-        let audio = try DictationAudioHistoryStore.shared.save(snapshot: silence, entryID: id, timestamp: Date(), model: model)
-        self.notes.append(id)
-        self.store.addEntry(id: id, rawText: "позвони завтра", processedText: "Позвони завтра.", appName: "Notes", windowTitle: "",
-                            processingModel: model, audio: audio)
-        DictationAudioHistoryStore.shared.completePendingSave(fileName: audio.fileName)
-        return try XCTUnwrap(self.store.entries.first { $0.id == id })
+        let audio = try audioStore.save(snapshot: silence, entryID: id, timestamp: Date(), model: model)
+        defer { audioStore.completePendingSave(fileName: audio.fileName) }
+        store.addEntry(id: id, rawText: "позвони завтра", processedText: "Позвони завтра.", appName: "Notes", windowTitle: "", processingModel: model, audio: audio)
+        return try XCTUnwrap(store.entries.first { $0.id == id })
     }
 
     private func says(_ words: String, in host: PichiMeetingUIHost) -> Bool {
@@ -206,43 +214,66 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertFalse(old.playback.hasPlayer)
     }
 
-    func testCancellingClearAllHistoryKeepsPinnedDictationAndItsRecording() async throws {
-        try await self.store.waitUntilLoaded()
-        let note = try self.addNote()
-        self.store.toggleStar(id: note.id)
-        self.store.selectedEntryID = note.id
-        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1_000, height: 720))
-        defer { host.close() }
+    /// Even an accidental confirmation must only be able to clear this test's SQLite file and WAVs.
+    private func makeIsolatedHistory() async throws -> (TranscriptionHistoryStore, DictationAudioHistoryStore) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("HistoryRecordingTests-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        self.addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let writer = TranscriptionHistoryWriter(defaults: InMemoryTranscriptHistoryDefaults(), url: root.appendingPathComponent("history.sqlite3"))
+        let audio = DictationAudioHistoryStore(rootDirectory: root)
+        let store = TranscriptionHistoryStore(writer: writer, audioStore: audio, audioBudgetBytes: { 1_000_000 }, weekendsDontBreakStreak: { false })
+        self.addTeardownBlock { @MainActor in
+            await store.finishPendingWrites()
+            await store.waitForTodaySummary()
+            XCTAssertNil(store.persistenceError)
+        }
+        try await store.waitUntilLoaded()
+        XCTAssertTrue(store.entries.isEmpty)
+        return (store, audio)
+    }
+
+    /// Host the actual History footer action without binding the whole page to the shared history.
+    private func openClearAll(in store: TranscriptionHistoryStore) async throws -> (PichiMeetingUIHost, NSButton) {
+        let host = PichiMeetingUIHost(HistoryClearButton(label: Text("Clear All"), history: store), size: NSSize(width: 700, height: 240))
         let watchdog = PichiModalWatchdog()
-        defer { watchdog.stop() }
+        self.addTeardownBlock { @MainActor in
+            host.close()
+            watchdog.stop()
+        }
         await host.press(AppLocalization.text("Clear All"))
-        let sheet = await host.presentedSheet(timeout: 5)
-        let confirmation = try XCTUnwrap(sheet)
-        let cancel = try XCTUnwrap(PichiMeetingUIHost.alertButtons(in: confirmation).first { $0.keyEquivalent == "\u{1b}" })
+        var cancel: NSButton?
+        await host.settle(timeout: 5) {
+            guard let sheet = host.window.attachedSheet, PichiMeetingUIHost.actionButton(in: sheet) != nil else { return false }
+            cancel = PichiMeetingUIHost.alertButtons(in: sheet).first { $0.keyEquivalent == "\u{1b}" && $0.isEnabled }
+            return cancel != nil
+        }
+        return (host, try XCTUnwrap(cancel, "Expected the Clear All confirmation on the History window"))
+    }
+
+    func testCancellingClearAllHistoryKeepsPinnedDictationAndItsRecording() async throws {
+        let (store, audio) = try await self.makeIsolatedHistory()
+        let note = try self.addNote(to: store, audioStore: audio)
+        store.toggleStar(id: note.id)
+        store.selectedEntryID = note.id
+        let (host, cancel) = try await self.openClearAll(in: store)
         cancel.performClick(nil)
         await host.settle(timeout: 5) { host.window.attachedSheet == nil }
         XCTAssertNil(host.window.attachedSheet)
-        XCTAssertTrue(self.store.entries.contains { $0.id == note.id && $0.isStarred })
-        XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: note))
+        XCTAssertTrue(store.entries.contains { $0.id == note.id && $0.isStarred && $0.audio == note.audio })
+        XCTAssertTrue(audio.audioFileExists(for: note))
     }
 
     func testNewRecordingDismissesClearAllWithoutTouchingEitherAudioFile() async throws {
-        try await self.store.waitUntilLoaded()
-        let first = try self.addNote()
-        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1_000, height: 720))
-        defer { host.close() }
-        let watchdog = PichiModalWatchdog()
-        defer { watchdog.stop() }
-        await host.press(AppLocalization.text("Clear All"))
-        let sheet = await host.presentedSheet(timeout: 5)
-        XCTAssertNotNil(sheet)
+        let (store, audio) = try await self.makeIsolatedHistory()
+        let first = try self.addNote(to: store, audioStore: audio)
+        let (host, _) = try await self.openClearAll(in: store)
 
-        let second = try self.addNote()
+        let second = try self.addNote(to: store, audioStore: audio)
         await host.settle(timeout: 5) { host.window.attachedSheet == nil }
         XCTAssertNil(host.window.attachedSheet)
         for row in [first, second] {
-            XCTAssertTrue(self.store.entries.contains { $0.id == row.id })
-            XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: row))
+            XCTAssertTrue(store.entries.contains(row))
+            XCTAssertTrue(audio.audioFileExists(for: row))
         }
     }
 
