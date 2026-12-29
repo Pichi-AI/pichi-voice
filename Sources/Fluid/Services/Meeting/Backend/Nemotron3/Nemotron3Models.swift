@@ -290,9 +290,7 @@ public nonisolated struct Nemotron3Models {
             config: config,
             state: state,
             mel: chunkLength,
-            chunk: chunkArray,
-            cache: spkcacheArray,
-            fifo: fifoArray,
+            input: (chunkArray, spkcacheArray, fifoArray),
             start: inputPrepStart,
             detailed: detailedProfile
         ) { return output }

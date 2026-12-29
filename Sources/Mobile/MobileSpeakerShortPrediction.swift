@@ -16,14 +16,14 @@ final nonisolated class MobileSpeakerShortPrediction {
 
     /// Logical rows are packed from the populated prefixes of the fixed inputs.
     /// The sentinel indexes the graph's zero row. Keep guard rows for the final convolution.
-    static func indices(config: Nemotron3Config, cache: Int, fifo: Int, mel: Int) -> [Int32]? {
+    static func indices(config: Nemotron3Config, cache: Int, fifo: Int, mel: Int) -> [Int32] {
         guard !config.splitGraph, config.chunkLen == 128, config.chunkLeftContext == 0,
               config.chunkRightContext == 4, config.spkcacheLen == 264, config.fifoLen == 40,
               config.spkcacheUpdatePeriod == Nemotron3Config.fast128.spkcacheUpdatePeriod,
-              (0...264).contains(cache), (0...40).contains(fifo), (1...1056).contains(mel) else { return nil }
+              (0...264).contains(cache), (0...40).contains(fifo), (1...1056).contains(mel) else { return [] }
         let encoded = (mel + 7) / 8
         let count = cache + fifo + encoded
-        guard count <= MobileSpeakerShortLayout.activeLimit else { return nil }
+        guard count <= MobileSpeakerShortLayout.activeLimit else { return [] }
         var rows = [Int32]()
         rows.reserveCapacity(MobileSpeakerShortLayout.rows)
         rows.append(contentsOf: (0..<Int32(cache)))
@@ -50,15 +50,16 @@ final nonisolated class MobileSpeakerShortPrediction {
     }
 
     func run(
-        config: Nemotron3Config, state: Nemotron3StreamingState, mel: Int, chunk: MLMultiArray,
-        cache: MLMultiArray, fifo: MLMultiArray, start: TimeInterval, detailed: Bool
+        config: Nemotron3Config, state: Nemotron3StreamingState, mel: Int,
+        input: (chunk: MLMultiArray, cache: MLMultiArray, fifo: MLMultiArray), start: TimeInterval, detailed: Bool
     ) throws -> Nemotron3Models.Output? {
         if let slot {
             self.graph = slot.take()
             self.slot = nil
         }
         guard let graph else { return nil }
-        guard let rows = Self.indices(config: config, cache: state.spkcacheLength, fifo: state.fifoLength, mel: mel) else {
+        let rows = Self.indices(config: config, cache: state.spkcacheLength, fifo: state.fifoLength, mel: mel)
+        guard !rows.isEmpty else {
             self.graph = nil
             return nil
         }
@@ -66,9 +67,9 @@ final nonisolated class MobileSpeakerShortPrediction {
             try Task.checkCancellation()
             for (i, index) in rows.enumerated() { self.positions[i] = NSNumber(value: index) }
             let inputs = try MLDictionaryFeatureProvider(dictionary: [
-                "chunk": MLFeatureValue(multiArray: chunk),
-                "spkcache": MLFeatureValue(multiArray: cache),
-                "fifo": MLFeatureValue(multiArray: fifo),
+                "chunk": MLFeatureValue(multiArray: input.chunk),
+                "spkcache": MLFeatureValue(multiArray: input.cache),
+                "fifo": MLFeatureValue(multiArray: input.fifo),
                 "positions": MLFeatureValue(multiArray: self.positions)
             ])
             let clock = ProcessInfo.processInfo

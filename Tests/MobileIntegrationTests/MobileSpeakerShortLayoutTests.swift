@@ -24,9 +24,9 @@ final class MobileSpeakerShortLayoutTests: XCTestCase {
             let fifo = min(40, count - actual)
             let cache = count - actual - fifo
             for remainder in [0, 1, 7] {
-                let rows = try XCTUnwrap(MobileSpeakerShortPrediction.indices(
+                let rows = MobileSpeakerShortPrediction.indices(
                     config: .fast128, cache: cache, fifo: fifo, mel: actual * 8 - remainder
-                ))
+                )
                 XCTAssertEqual(rows.count, 228)
                 XCTAssertEqual(Array(rows.prefix(cache)), Array(0..<Int32(cache)))
                 XCTAssertEqual(Array(rows.dropFirst(cache).prefix(fifo)), Array(264..<(264 + Int32(fifo))))
@@ -39,12 +39,12 @@ final class MobileSpeakerShortLayoutTests: XCTestCase {
     func testUnsupportedShapeAndTheFirstLongerWindowFallBack() {
         for (cache, fifo, mel) in [(0, 0, 0), (0, 0, -1), (0, 0, 1057), (-1, 0, 1), (0, -1, 1),
                                   (265, 0, 1), (0, 41, 1), (47, 40, 1056), (264, 40, 1056)] {
-            XCTAssertNil(MobileSpeakerShortPrediction.indices(config: .fast128, cache: cache, fifo: fifo, mel: mel))
+            XCTAssertTrue(MobileSpeakerShortPrediction.indices(config: .fast128, cache: cache, fifo: fifo, mel: mel).isEmpty)
         }
         var changed = Nemotron3Config.fast128
         changed.chunkRightContext = 3
-        XCTAssertNil(MobileSpeakerShortPrediction.indices(config: changed, cache: 0, fifo: 0, mel: 800))
-        XCTAssertNil(MobileSpeakerShortPrediction.indices(config: .fast32, cache: 0, fifo: 0, mel: 10))
+        XCTAssertTrue(MobileSpeakerShortPrediction.indices(config: changed, cache: 0, fifo: 0, mel: 800).isEmpty)
+        XCTAssertTrue(MobileSpeakerShortPrediction.indices(config: .fast32, cache: 0, fifo: 0, mel: 10).isEmpty)
     }
 
     func testRecipeIsOnlyTheExpectedLayoutAndTruncationIsRejected() throws {
@@ -84,23 +84,98 @@ final class MobileSpeakerShortLayoutTests: XCTestCase {
 
     func testRealSecondWindowBoundaryKeepsCacheAndFIFOInOrder() throws {
         for (cache, mel) in [(88, 720), (89, 17), (89, 24)] {
-            let rows = try XCTUnwrap(MobileSpeakerShortPrediction.indices(config: .fast128, cache: cache, fifo: 40, mel: mel))
+            let rows = MobileSpeakerShortPrediction.indices(config: .fast128, cache: cache, fifo: 40, mel: mel)
             let count = (mel + 7) / 8
             XCTAssertEqual(Array(rows.prefix(cache)), Array(0..<Int32(cache)))
             XCTAssertEqual(Array(rows.dropFirst(cache).prefix(40)), Array(264..<304))
             XCTAssertEqual(Array(rows.dropFirst(cache + 40).prefix(count)), Array(304..<(304 + Int32(count))))
             XCTAssertTrue(rows.dropFirst(cache + 40 + count).allSatisfy { $0 == 436 })
         }
-        XCTAssertNil(MobileSpeakerShortPrediction.indices(config: .fast128, cache: 88, fifo: 40, mel: 721))
+        XCTAssertTrue(MobileSpeakerShortPrediction.indices(config: .fast128, cache: 88, fifo: 40, mel: 721).isEmpty)
     }
 
     private typealias Preparation = MobileSpeakerPreparation
     private let sample = MeetingNemotronModelArtifact(
-        packageURL: URL(fileURLWithPath: "/unavailable.synthetic"), totalByteCount: 1, fileCount: 1,
-        manifestSHA256: "", entryMetadataSHA256: "", profile: .experimentalFast128FP16CPU
+        packageURL: URL(fileURLWithPath: "/unavailable.synthetic"),
+        totalByteCount: 1,
+        fileCount: 1,
+        manifestSHA256: "",
+        entryMetadataSHA256: "",
+        profile: .experimentalFast128FP16CPU
     )
 
-    private nonisolated final class Synthetic: MLModel, @unchecked Sendable {}
+    private nonisolated final class Synthetic: MLModel, @unchecked Sendable {
+        private(set) var calls = 0
+        private(set) var state: [(Int, Int)] = []
+        var cancelSecond = false
+
+        override func prediction(from input: MLFeatureProvider) throws -> MLFeatureProvider {
+            calls += 1
+            if calls == 2 {
+                if cancelSecond { throw CancellationError() }
+                throw MobileSpeakerShortLayout.Failure.invalidLayout
+            }
+            let count = MobileSpeakerShortLayout.rows
+            func values(_ frames: Int, _ size: Int) throws -> MLMultiArray {
+                let array = try MLMultiArray(shape: [1, NSNumber(value: frames), NSNumber(value: size)], dataType: .float16)
+                array.withUnsafeMutableBufferPointer(ofType: Float16.self) { data, _ in
+                    data.update(repeating: 0.25)
+                }
+                return array
+            }
+            return try MLDictionaryFeatureProvider(dictionary: [
+                "speaker_preds": values(count, 8),
+                "speaker_preds_10ms": values(count * 8, 8),
+                "chunk_pre_encode_embs": values(132, 512)
+            ])
+        }
+
+        override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+            calls += 1
+            let cache = try XCTUnwrap(input.featureValue(for: "spkcache_lengths")?.multiArrayValue)
+            let fifo = try XCTUnwrap(input.featureValue(for: "fifo_lengths")?.multiArrayValue)
+            state.append((cache[0].intValue, fifo[0].intValue))
+            for value in options.outputBackings.values {
+                let array = try XCTUnwrap(value as? MLMultiArray)
+                array.withUnsafeMutableBufferPointer(ofType: Float16.self) { data, _ in
+                    data.update(repeating: 0.5)
+                }
+            }
+            return try MLDictionaryFeatureProvider(dictionary: options.outputBackings)
+        }
+    }
+
+    func testASecondWindowFailureRestartsOnlyThatPredictionAndCancellationNeverRetries() throws {
+        for cancel in [false, true] {
+            let compact = Synthetic()
+            compact.cancelSecond = cancel
+            let original = Synthetic()
+            let source = try Preparation.Compiled(artifact: sample, parent: FileManager.default.temporaryDirectory)
+            let slot = Preparation.Slot()
+            slot.publish(Preparation.Graph(source: source, model: compact))
+            let config = Nemotron3Config.fast128
+            var models = try Nemotron3Models(config: config, model: original, silenceEmbedding: Array(repeating: 0, count: 512))
+            models.firstPrediction = try MobileSpeakerShortPrediction(slot: slot)
+            let diarizer = Nemotron3Diarizer(config: config, models: models)
+            diarizer.appendAudio(Array(repeating: 0.1, count: 276_800))
+            if cancel {
+                XCTAssertThrowsError(try diarizer.finishStream(discardingSpeakerState: true)) { error in
+                    XCTAssertTrue(error is CancellationError)
+                }
+                XCTAssertEqual(original.calls, 0)
+            } else {
+                let output = try diarizer.finishStream(discardingSpeakerState: true)
+                XCTAssertEqual(output.map(\.frameCount), [1024, 707])
+                XCTAssertEqual(output.map { $0.probabilities.first }, [0.25, 0.5])
+                XCTAssertEqual(original.state.first?.0, 88)
+                XCTAssertEqual(original.state.first?.1, 40)
+                XCTAssertEqual(original.calls, 1)
+            }
+            XCTAssertEqual(compact.calls, 2)
+            XCTAssertNil(slot.take())
+        }
+    }
+
     private func makeGraph() throws -> Preparation.Graph {
         let source = try Preparation.Compiled(artifact: sample, parent: FileManager.default.temporaryDirectory)
         return Preparation.Graph(source: source, model: Synthetic())
@@ -207,8 +282,12 @@ final class MobileSpeakerShortLayoutTests: XCTestCase {
         await owner.retire(keepFile: true)
         let stale = Preparation.Slot()
         let other = MeetingNemotronModelArtifact(
-            packageURL: sample.packageURL, totalByteCount: 1, fileCount: 1,
-            manifestSHA256: "different", entryMetadataSHA256: "", profile: sample.profile
+            packageURL: sample.packageURL,
+            totalByteCount: 1,
+            fileCount: 1,
+            manifestSHA256: "different",
+            entryMetadataSHA256: "",
+            profile: sample.profile
         )
         owner.prepare(other, for: stale)
         await owner.preparation?.value
