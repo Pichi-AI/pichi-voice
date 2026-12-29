@@ -45,15 +45,18 @@ final class AppServices: ObservableObject {
     private var isSceneActive = false
     private var hasRestoredInitialState = false
     private var lastIdleDecision: [String: String]?
+    private let speakerPreparation: MobileSpeakerPreparation?
     private lazy var idlePreparation = MeetingIdlePreparationController<MeetingIdlePreparationToken>(
-        prepare: { [settings, transcriptPrivacy, meetingProcessingPipeline] in
+        prepare: { [settings, transcriptPrivacy, meetingProcessingPipeline, speakerPreparation] in
             MeetingTimelineTrace.shared?.record("idle_preparation_request")
             do {
-                let token = try await meetingProcessingPipeline.prepareSelectedIdleResources(prepareFirst: {
-                    guard await settings.meetingPIIRedactionEnabled,
-                          let token = try await transcriptPrivacy.prepareInstalledForIdle() else { return nil }
-                    return { await transcriptPrivacy.releaseIdlePreparation(token) }
-                })
+                let token = try await MobileSpeakerPreparation.$current.withValue(speakerPreparation) {
+                    try await meetingProcessingPipeline.prepareSelectedIdleResources(prepareFirst: {
+                        guard await settings.meetingPIIRedactionEnabled,
+                              let token = try await transcriptPrivacy.prepareInstalledForIdle() else { return nil }
+                        return { await transcriptPrivacy.releaseIdlePreparation(token) }
+                    })
+                }
                 MeetingTimelineTrace.shared?.record("idle_preparation_result", fields: ["outcome": token == nil ? "no_resource" : "resource_ready"])
                 return token
             } catch {
@@ -83,6 +86,8 @@ final class AppServices: ObservableObject {
             && privateProfiles == nil && injectedCapture == nil && privacy == nil && privacyRedactor == nil
             && microphoneResolver == nil && publicationHTTP == nil && recordingCipher == nil
             && meetingModelResidency == nil
+        self.speakerPreparation = isProductionComposition && !Self.isHostedUnitTest
+            ? MobileSpeakerPreparation.makeIfSupported() : nil
         // Before anything here can open a model.
         if isProductionComposition { MobileCompiledModelCache.remove(MobileCompiledModelCache.retireEarlierVersions()) }
         // Only a deliberate facade injection can install an observer in a fixture.
@@ -435,6 +440,7 @@ final class AppServices: ObservableObject {
 
     func didReceiveMemoryWarning() async {
         await idlePreparation.didReceiveMemoryWarning()
+        await speakerPreparation?.retire()
     }
 
     func shutdownForTermination() async {
@@ -448,6 +454,7 @@ final class AppServices: ObservableObject {
         launchChores?.cancel()
         await launchChores?.value
         await idlePreparation.shutdown()
+        await speakerPreparation?.retire(terminating: true)
         await meetingSessionCoordinator.shutdownForTermination()
         await asr.shutdownForTermination()
     }
@@ -494,6 +501,12 @@ final class AppServices: ObservableObject {
         await idlePreparation.update(.init(isSceneActive: isSceneActive, isUIReady: isUIReady && hasRestoredInitialState && PrivateProfileStorage.acceptsNewWork,
             preparationEnabled: enabled, configurationIdentity: identity,
             hasRecordingActivity: meetingActivity, hasOtherModelWork: otherWork, resourceRevision: idleResourceRevision))
+        if !PrivateProfileStorage.acceptsNewWork || !settings.meetingSpeakerLabelsEnabled ||
+            settings.meetingSpeakerProcessingMode(for: .inRoom) != .streaming {
+            await speakerPreparation?.retire()
+        } else if !isSceneActive && !meetingActivity {
+            await speakerPreparation?.retire(keepFile: true)
+        }
     }
 
     private var isPreparingIdleResources: Bool {

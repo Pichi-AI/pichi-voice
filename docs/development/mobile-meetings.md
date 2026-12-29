@@ -310,6 +310,18 @@ Retained streaming retry uses the same V2 clean-range/quality collector and owne
 
 The operating point is an experimental candidate derived from a user-confirmed false negative and 16 exploratory CPU comparisons, not an unseen accuracy benchmark. Independent newly frozen weak-label meetings/voices and full production E2E owner/nonowner runs are required before calling it validated. Scalar source/embedding diagnostics do not establish identity truth for automatic Fathom labels.
 
+### Streaming V5 at the end of a recording
+
+When the selected recipe allows it, the first full pair of five-second excerpts is evaluated during capture. A single voice with less evidence can qualify at the end only when the attempt saw no other voice. Both excerpts have to be distinct, disjoint, and at least three seconds each after overlap, turn edges and signal quality checks. Under nine seconds of usable speech the enrollment limits apply. All four reference distances and the distance between the two excerpts must be at most 0.25. Near maturity the limits are 0.65 and 0.35 respectively, with both references within 0.55 of at least one excerpt. A first excerpt outside its bound can rule out a match. It can never establish one.
+
+### First speaker windows on the measured iPad CPU
+
+The mobile fast128 adapter can evaluate the same weights with 228 rows when at most 218 are active. Enablement is limited to iPad7,1 on iPadOS 17.7, with one source and preparation under an idle grant. The app on other devices retains the installed 436-row layout. The first prediction takes the optional graph only if it is ready. Capture never awaits the optional loader. A failed or oversized prediction uses the original graph on the same arrays before the single state update. A cancellation exits the prediction. The normal idle owner joins loading before admitting unrelated model work.
+
+The small compressed resource describes the operations and tensor positions. All learned values come from the pinned local fast128 installation. The adapter checks the package, clones its weights on the same volume, reconstructs the two positional tables and classifier bias, and checks the complete specification before compiling. It owns a temporary directory outside the installed package. Only the compiled file can survive the grant within this app instance. A change of artifact or termination retires the file. Interrupted scratch directories have a separate namespace and are reclaimed at the next supported launch.
+
+To reproduce the resource locally, use Python 3.13 with coremltools 9.0 and NumPy 2.3.5. Set `FAST128_WEIGHTS` to the verified fast128 `weights/weight.bin`. Run `python3 tools/generate_short_speaker_layout.py "$FAST128_WEIGHTS" "$TMPDIR/check.recipe"` and `cmp "$TMPDIR/check.recipe" Sources/Mobile/Resources/nemotron-fast128-228.recipe`. Never add the input or compiler output to Git. Portable tests use synthetic tensors. Check first and second predictions, fallback, terminal padding, speaker decisions and timestamps on the device before broadening the supported range.
+
 ## Opt-in durable private XCTest evidence
 
 The hosted streaming probe can preserve the existing post-privacy evaluation and scalar resource report when the XCTest attachment connection is lost. This is test-only diagnostics, not a production recording feature or a replacement for an external XCTest PASS. It does not write audio, owner profiles, embeddings, speaker contact names, `originalText`, arbitrary error descriptions, or an additional meeting record.
@@ -342,6 +354,14 @@ A complete sealed empty native ASR result can settle the existing privacy lexica
 Native fixture evaluation additionally records the first protected coordinator publication of each reference text anchor. This includes approved previews and canonical words, uses the paced capture clock, and remains separate from rendered-frame and physical-microphone latency. Private source audio, diagnostic logs and native frames remain in ignored test storage.
 
 При выходе из аккаунта presentation текущей принятой сессии подавляется, refresh отменяется с ожиданием завершения, затем завершаются ActivityKit activity. Принятая запись не останавливается. Новая activity ждёт завершения старых end-запросов. Обычный shutdown дожидается всех этих операций; `willTerminate` закрывает admission и ждёт ту же фоновую cleanup-цепочку не более двух секунд, после чего остаётся защита stale date и очистка следующего запуска.
+
+### Stop during the last pause
+
+Once the capture pipeline has closed its input and drained its converter, there may be a final window waiting behind a sealed pause. A single independent speaker worker can process that final window while the recognizer is busy. Only one immediate successor of at most two seconds fits this route. The original window stays charged to the audio queue. Each delivered slice must match bit for bit. Neither the terminal result nor a failure from that operation is published as an interim speaker observation. Recognition still handles both windows. Finalization still joins speaker scoring, owner verification, privacy checks and storage.
+
+During very slow screen transcription the next pass can wait when it would cover the entire phrase from zero, an accepted result already exists and the measured cost covers the rest of the window. An empty final result gets one recovery attempt on the first deferred prefix. A tail pass that can discover a sentence boundary still runs. An incomplete result keeps its original coverage.
+
+At the last partial right context, a speaker prediction can already cover the entire tail. Otherwise the following chunk starts at the core boundary. Committing a partial overhang there would count some frames twice and drop the same number at the end. The streaming, replay and masked batch tests distinguish individual frame positions.
 
 ### Live text on iPhone and iPad
 

@@ -184,6 +184,99 @@ final class MeetingPreparedOwnerEncoderTests: XCTestCase {
     }
 }
 
+#if os(iOS)
+// Exercise the mobile trace reader with the same two EOF paths as the prepared encoder above.
+private extension MobileMeetingEndToEndTests.OwnerOracleFixture {
+    func shortEvents(_ outcome: String, slots: [String] = [], overrides: [String: String] = [:]) -> [StreamingOwnerIdentityOracle.Event] {
+        var decision = fields(slots: slots, outcome: outcome)
+        decision["policy"] = "streamingV5Short"
+        decision["fullEvidenceProfiles"] = "0"
+        decision["inconclusiveRefreshProfiles"] = "0"
+        if outcome == "firstClipReference" {
+            decision["encodedProfiles"] = "0"
+            decision["candidateProfiles"] = "0"
+        }
+        decision.merge(overrides) { _, new in new }
+        return [activity([(4, 0, manifest.sourceFrames)]), event("owner_verification", fields: decision),
+            event("owner_observation", fields: fields(slots: slots))]
+    }
+}
+
+extension MobileMeetingEndToEndTests {
+    func testOwnerIdentityOracleV5ShortConfirmsOnlyReviewedOwnerAtEOF() throws {
+        let owner = OwnerOracleFixture(intervals: [.init(startFrame: 0, endFrame: 128_000, identity: .owner)], expectedOwner: 1)
+        let live = [owner.activity([(4, 0, 112_000)], accepted: 112_000, final: false),
+            owner.event("owner_observation", fields: owner.fields(accepted: 112_000, final: false))]
+        let report = try owner.evaluate(live + owner.shortEvents("confirmed", slots: ["slot-4"]))
+        XCTAssertTrue(report.accepted)
+        XCTAssertEqual(report.candidateEvaluationCalls, 1)
+        XCTAssertEqual(report.confirmedDecisionCalls, 1)
+        XCTAssertEqual(report.confirmedObservationCalls, 1)
+        XCTAssertNil(report.canonicalFirstOwnerSeconds)
+
+        let other = OwnerOracleFixture(intervals: [.init(startFrame: 0, endFrame: 128_000, identity: .nonowner)], expectedOwner: 0)
+        let rejected = try other.evaluate(other.shortEvents("confirmed", slots: ["slot-4"]))
+        XCTAssertFalse(rejected.accepted)
+        XCTAssertTrue(rejected.failures.contains("confirmedReviewedNonowner"))
+        for outcome in ["referenceDistance", "noValidCandidates", "insufficientEvidence"] {
+            let negative = try other.evaluate(other.shortEvents(outcome))
+            XCTAssertTrue(negative.accepted)
+            XCTAssertEqual(negative.candidateEvaluationCalls, 1)
+            XCTAssertEqual(negative.unconfirmedDecisionCalls, 1)
+            XCTAssertEqual(negative.insufficientEvidenceDecisionCalls, outcome == "insufficientEvidence" ? 1 : 0)
+        }
+    }
+
+    func testOwnerIdentityOracleV5FirstClipRejectionIsNotCandidateEvaluation() throws {
+        let intervals = [StreamingOwnerIdentityOracle.Interval(startFrame: 0, endFrame: 128_000, identity: .nonowner)]
+        let fixture = OwnerOracleFixture(intervals: intervals, expectedOwner: 0, requireCandidateEvaluation: false)
+        let report = try fixture.evaluate(fixture.shortEvents("firstClipReference"))
+        XCTAssertTrue(report.accepted)
+        XCTAssertEqual(report.unconfirmedDecisionCalls, 1)
+        XCTAssertEqual(report.decisions.first?.outcome, "firstClipReference")
+        XCTAssertEqual(report.candidateEvaluationCalls, 0)
+        XCTAssertEqual(report.insufficientEvidenceDecisionCalls, 0)
+        let required = OwnerOracleFixture(intervals: intervals, expectedOwner: 0)
+        XCTAssertThrowsError(try required.evaluate(required.shortEvents("firstClipReference"))) {
+            XCTAssertEqual($0 as? StreamingOwnerIdentityOracle.Failure, .missingEvaluation)
+        }
+        for overrides in [["encodedProfiles": "1"], ["candidateProfiles": "1"], ["policy": "streamingV4"], ["final": "false"]] {
+            XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("firstClipReference", overrides: overrides)))
+        }
+        XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("firstClipReference", slots: ["slot-4"])))
+        XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("encoderUnavailablePreserved")))
+        XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("winnerMargin")))
+    }
+
+    func testOwnerIdentityOracleV5ShortRejectsInvalidEvidenceAndKeepsV4Strict() throws {
+        let fixture = OwnerOracleFixture(intervals: [.init(startFrame: 0, endFrame: 128_000, identity: .owner)], expectedOwner: 1)
+        let slots = ["slot-4"]
+        for overrides in [["policy": "streamingV4"], ["policy": "streamingV5"], ["final": "false"],
+                          ["fullEvidenceProfiles": "1"], ["inconclusiveRefreshProfiles": "1"],
+                          ["encodedProfiles": "0"], ["encodedProfiles": "2"], ["candidateProfiles": "0"],
+                          ["candidateProfiles": "2"], ["decisionOutcome": "referenceDistance"]] {
+            XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("confirmed", slots: slots, overrides: overrides))) {
+                XCTAssertEqual($0 as? StreamingOwnerIdentityOracle.Failure, .decision, "\(overrides)")
+            }
+        }
+        XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("confirmed")))
+        XCTAssertThrowsError(try fixture.evaluate(fixture.shortEvents("confirmed", slots: ["slot-2"])))
+        let events = fixture.shortEvents("confirmed", slots: slots)
+        let rival = fixture.activity([(2, 0, 3_200)], accepted: 3_200, final: false)
+        XCTAssertThrowsError(try fixture.evaluate([rival] + events))
+        let earlier = [fixture.activity([(4, 0, 112_000)], accepted: 112_000, final: false),
+            fixture.event("owner_verification", fields: fixture.fields(accepted: 112_000, final: false, outcome: "referenceDistance")),
+            fixture.event("owner_observation", fields: fixture.fields(accepted: 112_000, final: false))]
+        XCTAssertThrowsError(try fixture.evaluate(earlier + events))
+        for activity in [fixture.activity([(4, 0, 128_000)], final: false), fixture.activity([(4, 0, 96_000)])] {
+            XCTAssertThrowsError(try fixture.evaluate([activity, events[1], events[2]]))
+        }
+        XCTAssertThrowsError(try fixture.evaluate([events[0], events[1], events[1], events[2]]))
+        XCTAssertThrowsError(try fixture.evaluate([events[0], events[1], fixture.event("owner_observation", fields: fixture.fields())]))
+    }
+}
+#endif
+
 /// The model substitute records only lengths. The production encoder still owns all clip rules.
 private final nonisolated class GraphProbe: @unchecked Sendable {
     nonisolated enum Failure { case secondValidation, invalidEmbedding }

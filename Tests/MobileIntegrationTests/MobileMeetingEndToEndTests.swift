@@ -423,7 +423,7 @@ private nonisolated struct StreamingEvaluationOptions {
 
 /// Opt-in identity acceptance is independent of ASR text, canonical labels and final
 /// speaker count. Only reviewed local source intervals supply identity; slot numbers do not.
-private nonisolated enum StreamingOwnerIdentityOracle {
+nonisolated enum StreamingOwnerIdentityOracle {
     enum Failure: String, Error {
         case options, manifest, digest, size, trace, status, sequence, scope, sourceRevision
         case attempt, watermark, slots, activity, decision, missingEvaluation, missingEOF
@@ -502,7 +502,7 @@ private nonisolated enum StreamingOwnerIdentityOracle {
     }
     struct Report: Encodable {
         let schema = 1
-        let scope = "Every real V4 core decision and emitted owner observation; native clean-range identity support from human-reviewed source intervals. No transcription or embedding in this report."
+        let scope = "All V4 decisions, short V5 decisions at EOF and emitted owner observations. Identity support uses human-reviewed intervals and native clean ranges. No transcription or embedding in this report."
         let accepted: Bool
         let sourceFrames: Int
         let expectedFinalOwnerCount: Int
@@ -524,14 +524,18 @@ private nonisolated enum StreamingOwnerIdentityOracle {
     private struct Support {
         var identities: Set<Identity> = []
         var firstOwnerFrame: Int?
+        var cleanFrames = 0
         var classification: String {
             if identities == [.owner] { return "owner" }
             if identities == [.nonowner] { return "nonowner" }
             return identities.isEmpty ? "unknown" : "ambiguous"
         }
     }
-    private struct Cursor { let accepted: Int; let processed: Int }
+    private struct Cursor { let accepted: Int; let processed: Int; let isFinal: Bool }
+}
 
+// Keep opt-in asset access local to the probe. Synthetic tests use only the in-memory evaluator.
+private extension StreamingOwnerIdentityOracle {
     static func boundedRead(_ url: URL, maximumBytes: Int) throws -> Data {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -560,7 +564,9 @@ private nonisolated enum StreamingOwnerIdentityOracle {
         try manifest.validate(audioDigest: audioDigest, referenceDigest: referenceDigest, frames: frames)
         return manifest
     }
+}
 
+extension StreamingOwnerIdentityOracle {
     static func evaluate(data: Data, status: Status, manifest: Manifest, sourceRevision: String,
         sessionID: UUID, completedAttempts: Set<UUID>, captureStarted: Double,
         canonicalFirstOwnerSeconds: Double?) throws -> Report {
@@ -586,6 +592,8 @@ private nonisolated enum StreamingOwnerIdentityOracle {
         var cursors: [UUID: Cursor] = [:]
         var consumedThrough: [UUID: Int] = [:]
         var support: [SlotKey: Support] = [:]
+        var observedSlots: [UUID: Set<String>] = [:]
+        var shortDecisions = Set<UUID>()
         var latestConfirmed: [UUID: [String]] = [:]
         var finalObservations: [UUID: [String]] = [:]
         var decisions: [Decision] = []
@@ -657,8 +665,9 @@ private nonisolated enum StreamingOwnerIdentityOracle {
             guard accepted >= (prior?.accepted ?? 0), processed >= (prior?.processed ?? 0) else { throw Failure.watermark }
             let isFinal = try boolean(event, event.kind == "diarizer_append_end" ? "isFinal" : "final")
             guard !isFinal || (accepted == totalFrames && processed == totalFrames) else { throw Failure.watermark }
+            guard !shortDecisions.contains(attemptID) || (event.kind == "owner_observation" && isFinal) else { throw Failure.decision }
             if event.kind == "diarizer_append_end" {
-                cursors[attemptID] = .init(accepted: accepted, processed: processed)
+                cursors[attemptID] = .init(accepted: accepted, processed: processed, isFinal: isFinal)
                 let retained = try integer(event, "retainedFromSample", maximum: processed)
                 let words = event.words ?? []
                 guard try integer(event, "activityCount", maximum: 256) == words.count else { throw Failure.activity }
@@ -668,6 +677,8 @@ private nonisolated enum StreamingOwnerIdentityOracle {
                           word.end <= Double(processed) / 16_000 + 0.000_001 else { throw Failure.activity }
                     return .init(slotIndex: index, start: word.start, end: word.end)
                 }
+                // Even a brief or overlapping rival disqualifies the single-voice EOF policy.
+                observedSlots[attemptID, default: []].formUnion(words.lazy.map(\.text))
                 // Reuse the production admission rule and its native-open-turn horizon.
                 // Cumulative support is conservative: a slot touching both people is
                 // inconclusive, even if its final label or majority appears correct.
@@ -679,6 +690,7 @@ private nonisolated enum StreamingOwnerIdentityOracle {
                         let key = SlotKey(attempt: attemptID, label: "slot-\(entry.slot)")
                         var value = support[key] ?? Support()
                         for range in entry.ranges {
+                            value.cleanFrames += range.count
                             for interval in manifest.reviewedIntervals where interval.identity != .silence {
                                 let start = max(range.lowerBound, interval.startFrame)
                                 if start < min(range.upperBound, interval.endFrame) {
@@ -703,14 +715,36 @@ private nonisolated enum StreamingOwnerIdentityOracle {
             var outcome: String?
             if event.kind == "owner_verification" {
                 verificationCalls += 1
-                verificationAttempts.insert(attemptID)
+                let firstVerification = verificationAttempts.insert(attemptID).inserted
                 let encoded = try integer(event, "encodedProfiles", maximum: 8)
                 let candidates = try integer(event, "candidateProfiles", maximum: 8)
                 let fullEvidence = try integer(event, "fullEvidenceProfiles", maximum: candidates)
-                guard event.fields["policy"] == "streamingV4", let decision = event.fields["decisionOutcome"],
-                      ["missingOwner", "invalidOwner", "duplicateTokens", "invalidLinks", "noValidCandidates",
-                       "referenceDistance", "winnerMargin", "insufficientEvidence", "encoderUnavailable", "confirmed"].contains(decision),
-                      (decision == "confirmed") == (count > 0), count == 0 || fullEvidence > 0 else { throw Failure.decision }
+                guard let decision = event.fields["decisionOutcome"],
+                      (decision == "confirmed") == (count > 0) else { throw Failure.decision }
+                switch event.fields["policy"] {
+                case "streamingV4":
+                    guard ["missingOwner", "invalidOwner", "duplicateTokens", "invalidLinks", "noValidCandidates",
+                           "referenceDistance", "winnerMargin", "insufficientEvidence", "encoderUnavailable", "confirmed"].contains(decision),
+                          count == 0 || fullEvidence > 0 else { throw Failure.decision }
+                case "streamingV5Short":
+                    // Native ranges bound available speech. Only the runtime sees PCM quality and both embeddings.
+                    guard isFinal, prior.isFinal, firstVerification,
+                          let observed = observedSlots[attemptID], observed.count == 1, let slot = observed.first,
+                          slots.isEmpty || slots == [slot],
+                          let voice = support[SlotKey(attempt: attemptID, label: slot)],
+                          voice.cleanFrames >= 2 * MeetingStreamingOwnerVoiceSamples.clipFrames,
+                          fullEvidence == 0, event.fields["inconclusiveRefreshProfiles"] == "0" else { throw Failure.decision }
+                    if decision == "firstClipReference" {
+                        // A conclusive rejection before encoding the pair cannot satisfy requireCandidateEvaluation.
+                        guard encoded == 0, candidates == 0 else { throw Failure.decision }
+                    } else {
+                        guard encoded == 1, candidates == 1,
+                              ["noValidCandidates", "referenceDistance", "insufficientEvidence", "confirmed"].contains(decision)
+                        else { throw Failure.decision }
+                    }
+                    shortDecisions.insert(attemptID)
+                default: throw Failure.decision
+                }
                 if candidates > 0 && encoded > 0 {
                     candidateEvaluations += 1
                     candidateEvaluationAttempts.insert(attemptID)
@@ -1383,17 +1417,22 @@ private struct SyntheticSpeechBoundaryRedactor: TranscriptTextRedacting {
 
 @MainActor
 final class MobileMeetingEndToEndTests: XCTestCase {
-    private struct OwnerOracleFixture {
+    struct OwnerOracleFixture {
         let manifest: StreamingOwnerIdentityOracle.Manifest
         let revision = String(repeating: "a", count: 40)
         let session = UUID()
         let attempt = UUID()
 
-        init(intervals: [StreamingOwnerIdentityOracle.Interval], expectedOwner: Int) {
-            manifest = .init(schema: 1, audioSHA256: String(repeating: "b", count: 64),
+        init(intervals: [StreamingOwnerIdentityOracle.Interval], expectedOwner: Int, requireCandidateEvaluation: Bool = true) {
+            manifest = .init(
+                schema: 1,
+                audioSHA256: String(repeating: "b", count: 64),
                 referenceSHA256: String(repeating: "c", count: 64),
-                sourceFrames: intervals.last?.endFrame ?? 0, expectedFinalOwnerCount: expectedOwner,
-                requireCandidateEvaluation: true, reviewedIntervals: intervals)
+                sourceFrames: intervals.last?.endFrame ?? 0,
+                expectedFinalOwnerCount: expectedOwner,
+                requireCandidateEvaluation: requireCandidateEvaluation,
+                reviewedIntervals: intervals
+            )
         }
         func fields(accepted: Int? = nil, final: Bool = true, slots: [String] = [], outcome: String? = nil) -> [String: String] {
             let frames = accepted ?? manifest.sourceFrames + 88

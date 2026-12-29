@@ -132,6 +132,8 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
     private var endsRecording = false
     private var deliveredFinal = false
     private var speechBoundarySample: Int?
+    typealias FinalTailHandler = @Sendable ([Float], Int) async -> Void
+    private var finalTailHandler: FinalTailHandler?
     private var terminalError: Error?
     private var waiter: CheckedContinuation<MeetingPCMWindowUpdate?, Error>?
 
@@ -158,6 +160,24 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
     }
 
     var usesPauseEndpoint: Bool { self.pauseEndpointSilenceFrames != nil }
+
+    func setFinalTailHandler(_ handler: FinalTailHandler?) {
+        self.lock.withLock { self.finalTailHandler = handler }
+    }
+
+    /// Called under the transport lock. Share the sealed array without consuming a
+    /// delta or releasing its pending charge. Invoke the handler outside both locks.
+    func finalTailOffer(for successor: MeetingPCMProgressiveWindow, start: Int, end: Int) -> (@Sendable () async -> Void)? {
+        let handler = self.lock.withLock {
+            self.terminalError == nil && self.speechBoundarySample == start ? self.finalTailHandler : nil
+        }
+        guard let handler else { return nil }
+        let samples = successor.lock.withLock {
+            successor.endsRecording && !successor.deliveredAny && successor.terminalError == nil ? successor.pending : []
+        }
+        guard !samples.isEmpty, end - start == samples.count else { return nil }
+        return { await handler(samples, start) }
+    }
 
     /// The recognizer calls this sequentially after consuming a nonfinal update. Evidence
     /// covers the entire trailing pause through that immutable prefix, including its right
@@ -595,6 +615,18 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         }
     }
 
+    /// Only the immediate successor of a measured pause can be lent to the active
+    /// recognizer. The worker still takes that job through the usual checkpoint path.
+    private func offerFinalTail() async {
+        let offer = self.lock.withLock { () -> (@Sendable () async -> Void)? in
+            guard self.terminalError == nil, self.shed.episodes == 0, let activeProgressiveWindow, self.jobs.count == 1,
+                  case let .progressive(window, offset) = self.jobs[0] else { return nil }
+            let start = Int((offset * 16_000).rounded())
+            return activeProgressiveWindow.finalTailOffer(for: window, start: start, end: self.acceptedSourceFrames)
+        }
+        await offer?()
+    }
+
     /// Closing is synchronous, then the finite tail and already accepted work are joined. A
     /// cancelled caller cannot release model residency while this consumer still owns inference.
     func finish() async throws {
@@ -620,6 +652,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                 // Capture joins the source and its finite converter tail before
                 // finish(). Signal only here, never at a pause or a full window.
                 self.endActivityInput?()
+                await self.offerFinalTail()
                 if let openShed {
                     self.diagnostic("overload state=ended episode=\(shedEpisodes) \(openShed.logFields) budgetFrames=\(self.maximumPendingFrames)")
                 }

@@ -47,13 +47,16 @@ public nonisolated struct Nemotron3StateUpdater {
         let d = config.preEncoderDims
         let s = config.numSpeakers
         let up = config.upsampleFactor
-        let maxChunk = config.chunkEncFrames - lc - rc
         let fifoCap = config.fifoLen
         let scCap = config.spkcacheLen
 
         let scLen = state.spkcacheLength
         let fifoLen = state.fifoLength
-        let chunkLen = min(max(chunkEncLength - lc, 0), maxChunk)
+        // Keep a short tail already covered in full by this prediction. A partial
+        // overhang would repeat when the next chunk starts at the core boundary.
+        let valid = max(chunkEncLength - lc, 0)
+        let capacity = config.chunkLen + config.chunkRightContext - rc
+        let chunkLen = valid <= capacity ? valid : min(config.chunkLen, max(valid - rc, 0))
 
         // Region slices of the packed predictions (valid frames are left-packed).
         let spkcachePredsCur = Array(predictions[0..<(scLen * s)])
