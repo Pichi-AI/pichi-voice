@@ -196,7 +196,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertTrue(snapshot.hasLoaded)
         XCTAssertEqual(snapshot.sessions, [updated, more])
         XCTAssertEqual(count, 2)
-        await snapshot.prepareForPrivateProfileTransition()
+        try await snapshot.prepareForPrivateProfileTransition()
         XCTAssertTrue(snapshot.sessions.isEmpty)
         XCTAssertFalse(snapshot.hasLoaded)
     }
