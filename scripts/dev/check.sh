@@ -71,6 +71,7 @@ python3 -S Tests/run_diarization_repeatability_tests.py
 python3 -S Tests/test_signed_build_product.py
 python3 -B -S Tests/test_physical_ui_smoke_observation.py
 python3 -S Tests/test_meeting_diarization_eval.py
+python3 -B -S Tests/test_short_speaker_layout.py
 python3 -S Tests/test_lint_changed.py
 python3 -B -S Tests/test_render_app_icons.py
 python3 -B -S Tests/test_ios_engine_slice.py

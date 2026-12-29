@@ -33,10 +33,28 @@ final nonisolated class Fast32NemotronDiarizerFactory: MeetingNemotronDiarizerFa
         self.profileLogSink = profileLogSink
     }
 
+    #if os(iOS)
+    private var initialSlot: MobileSpeakerPreparation.Slot?
+
+    func useInitialLayout(_ slot: MobileSpeakerPreparation.Slot) {
+        self.lock.withLock {
+            if self.sessions.isEmpty { self.initialSlot = slot }
+        }
+    }
+    #endif
+
     func makeDiarizer(epoch _: MeetingAnalysisEpochID) async throws -> any MeetingNemotronDiarizerSession {
         try Task.checkCancellation()
+        #if os(iOS)
+        var selected = self.models
+        if let slot = self.lock.withLock({ defer { self.initialSlot = nil }; return self.initialSlot }) {
+            selected.firstPrediction = try? MobileSpeakerShortPrediction(slot: slot)
+        }
+        #else
+        let selected = self.models
+        #endif
         let session = Fast32NemotronDiarizerSession(
-            config: self.config, models: self.models, profileLogSink: self.profileLogSink)
+            config: self.config, models: selected, profileLogSink: self.profileLogSink)
         self.lock.withLock { self.sessions.append(session) }
         return session
     }
@@ -44,6 +62,9 @@ final nonisolated class Fast32NemotronDiarizerFactory: MeetingNemotronDiarizerFa
     func cleanup() {
         let sessions = self.lock.withLock {
             let sessions = self.sessions
+            #if os(iOS)
+            self.initialSlot = nil
+            #endif
             self.sessions.removeAll()
             return sessions
         }

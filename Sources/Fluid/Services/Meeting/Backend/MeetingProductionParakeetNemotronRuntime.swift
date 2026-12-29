@@ -283,6 +283,10 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
     private var closed = false
     #if os(iOS) && arch(arm64)
     private var ownerGraph = MeetingSpeakerVoiceEncoder.IdleGraph()
+    // Only a production idle task injects a preparation. Detached loads,
+    // recovery and offline passes cannot acquire the optional layout.
+    let shortPreparation = MobileSpeakerPreparation.current
+    let shortSlot = MobileSpeakerPreparation.Slot()
 
     func parkOwnerGraph(_ graph: MeetingSpeakerVoiceEncoder.Prepared, for selection: MeetingSpeakerVoiceEncoder.IdleGraph.Selection) {
         self.lock.withLock {
@@ -334,6 +338,9 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
             self.ownerGraph = .init()
             #endif
         }
+        #if os(iOS) && arch(arm64)
+        await self.shortPreparation?.release(self.shortSlot)
+        #endif
         await self.speakerScope?.cleanup()
         await self.asr.cleanup()
     }
@@ -658,6 +665,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             guard try self.modelLocator.recheck(artifact) == artifact else {
                 throw MeetingNemotronModelReadinessError.artifactChanged(path: artifact.packageURL.path)
             }
+            #if os(iOS)
+            await resources.shortPreparation?.prepare(artifact, for: resources.shortSlot)
+            #endif
             DebugLogger.shared.info("idle_preparation=ready resources=streaming", source: "MeetingPCMRuntime")
             return resources
         } catch {
@@ -821,6 +831,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 let consume: @Sendable (any MeetingNemotronDiarizerFactory) async throws -> MeetingNemotronPhaseResult = { factory in
                     var sessions: [MeetingAudioTrackID: MeetingPreparedStreamingRuntime] = [:]
                     do {
+                        #if os(iOS) && arch(arm64)
+                        if trackIDs.count == 1, let idleResources, idleResources.shortPreparation != nil,
+                           let native = factory as? Fast32NemotronDiarizerFactory {
+                            native.useInitialLayout(idleResources.shortSlot)
+                        }
+                        #endif
                         for trackID in trackIDs {
                             let epoch = MeetingAnalysisEpochID(trackID: trackID, ordinal: 0)
                             guard let diarizer = try await factory.makeDiarizer(epoch: epoch)
@@ -1027,12 +1043,13 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         endOfRecording: (@Sendable (Int) async throws -> Void)? = nil,
         consumePCM: (@Sendable ([Float], Int) async throws -> Void)? = nil
     ) async throws -> MeetingParakeetPhaseResult {
+        let maximumFrames = 320_000
         var samples: [Float] = []
         var output: MeetingParakeetEpochOutput?
         var latest: MeetingParakeetEpochOutput?
         var inferredSampleCount = 0
         var phrase = MeetingGrowingPhrase()
-        var sealed = false
+        var sealedSampleCount: Int?
         while true {
             let waitStarted = timing.beginExclusion()
             let next: MeetingPCMWindowUpdate?
@@ -1045,7 +1062,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             }
             guard var update = next else { break }
             try Task.checkCancellation()
-            guard update.totalFrames > 0, update.totalFrames <= 320_000,
+            guard update.totalFrames > 0, update.totalFrames <= maximumFrames,
                   update.totalFrames == samples.count + update.samples.count,
                   !update.samples.isEmpty || update.isFinal,
                   update.samples.allSatisfy(\.isFinite) else {
@@ -1089,11 +1106,27 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // providers re-decode a complete prefix, so do not repeat batch inference
             // on every such delivery. Final endpoints always bypass this cadence.
             let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= phrase.samplesBeforeNextPass(phrasePolicy)
+            var draftAllowed: Bool {
+                phrase.allowsDraft(phrasePolicy, endingRecording: update.endsRecording, isRead: MeetingLiveTextAudience.shared.isPresent())
+            }
+            // Until a prefix can stand in for an empty final result, another pass can be the only backup.
+            var alreadyAcceptedSpeech: Bool {
+                output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
             // The last draft may have covered all of the speech, but it heard only the end of it.
             let shouldInfer = update.isFinal ? inferredSampleCount != samples.count || phrase.isDrafted
-                : previewIsDue && MeetingPCMPreviewPacing.shouldInfer(hasNewPCM: hasNewPCM, isFinal: false,
+                : previewIsDue && MeetingPCMPreviewPacing.shouldInfer(
+                    hasNewPCM: hasNewPCM,
+                    isFinal: false,
                     permitsIntermediateObservations: permitsIntermediateObservations && sessionAllowsObservations)
             if shouldInfer {
+                // Only one prefix can be recovered. Keep looking for sentence boundaries
+                // while another pass at the measured cost fits before the window closes.
+                if !update.isFinal, !draftAllowed, alreadyAcceptedSpeech,
+                   phrase.lastPassSeconds >= Double(maximumFrames - samples.count) / 16_000,
+                   phrase.deferScreenPass(at: samples.count) {
+                    continue
+                }
                 let inferenceStarted = ProcessInfo.processInfo.systemUptime
                 let inferenceID = UUID().uuidString
                 var skippedNonSpeech = false
@@ -1102,7 +1135,6 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     "sourceOffsetSample": String(Int((offset * 16_000).rounded())),
                     "sampleCount": String(samples.count), "sealed": String(update.isFinal)])
                 let recognized: (result: ASRTranscriptionResult, words: [ASRWordTiming])
-                let alreadyAcceptedSpeech = output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 var confidentlyNonSpeech = false
                 if !alreadyAcceptedSpeech {
                     confidentlyNonSpeech = await window.confidentlyNonSpeech(start: offset, end: offset + Double(samples.count) / 16_000)
@@ -1117,14 +1149,13 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
                     let draftStarted = timing.beginExclusion()
-                    // On Stop the foreground screen can go directly to the definitive pass.
-                    // A reader still wants the last words early, even at a reduced thermal cadence.
-                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations
-                        && (!update.endsRecording || phrasePolicy != .screen || MeetingLiveTextAudience.shared.isPresent())
+                    // Only the optional tail obeys the draft limit. A sentence join can still need its boundaries.
+                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations && draftAllowed
                     recognized = try await phrase.recognize(samples,
                         isFinal: update.isFinal,
                         policy: phrasePolicy,
                         wantsDraft: wantsDraft,
+                        now: { timing.computeSeconds },
                         draft: { draft in
                             guard let preview, !draft.words.isEmpty else { return }
                             try Task.checkCancellation()
@@ -1188,23 +1219,45 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 // The last draft already heard the whole phrase, so it is the last pass.
                 if !shouldInfer, let latest, latest.sampleCount == samples.count, output == nil
                     || !latest.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { output = latest }
+                // Only a rejected final leaves the accepted speech short of the window.
+                // Charge recovery to this same window without feeding its PCM to speakers again.
+                if let accepted = output, accepted.sampleCount < update.totalFrames,
+                   let recovered = try await phrase.recoverPrefix(in: &samples,
+                       after: accepted.sampleCount,
+                       with: { prefix in
+                           let began = timing.computeSeconds
+                           defer {
+                               let passMS = Int((timing.computeSeconds - began) * 1_000)
+                               DebugLogger.shared.info("progressive_prefix_recovery offset=\(offset) frames=\(prefix.count) passMS=\(passMS)", source: "MeetingPCMRuntime")
+                           }
+                           return try await session.transcribeWithTimings(prefix)
+                       }) {
+                    output = MeetingParakeetEpochOutput(
+                        epochID: epoch,
+                        text: recovered.result.text,
+                        words: recovered.words,
+                        segmentTimings: recovered.result.segmentTimings,
+                        sampleRate: 16_000,
+                        sampleCount: samples.count,
+                        spanSamples: []
+                    )
+                }
                 // A final longer observation may reject its tail. Seal
                 // the retained accepted prefix at its own sample count,
                 // even when the final update brought additional PCM.
                 if let output, let preview,
-                   (!hasNewPCM && !shouldInfer) || output.sampleCount != samples.count {
+                   (!hasNewPCM && !shouldInfer) || output.sampleCount != update.totalFrames {
                     try await preview(self.pcmSpeechObservation(output: output, epoch: epoch,
                         offset: offset, duration: Double(output.sampleCount) / 16_000,
                         attemptID: attemptID, isFinal: true))
                 }
-                sealed = true
+                sealedSampleCount = update.totalFrames
                 break
             }
         }
-        guard sealed, let output, output.sampleCount > 0, output.sampleCount <= samples.count else {
+        guard let physicalSampleCount = sealedSampleCount, let output, output.sampleCount > 0, output.sampleCount <= samples.count else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
-        let physicalSampleCount = samples.count
         // Native inference has joined. Transfer only the same array's covered
         // prefix to attribution; the scalar records the consumed physical tail.
         samples.removeSubrange(output.sampleCount..<samples.count)

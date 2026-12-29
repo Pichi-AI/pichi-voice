@@ -114,13 +114,20 @@ final class MeetingNemotronRealModelSmokeTests: XCTestCase {
 
         override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
             lock.withLock { predictions += 1 }
+            let cache = try XCTUnwrap(input.featureValue(for: "spkcache_lengths")?.multiArrayValue)
+            let fifo = try XCTUnwrap(input.featureValue(for: "fifo_lengths")?.multiArrayValue)
+            let firstFrame = (cache[0].intValue + fifo[0].intValue) * 8
             for (name, value) in options.outputBackings {
                 let array = try XCTUnwrap(value as? MLMultiArray)
                 guard array.dataType == .float16 else { throw NSError(domain: "ExpectedFP16Output", code: 1) }
                 array.withUnsafeMutableBufferPointer(ofType: Float16.self) { buffer, _ in
                     buffer.update(repeating: 0)
                     if name == "speaker_preds_10ms" {
-                        for index in stride(from: 0, to: buffer.count, by: 8) { buffer[index] = 0.875 }
+                        for index in stride(from: 0, to: buffer.count, by: 8) {
+                            buffer[index] = 0.875
+                            // A quiet slot tags each 10 ms position within this chunk, starting at one.
+                            buffer[index + 1] = Float16(max(0, index / 8 - firstFrame + 1)) / 8192
+                        }
                     }
                 }
             }
@@ -128,10 +135,64 @@ final class MeetingNemotronRealModelSmokeTests: XCTestCase {
         }
     }
 
+    func testFast32PartialRightContextStaysOutOfFIFO() throws {
+        let config = try XCTUnwrap(Nemotron3Config.preset(named: "fast32-split-w8a8"))
+        let updater = Nemotron3StateUpdater(config: config, silenceEmbedding: Array(repeating: 0, count: config.preEncoderDims))
+        var state = Nemotron3StreamingState(config: config)
+        let embeddings = (1...config.chunkEncFrames).flatMap { repeatElement(Float($0), count: config.preEncoderDims) }
+        let result = try updater.update(
+            state: &state,
+            chunkEmbeddings: embeddings,
+            chunkEncLength: 35,
+            predictions: Array(repeating: 0, count: config.packedFrames * config.numSpeakers),
+            highResPredictions: Array(repeating: 0, count: config.packedFrames * config.upsampleFactor * config.numSpeakers),
+            lc: 0,
+            rc: 3
+        )
+        XCTAssertEqual(result.frameCount, 256)
+        XCTAssertEqual(state.fifoLength, 32)
+        XCTAssertEqual(state.fifo[31 * config.preEncoderDims], 32)
+        XCTAssertEqual(state.fifo[32 * config.preEncoderDims], 0)
+    }
+
+    func testPartialRightContextKeepsEveryPositionInStreamingBatchAndMaskedBatch() throws {
+        let config = Nemotron3Config.fast128
+        let models = try Nemotron3Models(
+            config: config,
+            model: TailModel(),
+            silenceEmbedding: Array(repeating: 0.125, count: 512)
+        )
+        let diarizer = Nemotron3Diarizer(config: config, models: models)
+        func positions(_ probabilities: [Float]) -> [Int] {
+            stride(from: 1, to: probabilities.count, by: config.numSpeakers).map { Int(probabilities[$0] * 8192) }
+        }
+
+        // Bracket the eight affected lengths with the fully covered and full-context cases.
+        for tail in 16...25 {
+            let frames = 1024 + tail
+            let samples = Array(repeating: Float(0.1), count: (frames - 1) * 160)
+            diarizer.reset()
+            diarizer.appendAudio(samples)
+            let chunks = try diarizer.finishStream(discardingSpeakerState: true)
+            XCTAssertEqual(chunks.map(\.frameCount), tail == 16 ? [frames] : [1024, tail])
+            let streamed = chunks.flatMap(\.probabilities)
+            let expected = tail == 16 ? Array(1...frames) : Array(1...1024) + Array(1...tail)
+            XCTAssertEqual(positions(streamed), expected)
+
+            let batch = try diarizer.processComplete(samples)
+            XCTAssertEqual(batch.frameCount, frames)
+            XCTAssertEqual(batch.probabilities, streamed)
+
+            // Silence in the first core must not mask the beginning of the next one.
+            let masked = try diarizer.processComplete(samples, speechMask: (0..<frames).map { $0 >= 1024 })
+            XCTAssertEqual(positions(masked.probabilities), Array(repeating: 0, count: 1024) + Array(1...tail))
+        }
+    }
+
     func testTerminalFlushSkipsOnlyEmptyPredictionsInLiveReplayAndRestoredSessions() async throws {
         // At 164800 samples the first prediction already emits all 1031 frames. At 166400
-        // the second prediction still contributes nine frames. Both end before live warmup.
-        for (count, tailFrames, terminalCalls) in [(164_800, 0, 1), (166_400, 9, 2)] {
+        // the second prediction owns all 17 tail frames. Both end before live warmup.
+        for (count, tailFrames, terminalCalls) in [(164_800, 0, 1), (166_400, 17, 2)] {
             let samples = Array(repeating: Float(0.1), count: count)
             let config = Nemotron3Config.fast128
             let model = TailModel()
