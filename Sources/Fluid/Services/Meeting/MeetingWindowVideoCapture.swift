@@ -212,7 +212,8 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
     }
 
     func configuration(size: CGSize, quality: MeetingVideoQuality) -> (SCStreamConfiguration, MeetingVideoEncoding) {
-        let encoding = MeetingVideoEncoding(size: window.sourceRect?.size ?? size, quality: quality)
+        let encoding = MeetingVideoEncoding(size: window.sourceRect?.size ?? size, quality: quality,
+                                           screenRecording: window.screenTarget != nil)
         let config = SCStreamConfiguration()
         config.width = encoding.width
         config.height = encoding.height
@@ -220,7 +221,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         config.minimumFrameInterval = CMTime(value: 1, timescale: encoding.fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.queueDepth = 3
-        config.showsCursor = false
+        config.showsCursor = window.screenTarget != nil
         config.capturesAudio = false
         config.captureMicrophone = false
         config.includeChildWindows = false

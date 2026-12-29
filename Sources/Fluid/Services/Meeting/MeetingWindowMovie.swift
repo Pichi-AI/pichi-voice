@@ -96,13 +96,13 @@ nonisolated struct MeetingVideoEncoding: Equatable, Sendable {
     let bitsPerSecond: Int
     let fps: Int32
 
-    init(size: CGSize, quality: MeetingVideoQuality) {
+    init(size: CGSize, quality: MeetingVideoQuality, screenRecording: Bool = false) {
         let box = CGSize(width: quality.height * 16 / 9, height: quality.height)
         let scale = min(box.width / max(1, size.width), box.height / max(1, size.height))
         self.width = max(2, Int(min(box.width, size.width * scale)) / 2 * 2)
         self.height = max(2, Int(min(box.height, size.height * scale)) / 2 * 2)
-        self.bitsPerSecond = quality.bitRate
-        self.fps = Int32(quality.fps)
+        self.bitsPerSecond = screenRecording ? (quality == .p720 ? 650_000 : 1_400_000) : quality.bitRate
+        self.fps = screenRecording ? (quality == .p720 ? 10 : 15) : Int32(quality.fps)
     }
 }
 

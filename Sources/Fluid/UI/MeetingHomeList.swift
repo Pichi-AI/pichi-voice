@@ -30,6 +30,7 @@ extension EditableTitleMenuAction {
 }
 
 struct MeetingHomeList: View {
+    @ObservedObject private var screenRecorder = MeetingScreenRecorder.shared
     let sessions: [MeetingSession]
     let historyErrorMessage: String?
     let actionErrorMessage: String?
@@ -150,6 +151,7 @@ struct MeetingHomeList: View {
             // Sits right above the list it searches.
             self.controlRow
                 .meetingTranscriptSearch(self.searchText, in: self.sessions, found: self.$transcriptSearch)
+            MeetingScreenResult()
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 FluidWarningLabel(actionErrorMessage)
             }
@@ -177,11 +179,12 @@ struct MeetingHomeList: View {
             itemsName: "meetings",
             searchLeads: true
         ) {
+            MeetingScreenButton()
             Button(action: self.actions.startRecording) {
                 Label("Start recording", systemImage: "record.circle")
             }
             .fluidAction(.primary)
-            .disabled(!self.canStartRecording)
+            .disabled(!self.canStartRecording || self.screenRecorder.phase.busy)
             .keyboardShortcut("n", modifiers: .command)
         }
         // Pichi: the search field takes dictated text.
