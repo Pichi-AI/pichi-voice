@@ -130,6 +130,14 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                     return
                 }
             }
+            // The new page of a continued call closes the microphone also while another tab is in a call.
+            if let call = self.reopened, signal.phase == .connected, signal.mute == .muted, confirmation == nil,
+               age < MeetingBrowserSignals.lifetime, Self.continues(call, sample),
+               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document) {
+                self.unverifiedMute = sample
+                self.pageMuted = true
+                self.observePageMute(sample, now: now)
+            }
             guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected, !staleUnmute else {
                 self.pendingPage = nil
                 return
@@ -153,7 +161,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 self.pendingPage = current ? sample : nil
                 // A lone muted Chrome room can veto initial intake for Chrome.
                 // It cannot supply a positive grant until its identity is bound.
-                if selectedChrome || self.reopened != nil, signal.mute == .muted, confirmation == nil {
+                if selectedChrome, signal.mute == .muted, confirmation == nil {
                     self.unverifiedMute = sample
                     self.pageMuted = true
                     self.observePageMute(sample, now: now)
@@ -192,7 +200,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         guard let old = self.boundPage ?? self.unverifiedMute, !old.samePage(as: sample), sample.signal.phase == .connected else { return }
         let now = self.hostTime()
         let hidden = self.releasedPage.flatMap { $0.samePage(as: sample) ? $0 : nil }
-        if hidden == nil {
+        if hidden != nil {
+            // The original page takes its call back. Its mute counts at once, its unmute only without a competitor:
+            // until then the current page has to stay bound, or its next mute would be lost.
+            guard sample.signal.mute == .muted || sample.canUnmute(at: now) else { return }
+        } else {
             // The browser can lose the last message of a page. Its heartbeats then stop.
             let gone = old.signal.phase != .connected ||
                 MeetingMicrophoneMuteMonitor.elapsed(since: old.receivedAt, until: now) >= MeetingBrowserSignals.lifetime
@@ -204,7 +216,6 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         // A call that ended before any window named its room stays over.
         guard hidden != nil || (Self.continues(call, sample) && (call.moduleID != nil || old.signal.phase != .ended)) else { return }
         self.releasedPage = hidden == nil && old.signal.phase != .ended ? self.boundPage : nil
-        // The original page takes its call back. Its mute counts at once, its unmute only without a competitor.
         self.boundPage = hidden
         self.reopened = call
         self.unverifiedMute = nil

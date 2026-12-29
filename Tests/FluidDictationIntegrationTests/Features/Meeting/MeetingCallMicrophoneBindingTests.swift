@@ -823,6 +823,53 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         await call.finish()
     }
 
+    /// The hidden first tab comes back unmuted. The tab that carries the call now must still close the microphone.
+    @MainActor
+    func testReturningUnmutedPageDoesNotHideAMuteOnTheCurrentPage() async {
+        let call = ReopenedCallFixture(self)
+        call.start("unmuted")
+        call.clock.set(0.1)
+        await call.poll("Turn off microphone")
+        await call.poll()
+        call.source.receive(42, data: call.page.event(2, "unknown", phase: "unknown"))
+        call.clock.set(0.2)
+        let current = BrowserMuteFixture(konturRoom: call.page.room)
+        call.source.receive(42, data: current.event(1, "unmuted"))
+        await call.poll("Turn off microphone", frame: 2)
+        await call.poll()
+
+        call.clock.set(0.3)
+        call.source.receive(42, data: call.page.event(3, "unmuted"))
+        await call.poll()
+        call.clock.set(0.4)
+        call.source.receive(42, data: current.event(2, "muted"))
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted])
+        await call.finish()
+    }
+
+    /// The reloaded page is not confirmed by a window yet, and another tab is in a call of its own.
+    @MainActor
+    func testMuteOnTheReloadedPageClosesTheMicrophoneBesideAnotherCall() async {
+        let call = ReopenedCallFixture(self)
+        call.start("unmuted")
+        call.clock.set(0.1)
+        await call.poll("Turn off microphone")
+        await call.poll()
+        call.source.receive(42, data: call.page.event(2, "unknown", phase: "unknown"))
+        call.clock.set(0.2)
+        let next = BrowserMuteFixture(konturRoom: call.page.room)
+        call.source.receive(42, data: next.event(1, "unmuted"))
+        call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted])
+        call.clock.set(0.3)
+        call.source.receive(42, data: next.event(2, "muted"))
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted])
+        await call.finish()
+    }
+
     /// Without a selected browser the new page still closes the microphone before any window is read.
     @MainActor
     func testMuteOnTheReloadedPageClosesTheMicrophoneAtOnceWhenAllSourcesAreRecorded() async {
