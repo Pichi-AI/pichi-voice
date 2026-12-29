@@ -1,0 +1,311 @@
+@preconcurrency import AVFoundation
+import Darwin
+@testable import FluidVoice_Debug
+import XCTest
+
+@MainActor
+final class MeetingVideoPlaybackSourceTests: XCTestCase {
+    private typealias Source = MeetingVideoPlaybackSource
+    private var folder = FileManager.default.temporaryDirectory
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.folder = PichiMeetingUIFixtures.temporaryDirectory("MeetingVideoPlaybackSourceTests")
+        try FileManager.default.createDirectory(at: self.folder.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try FileManager.default.removeItem(at: self.folder)
+        try await super.tearDown()
+    }
+
+    /// A meeting that began when the Mac's clock, 24 million ticks a second, stood at this second.
+    private func meeting(startedAt hostSeconds: UInt64) -> MeetingSession {
+        MeetingSession(
+            configuration: .init(mode: .onlineCall, title: "Synthetic", microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")),
+            timebase: .init(
+                startedHostTime: hostSeconds * 24_000_000,
+                machTimebaseNumerator: 125,
+                machTimebaseDenominator: 3,
+                firstPresentationTime: nil,
+                recordingTimePolicy: .hostMonotonicV1
+            )
+        )
+    }
+
+    private func writeWindow(status: MeetingWindowMovie.Status = .completed) throws {
+        try MeetingWindowMovie(startSeconds: 1, endSeconds: status == .recording ? nil : 3, status: status).save(in: self.folder)
+        try Data("synthetic movie".utf8).write(to: MeetingWindowMovie.url(in: self.folder))
+    }
+
+    private func writeCallVideo(times: String) throws {
+        try Data("synthetic video".utf8).write(to: Source.callVideo(in: self.folder))
+        try MeetingVideoFixture.writeTimeline(times, in: self.folder)
+    }
+
+    private func found(in session: MeetingSession) async throws -> Source {
+        let found = await Source.find(in: session, directory: self.folder)
+        guard case let .video(source) = found else {
+            XCTFail("\(found)")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return source
+    }
+
+    // MARK: - The place in the meeting
+
+    func testClosedVideoStandsAtTheSecondOfItsFirstPicture() async throws {
+        try await MeetingVideoFixture.write(in: self.folder, hostSeconds: 5002.5, pictures: [0, 1, 6], pausedAt: 2, length: 7)
+        let source = try await self.found(in: self.meeting(startedAt: 5000))
+        XCTAssertEqual(source.url, Source.callVideo(in: self.folder))
+        XCTAssertEqual(source.startSeconds, 2.5, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(source.endSeconds), 9.5, accuracy: 0.0001, "The pause is part of the video")
+        XCTAssertEqual(source.status, .completed)
+
+        let asset = AVURLAsset(url: source.url)
+        let tracks = try await asset.load(.tracks)
+        XCTAssertEqual(tracks.map(\.mediaType), [.video])
+        for (second, picture) in [(0.5, 0), (1.5, 1), (4.0, 1), (6.5, 2)] {
+            let brightness = try await MeetingVideoFixture.brightness(of: asset, at: second)
+            XCTAssertEqual(brightness, MeetingVideoFixture.brightness(picture), accuracy: 10, "\(second)")
+        }
+    }
+
+    func testVideoThatBeganBeforeTheSoundKeepsItsNegativeStart() async throws {
+        try self.writeCallVideo(times: """
+        {"version":1,"timescale":90000,"origin":449865000,"events":[
+        {"at":449865000,"frames":10,"kind":"fragment"},
+        {"at":450180000,"kind":"end"}
+        ]}
+        """)
+        let source = try await self.found(in: self.meeting(startedAt: 5000))
+        XCTAssertEqual(source.startSeconds, -1.5, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(source.endSeconds), 2, accuracy: 0.0001)
+    }
+
+    func testInterruptedVideoHasNoEndAndIsLeftAsItIs() async throws {
+        try await MeetingVideoFixture.write(in: self.folder, hostSeconds: 5001, isClosed: false)
+        let files = [Source.callVideo(in: self.folder), Source.callTimeline(in: self.folder)]
+        let before = try files.map { try Data(contentsOf: $0) }
+        let source = try await self.found(in: self.meeting(startedAt: 5000))
+        XCTAssertEqual(source.startSeconds, 1, accuracy: 0.0001)
+        XCTAssertNil(source.endSeconds)
+        XCTAssertEqual(source.status, .interrupted)
+
+        let asset = AVURLAsset(url: source.url)
+        for (second, picture) in [(0.5, 0), (1.5, 1), (2.5, 2), (3.5, 3)] {
+            let brightness = try await MeetingVideoFixture.brightness(of: asset, at: second)
+            XCTAssertEqual(brightness, MeetingVideoFixture.brightness(picture), accuracy: 10, "\(second)")
+        }
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
+        XCTAssertNotEqual(before[0][32..<36], Data("mdat".utf8), "The fixture has no index")
+    }
+
+    func testTimesOfManyHoursAreRead() async throws {
+        let events = (0..<18_000).map { #"{"at":\#(450_000_000 + $0 * 180_000),"frames":10,"kind":"fragment"}"# }
+        try self.writeCallVideo(times: #"{"version":1,"timescale":90000,"origin":450000000,"events":["#
+            + events.joined(separator: ",\n") + #",{"at":3690000000,"kind":"end"}]}"#)
+        let source = try await self.found(in: self.meeting(startedAt: 5000))
+        XCTAssertEqual(try XCTUnwrap(source.endSeconds), 36_000, accuracy: 0.0001)
+    }
+
+    // MARK: - Which video
+
+    func testWindowMovieIsPreferredAndMissingVideoIsAbsent() async throws {
+        let session = self.meeting(startedAt: 5000)
+        let nothing = await Source.find(in: session, directory: self.folder)
+        XCTAssertEqual(nothing, .absent)
+        XCTAssertFalse(Source.exists(in: self.folder))
+
+        try self.writeCallVideo(times: #"{"version":1,"timescale":1,"origin":5004,"events":[]}"#)
+        XCTAssertTrue(Source.exists(in: self.folder))
+        XCTAssertTrue(Source.hasCallVideo(in: self.folder))
+        let call = try await self.found(in: session)
+        XCTAssertEqual(call.startSeconds, 4, accuracy: 0.0001)
+
+        try self.writeWindow()
+        let window = try await self.found(in: session)
+        XCTAssertEqual(window, Source(url: MeetingWindowMovie.url(in: self.folder), startSeconds: 1, endSeconds: 3, status: .completed))
+
+        try FileManager.default.removeItem(at: Source.callVideo(in: self.folder))
+        XCTAssertTrue(Source.exists(in: self.folder))
+        XCTAssertFalse(Source.hasCallVideo(in: self.folder), "The window movie has no Delete button")
+        try self.writeWindow(status: .recording)
+        let interrupted = try await self.found(in: session)
+        XCTAssertEqual(interrupted.status, .interrupted)
+        XCTAssertNil(interrupted.endSeconds)
+
+        try FileManager.default.removeItem(at: MeetingWindowMovie.url(in: self.folder))
+        let orphan = await Source.find(in: session, directory: self.folder)
+        XCTAssertEqual(orphan, .absent, "Times without a movie are no video")
+    }
+
+    func testUnreadableTimesAreADamagedVideo() async throws {
+        let end = #"{"at":900,"kind":"end"}"#
+        let cases = [
+            "", "not json", "[]",
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":0,"frames":1,"ki"#,
+            #"{"version":2,"timescale":90,"origin":0,"events":[\#(end)]}"#,
+            #"{"timescale":90,"origin":0,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":0,"origin":0,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":-90,"origin":0,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":99999999999,"origin":0,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":90,"origin":1e400,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":1,"origin":9223372036854775807,"events":[]}"#,
+            #"{"version":1,"timescale":1,"origin":-9223372036854775808,"events":[{"at":9223372036854775807,"kind":"end"}]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":9223372036854775807,"kind":"end"}]}"#,
+            #"{"version":1,"timescale":90,"origin":900,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":90,"origin":1800,"events":[\#(end)]}"#,
+        ]
+        for times in cases {
+            try self.writeCallVideo(times: times)
+            let found = await Source.find(in: self.meeting(startedAt: 0), directory: self.folder)
+            XCTAssertEqual(found, .damaged, times)
+            XCTAssertTrue(Source.exists(in: self.folder), times)
+        }
+        try FileManager.default.removeItem(at: Source.callTimeline(in: self.folder))
+        let withoutTimes = await Source.find(in: self.meeting(startedAt: 0), directory: self.folder)
+        XCTAssertEqual(withoutTimes, .damaged)
+
+        try self.writeCallVideo(times: #"{"version":1,"timescale":90,"origin":0,"events":[\#(end)]}"#)
+        try Data().write(to: Source.callVideo(in: self.folder))
+        let empty = await Source.find(in: self.meeting(startedAt: 0), directory: self.folder)
+        XCTAssertEqual(empty, .damaged)
+        XCTAssertTrue(Source.hasCallVideo(in: self.folder), "An empty file can still be deleted")
+    }
+
+    func testLinksAreNotAVideo() async throws {
+        let outside = self.folder.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let times = #"{"version":1,"timescale":90,"origin":0,"events":[]}"#
+        try Data("foreign".utf8).write(to: outside.appendingPathComponent("video.mp4"))
+        try Data(times.utf8).write(to: outside.appendingPathComponent("video.json"))
+        let session = self.meeting(startedAt: 0), manager = FileManager.default
+
+        try manager.createSymbolicLink(at: Source.callVideo(in: self.folder), withDestinationURL: outside.appendingPathComponent("video.mp4"))
+        try MeetingVideoFixture.writeTimeline(times, in: self.folder)
+        let linkedVideo = await Source.find(in: session, directory: self.folder)
+        XCTAssertEqual(linkedVideo, .absent)
+
+        try manager.removeItem(at: self.folder.appendingPathComponent("tracks"))
+        try manager.createSymbolicLink(at: self.folder.appendingPathComponent("tracks"), withDestinationURL: outside)
+        let linkedFolder = await Source.find(in: session, directory: self.folder)
+        XCTAssertEqual(linkedFolder, .absent)
+        XCTAssertFalse(Source.exists(in: self.folder))
+    }
+
+    // MARK: - Deleting
+
+    private struct Recording {
+        let store: MeetingSessionStore
+        let session: MeetingSession
+        let directory: URL
+        var video: URL { Source.callVideo(in: self.directory) }
+        var times: URL { Source.callTimeline(in: self.directory) }
+        /// What is left in the folder of the tracks.
+        func names() throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: self.directory.appendingPathComponent("tracks").path))
+        }
+    }
+
+    private func recording() async throws -> Recording {
+        let store = MeetingSessionStore(rootDirectory: self.folder.appendingPathComponent("Meetings"))
+        let session = try await MeetingWholeRecordingTests.recording(in: store)
+        let recording = Recording(store: store, session: session, directory: try await store.sessionDirectory(for: session.id))
+        for url in [recording.video, recording.times, MeetingWindowMovie.url(in: recording.directory), MeetingWindowMovie.index(in: recording.directory)] {
+            try Data("synthetic".utf8).write(to: url)
+        }
+        return recording
+    }
+
+    private func assertRefused(_ recording: Recording, session: MeetingSession? = nil, profile: PrivateProfileSnapshot = PrivateProfileStorage.current,
+                               file: StaticString = #filePath, line: UInt = #line, _ check: (any Error) -> Void = { _ in }) async throws {
+        let before = try recording.names()
+        do {
+            try await Source.deleteCallVideo(of: session ?? recording.session, profile: profile, store: recording.store)
+            XCTFail("The video was deleted", file: file, line: line)
+        } catch { check(error) }
+        XCTAssertEqual(try recording.names(), before, file: file, line: line)
+    }
+
+    func testDeletingRemovesOnlyTheCallVideoAndCanBeRepeated() async throws {
+        let recording = try await self.recording()
+        let before = try recording.names()
+        XCTAssertTrue(before.isSuperset(of: ["video.mp4", "video.json", "window.mov", "window.json"]))
+        for _ in 0..<2 {
+            try await Source.deleteCallVideo(of: recording.session, profile: PrivateProfileStorage.current, store: recording.store)
+            XCTAssertEqual(try recording.names(), before.subtracting(["video.mp4", "video.json"]))
+        }
+        let saved = try await recording.store.load(id: recording.session.id)
+        XCTAssertEqual(saved?.hasFinalizedAudio, true)
+    }
+
+    func testVideoInUseStaysWholeUntilItIsFree() async throws {
+        let recording = try await self.recording()
+        var reading: MeetingAudioReading? = MeetingAudioReading(recording.session.id)
+        try await self.assertRefused(recording) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteNoPermission) }
+        withExtendedLifetime(reading) {}
+        reading = nil
+
+        let writer = open(recording.video.path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(writer, 0)
+        XCTAssertEqual(flock(writer, LOCK_EX | LOCK_NB), 0)
+        try await self.assertRefused(recording) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteNoPermission) }
+        close(writer)
+
+        try await Source.deleteCallVideo(of: recording.session, profile: PrivateProfileStorage.current, store: recording.store)
+        XCTAssertFalse(Source.hasCallVideo(in: recording.directory))
+    }
+
+    func testAnotherOwnerOrProfileOrACancelledRequestDeletesNothing() async throws {
+        let recording = try await self.recording()
+        var foreign = recording.session
+        foreign.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        try await self.assertRefused(recording, session: foreign)
+        let current = PrivateProfileStorage.current
+        let previous = PrivateProfileSnapshot(
+            id: current.id,
+            context: nil,
+            generation: UUID(),
+            rootDirectory: current.rootDirectory,
+            legacyRootDirectory: current.legacyRootDirectory,
+            isReadable: true
+        )
+        try await self.assertRefused(recording, profile: previous) { XCTAssertTrue($0 is CancellationError) }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await self.assertRefused(recording) { XCTAssertTrue($0 is CancellationError) }
+        }
+        try await task.value
+    }
+
+    func testTheVideoGoesFirstAndAFailureWithItsTimesCanBeRepeated() async throws {
+        let recording = try await self.recording(), manager = FileManager.default
+        try manager.removeItem(at: recording.times)
+        try manager.createDirectory(at: recording.times, withIntermediateDirectories: false)
+        do {
+            try await Source.deleteCallVideo(of: recording.session, profile: PrivateProfileStorage.current, store: recording.store)
+            XCTFail("A folder is not the times of a video")
+        } catch {}
+        XCTAssertFalse(manager.fileExists(atPath: recording.video.path))
+        XCTAssertTrue(manager.fileExists(atPath: recording.times.path))
+        try manager.removeItem(at: recording.times)
+        try Data("synthetic".utf8).write(to: recording.times)
+        try await Source.deleteCallVideo(of: recording.session, profile: PrivateProfileStorage.current, store: recording.store)
+        XCTAssertFalse(manager.fileExists(atPath: recording.times.path))
+    }
+
+    func testDeletingThroughALinkLeavesForeignFiles() async throws {
+        let recording = try await self.recording(), manager = FileManager.default
+        let outside = self.folder.appendingPathComponent("outside"), tracks = recording.directory.appendingPathComponent("tracks")
+        try manager.moveItem(at: tracks, to: outside)
+        try manager.createSymbolicLink(at: tracks, withDestinationURL: outside)
+        do {
+            try await Source.deleteCallVideo(of: recording.session, profile: PrivateProfileStorage.current, store: recording.store)
+            XCTFail("The files behind the link were deleted")
+        } catch {}
+        for name in ["video.mp4", "video.json"] {
+            XCTAssertTrue(manager.fileExists(atPath: outside.appendingPathComponent(name).path), name)
+        }
+    }
+}
