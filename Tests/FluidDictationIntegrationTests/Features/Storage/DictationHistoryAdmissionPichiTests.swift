@@ -23,8 +23,13 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // This suite can be the first user of the shared file logger. Drain the
+        // synthetic profile before removing it and restore the host descriptor.
+        await DebugLogger.shared.joinForProfileTransition()
+        await FileLogger.shared.suspendForProfileTransition()
         PrivateProfileStorage.select(self.previous)
         if !self.previousAdmitted { PrivateProfileStorage.closeAdmission() }
+        await FileLogger.shared.activateProfile(self.previous)
         for domain in self.domains { UserDefaults.standard.removePersistentDomain(forName: domain) }
         try? FileManager.default.removeItem(at: self.root)
     }
