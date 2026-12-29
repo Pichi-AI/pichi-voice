@@ -76,6 +76,80 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         }
     }
 
+    func testDeferredScreenPassKeepsOnlyTheFirstDueWholePrefix() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 3, of: &phrase, policy: .screen)
+        XCTAssertTrue(phrase.deferScreenPass(at: 160_000))
+        XCTAssertTrue(phrase.deferScreenPass(at: 164_000))
+        let speech = script.speech
+        let sound = speech.samples(12)
+        var samples = sound
+        let superseded = try await phrase.recoverPrefix(in: &samples, after: 164_000) { _ in
+            XCTFail("A newer accepted observation must win")
+            return (.init(text: ""), [])
+        }
+        XCTAssertNil(superseded)
+        XCTAssertEqual(samples.count, sound.count)
+        let recovered = try await phrase.recoverPrefix(in: &samples, after: 48_000) { prefix in
+            XCTAssertTrue(prefix.elementsEqual(sound.prefix(160_000)))
+            return speech.recognized(from: 0, until: 10)
+        }
+        XCTAssertEqual(recovered?.result.text, script.text(until: 10))
+        XCTAssertEqual(samples.count, 160_000)
+    }
+
+    func testScreenDefersTailDraftsWithoutSavingThemAndStillFinishesSentences() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 4, of: &phrase, policy: .screen)
+        XCTAssertTrue(phrase.deferScreenPass(at: 112_000))
+        var samples = script.speech.samples(12)
+        let recovered = try await phrase.recoverPrefix(in: &samples, after: 64_000) { _ in
+            XCTFail("A tail draft cannot stand in for the whole phrase")
+            return (.init(text: ""), [])
+        }
+        XCTAssertNil(recovered)
+        _ = try await script.pass(over: 10, of: &phrase, policy: .reader)
+        XCTAssertFalse(phrase.deferScreenPass(at: 176_000), "The next pass must finish the first sentence")
+    }
+
+    func testDeferredPrefixFailureKeepsAcceptedSamplesAndCancellationPropagates() async throws {
+        var phrase = MeetingGrowingPhrase()
+        XCTAssertTrue(phrase.deferScreenPass(at: 4))
+        var samples: [Float] = [1, 2, 3, 4, 5]
+        let failed = try await phrase.recoverPrefix(in: &samples, after: 2) { _ in
+            throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
+        }
+        XCTAssertNil(failed)
+        XCTAssertEqual(Array(samples.prefix(2)), [1, 2])
+        samples.append(5)
+        do {
+            _ = try await phrase.recoverPrefix(in: &samples, after: 2) { _ in throw CancellationError() }
+            XCTFail("Provider cancellation must leave the recognition loop")
+        } catch is CancellationError {}
+    }
+
+    func testCancellationBeforeOrDuringDeferredRecoveryNeverReturnsText() async throws {
+        for beforeCall in [true, false] {
+            let recovery = Task {
+                var phrase = MeetingGrowingPhrase()
+                var samples: [Float] = [1, 2, 3, 4, 5]
+                XCTAssertTrue(phrase.deferScreenPass(at: 4))
+                if beforeCall { withUnsafeCurrentTask { $0?.cancel() } }
+                _ = try await phrase.recoverPrefix(in: &samples, after: 2) { _ in
+                    XCTAssertFalse(beforeCall, "Do not begin inference on a cancelled window")
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return (.init(text: "late"), [])
+                }
+            }
+            do {
+                try await recovery.value
+                XCTFail("A cancelled window cannot publish a recovered prefix")
+            } catch is CancellationError {}
+        }
+    }
+
     func testAReaderIsPresentForHalfAMinuteAfterItsLastSign() {
         let audience = MeetingLiveTextAudience()
         XCTAssertFalse(audience.isPresent(now: 100))
@@ -417,7 +491,75 @@ final class MeetingGrowingPhraseTests: XCTestCase {
 
     func testSlowScreenKeepsTheAcceptedPrefixAtItsOwnLengthWhenTheFinalIsEmpty() async throws {
         let replay = try await self.replayWindow(frames: 276_800, acceptedFrames: 48_000)
-        XCTAssertEqual(replay.inputs, [48_000, 276_800])
+        XCTAssertEqual(replay.inputs, [48_000, 276_800, 208_000])
+        XCTAssertEqual(replay.cost, 3 * 10.08, accuracy: 0.001)
+        let marker = try await self.replayWindow(frames: 208_000, acceptedFrames: 48_000)
+        XCTAssertEqual(marker.inputs, [48_000, 208_000], "Never repeat the rejected final itself")
+        XCTAssertEqual(marker.cost, 2 * 10.08, accuracy: 0.001)
+    }
+
+    func testSlowNonemptyFirstPassKeepsLongerAcceptedPrefixWhenFinalIsEmpty() async throws {
+        for frames in [239_999, 240_000, 240_001, 276_800] {
+            let replay = try await self.replayWindow(frames: frames, acceptedFrames: 208_000)
+            XCTAssertEqual(replay.inputs, [48_000, frames, 208_000])
+            XCTAssertEqual(replay.cost, 3 * 10.08, accuracy: 0.001)
+        }
+    }
+
+    func testDeferredPrefixDoesNotCarryIntoTheNextWindowOfTheSameSession() async throws {
+        // Two nine-second windows. Only the first has a visible six-second preview.
+        let speech = Speech((1...18).map { "word\($0)" }.joined(separator: " "), secondsPerWord: 1, gap: 0.25)
+        let delivered = (0..<6).map { self.expectation(description: "PCM packet \($0)") }
+        let clock = Clock()
+        let recognizer = SlowRecognizer(speech,
+            policy: .screen,
+            longestPassWithSpeech: 6,
+            clock: clock,
+            visibleThrough: 12,
+            expectedPrefixSource: speech.samples(9))
+        let runtime = MeetingParakeetNemotronRuntime(
+            asrServiceProvider: { fatalError("The test supplies ASR") },
+            modelLocator: NoSpeakerModel(),
+            ownerVoiceProfileSnapshot: nil)
+        let track = UUID(), attempt = UUID()
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 9,
+            recognize: { window, offset in
+                let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: Int(offset * 16_000))
+                let timing = MeetingPCMWindowComputeTiming(now: { clock.now })
+                let phase = try await runtime.recognizeProgressivePCMPhase(
+                    session: recognizer,
+                    window: window,
+                    offset: offset,
+                    epoch: epoch,
+                    attemptID: attempt,
+                    timing: timing,
+                    permitsIntermediateObservations: true,
+                    preview: nil,
+                    consumePCM: { samples, start in
+                        XCTAssertEqual(samples.count, 48_000)
+                        await recognizer.speak(Double(samples.count) / 16_000)
+                        delivered[start / 48_000].fulfill()
+                    })
+                let output = try XCTUnwrap(phase.outputs.first)
+                XCTAssertEqual(phase.boundedPCMSourceSampleCount, 144_000)
+                XCTAssertEqual(output.sampleCount, offset == 0 ? 96_000 : 48_000)
+                XCTAssertEqual(timing.computeSeconds, offset == 0 ? 30 : 20)
+                return try runtime.pcmSpeechObservation(output: output,
+                    epoch: epoch,
+                    offset: offset,
+                    duration: Double(output.sampleCount) / 16_000,
+                    attemptID: attempt)
+            },
+            checkpoint: { _ in },
+            failure: { XCTFail("Unexpected failure \($0)") })
+        for (index, packet) in delivered.enumerated() {
+            XCTAssertTrue(consumer.enqueue(try self.packet(of: speech, frames: 48_000, start: index * 48_000)))
+            await fulfillment(of: [packet], timeout: 5)
+        }
+        try await consumer.finish()
+        let inputs = await recognizer.heardFrames
+        XCTAssertEqual(inputs, [48_000, 144_000, 96_000, 48_000, 144_000])
     }
 
     func testSlowEmptyFirstPassStillLetsTheNextPrefixBackUpARejectedFinal() async throws {
@@ -693,7 +835,8 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         let recognizer = SlowRecognizer(speech,
             policy: policy,
             longestPassWithSpeech: acceptedFrames.map { Double($0) / 16_000 } ?? .infinity,
-            clock: clock)
+            clock: clock,
+            expectedPrefixSource: sound)
         let runtime = MeetingParakeetNemotronRuntime(
             asrServiceProvider: { fatalError("The test supplies ASR") },
             modelLocator: NoSpeakerModel(),
@@ -732,7 +875,9 @@ final class MeetingGrowingPhraseTests: XCTestCase {
                 XCTAssertEqual(output.sampleCount, accepted)
                 XCTAssertTrue(result.boundedPCMSamples.elementsEqual(sound.prefix(accepted)))
                 let expected = speech.words.filter { $0.end <= Double(accepted) / 16_000 }
+                XCTAssertEqual(output.text, expected.map(\.text).joined(separator: " "))
                 XCTAssertEqual(output.words.map(\.text), expected.map(\.text))
+                XCTAssertEqual(output.words.map(\.start), expected.map(\.start))
                 XCTAssertEqual(output.words.map(\.end), expected.map(\.end))
                 return try runtime.pcmSpeechObservation(
                     output: output,
@@ -926,19 +1071,21 @@ private actor SlowRecognizer: MeetingParakeetASRSession {
     private let passMilliseconds: Int
     private let visibleThrough: Double
     private let clock: Clock?
+    private let expectedPrefixSource: [Float]
     private(set) var spoken = 0.0
     private(set) var heardFrames: [Int] = []
     private(set) var heardSeconds: [Double] = []
 
     init(_ speech: Speech, policy: MeetingGrowingPhrasePolicy = .init(wait: 1...1, rest: 0, hearsOnlyTheEnd: true),
          longestPassWithSpeech: Double = .infinity, passMilliseconds: Int = 400, clock: Clock? = nil,
-         visibleThrough: Double = .infinity) {
+         visibleThrough: Double = .infinity, expectedPrefixSource: [Float] = []) {
         self.speech = speech
         self.policy = policy
         self.longestPassWithSpeech = longestPassWithSpeech
         self.passMilliseconds = passMilliseconds
         self.visibleThrough = visibleThrough
         self.clock = clock
+        self.expectedPrefixSource = expectedPrefixSource
     }
 
     func speak(_ seconds: Double) { self.spoken += seconds }
@@ -952,8 +1099,16 @@ private actor SlowRecognizer: MeetingParakeetASRSession {
         if let clock { clock.advancePass() } else { try await Task.sleep(for: .milliseconds(self.passMilliseconds)) }
         self.heardFrames.append(samples.count)
         self.heardSeconds.append((length * 1_000).rounded() / 1_000)
+        let end: Double
+        if self.expectedPrefixSource.isEmpty {
+            end = self.spoken
+        } else {
+            // A deferred prefix ends before the last spoken word, unlike a tail draft.
+            XCTAssertTrue(samples.elementsEqual(self.expectedPrefixSource.prefix(samples.count)))
+            end = length
+        }
         guard length <= self.longestPassWithSpeech else { return (.init(text: ""), []) }
-        return self.speech.recognized(from: self.spoken - length, until: self.spoken)
+        return self.speech.recognized(from: end - length, until: end)
     }
 }
 

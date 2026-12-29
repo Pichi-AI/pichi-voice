@@ -1032,7 +1032,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         var latest: MeetingParakeetEpochOutput?
         var inferredSampleCount = 0
         var phrase = MeetingGrowingPhrase()
-        var sealed = false
+        var sealedSampleCount: Int?
         while true {
             let waitStarted = timing.beginExclusion()
             let next: MeetingPCMWindowUpdate?
@@ -1098,11 +1098,14 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             }
             // The last draft may have covered all of the speech, but it heard only the end of it.
             let shouldInfer = update.isFinal ? inferredSampleCount != samples.count || phrase.isDrafted
-                : previewIsDue && (draftAllowed || !alreadyAcceptedSpeech) && MeetingPCMPreviewPacing.shouldInfer(
+                : previewIsDue && MeetingPCMPreviewPacing.shouldInfer(
                     hasNewPCM: hasNewPCM,
                     isFinal: false,
                     permitsIntermediateObservations: permitsIntermediateObservations && sessionAllowsObservations)
             if shouldInfer {
+                if !update.isFinal, !draftAllowed, alreadyAcceptedSpeech, phrase.deferScreenPass(at: samples.count) {
+                    continue
+                }
                 let inferenceStarted = ProcessInfo.processInfo.systemUptime
                 let inferenceID = UUID().uuidString
                 var skippedNonSpeech = false
@@ -1195,23 +1198,45 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 // The last draft already heard the whole phrase, so it is the last pass.
                 if !shouldInfer, let latest, latest.sampleCount == samples.count, output == nil
                     || !latest.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { output = latest }
+                // Only a rejected final leaves the accepted speech short of the window.
+                // Charge recovery to this same window without feeding its PCM to speakers again.
+                if let accepted = output, accepted.sampleCount < update.totalFrames,
+                   let recovered = try await phrase.recoverPrefix(in: &samples,
+                       after: accepted.sampleCount,
+                       with: { prefix in
+                           let began = timing.computeSeconds
+                           defer {
+                               let passMS = Int((timing.computeSeconds - began) * 1_000)
+                               DebugLogger.shared.info("progressive_prefix_recovery offset=\(offset) frames=\(prefix.count) passMS=\(passMS)", source: "MeetingPCMRuntime")
+                           }
+                           return try await session.transcribeWithTimings(prefix)
+                       }) {
+                    output = MeetingParakeetEpochOutput(
+                        epochID: epoch,
+                        text: recovered.result.text,
+                        words: recovered.words,
+                        segmentTimings: recovered.result.segmentTimings,
+                        sampleRate: 16_000,
+                        sampleCount: samples.count,
+                        spanSamples: []
+                    )
+                }
                 // A final longer observation may reject its tail. Seal
                 // the retained accepted prefix at its own sample count,
                 // even when the final update brought additional PCM.
                 if let output, let preview,
-                   (!hasNewPCM && !shouldInfer) || output.sampleCount != samples.count {
+                   (!hasNewPCM && !shouldInfer) || output.sampleCount != update.totalFrames {
                     try await preview(self.pcmSpeechObservation(output: output, epoch: epoch,
                         offset: offset, duration: Double(output.sampleCount) / 16_000,
                         attemptID: attemptID, isFinal: true))
                 }
-                sealed = true
+                sealedSampleCount = update.totalFrames
                 break
             }
         }
-        guard sealed, let output, output.sampleCount > 0, output.sampleCount <= samples.count else {
+        guard let physicalSampleCount = sealedSampleCount, let output, output.sampleCount > 0, output.sampleCount <= samples.count else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
-        let physicalSampleCount = samples.count
         // Native inference has joined. Transfer only the same array's covered
         // prefix to attribution; the scalar records the consumed physical tail.
         samples.removeSubrange(output.sampleCount..<samples.count)

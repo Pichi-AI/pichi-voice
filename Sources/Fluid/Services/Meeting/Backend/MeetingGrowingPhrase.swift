@@ -42,6 +42,8 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     private(set) var heardFrom = 0
     /// The last pass heard only the end of the unfinished part.
     private(set) var isDrafted = false
+    /// Only a length. The window already owns this PCM until the final pass has joined.
+    private var deferredPrefix: Int?
 
     /// New samples needed before the next pass.
     func samplesBeforeNextPass(_ policy: MeetingGrowingPhrasePolicy) -> Int {
@@ -57,6 +59,42 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
         let heardSeconds = Double(self.heard - self.heardFrom) / Self.sampleRate
         // A hot reader also uses the screen cadence. It can join between any two updates.
         return (!endingRecording && self.lastPassSeconds <= heardSeconds) || isRead()
+    }
+
+    private var finishesSentence: Bool {
+        self.start > self.unfinished && self.lastFinishedWord(heard: self.heard) != nil
+    }
+
+    /// A tail draft cannot be saved. A sentence join needs the current word boundaries,
+    /// so run it now. Only a pass from zero can be recovered from a length alone.
+    mutating func deferScreenPass(at sampleCount: Int) -> Bool {
+        if self.start > self.unfinished { return !self.finishesSentence }
+        guard self.start == 0 else { return false }
+        // Later deltas can arrive well before another pass would have finished.
+        // Keep the first due prefix instead of moving it up to the rejected final.
+        if self.deferredPrefix == nil { self.deferredPrefix = sampleCount }
+        return true
+    }
+
+    /// After an empty final, shorten the sealed window in place to the one remaining
+    /// candidate. Even on failure it still contains the entire accepted prefix.
+    func recoverPrefix(
+        in samples: inout [Float], after accepted: Int, with transcribe: ([Float]) async throws -> Pass
+    ) async throws -> Pass? {
+        guard let count = self.deferredPrefix, accepted < count, count < samples.count else { return nil }
+        try Task.checkCancellation()
+        samples.removeSubrange(count..<samples.count)
+        do {
+            let pass = try await transcribe(samples)
+            try Task.checkCancellation()
+            guard !pass.result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return pass
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
     }
 
     /// Recognizes the phrase as far as it has been spoken and returns its complete text.
@@ -76,7 +114,7 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
             if self.staysWhole { return last }
             if wantsDraft { try await draft(last) }
         }
-        let finishes = !isFinal && self.start > self.unfinished && self.lastFinishedWord(heard: self.heard) != nil
+        let finishes = !isFinal && self.finishesSentence
         if isFinal || finishes { self.start = self.unfinished }
         let pass = try await self.pass(over: samples, now: now, with: transcribe)
         if !finishes { self.usualPass = self.lastPassSeconds }
