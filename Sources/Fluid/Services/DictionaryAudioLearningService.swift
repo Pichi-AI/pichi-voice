@@ -684,25 +684,38 @@ final class DictionaryAudioLearningService {
             }
             guard self.activeRequest?.admission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
                   request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
+            @MainActor func canPersistRequest() -> Bool {
+                request.expiresAt > Date() && request.isCurrentForPersistence() && request.isValid() &&
+                    request.pronunciationGeneration == DictionaryMatcherExperiment.generation
+            }
             var preparedRevision: PronunciationDictionaryStore.Revision?
             do {
                 let evidence = try await request.prepare()
                 try Task.checkCancellation()
                 guard let evidence, !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
                 guard !self.wasRemoved(evidence, request: request) else { return }
-                guard request.expiresAt > Date(), request.isCurrentForPersistence(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
-                let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
-                if let previous = self.recentCorrections[occurrence]?.receipt, previous.entry.id != request.entry.id {
-                    _ = try await self.undoSavedCorrection(previous)
-                    self.recentCorrections.removeValue(forKey: occurrence)
-                    try Task.checkCancellation()
-                    guard request.isValid() else { return }
-                }
+                guard canPersistRequest() else { return }
                 let revision = await self.store.revision(for: request.entry.id)
                 preparedRevision = revision
                 let capture = try await self.extract(evidence)
                 try Task.checkCancellation()
-                guard request.expiresAt > Date(), request.isCurrentForPersistence(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
+                let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
+                if let previous = self.recentCorrections[occurrence]?.receipt, previous.entry.id != request.entry.id {
+                    // Retire the old sample only once the replacement has usable features
+                    // and its destination has not changed during extraction.
+                    guard PronunciationDictionaryProfile.hasConsistentFeatures(
+                        [capture], modelKey: evidence.modelKey, hiddenSize: capture.values.count
+                    ) else { return }
+                    guard await self.store.revision(for: request.entry.id) == revision else {
+                        throw PronunciationDictionaryStoreError.staleEvidence
+                    }
+                    try Task.checkCancellation()
+                    guard canPersistRequest() else { return }
+                    _ = try await self.undoSavedCorrection(previous)
+                    self.recentCorrections.removeValue(forKey: occurrence)
+                    try Task.checkCancellation()
+                }
+                guard canPersistRequest() else { return }
                 let sampleID = request.sampleID(for: evidence.modelKey)
                 let publicationID = UUID()
                 let inserted = try await self.store.learnOriginalAudio(
