@@ -35,6 +35,13 @@ final class HotkeyProfileSwitchTests: XCTestCase {
         await self.settle()
         XCTAssertEqual(manager.listenerStatus, .unavailable)
         XCTAssertFalse(manager.isEventTapEnabled())
+        manager.updatePrimaryShortcuts([HotkeyShortcut(mouseButton: 2, modifierFlags: [])])
+        let synthetic = try XCTUnwrap(CGEvent(source: nil))
+        for reason in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+            XCTAssertNotNil(manager.handleMouseShortcutEvent(type: reason, event: synthetic))
+            await self.settle()
+            XCTAssertFalse(manager.hasMouseListenerForTesting)
+        }
         let listener = MeetingMutePTTListener { _ in XCTFail("The test host received a global key") }
         defer { listener.stop() }
         XCTAssertFalse(listener.start())

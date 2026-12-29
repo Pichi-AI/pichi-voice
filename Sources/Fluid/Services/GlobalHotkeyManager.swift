@@ -1160,7 +1160,12 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         return Unmanaged.passUnretained(event)
     }
 
+    #if DEBUG
+    var hasMouseListenerForTesting: Bool { self.mouseObserverTap != nil || self.mouseShortcutTap != nil }
+    #endif
+
     private func reenableMouseTap(_ tap: CFMachPort?, label: String, rebuild: @escaping @MainActor () -> Void) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
         DebugLogger.shared.warning("\(label) tap disabled by macOS, re-enabling", source: "GlobalHotkeyManager")
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: true)
