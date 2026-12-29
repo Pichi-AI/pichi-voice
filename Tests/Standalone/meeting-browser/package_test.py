@@ -39,7 +39,7 @@ class PackageTests(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.license = Path(temp.name) / "LICENSE"
         self.license.write_bytes((TOOL.parents[2] / "LICENSE").read_bytes())
-        self.icons = {str(s): f"icons/{s}.png" for s in (16, 32, 48, 128)}
+        self.icons = {str(s): f"icons/{s}.png" for s in (16, 20, 24, 32, 48, 128)}
         self.manifest = {
             "name": "Pichi Voice", "version": "0.3.0", "manifest_version": 3, "minimum_chrome_version": "106",
             "default_locale": "en", "description": "__MSG_description__", "icons": self.icons,

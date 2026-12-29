@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 
-ICONS = {str(size): f"icons/{size}.png" for size in (16, 32, 48, 128)}
+ICONS = {str(size): f"icons/{size}.png" for size in (16, 20, 24, 32, 48, 128)}
 LOCALES = ("_locales/en/messages.json", "_locales/ru/messages.json")
 SCRIPTS = ["routing.js", "sensors.js", "content.js"]
 FILES = ("manifest.json", *SCRIPTS, "worker.js", "popup.html", "popup.css", "popup.js", *ICONS.values(), *LOCALES)

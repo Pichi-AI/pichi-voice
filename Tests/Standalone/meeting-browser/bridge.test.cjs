@@ -202,7 +202,7 @@ test('manifest limits automatic injection and permissions to the five providers 
     assert.equal(manifest.action.default_popup, 'popup.html');
     assert.equal(manifest.action.default_title, '__MSG_actionTitle__');
     assert.deepEqual(manifest.action.default_icon, manifest.icons);
-    for (const size of [16, 32, 48, 128]) assert.ok(load(manifest.icons[size]).length > 50);
+    for (const size of [16, 20, 24, 32, 48, 128]) assert.ok(load(manifest.icons[size]).length > 50);
     assert.equal(manifest.key, undefined);
     for (const field of ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'externally_connectable']) {
         assert.deepEqual(manifest[field] ?? [], []);

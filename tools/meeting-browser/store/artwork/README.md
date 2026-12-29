@@ -7,7 +7,7 @@ Use [small-neutral.png](small-neutral.png) and [marquee-neutral.png](marquee-neu
 | Small tile | 440 × 280 | [Neutral](small-neutral.png) · [English](small-en.png) · [Русский](small-ru.png) |
 | Marquee | 1400 × 560 | [Neutral](marquee-neutral.png) · [English](marquee-en.png) · [Русский](marquee-ru.png) |
 
-The tiles are full-bleed RGB PNGs. They are promotional artwork. The listing also needs a separate screenshot of the actual extension in use. Keep the `store` directory outside the extension ZIP. Include the [four PNG icons](../../icons) referenced by the manifest.
+The tiles are full-bleed RGB PNGs. They are promotional artwork. The listing also needs a separate screenshot of the actual extension in use. Keep the `store` directory outside the extension ZIP. Include the [six PNG icons](../../icons) referenced by the manifest.
 
 ## Render the source files
 
@@ -20,15 +20,16 @@ rsvg-convert "$artwork/small-neutral.svg" -o "$artwork/small-neutral.png"
 
 ## Extension icons
 
-The four icons use the [approved macOS vector](../../../../Sources/Fluid/Branding/pichi-icon.svg) with a transparent margin suited to each placement. The [store icon](../../icons/128.png) occupies the central 96 × 96 pixels of a 128 × 128 transparent PNG. The smaller icons use one, two and three transparent pixels per edge to remain legible on the toolbar and in menus.
+Use the [standalone brand mark](../../../../Sources/Fluid/Branding/pichi-mark.svg) on the Chrome toolbar so the visible mark fills its 16 device-independent pixels. Render a separate PNG for 1×, 1.25×, 1.5×, 2× and 3× display scales. Keep the [store icon](../../icons/128.png) on its original [macOS tile](../../../../Sources/Fluid/Branding/pichi-icon.svg) with the central 96 × 96 pixels surrounded by the store margin.
 
 ```sh
 source_icon=Sources/Fluid/Branding/pichi-icon.svg
 icons=tools/meeting-browser/icons
-rsvg-convert --width=14.933333333 --height=14.933333333 --page-width=16 --page-height=16 --top=0.533333333 --left=0.533333333 -o "$icons/16.png" "$source_icon"
-rsvg-convert --width=29.866666666 --height=29.866666666 --page-width=32 --page-height=32 --top=1.0666666666 --left=1.0666666666 -o "$icons/32.png" "$source_icon"
-rsvg-convert --width=44.8 --height=44.8 --page-width=48 --page-height=48 --top=1.6 --left=1.6 -o "$icons/48.png" "$source_icon"
+for size in 16 20 24 32 48
+do
+    rsvg-convert --width="$size" --height="$size" -o "$icons/$size.png" Sources/Fluid/Branding/pichi-mark.svg
+done
 rsvg-convert --width=102.4 --height=102.4 --page-width=128 --page-height=128 --top=12.8 --left=12.8 -o "$icons/128.png" "$source_icon"
 ```
 
-Before release, inspect both toolbar sizes on light and dark backgrounds and check the promotional images at half size. See the [manifest icon documentation](https://developer.chrome.com/docs/extensions/reference/manifest/icons) and [store listing guidance](https://developer.chrome.com/docs/webstore/best-listing).
+Before release, inspect the toolbar sizes on light and dark backgrounds and check the promotional images at half size. See the [manifest icon documentation](https://developer.chrome.com/docs/extensions/reference/manifest/icons) and [store listing guidance](https://developer.chrome.com/docs/webstore/best-listing).
