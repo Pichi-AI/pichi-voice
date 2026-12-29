@@ -102,6 +102,22 @@ final class MeetingScreenTargetTests: XCTestCase {
         XCTAssertTrue(window(1).matchesWindow(id: 1, pid: 33, title: "Private slide"))
     }
 
+    func testAMeetCallKeepsItsWindowWhenThePageRenamesItself() {
+        func call(_ title: String) -> MeetingVideoWindow {
+            MeetingVideoWindow(id: 1, processID: 33, bundleID: "example.browser", application: "Example", title: title,
+                               generation: UUID(), screenSelection: .window(startedMicros: 8))
+        }
+        let names = ["Google Meet", "Meet - abc-defg-hij", "Meet \u{2013} Weekly", "Meet: Weekly"]
+        for before in names {
+            for after in names { XCTAssertTrue(call(before).matchesWindow(id: 1, pid: 33, title: after), "\(before) to \(after)") }
+            for other in ["Inbox", "Meeting notes", "Meet the team", "", nil] as [String?] {
+                XCTAssertFalse(call(before).matchesWindow(id: 1, pid: 33, title: other))
+            }
+            XCTAssertFalse(call(before).matchesWindow(id: 2, pid: 33, title: before))
+        }
+        XCTAssertFalse(call("Inbox").matchesWindow(id: 1, pid: 33, title: "Google Meet"))
+    }
+
     func testSeparateScreenConsentStillRequiresRetainedUnencryptedFiles() {
         let mic = MeetingMicrophoneIdentity(captureDeviceID: "", displayName: "")
         var config = MeetingCaptureConfiguration(mode: .systemAudio, title: "Synthetic", microphone: mic)

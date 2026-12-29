@@ -738,6 +738,55 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         await service.shutdown()
     }
 
+    /// macOS hid the call window for a whole call on 2026-12-29: one early mute silenced the rest of the recording.
+    @MainActor
+    func testUnconfirmedPageTakesBackOnlyItsOwnMuteWhenTheCallWindowIsNeverReadable() async throws {
+        for scenario in ["same", "stale", "otherPage", "secondCall", "ended"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, scenario)
+            call.clock.set(5)
+            switch scenario {
+            case "stale":
+                // Delivered after the unmute has lost its freshness.
+                let packet = call.page.event(2, "unmuted")
+                let sample = try XCTUnwrap(MeetingBrowserMuteSample(
+                    pid: 42, signal: JSONDecoder().decode(MeetingBrowserSignal.self, from: packet), data: packet, received: call.host()
+                ))
+                call.clock.set(6)
+                call.observer.receiveBrowser(sample)
+            case "otherPage":
+                call.source.receive(42, data: BrowserMuteFixture(konturRoom: call.page.room).event(1, "unmuted"))
+            case "secondCall":
+                call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+            case "ended":
+                call.source.receive(42, data: call.page.event(2, "unknown", phase: "ended"))
+                call.source.receive(42, data: call.page.event(3, "unmuted"))
+            default:
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+            }
+            await call.poll()
+            await call.poll()
+            guard scenario == "same" else {
+                XCTAssertEqual(call.changes.last, .muted, scenario)
+                await call.finish()
+                continue
+            }
+            XCTAssertEqual(call.changes.last, .unmuted)
+            // The user mutes and unmutes all through the call, and the window stays unreadable.
+            for (index, state) in ["muted", "unmuted", "muted", "unmuted"].enumerated() {
+                call.clock.set(Double(6 + index))
+                call.source.receive(42, data: call.page.event(3 + index, state))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, state == "muted" ? .muted : .unmuted, "Change \(index)")
+            }
+            await call.finish()
+        }
+    }
+
     /// The old page can never report an unmute. Its successor in the same room takes over once the window agrees.
     @MainActor
     func testReloadedOrRejoinedPageRestoresTheMicrophoneOnlyWithTheCallWindow() async throws {

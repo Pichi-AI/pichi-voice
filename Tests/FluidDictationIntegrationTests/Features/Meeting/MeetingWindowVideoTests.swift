@@ -28,6 +28,7 @@ final class MeetingWindowVideoTests: XCTestCase {
         private var checks = 0
         private var rejection: Status?
         var started: Bool { lock.withLock { starts == 1 } }
+        var attempts: Int { lock.withLock { starts } }
         var joined: Bool { lock.withLock { stops == 1 } }
         var verified: Int { lock.withLock { checks } }
         func refuse(_ status: Status) { lock.withLock { rejection = status } }
@@ -42,7 +43,17 @@ final class MeetingWindowVideoTests: XCTestCase {
                 checks += 1
             }
         }
+        func acceptCurrentTitle() { lock.withLock { if rejection == .waiting { rejection = nil } } }
+        func allow() { lock.withLock { rejection = nil } }
         func stop() async { lock.withLock { stops += 1 } }
+    }
+
+    private final nonisolated class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var time: CMTime
+        init(_ time: CMTime) { self.time = time }
+        var now: CMTime { lock.withLock { time } }
+        func set(_ value: CMTime) { lock.withLock { time = value } }
     }
 
     private func wait(_ condition: () -> Bool) async throws {
@@ -263,6 +274,161 @@ final class MeetingWindowVideoTests: XCTestCase {
             XCTAssertTrue(source.joined)
             XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: folder).path))
         }
+    }
+
+    /// The page of a call renames itself between the choice and the first frame. The video used to end there.
+    func testVideoWaitsForTheChosenPageAndStartsWhenItReturnsOrTheUserAcceptsIt() async throws {
+        for accepts in [false, true] {
+            let directory = folder.appendingPathComponent(accepts ? "accepted" : "returned")
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+            let source = Source(), input = MeetingWindowVideoInput()
+            let clock = Clock(origin + CMTime(value: 1, timescale: 1))
+            source.refuse(.waiting)
+            var states: [Status] = []
+            let capture = MeetingWindowVideoCapture(
+                input: input,
+                directory: directory,
+                origin: origin,
+                source: source,
+                quality: { .p720 },
+                admitted: { true },
+                storage: { false },
+                now: { clock.now },
+                progress: { state, _ in states.append(state) }
+            )
+            try await wait { source.attempts > 1 }
+            XCTAssertEqual(states, [.starting, .waiting], "Waiting is reported once")
+            XCTAssertNil(input.end)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: directory).path))
+            if accepts { input.acceptCurrentTitle() } else { source.allow() }
+            input.offer(try image(), at: origin + CMTime(value: 2, timescale: 1))
+            try await wait { states.last == .recording }
+            let final = await capture.finish()
+            XCTAssertEqual(final, .completed)
+            XCTAssertEqual(try XCTUnwrap(MeetingWindowMovie.read(in: directory)).startSeconds, 2, accuracy: 0.001)
+        }
+    }
+
+    func testStopWhileWaitingLeavesNoMovie() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        source.refuse(.waiting)
+        var result: Status?
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { false },
+            progress: { state, _ in result = state }
+        )
+        try await wait { result == .waiting }
+        let final = await capture.finish()
+        XCTAssertEqual(final, .unavailable)
+        XCTAssertTrue(source.joined)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: folder).path))
+    }
+
+    /// Another tab holds the picture. Neither its frames nor one still queued when the page returns get in.
+    func testAnotherTabHoldsThePictureAndNeverEntersTheMovie() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ seconds: Double) -> CMTime { origin + CMTime(seconds: seconds, preferredTimescale: 600) }
+        let clock = Clock(at(1))
+        var result: Status?
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { false },
+            now: { clock.now },
+            progress: { state, _ in result = state }
+        )
+        input.offer(try image(), at: at(1))
+        try await wait { result == .recording }
+        source.refuse(.waiting)
+        clock.set(at(2.5))
+        input.offer(try image(210), at: at(2.5))
+        try await wait { result == .waiting }
+        XCTAssertNil(input.end, "The chosen window is still there")
+        clock.set(at(4))
+        source.allow()
+        input.offer(try image(210), at: at(3.9))
+        try await wait { result == .recording }
+        clock.set(at(5.5))
+        let checks = source.verified
+        input.offer(try image(), at: at(5.5))
+        try await wait { source.verified > checks }
+        clock.set(at(6))
+        input.stop(.completed, at: at(6))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
+        let video = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset)
+        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var pictures = 0
+        while let sample = output.copyNextSampleBuffer() {
+            guard let frame = sample.imageBuffer else { continue }
+            pictures += 1
+            CVPixelBufferLockBaseAddress(frame, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+            XCTAssertEqual(Int(base[CVPixelBufferGetBytesPerRow(frame) * 360 + 4 * 640]), 40, accuracy: 10)
+        }
+        XCTAssertGreaterThanOrEqual(pictures, 2)
+    }
+
+    func testAcceptedTitleCountsOnlyForExactlyThatPage() {
+        let source = MeetingWindowScreenSource(window: MeetingVideoWindow(
+            id: 1, processID: 33, bundleID: "test.browser", application: "Test", title: "Call", generation: UUID(),
+            screenSelection: .window(startedMicros: 8)
+        ))
+        XCTAssertTrue(source.permits(title: "Call"))
+        XCTAssertFalse(source.permits(title: "Call (2)"))
+        source.accept(title: "Call (2)")
+        XCTAssertTrue(source.permits(title: "Call (2)"))
+        XCTAssertTrue(source.permits(title: "Call"))
+        XCTAssertFalse(source.permits(title: "Mail"))
+    }
+
+    func testDiagnosticsNameTheStateOnceAndNeverTheWindow() {
+        let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let log = MeetingWindowVideoLog(target: .window) { line in lines.withLock { $0.append(line) } }
+        for state in [Status.starting, .waiting, .waiting, .recording, .recording, .completed] { log.record(state) }
+        XCTAssertEqual(lines.withLock { $0 }, ["starting", "waiting", "recording", "completed"].map {
+            "Meeting window_video target=window state=\($0)"
+        })
+    }
+
+    func testIndicatorOffersTheCurrentPageOnlyWhileWaitingAndShowsAMissingVideo() {
+        let indicator = MeetingWindowVideoIndicator()
+        let input = MeetingWindowVideoInput(), session = UUID()
+        indicator.show(session: session, status: .recording, nearLimit: false, input: input)
+        XCTAssertFalse(indicator.needsAttention)
+        indicator.recordCurrentTitle(session: session)
+        XCTAssertFalse(input.takeTitleAcceptance())
+        indicator.show(session: session, status: .waiting, nearLimit: false, input: input)
+        XCTAssertTrue(indicator.active)
+        XCTAssertTrue(indicator.needsAttention)
+        indicator.recordCurrentTitle(session: UUID())
+        XCTAssertFalse(input.takeTitleAcceptance())
+        indicator.recordCurrentTitle(session: session)
+        XCTAssertTrue(input.takeTitleAcceptance())
+        XCTAssertFalse(input.takeTitleAcceptance(), "One confirmation covers one page")
+        for status in [Status.windowChanged, .restricted, .permission] {
+            indicator.show(session: session, status: status, nearLimit: false, input: nil)
+            XCTAssertTrue(indicator.needsAttention)
+            XCTAssertFalse(indicator.active)
+        }
+        indicator.show(session: session, status: .completed, nearLimit: false, input: nil)
+        XCTAssertFalse(indicator.needsAttention)
     }
 
     func testWindowLossPreservesProgressAndOnlyTheOriginalAudio() async throws {

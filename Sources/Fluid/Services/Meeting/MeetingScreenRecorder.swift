@@ -192,7 +192,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 progress: { [weak self] state, _ in
                     guard let self, self.currentID == id, !self.stopping else { return }
                     switch state {
-                    case .starting: break
+                    case .starting, .waiting: break
                     case .recording:
                         if self.began == nil { self.began = Date() }
                         self.phase = .recording

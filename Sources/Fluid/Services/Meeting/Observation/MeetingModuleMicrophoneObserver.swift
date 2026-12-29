@@ -129,6 +129,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                     if signal.phase == .ended { self.speakers?.retire() }
                     return
                 }
+                self.liftOwnMute(veto, with: sample, now: now)
             }
             // The new page of a continued call closes the microphone also while another tab is in a call.
             if let call = self.reopened, signal.phase == .connected, signal.mute == .muted, confirmation == nil,
@@ -233,6 +234,19 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// Before any window reading nothing names the room, so the user has to select the new page.
     private static func continues(_ call: ReopenedCall, _ sample: MeetingBrowserMuteSample) -> Bool {
         call.moduleID == nil ? sample.pinned : sample.matches(call.application, moduleID: call.moduleID, document: call.document)
+    }
+
+    /// macOS can hide the call window for a whole meeting, and then nothing ever confirms the page. A page that
+    /// closed the microphone with its own mute may take exactly that mute back. This binds no window and grants
+    /// nothing beyond the state before the mute. After a reload or a rejoin the window still has to agree.
+    private func liftOwnMute(_ veto: MeetingBrowserMuteSample, with sample: MeetingBrowserMuteSample, now: UInt64) {
+        guard self.pageMuted, self.reopened == nil, sample.unique, sample.canUnmute(at: now),
+              sample.signal.sequence > veto.signal.sequence,
+              self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document),
+              self.transition.observe(.unmuted, at: sample.sampledAt) else { return }
+        self.pageMuted = false
+        self.unverifiedMute = nil
+        self.publish(.unmuted, at: sample.receivedAt)
     }
 
     private func observePageMute(_ sample: MeetingBrowserMuteSample, now: UInt64) {

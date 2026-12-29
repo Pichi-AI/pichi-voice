@@ -2948,13 +2948,13 @@ private struct MeetingSetupCanvas: View {
             FluidWarningLabel(blocked)
         } else if self.microphoneOff {
             if self.windowVideo?.screenTarget == .window {
-                Text("Video ends if the selected window closes or its title changes.")
+                Text("Video is on hold while the window shows another tab or page, and ends if it closes.")
                     .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             Text("Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
         } else if self.windowVideo?.screenTarget == .window {
-            Text("Video ends if the selected window closes or its title changes.")
+            Text("Video is on hold while the window shows another tab or page, and ends if it closes.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
         } else if self.draft.mode == .inRoom && self.windowVideo == nil {
             Text("Your mic will record the room.").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)

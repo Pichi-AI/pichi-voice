@@ -7,6 +7,7 @@ extension MeetingWindowMovie.Status {
         switch self {
         case .starting: AppLocalization.text("Starting video…")
         case .recording: AppLocalization.text("Recording video")
+        case .waiting: AppLocalization.text("Video is on hold: the chosen window shows something else.")
         case .completed: AppLocalization.text("Video saved")
         case .windowChanged: AppLocalization.text("Video stopped because the selected source changed or became unavailable.")
         case .permission: AppLocalization.text("Video needs Screen Recording access in System Settings.")
@@ -53,7 +54,7 @@ struct MeetingWindowVideoPicker: View {
         .popover(isPresented: $open) {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
                 Text("Choose one window").font(theme.typography.bodyStrong)
-                Text("Video ends if this window closes or its title changes. Audio continues.")
+                Text("Video is on hold while this window shows another tab or page, and ends if it closes. Audio continues.")
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let failure {
@@ -129,7 +130,15 @@ final class MeetingWindowVideoIndicator: ObservableObject {
         if active, pausedSession == session { input?.stop(.paused) }
     }
 
-    var active: Bool { status == .recording || status == .starting }
+    var active: Bool { status == .recording || status == .starting || status == .waiting }
+    /// The chosen video is not being recorded, and nobody asked it to end.
+    var needsAttention: Bool { status != .completed && status != .recording && status != .starting }
+
+    /// Only for the window that the user chose, and only for what it shows at this moment.
+    func recordCurrentTitle(session: UUID) {
+        guard self.session == session, status == .waiting else { return }
+        input?.acceptCurrentTitle()
+    }
 
     func stop(session: UUID) {
         guard self.session == session, active else { return }
@@ -154,7 +163,13 @@ struct MeetingWindowVideoStatusView: View {
     var body: some View {
         if video.session == session {
             if compact {
-                if video.active {
+                if video.needsAttention {
+                    Image(systemName: "video.slash")
+                        .foregroundStyle(theme.look.secondaryText)
+                        .accessibilityLabel(Text(verbatim: video.status.message))
+                        .accessibilityIdentifier("meeting.video.attention")
+                        .help(video.status.message)
+                } else if video.active {
                     Button { video.stop(session: session) } label: {
                         Image(systemName: "video.fill").foregroundStyle(theme.look.destructive)
                     }
@@ -168,6 +183,11 @@ struct MeetingWindowVideoStatusView: View {
                     if video.active {
                         if video.nearLimit { Text("Video storage is nearly full.") }
                         Spacer()
+                        if video.status == .waiting {
+                            Button("Record what it shows now") { video.recordCurrentTitle(session: session) }
+                                .fluidAction()
+                                .accessibilityIdentifier("meeting.video.acceptTitle")
+                        }
                         Button("Stop window video") { video.stop(session: session) }
                             .fluidAction()
                             .accessibilityIdentifier("meeting.video.stop")

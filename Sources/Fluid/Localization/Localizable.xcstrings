@@ -171,19 +171,19 @@
         }
       }
     },
-    "Video ends if the selected window closes or its title changes.": {
+    "Video is on hold while the window shows another tab or page, and ends if it closes.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Video ends if the selected window closes or its title changes."
+            "value": "Video is on hold while the window shows another tab or page, and ends if it closes."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Запись видео остановится, если окно закроется или его заголовок изменится."
+            "value": "Пока в окне открыта другая вкладка или страница, видео приостановлено. Если окно закроется, запись видео закончится."
           }
         }
       }
@@ -2789,19 +2789,53 @@
         }
       }
     },
-    "Video ends if this window closes or its title changes. Audio continues.": {
+    "Video is on hold while this window shows another tab or page, and ends if it closes. Audio continues.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Video ends if this window closes or its title changes. Audio continues."
+            "value": "Video is on hold while this window shows another tab or page, and ends if it closes. Audio continues."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Если окно закроется или его заголовок изменится, запись видео остановится. Звук продолжит записываться."
+            "value": "Пока в этом окне открыта другая вкладка или страница, видео приостановлено. Если окно закроется, запись видео закончится. Звук продолжит записываться."
+          }
+        }
+      }
+    },
+    "Video is on hold: the chosen window shows something else.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is on hold: the chosen window shows something else."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео приостановлено: в выбранном окне открыто другое."
+          }
+        }
+      }
+    },
+    "Record what it shows now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record what it shows now"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывать то, что в нём сейчас"
           }
         }
       }

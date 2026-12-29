@@ -7,6 +7,8 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
     enum Status: String, Codable, Error, Sendable {
         case starting, recording, completed, windowChanged, permission, storage, profile, codec, interrupted, paused, unavailable
         case limitReached, storageUnavailable, restricted
+        /// Only while recording: the chosen window shows something else. Never saved with a movie.
+        case waiting
     }
 
     var version = 1

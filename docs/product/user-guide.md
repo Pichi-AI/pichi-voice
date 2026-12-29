@@ -45,7 +45,7 @@ In **Pichi Meet**, choose **Start recording**. Select a microphone, computer sou
 
 **Video** starts off. Choose a display, region, window or app. Keep a meeting tab in its own window. Two tabs with identical titles in one window cannot be distinguished. Recording an entire display can include other apps. Use the settings button to change video quality or the three-second countdown. With the microphone off, choose video and optionally add computer sound. Audio-only recording requires a microphone.
 
-For calls with video, save audio to files. Video is unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled for capture. If the selected window closes, its title changes or the video budget runs out, check the indicator. The microphone and computer audio can continue after the picture stops. Open the recording in Pichi Meet history to watch or download it.
+For calls with video, save audio to files. Video is unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled for capture. While the selected window shows another tab or page, the video is on hold and continues when the page returns. You can also choose **Record what it shows now**. If the window closes or the video budget runs out, the video ends. The recording shows both states. The microphone and computer audio can continue after the picture stops. Open the recording in Pichi Meet history to watch or download it.
 
 **Pause** ends the selected window video and silences both audio tracks. **Resume** restores
 audio subject to the microphone controls. It does not restart video. In the sharing preview,
