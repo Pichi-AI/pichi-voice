@@ -147,6 +147,8 @@ def main():
     var cloudPublication: LocalKeyDouble? = LocalKeyDouble()
     var cloudPublicationActivation: CloudDouble? = CloudDouble()
     var recordingActivity: RecordingActivityDouble? = RecordingActivityDouble()
+    private(set) var idleUpdates = 0
+    func updateIdlePreparation() async { idleUpdates += 1 }
 ''' + mobile_restoration + r'''
 }
 struct MeetingSession {}
