@@ -22,9 +22,11 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         let samples: [Float]
         var end: Int { self.start + self.samples.count }
         var score: MeetingIncrementalDiarizationUpdate?
-        var flushFailure: (any Error)?
     }
     private var offeredTail: OfferedTail?
+    /// Native work is over, but ASR can still protect the last two windows.
+    /// Report a speculative failure only at the ordinary join point.
+    private var terminalFailure: (any Error)?
     private var retainedFrom = 0
     /// The native clock advances only once the worker has applied the requested discard.
     private var releasedThrough = 0
@@ -103,7 +105,6 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
             guard totalSamples == tail.end else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
             if let score = tail.score {
                 self.latest = score
-                self.failure = tail.flushFailure
                 self.offeredTail = nil
             }
         }
@@ -118,6 +119,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         self.end = .joining
         await self.joinStep()
         try self.requireOpen()
+        if let terminalFailure { throw terminalFailure }
         guard let terminal else { throw MeetingIncrementalDiarizationError.invalidWatermark }
         self.latest = terminal
         self.terminal = nil
@@ -166,6 +168,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         await self.step?.value
         self.waiting.removeAll(keepingCapacity: false)
         self.offeredTail = nil
+        self.terminalFailure = nil
         self.terminal = nil
         await self.session.cleanupStreaming()
     }
@@ -198,7 +201,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     }
 
     private func startStep() {
-        guard self.step == nil, self.failure == nil, self.offeredTail?.flushFailure == nil else { return }
+        guard self.step == nil, self.failure == nil, self.terminalFailure == nil else { return }
         self.step = self.makeWorker()
     }
 
@@ -226,7 +229,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     }
 
     private func nextStep() -> Work? {
-        if !self.closed, self.failure == nil, self.offeredTail?.flushFailure == nil {
+        if !self.closed, self.failure == nil, self.terminalFailure == nil {
             if self.retainedFrom > self.releasedThrough { return .discard(self.retainedFrom) }
             if !self.waiting.isEmpty {
                 let start = (self.offeredTail?.start ?? self.accepted) - self.waiting.count
@@ -256,10 +259,16 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private func released(_ floor: Int) { self.releasedThrough = floor }
 
     private func failed(_ error: any Error, during work: Work) {
-        // A speculative flush must not break the previous checkpoint or skip the last
-        // ASR pass. Stop native work now and surface the error at the ordinary EOF.
-        if case .finish = work, self.offeredTail != nil, !(error is CancellationError) {
-            self.offeredTail?.flushFailure = error
-        } else { self.failure = error }
+        if !(error is CancellationError), let tail = self.offeredTail {
+            switch work {
+            case .finish, .append(_, start: tail.start):
+                // The ordinary worker must still match the original PCM before joining.
+                // Do not retry a native operation that may have advanced its cursor.
+                self.terminalFailure = error
+                return
+            default: break
+            }
+        }
+        self.failure = error
     }
 }
