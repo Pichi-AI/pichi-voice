@@ -176,7 +176,7 @@ struct MeetingScreenPanel: View {
             } else {
                 self.sources
             }
-            Text("Saved in your meeting history. No camera or automatic upload.")
+            Text("Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.")
                 .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Import a screen recording…") { self.importMovies() }
@@ -320,30 +320,27 @@ struct MeetingScreenPanel: View {
         let profile = PrivateProfileStorage.current
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.quickTimeMovie]
-        panel.allowsMultipleSelection = true
+        panel.allowsMultipleSelection = false
         panel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first?.appendingPathComponent("Pichi Voice")
         panel.prompt = AppLocalization.text("Import")
-        guard panel.runModal() == .OK, PrivateProfileStorage.isReadable(profile) else { return }
-        let urls = panel.urls
+        guard panel.runModal() == .OK, let url = panel.url, PrivateProfileStorage.isReadable(profile) else { return }
         self.importing = true
         let owner = PrivateProfileOperationOwner(registerForTransitions: true)
         Task {
             defer { self.importing = false }
             do {
                 try await owner.perform {
-                    for url in urls {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        let budget = try await MeetingVideoStorage.shared.budget(profile: profile)
-                        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                              let free = budget.free, size > 0, free >= size, budget.used <= Int64.max - Int64(size),
-                              MeetingVideoBudget(used: budget.used + Int64(size), free: free - Int64(size))
-                                  .status(limitGB: SettingsStore.shared.meetingVideoLimitGB).allowsVideo
-                        else { throw MeetingWindowMovie.Status.storage }
-                        let saved = try await MeetingScreenHistory.save(movie: url, id: UUID(), startedAt: nil, profile: profile)
-                        guard owner.isCurrent else { throw CancellationError() }
-                        self.recorder.savedRecording.send(saved)
-                    }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let budget = try await MeetingVideoStorage.shared.budget(profile: profile)
+                    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          let free = budget.free, size > 0, free >= size, budget.used <= Int64.max - Int64(size),
+                          MeetingVideoBudget(used: budget.used + Int64(size), free: free - Int64(size))
+                              .status(limitGB: SettingsStore.shared.meetingVideoLimitGB).allowsVideo
+                    else { throw MeetingWindowMovie.Status.storage }
+                    let saved = try await MeetingScreenHistory.save(movie: url, id: UUID(), startedAt: nil, profile: profile)
+                    guard owner.isCurrent else { throw CancellationError() }
+                    self.recorder.savedRecording.send(saved)
                 }
                 self.onStarted()
             } catch {

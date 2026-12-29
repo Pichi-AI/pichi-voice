@@ -8,6 +8,50 @@ import XCTest
 /// finished meeting, never its sound: hashing the whole audio library there cost disk and battery.
 @MainActor
 final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
+    func testScreenMovieSurvivesBothAudioPoliciesAndManualAudioDeletionButNotMeetingDeletion() async throws {
+        for policy in [MeetingAudioRetentionPolicy.afterTranscription, .days7] {
+            let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400)
+            library.settings.meetingAudioRetentionPolicy = policy
+            let ordinary = try XCTUnwrap(library.meetings.first)
+            let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Screen", microphone: .init(captureDeviceID: "", displayName: ""))
+            var screen = MeetingSession(configuration: configuration, startedAt: ordinary.startedAt, timebase: ordinary.timebase)
+            screen.isScreenRecording = true
+            screen.profileOwnership = .guest
+            screen.endedAt = ordinary.endedAt
+            screen.state = .completed
+            let original = library.directory.appendingPathComponent("synthetic.mov")
+            let bytes = Data("synthetic movie with embedded audio".utf8)
+            try bytes.write(to: original)
+            try await library.store.createScreenRecording(screen, movie: original) { true }
+            let directory = try await library.store.sessionDirectory(for: screen.id)
+            let movie = MeetingWindowMovie.url(in: directory)
+            XCTAssertFalse(library.coordinator.canDeleteAudio(of: screen))
+            await library.coordinator.sweepExpiredAudio()
+            let swept = try await library.store.loadTranscript(id: ordinary.id)
+            XCTAssertNotNil(swept?.retention.audioDeletedAt)
+            do {
+                try await library.coordinator.deleteAudio(sessionID: screen.id, expectedOwnership: .guest)
+                XCTFail("The embedded sound cannot be removed separately")
+            } catch let error as CocoaError {
+                XCTAssertEqual(error.code, .featureUnsupported)
+            }
+            let kept = try await library.store.loadTranscript(id: screen.id)
+            XCTAssertNil(try XCTUnwrap(kept).retention.audioDeletedAt)
+            XCTAssertEqual(try Data(contentsOf: movie), bytes)
+
+            // Even a stale deletion mark must never send the standalone directory to leftover-audio cleanup.
+            screen.retention.audioDeletedAt = Date()
+            try await library.store.save(screen)
+            let marker = directory.appendingPathComponent("tracks/synthetic.marker")
+            try bytes.write(to: marker)
+            await library.coordinator.sweepExpiredAudio()
+            XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+            try await library.coordinator.deleteSession(id: screen.id, expectedOwnership: .guest)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: movie.path))
+            XCTAssertEqual(try Data(contentsOf: original), bytes)
+        }
+    }
+
     func testSweepAndRenameOfFinishedMeetingsReadNoSavedAudio() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRetentionSweepAudioReadsTests-\(UUID().uuidString)", isDirectory: true)

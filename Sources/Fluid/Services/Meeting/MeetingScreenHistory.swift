@@ -95,6 +95,12 @@ nonisolated enum MeetingScreenHistory {
         let ready = staging.appendingPathComponent("recording.mov")
         try manager.copyItem(at: movie, to: ready)
         guard MeetingWindowMovie.isRegular(ready) else { throw CocoaError(.fileReadCorruptFile) }
+        // A meeting can retain its silent window video after audio deletion. Check the
+        // staged copy itself so a replaced or muxed movie cannot reintroduce sound.
+        if source.session.isScreenRecording != true {
+            let tracks = try await self.asset(at: ready).load(.tracks)
+            guard tracks.count == 1, tracks.first?.mediaType == .video else { throw CocoaError(.fileReadNoPermission) }
+        }
         let name = MeetingAudioExporter.sanitizedExportName(source.session.displayTitle)
         var number = 1
         while true {

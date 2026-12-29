@@ -62,7 +62,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
 
     func hasWindowVideo(in session: MeetingSession) async -> Bool {
         guard PrivateProfileStorage.isReadable(self.profile), session.audioStorageMode == .retainedFiles,
-              session.requiresEncryptedPersistence != true, session.retention.audioDeletedAt == nil else { return false }
+              session.requiresEncryptedPersistence != true, session.maskSavedVoices != true,
+              session.piiRedactionEnabled != true, session.retention.meetingDeletedAt == nil else { return false }
         let lease = MeetingAudioReading(session.id)
         defer { withExtendedLifetime(lease) {} }
         guard let directory = try? await store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
@@ -72,7 +73,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     }
 
     func playWindowVideo(in session: MeetingSession, places: [MeetingSegmentPlaybackPlan.Place]) {
-        guard let track = MeetingAudioExporter.audibleTracks(of: session).first else { return }
+        guard session.retention.audioDeletedAt == nil, let track = MeetingAudioExporter.audibleTracks(of: session).first else { return }
         // A recording with no recognized words still has a transport.
         let timeline = places.isEmpty ? [.init(segmentID: session.id, start: 0)] : places
         self.play(session: session, trackID: track.id, places: timeline, from: .init(position: 0))

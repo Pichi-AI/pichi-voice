@@ -2791,6 +2791,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// call the public guard-throwing API.
     private func applyAudioDeletion(to inputTarget: MeetingSession, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         var target = inputTarget
+        // A standalone movie has no separate audio to erase. Only deleting the whole meeting removes its sound.
+        guard target.isScreenRecording != true else { throw CocoaError(.featureUnsupported) }
         guard target.retention.audioDeletedAt == nil else { return target }
         for index in target.audioTracks.indices {
             target.audioTracks[index].chunks = []
@@ -2998,6 +3000,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Read-only. An empty recreated tracks directory alone is not crash residue. Working-state
     /// files can outlive tracks after interruption and must also trigger the existing cleanup.
     private func leftoverAudio(for session: MeetingSession) async -> LeftoverAudio? {
+        guard session.isScreenRecording != true else { return nil }
         let fullyCompleted = session.state == .completed && session.transcriptIsComplete == true
         guard session.retention.audioDeletedAt != nil || fullyCompleted else { return nil }
         let directory: URL?
@@ -3026,6 +3029,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     static func isSweepEligible(_ session: MeetingSession, policy: MeetingAudioRetentionPolicy) -> Bool {
+        guard session.isScreenRecording != true else { return false }
         switch session.state {
         case .completed:
             // Delete-after-transcription must not cost the audio of a transcript that is known to be
@@ -5563,7 +5567,7 @@ extension MeetingSessionCoordinator {
     /// Delete Audio rewrites a protected transcript with the privacy model, so it waits for capture
     /// and transcription on any meeting; other meetings' audio can be deleted meanwhile.
     func canDeleteAudio(of session: MeetingSession) -> Bool {
-        self.canMutateSession(session.id) && (session.piiRedactionEnabled != true || !self.isPrivacyModelHeldBack)
+        session.isScreenRecording != true && self.canMutateSession(session.id) && (session.piiRedactionEnabled != true || !self.isPrivacyModelHeldBack)
     }
 }
 

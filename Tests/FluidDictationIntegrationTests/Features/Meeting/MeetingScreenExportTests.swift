@@ -147,6 +147,47 @@ final class MeetingScreenExportTests: XCTestCase {
         XCTAssertEqual(sound.count, 1)
     }
 
+    func testMeetingCanDownloadOnlyItsSilentVideoAfterAudioDeletion() async throws {
+        let dir = PichiMeetingUIFixtures.temporaryDirectory("RetainedSilentVideo")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var session = try await MeetingWholeRecordingTests.recording(in: store)
+        let saved = session
+        let directory = try await store.sessionDirectory(for: session.id)
+        try await self.video(directory)
+        let muxed = try await MeetingScreenExport.export(
+            directory: directory,
+            tracks: [try self.audio(directory, .microphone)],
+            origin: origin,
+            destination: dir.appendingPathComponent("muxed.mov")
+        )
+        for index in session.audioTracks.indices { session.audioTracks[index].chunks = [] }
+        session.retention.audioDeletedAt = Date()
+        try await store.save(session)
+        try await store.deleteAudioFiles(for: session.id)
+        let playback = MeetingSegmentPlayback(store: store)
+        defer { playback.stop() }
+        let available = await playback.hasWindowVideo(in: session)
+        XCTAssertTrue(available)
+        playback.playWindowVideo(in: session, places: [])
+        XCTAssertNil(playback.activeSessionID)
+        let profile = PrivateProfileStorage.current
+        // Even an old list row must use the newly loaded deletion state.
+        let download = try await MeetingScreenHistory.download(saved, into: dir, profile: profile, store: store)
+        let tracks = try await AVURLAsset(url: download).load(.tracks)
+        XCTAssertEqual(tracks.map(\.mediaType), [.video])
+        let file = MeetingWindowMovie.url(in: directory)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.copyItem(at: muxed, to: file)
+        do {
+            _ = try await MeetingScreenHistory.download(saved, into: dir, profile: profile, store: store)
+            XCTFail("A substituted movie cannot restore deleted audio")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileReadNoPermission)
+        }
+        XCTAssertFalse(MeetingAudioReading.isActive(saved.id))
+    }
+
     func testRefusesMissingVideoAndExistingDestinationWithoutRemovingSources() async throws {
         let dir = PichiMeetingUIFixtures.temporaryDirectory("ScreenExportFailure")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("tracks"), withIntermediateDirectories: true)

@@ -35,19 +35,19 @@
         }
       }
     },
-    "Saved in your meeting history. No camera or automatic upload.": {
+    "Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved in your meeting history. No camera or automatic upload."
+            "value": "Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Запись сохранится в истории встреч. Без камеры и автоматической загрузки."
+            "value": "Запись сохранится в истории встреч. Звук останется в видео до удаления записи. Без камеры и автоматической загрузки."
           }
         }
       }
