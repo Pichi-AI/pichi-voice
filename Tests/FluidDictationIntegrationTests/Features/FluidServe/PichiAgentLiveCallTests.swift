@@ -191,6 +191,31 @@ final class PichiAgentLiveCallTests: XCTestCase {
         XCTAssertTrue(answer.text.contains("Два"), "The late line is read: \(answer.text)")
     }
 
+    func testALateLineFarBackIsStillDeliveredAndTheRepeatIsSaid() throws {
+        for index in 0..<100 { self.call.say("Реплика \(index)", by: "them", at: Double(index * 10)) }
+        let cursor = try self.cursor(in: self.ask().text)
+        // A long turn of the user, begun at the start, finishes only now: far more than a minute behind the end.
+        self.call.say("Поздняя длинная реплика", by: "you", at: 15)
+        let answer = self.ask(arguments: ["cursor": cursor])
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("some lines you have read repeat here"), answer.text)
+        XCTAssertTrue(try self.recorded(in: answer.text, block: 0).contains("Поздняя длинная реплика"), "The late line is not lost")
+        // The next call goes on from here without the repeat.
+        let more = self.ask(arguments: ["cursor": try self.cursor(in: answer.text)])
+        XCTAssertTrue(more.text.contains("Nothing was said"), more.text)
+    }
+
+    func testAnUntouchedStartIsNotReadAgainWhenALateLineLandsNearTheEnd() throws {
+        for index in 0..<100 { self.call.say("Реплика \(index)", by: "them", at: Double(index * 10)) }
+        let cursor = try self.cursor(in: self.ask().text)
+        self.call.say("Поздняя", by: "you", at: 985)
+        let answer = self.ask(arguments: ["cursor": cursor])
+        let lines = try self.recorded(in: answer.text, block: 0).split(separator: "\n")
+        XCTAssertTrue(lines.contains { $0.contains("Поздняя") }, "\(lines)")
+        XCTAssertLessThan(lines.count, 40, "Only the last blocks come again, not the whole call: \(lines.count)")
+        XCTAssertFalse(lines.contains { $0.contains("Реплика 0\n") || $0.hasSuffix("Реплика 0") }, "\(lines)")
+    }
+
     func testACursorOfAnotherCallStartsTheNewOneOver() throws {
         self.call.say("Старый звонок", by: "them", at: 4)
         let cursor = try self.cursor(in: self.ask().text)
@@ -233,6 +258,31 @@ final class PichiAgentLiveCallTests: XCTestCase {
             XCTAssertTrue(answer.isError, "\(arguments)")
         }
         XCTAssertEqual(self.call.requests.count, 0)
+    }
+
+    func testACursorTheModelAlteredIsRefusedAndNeverCrashesTheHelper() throws {
+        self.call.say("Раз", by: "them", at: 1)
+        let session = self.call.session.uuidString
+        let big = "9223372036854775807"
+        let variants = [
+            #"{"session":"\#(session)","revision":1,"from":-1,"through":-1,"hash":"","marks":[],"lastStart":0,"length":16000}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":-4,"hash":"","marks":[],"lastStart":0,"length":16000}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":\#(big),"hash":"","marks":[],"lastStart":0,"length":16000}"#,
+            #"{"session":"\#(session)","revision":1,"from":5,"through":2,"hash":"","marks":[],"lastStart":0,"length":16000,"part":1}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":0,"hash":"","marks":[],"lastStart":0,"length":16000,"part":\#(big)}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":0,"hash":"","marks":[],"lastStart":-5,"length":16000}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":0,"hash":"","marks":[],"lastStart":0,"length":0}"#,
+            #"{"session":"\#(session)","revision":1,"from":0,"through":0,"hash":"","marks":[],"lastStart":0,"length":\#(big)}"#,
+            #"{"session":"\#(session)","revision":1,"from":1,"through":2,"hash":"","marks":[],"lastStart":0,"length":16000}"#,
+        ]
+        for json in variants {
+            let cursor = "m1." + Data(json.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            let answer = self.ask(arguments: ["cursor": cursor])
+            XCTAssertTrue(answer.isError, json)
+            XCTAssertTrue(answer.text.contains("does not continue this request"), answer.text)
+        }
+        XCTAssertEqual(self.call.requests.count, 0, "The application is not asked with a cursor that no answer could have made")
     }
 
     // MARK: - Long calls

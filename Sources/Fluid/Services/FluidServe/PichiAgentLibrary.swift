@@ -327,7 +327,7 @@ nonisolated struct PichiAgentLibrary {
     private func liveMeeting(_ arguments: Arguments, open: Set<PichiAgentRecordKind>) throws -> Outcome {
         _ = try self.admitted([.meeting], open: open)
         let place = try arguments.string("cursor").map { text -> LiveCursor in
-            guard let decoded = LiveCursor(text) else { throw Self.cursorProblem }
+            guard let decoded = LiveCursor(text), decoded.isPlausible else { throw Self.cursorProblem }
             return decoded
         }
         let minutes = try arguments.integer("recent_minutes", in: PichiAgentTools.liveMinutes)
@@ -371,17 +371,19 @@ nonisolated struct PichiAgentLibrary {
             if place.part > 0 {
                 guard place.through <= call.lines.count else { throw self.liveChanged }
                 (from, through, revision, part, fingerprint) = (place.from, place.through, place.revision, place.part, place.fingerprint)
-            } else if place.through <= call.lines.count, call.fingerprint(through: place.through) == place.hash {
+            } else if place.through <= call.lines.count, call.fingerprints(through: place.through).whole == place.hash {
                 from = place.through
             } else {
-                from = call.firstIndex(startingAt: place.lastStart - 60)
-                notes.append("Lines said a little earlier were added or moved after your last request, so the last minute may repeat.")
+                // A line that finished late was put in among the ones already read. Everything from the last block that
+                // is still the same is read again, so nothing is lost, and the answer says some of it repeats.
+                from = call.unchangedLines(marks: place.marks, through: place.through)
+                notes.append("Lines said earlier were added or moved after your last request, so some lines you have read repeat here.")
             }
         } else {
             if place != nil { notes.append("Another call is recording now, so this starts from its beginning.") }
             if let minutes {
                 from = call.firstIndex(startingAt: (call.lines.last?.end ?? 0) - Double(minutes) * 60)
-                notes.append("Only the last \(minutes) minutes are read here; the call began earlier.")
+                if from > 0 { notes.append("Only the last \(minutes) minutes up to the last finished line are read here; the call began earlier.") }
             }
         }
         let content = call.text(from: from, to: through)
@@ -399,7 +401,7 @@ nonisolated struct PichiAgentLibrary {
             lines.append(self.recorded(String(parts[part])))
         }
         guard part + 1 >= parts.count else {
-            var next = LiveCursor(session: session, revision: revision, from: from, through: through, hash: "", lastStart: 0, length: length)
+            var next = LiveCursor(session: session, revision: revision, from: from, through: through, hash: "", marks: [], lastStart: 0, length: length)
             (next.part, next.fingerprint) = (part + 1, contentFingerprint)
             lines.append("There is more of these lines. For the next part call \(PichiAgentTools.live) with cursor: \(next.encoded)")
             return .init(text: lines.joined(separator: "\n"), used: [.meeting])
@@ -408,7 +410,8 @@ nonisolated struct PichiAgentLibrary {
             lines.append("Words still being spoken, not final and likely to change:")
             lines.append(self.recorded(draft))
         }
-        let next = LiveCursor(session: session, revision: revision, from: through, through: through, hash: call.fingerprint(through: through),
+        let named = call.fingerprints(through: through)
+        let next = LiveCursor(session: session, revision: revision, from: through, through: through, hash: named.whole, marks: named.marks,
                               lastStart: call.lines.prefix(through).last?.start ?? 0, length: length)
         lines.append("To get only what is said after this, call \(PichiAgentTools.live) again with cursor: \(next.encoded)")
         return .init(text: lines.joined(separator: "\n"), used: [.meeting])
@@ -706,10 +709,22 @@ private nonisolated struct LiveCursor: AgentCursor {
     var from: Int
     var through: Int
     var hash: String
+    /// Names of the lines up to every 32nd one, to find where they changed when a late line was put in.
+    var marks: [String]
     var lastStart: TimeInterval
     var length: Int
     var part = 0
     var fingerprint: String?
+
+    /// A cursor comes from the model, who may have altered it: numbers that no answer could have made are refused, so none
+    /// of them reaches an index or a count.
+    var isPlausible: Bool {
+        let lines = 0...1_000_000
+        return lines.contains(self.from) && lines.contains(self.through) && self.from <= self.through
+            && (0...100_000).contains(self.part) && self.lastStart.isFinite && self.lastStart >= 0
+            && PichiAgentTools.partLengths.contains(self.length) && (self.part > 0 || self.from == self.through)
+            && self.marks.count <= self.through / PichiAgentLiveCall.block + 1 && self.marks.allSatisfy { $0.count <= 16 }
+    }
 }
 
 private nonisolated struct RecordCursor: AgentCursor {

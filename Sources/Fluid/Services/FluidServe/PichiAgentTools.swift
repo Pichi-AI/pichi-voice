@@ -135,7 +135,7 @@ nonisolated enum PichiAgentTools {
                 description: "Reads the words of the meeting or call that \(appName) is recording right now: the finished lines, each with "
                     + "its time and who said it (You is the user's microphone, Others is the sound of the call), and separately the "
                     + "unfinished words that are still being spoken. The first call gives everything said so far, or only the last "
-                    + "`recent_minutes`; every answer ends with a cursor, and calling again with it gives only what was said after. "
+                    + "`recent_minutes` (counted back from the last finished line); every answer ends with a cursor, and calling again with it gives only what was said after. "
                     + "Use it for a call in progress: \"what did they just say\", \"catch me up\", \"summarize the call so far\". "
                     + "A call that has ended is read with get_record and id `latest`. It needs meetings opened to agents, \(appName) "
                     + "running with the local API on, and a recording in progress; the answer says which is missing. The live text is "
