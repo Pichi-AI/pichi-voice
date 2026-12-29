@@ -40,6 +40,11 @@ if 'let status = self.asr.micStatus' in group:
     binding = 'let status = self.asr.micStatus'
     condition = next(line.strip() for line in group.splitlines() if line.lstrip().startswith('if status == .notDetermined ||'))
     assert condition.endswith(" {") and unique(group, binding) < unique(group, condition) < start
+    # A later refactor must not move the steps after the conditional or into
+    # its restricted branch. The guided and informational rows are siblings.
+    outside = unique(group, '\n            } else {\n                FluidSettingsRow(')
+    assert start + len('\n'.join(lines[:end])) < outside
+    assert 'Button(' not in group[outside:]
     assert expression.startswith('status == .notDetermined')
     microphone = binding + '\n' + condition + '\nreturn ' + expression + '\n}\nreturn []'
 else:
