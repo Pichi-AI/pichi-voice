@@ -287,7 +287,7 @@ final class MeetingCalendarConnection: ObservableObject {
         for read in self.reads.values { read.cancel() }
     }
 
-    func invitations(from start: Date, to end: Date, forPrompt: Bool = false) async -> [MeetingCalendarEvent] {
+    func invitations(from start: Date, to end: Date, forPrompt: Bool = false, forRecording: Bool = false) async -> [MeetingCalendarEvent] {
         guard !self.suspended, !Task.isCancelled, start < end else { return [] }
         let deadline = ContinuousClock.now.advanced(by: forPrompt ? .seconds(3) : .seconds(15))
         let excluded = self.settings.meetingCalendarDisabledIDs
@@ -304,7 +304,7 @@ final class MeetingCalendarConnection: ObservableObject {
                 if apple {
                     group.addTask(priority: .utility) {
                         guard !Task.isCancelled else { return }
-                        let events = provider.events(from: start, to: end, excludingCalendarIDs: excluded, forPrompt: true)
+                        let events = provider.events(from: start, to: end, excludingCalendarIDs: excluded, forPrompt: !forRecording)
                         if !Task.isCancelled, ContinuousClock.now < deadline {
                             output.yield(.calendar(.init(events: events)))
                         }
@@ -349,5 +349,41 @@ final class MeetingCalendarConnection: ObservableObject {
               excluded == self.settings.meetingCalendarDisabledIDs else { return [] }
         for account in sources { self.setUnavailable(account.id, unavailable.contains(account.id)) }
         return MeetingCalendarSnapshot.merge(events, excluding: excluded, order: self.settings.meetingCalendarOrder, superseded: superseded)
+    }
+}
+
+extension MeetingCalendarConnection: MeetingRecordingCalendarProviding {
+    var recordingCalendarEnabled: Bool {
+        !self.suspended && (self.appleConnected || self.accounts.contains { !$0.removalPending && !$0.selection.isEmpty })
+    }
+
+    func acceptsRecordingEvent(_ event: MeetingCalendarEvent) -> Bool {
+        guard !self.suspended, event.canImport(excluding: self.settings.meetingCalendarDisabledIDs) else { return false }
+        if !event.isDirectInvitation { return self.appleConnected }
+        return self.accounts.contains { !$0.removalPending && $0.selection.contains(event.calendarID) }
+    }
+
+    /// Network reads only run beside active capture. Reprocessing old recordings or
+    /// finishing a short call must not send a fresh date range to a remote provider.
+    func recordingInvitations(
+        from start: Date, to end: Date, finishing: Bool, excluding _: Set<String>, order _: [String]
+    ) async -> (events: [MeetingCalendarEvent], order: [String])? {
+        guard self.recordingCalendarEnabled, !Task.isCancelled else { return nil }
+        let version = self.revision
+        let disabled = self.settings.meetingCalendarDisabledIDs
+        let order = self.settings.meetingCalendarOrder
+        if finishing || self.selected.isEmpty {
+            guard self.appleConnected else { return nil }
+            let local = await self.provider.recordingInvitations(
+                from: start, to: end, finishing: finishing, excluding: disabled, order: order
+            )
+            guard !Task.isCancelled, self.appleConnected, self.revision == version,
+                  disabled == self.settings.meetingCalendarDisabledIDs else { return nil }
+            return local
+        }
+        let events = await self.invitations(from: start, to: end, forPrompt: true, forRecording: true)
+        guard !Task.isCancelled, self.revision == version, self.recordingCalendarEnabled,
+              disabled == self.settings.meetingCalendarDisabledIDs else { return nil }
+        return (events.filter(self.acceptsRecordingEvent), order)
     }
 }

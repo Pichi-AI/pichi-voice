@@ -44,7 +44,7 @@ nonisolated enum MeetingCalendarEventMatcher {
         guard !eligible.isEmpty else { return .none }
         // Overlap alone is not enough to name a browser recording. An
         // inaccessible tab may belong to a different room on the same service.
-        if requireRoom && call?.room == nil { return .choices(eligible) }
+        if call?.room == nil && (requireRoom || eligible.contains(where: \.isDirectInvitation)) { return .choices(eligible) }
         guard let call else {
             return self.clearestFit(eligible, start: recordingStart, end: recordingEnd).map { .matched($0) }
                 ?? .choices(eligible)

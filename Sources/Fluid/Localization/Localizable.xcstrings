@@ -86,19 +86,19 @@
         }
       }
     },
-    "Read only. Choose calendars after signing in. Only invitations with a link to a video meeting are shown.": {
+    "Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read only. Choose calendars after signing in. Only invitations with a link to a video meeting are shown."
+            "value": "Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "После входа выберите календари. Приложение только читает их и показывает встречи со ссылкой на комнату ВКС."
+            "value": "Доступ только для чтения. Выберите календари после входа. Pichi покажет встречи со ссылкой на звонок. При совпадении комнаты сохранит её код, название и время встречи вместе с записью."
           }
         }
       }

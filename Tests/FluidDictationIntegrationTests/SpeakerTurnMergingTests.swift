@@ -3325,6 +3325,100 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         _ = try await harness.coordinator.stopAndTranscribe()
     }
 
+    private func directRecordingSource(delayed: Bool = false) async throws -> (MeetingCalendarConnection, CalendarTestHTTP, CalendarTestApple) {
+        let start = Date().addingTimeInterval(-120).ISO8601Format()
+        let end = Date().addingTimeInterval(1200).ISO8601Format()
+        let reply = """
+        {"items":[{"id":"online","summary":"Project review",
+          "start":{"dateTime":"\(start)"},"end":{"dateTime":"\(end)"},
+          "description":"https://zoom.us/j/12345678901?pwd=discard",
+          "attendees":[{"displayName":"Invited only","responseStatus":"accepted"}]}]}
+        """
+        let apple = CalendarTestApple()
+        let http = CalendarTestHTTP([DirectCalendarFixtures.token, DirectCalendarFixtures.lists, reply], delayed: delayed)
+        let connection = DirectCalendarFixtures.connection(
+            http: http,
+            apple: apple,
+            browser: CalendarTestBrowser(),
+            vault: CalendarTestCredentials(),
+            settings: DirectCalendarFixtures.settings()
+        )
+        await connection.connectDirect(.google)
+        XCTAssertFalse(connection.recordingCalendarEnabled, "An account is not a selection.")
+        let source = try XCTUnwrap(connection.sources.first)
+        connection.setEnabled(true, for: source.id)
+        XCTAssertTrue(connection.recordingCalendarEnabled)
+        return (connection, http, apple)
+    }
+
+    func testDirectCalendarLinksVerifiedRoomWithoutAppleAndDoesNotFetchAgainOnStop() async throws {
+        let (connection, http, apple) = try await self.directRecordingSource()
+        let harness = self.makeHarness(
+            calendarProvider: connection,
+            calendarEnabled: connection.recordingCalendarEnabled,
+            call: .init(service: .zoom, room: "12345678901"),
+            calendarRetryDelays: []
+        )
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { harness.coordinator.activeSession?.calendarLink != nil }
+        let session = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertEqual(session.title, "Project review")
+        let event = try XCTUnwrap(session.calendarLink?.event)
+        XCTAssertTrue(event.isDirectInvitation)
+        XCTAssertEqual(event.callLinks, [.init(service: .zoom, room: "12345678901")])
+        XCTAssertTrue(event.attendees.isEmpty)
+        XCTAssertEqual(apple.eventsRead + apple.calendarsRead + apple.requests, 0)
+        let calls = await http.requests
+        XCTAssertEqual(calls.filter { $0.url?.lastPathComponent == "events" }.count, 1)
+    }
+
+    func testUnconfirmedRoomOnlyOffersDirectEventAndCannotAcceptAfterDeselection() async throws {
+        let (connection, _, _) = try await self.directRecordingSource()
+        let harness = self.makeHarness(
+            calendarProvider: connection,
+            calendarEnabled: connection.recordingCalendarEnabled,
+            call: .init(service: .zoom),
+            calendarRetryDelays: []
+        )
+        let session = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { !harness.coordinator.calendarChoices.isEmpty }
+        let event = try XCTUnwrap(harness.coordinator.calendarChoices.first)
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        connection.setEnabled(false, for: event.calendarID)
+        do {
+            try await harness.coordinator.chooseCalendarEvent(event, sessionID: session.id)
+            XCTFail("Selection changed before the user committed the choice")
+        } catch is CancellationError {}
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(completed.calendarLink)
+        XCTAssertNotEqual(completed.title, "Project review")
+    }
+
+    func testMeetingCaptureDoesNotWaitForDirectCalendarOrAdmitLateReadAfterDisconnect() async throws {
+        let (connection, http, apple) = try await self.directRecordingSource(delayed: true)
+        let harness = self.makeHarness(
+            calendarProvider: connection,
+            calendarEnabled: connection.recordingCalendarEnabled,
+            call: .init(service: .zoom, room: "12345678901"),
+            calendarRetryDelays: []
+        )
+        let session = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        XCTAssertEqual(harness.coordinator.state, .recording(session.id))
+        for _ in 0..<100 {
+            if await http.requests.count == 3 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let requests = await http.requests
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        await connection.disconnectDirect(try XCTUnwrap(connection.accounts.first))
+        XCTAssertEqual(harness.coordinator.state, .recording(session.id))
+        let completed = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(completed.calendarLink)
+        XCTAssertTrue(harness.coordinator.calendarChoices.isEmpty)
+        XCTAssertEqual(apple.eventsRead, 0)
+    }
+
     func testCalendarMatchKeepsTypedTitle() async throws {
         let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
@@ -3479,7 +3573,7 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         failStop: Bool = false,
         failingSaveState: MeetingSessionState? = nil,
         registeredModelsExistOnDisk: @escaping @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
-        calendarProvider: any MeetingCalendarProviding = FakeCalendarProvider(events: []),
+        calendarProvider: any MeetingRecordingCalendarProviding = FakeCalendarProvider(events: []),
         calendarEnabled: @autoclosure @escaping @MainActor () -> Bool = false,
         call: MeetingCallLink? = MeetingCallLink(service: .zoom),
         detectedCall: MeetingApplicationIdentity? = nil,

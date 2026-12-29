@@ -534,7 +534,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private let onRecordingStarted: (@MainActor () -> Void)?
     private let activityReporter: @MainActor (MeetingActivityReport) -> Void
     private var recordingMute = MeetingRecordingMuteFacts()
-    private let calendarProvider: any MeetingCalendarProviding
+    private let calendarProvider: any MeetingRecordingCalendarProviding
     private let isCalendarEnabled: @MainActor () -> Bool
     private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
     private let detectedCallApplication: @MainActor () -> MeetingApplicationIdentity?
@@ -576,7 +576,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         onRecordingStarted: (@MainActor () -> Void)? = nil,
         activityReporter: @escaping @MainActor (MeetingActivityReport) -> Void = { _ in },
         // Pichi: the mobile app shares this file, and only the Mac reads Apple Calendar and browser tabs.
-        calendarProvider: any MeetingCalendarProviding = {
+        calendarProvider: any MeetingRecordingCalendarProviding = {
             #if os(macOS)
             return EventKitMeetingCalendarProvider()
             #else
@@ -5603,17 +5603,15 @@ private extension MeetingSessionCoordinator {
 
 extension MeetingSessionCoordinator {
     /// `order` is the full list Settings shows, so ties follow it even before the user reorders.
-    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String]) {
-        let provider = self.calendarProvider
-        let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
-        let savedOrder = SettingsStore.shared.meetingCalendarOrder
+    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String])? {
         let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
-        return await Task.detached(priority: .utility) {
-            let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
-                .filter { $0.canImport(excluding: excluded) }
-            let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
-            return (events, order)
-        }.value
+        return await self.calendarProvider.recordingInvitations(
+            from: start,
+            to: queryEnd,
+            finishing: end != nil,
+            excluding: self.settings.meetingCalendarDisabledIDs,
+            order: self.settings.meetingCalendarOrder
+        )
     }
 
     private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
@@ -5637,13 +5635,14 @@ extension MeetingSessionCoordinator {
                     waited = delay
                 }
                 // The user can disconnect Calendar mid-recording, and macOS access stays granted.
-                guard self.isCalendarEnabled() else {
-                    self.calendarChoices = []
+                guard self.canLinkCalendarEvent(to: session.id), !Task.isCancelled else {
+                    if self.activeSession?.id == session.id, !self.isCalendarEnabled() { self.calendarChoices = [] }
                     return
                 }
                 // Detection can confirm a call after recording starts, so a missing call is read again.
                 if call == nil { call = await self.currentCall(for: session) }
-                let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
+                guard self.canLinkCalendarEvent(to: session.id), !Task.isCancelled else { return }
+                guard let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil) else { continue }
                 guard self.canLinkCalendarEvent(to: session.id) else {
                     if !self.isCalendarEnabled() { self.calendarChoices = [] }
                     return
@@ -5670,7 +5669,11 @@ extension MeetingSessionCoordinator {
                         savedCall = call
                     }
                     guard self.canLinkCalendarEvent(to: session.id) else { return }
-                    if case let .choices(events) = match { self.calendarChoices = events }
+                    if case let .choices(events) = match {
+                        self.calendarChoices = events.filter { self.calendarProvider.acceptsRecordingEvent($0) }
+                    } else {
+                        self.calendarChoices = []
+                    }
                 }
             }
         }
@@ -5703,6 +5706,9 @@ extension MeetingSessionCoordinator {
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
         guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
         _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            guard self.isCalendarEnabled(), $0.calendarLink == nil, $0.calendarLinkDeclined != true,
+                  event.map({ self.calendarProvider.acceptsRecordingEvent($0) }) ?? true
+            else { throw CancellationError() }
             $0.callLink = call
             if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
                 $0.linkCalendarEvent(event, source: .automatic)
@@ -5713,6 +5719,7 @@ extension MeetingSessionCoordinator {
     @discardableResult
     func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         let session = try await self.updateRecordingCalendarLink(sessionID: sessionID, expectedOwnership: expectedOwnership) {
+            guard self.calendarProvider.acceptsRecordingEvent(event) else { throw CancellationError() }
             $0.linkCalendarEvent(event, source: .user)
         }
         self.calendarChoices = []
@@ -5733,7 +5740,7 @@ extension MeetingSessionCoordinator {
     private func updateRecordingCalendarLink(
         sessionID: MeetingSessionID,
         expectedOwnership: MeetingProfileOwnership? = nil,
-        _ update: (inout MeetingSession) -> Void
+        _ update: (inout MeetingSession) throws -> Void
     ) async throws -> MeetingSession {
         // The audio sweep started with recording, or another calendar save, can hold the gate briefly.
         for _ in 0..<10 {
@@ -5748,7 +5755,7 @@ extension MeetingSessionCoordinator {
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
-        update(&session)
+        try update(&session)
         self.activeSession = session
         try await self.persistence.save(session)
         if let current = self.activeSession, current.id == sessionID { return current }
@@ -5759,7 +5766,15 @@ extension MeetingSessionCoordinator {
         self.calendarChoices = []
         // A meeting the user picked stays; one the app picked while recording is checked against the full recording.
         guard session.calendarLink?.source != .user, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
-        let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        if let linked = session.calendarLink?.event, linked.isDirectInvitation {
+            if let end = session.endedAt, MeetingCalendarEventMatcher.overlap(linked, start: session.startedAt, end: end) == 0 {
+                session.unlinkCalendarEvent(declined: false)
+            }
+            return
+        }
+        guard let end = session.endedAt,
+              let (events, order) = await self.calendarEvents(start: session.startedAt, end: end),
+              self.isCalendarEnabled(), !Task.isCancelled else { return }
         let match = MeetingCalendarEventMatcher.match(
             events: events,
             recordingStart: session.startedAt,

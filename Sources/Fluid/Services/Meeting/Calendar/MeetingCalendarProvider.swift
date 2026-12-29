@@ -22,7 +22,17 @@ nonisolated struct MeetingCalendarSource: Equatable, Identifiable {
     }
 }
 
-nonisolated protocol MeetingCalendarProviding: Sendable {
+/// Recording only needs a bounded lookup, not account enrollment or access prompts.
+/// A nil result means that the selection changed while the request was in flight.
+nonisolated protocol MeetingRecordingCalendarProviding: Sendable {
+    @MainActor func recordingInvitations(
+        from start: Date, to end: Date, finishing: Bool, excluding: Set<String>, order: [String]
+    ) async -> (events: [MeetingCalendarEvent], order: [String])?
+
+    @MainActor func acceptsRecordingEvent(_ event: MeetingCalendarEvent) -> Bool
+}
+
+nonisolated protocol MeetingCalendarProviding: MeetingRecordingCalendarProviding {
     func access() -> MeetingCalendarAccess
     func requestAccess() async throws -> Bool
     func calendars() -> [MeetingCalendarSource]
@@ -31,6 +41,19 @@ nonisolated protocol MeetingCalendarProviding: Sendable {
 }
 
 nonisolated extension MeetingCalendarProviding {
+    @MainActor func recordingInvitations(
+        from start: Date, to end: Date, finishing _: Bool, excluding ids: Set<String>, order: [String]
+    ) async -> (events: [MeetingCalendarEvent], order: [String])? {
+        await Task.detached(priority: .utility) {
+            let events = self.events(from: start, to: end, excludingCalendarIDs: ids)
+                .filter { $0.canImport(excluding: ids) }
+            let ranked = MeetingCalendarSource.ranked(self.calendars(), order: order).map(\.id)
+            return (events, ranked)
+        }.value
+    }
+
+    @MainActor func acceptsRecordingEvent(_ event: MeetingCalendarEvent) -> Bool { true }
+
     func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>, forPrompt: Bool) -> [MeetingCalendarEvent] {
         self.events(from: start, to: end, excludingCalendarIDs: excludingCalendarIDs)
     }

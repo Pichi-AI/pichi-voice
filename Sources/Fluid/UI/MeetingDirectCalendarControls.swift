@@ -42,7 +42,7 @@ struct MeetingDirectCalendarControls: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Read only. Choose calendars after signing in. Only invitations with a link to a video meeting are shown.")
+                Text("Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room.")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

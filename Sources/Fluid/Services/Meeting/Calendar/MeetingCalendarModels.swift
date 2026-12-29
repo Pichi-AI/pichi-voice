@@ -109,6 +109,9 @@ nonisolated struct MeetingCalendarEvent: Codable, Equatable, Identifiable {
         self.unnamedAttendeeCount = unnamedAttendeeCount
     }
 
+    /// A directly connected calendar has a per-account opaque identifier.
+    var isDirectInvitation: Bool { self.calendarID.hasPrefix("direct.") }
+
     var currentUser: MeetingCalendarAttendee? {
         self.attendees.first(where: \.isCurrentUser)
     }

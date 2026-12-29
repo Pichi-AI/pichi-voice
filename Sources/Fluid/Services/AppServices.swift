@@ -443,6 +443,8 @@ final class AppServices: ObservableObject {
                 PichiSurveyCoordinator.shared.schedule.noteMeetingActivity(report)
                 NotificationService.showInterruptedMeetingIfNeeded(for: report)
             },
+            calendarProvider: MeetingCalendarConnection.shared,
+            isCalendarEnabled: { MeetingCalendarConnection.shared.recordingCalendarEnabled },
             detectedCallApplication: { [weak self] in
                 self?.meetingAutomaticTarget.map {
                     MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.pid, displayName: $0.bundleIdentifier)
