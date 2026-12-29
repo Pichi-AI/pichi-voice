@@ -21,7 +21,8 @@
         const provider = names[state?.provider];
         const connected = !!provider && state.phase === 'connected' && ['muted', 'unmuted'].includes(state.mute);
         const lobby = !!provider && state.phase === 'lobby';
-        const timed = provider === 'googleMeet' || provider === 'yandexTelemost';
+        const timed = provider === 'googleMeet' || provider === 'yandexTelemost' ||
+            (provider === 'konturTalk' && !!(state.selectable || state.selected));
         const confirmed = connected && state.delivered;
         const selected = confirmed && state.selected;
         const status = connected ? state.mute : 'idle';

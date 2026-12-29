@@ -231,7 +231,11 @@ test('five supported providers route from the sender URL, without exposing page 
         assert.deepEqual(page.scans, [{ page: page.document, provider }]);
         await page.host.flush();
         const expected = { ...plain(1), provider };
-        if (provider === 'google-meet') {
+        if (provider === 'kontur-talk' && href === 'https://sample.ktalk.ru/team-room') {
+            const event = { ...packet(1), provider };
+            assert.deepEqual(page.messages, [event]);
+            assert.deepEqual(page.host.sent, [frame(event, 'sample/team-room')]);
+        } else if (provider === 'google-meet') {
             assert.deepEqual(page.messages, [packet(1)]);
             assert.deepEqual(page.host.sent, [frame(packet(1))]);
         } else {
@@ -551,6 +555,7 @@ test('v2 binds exact room forms to the session without query strings, fragments 
     for (const [href, provider, code] of [
         ['https://meet.google.com/ABC-DEFG-HIJ/?local=1#fragment', 'google-meet', 'abc-defg-hij'],
         ['https://telemost.yandex.ru/j/00123456/#fragment', 'yandex-telemost', '00123456'],
+        ['https://Tenant.ktalk.ru/Room.One_3/?other=1#fragment', 'kontur-talk', 'tenant/Room.One_3'],
         ['https://telemost.yandex.com/j/1234567890123456?synthetic=1', 'yandex-telemost', '1234567890123456']
     ]) {
         const host = worker(t);
@@ -1653,4 +1658,137 @@ test('a refreshed count before a negative ACK cannot suppress the first muted sa
     host.ports.at(-1).onMessage.fire({ ok: true });
     host.time.advance(1000);
     assert.equal(host.sent.length, 2);
+});
+
+test('Kontur Talk sends local device actions immediately and the popup selects only the right room', async t => {
+    for (const locale of ['en', 'ru']) {
+        const page = tab(t, { href: 'https://a-test.ktalk.ru/Weekly_9?x=synthetic#ignored', realDOM: true });
+        const panel = { querySelectorAll: s => s === '.toolbar-buttons' ? [center] : [] };
+        const center = { parentElement: panel, matches: s => s === '._center' };
+        const device = { parentElement: center };
+        const button = (label, isLocal = false) => ({
+            label, parentElement: { matches: s => s === '.main-button' },
+            getAttribute(key) { return key === 'aria-label' ? this.label : null; },
+            matches: selector => selector.includes('button'),
+            closest(selector) {
+                if (selector === '.toolbar-buttons') return center;
+                if (selector === 'conference-toolbar-button') return { parentElement: isLocal ? device : center };
+                if (selector === 'conference-device-button') return isLocal ? device : null;
+                if (selector === 'conference-toolbar') return panel;
+                return null;
+            },
+            checkVisibility: () => true, getBoundingClientRect: () => ({ width: 30, height: 30 })
+        });
+        const mic = button('Turn on microphone', true);
+        const controls = [button('Leave meeting'), mic, button('Turn off camera', true)];
+        page.document.querySelectorAll = selector => selector === 'conference-toolbar' ? [panel] :
+            selector.includes('button') ? controls : [];
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        const observed = { ...empty, phase: 'connected', mute: 'muted' };
+        const event = (n, mute, at) => ({ ...packet(n, { ...observed, mute }, session(1), at), provider: 'kontur-talk' });
+        assert.deepEqual(page.host.sent, [frame(event(1, 'muted', 90), 'a-test/Weekly_9')]);
+        const ui = popup(t, page, locale);
+        await settle(page);
+        assert.equal(ui.node('action').dataset.state, 'choose');
+        ui.click();
+        await settle(page);
+        // The popup first refreshes the active tab, then resamples the chosen document.
+        assert.deepEqual(page.host.sent.slice(1), [
+            frame(event(2, 'muted', 90), 'a-test/Weekly_9'),
+            frame(event(3, 'muted', 90), 'a-test/Weekly_9', true)
+        ]);
+        assert.equal(ui.node('action').disabled, true);
+        page.time.advance(10);
+        mic.label = 'Turn off microphone';
+        page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
+        await settle(page);
+        assert.deepEqual(page.host.sent.at(-1), frame(event(4, 'unmuted', 100), 'a-test/Weekly_9', true));
+        page.time.advance(20);
+        mic.label = 'Turn on microphone';
+        page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
+        await settle(page);
+        assert.deepEqual(page.host.sent.at(-1), frame(event(5, 'muted', 120), 'a-test/Weekly_9', true));
+        assert.doesNotMatch(JSON.stringify(page.host.sent), /ktalk[.]ru|a-test|Weekly|synthetic|ignored/);
+        controls.pop();
+        controls.shift();
+        page.mutate();
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).phase, 'unknown');
+        assert.equal(page.host.sent.at(-1).pinned, false);
+        ui.close();
+    }
+});
+
+test('Kontur never selects a service page, a bare domain or a different tenant', async t => {
+    const host = worker(t);
+    const home = 'https://team.ktalk.ru/';
+    const from = { ...sender, url: home, origin: new URL(home).origin };
+    const data = { ...packet(1), provider: 'kontur-talk' };
+    for (const path of ['settings', 'login', 'api', 'test-webrtc', 'new', 'r', 'a..b', 'a%2fb', 'a/b', 'a'.repeat(129)]) {
+        assert.equal(host.routes.room(home + path), null);
+        assert.equal(host.routes.checked(data, from, extension, 'team/' + path), null);
+    }
+    for (const url of ['https://ktalk.ru/room', 'https://app.ktalk.ru/room', 'https://www.ktalk.ru/room',
+        'https://-bad.ktalk.ru/room', 'https://help.ktalk.ru/room', 'https://two.domains.ktalk.ru/room']) {
+        assert.equal(host.routes.room(url), null);
+    }
+    for (const value of ['other/same', 'team/same/extra', 'team/same?other', 'team/same#other', 'team/same/', 'team/same\n']) {
+        assert.equal(host.routes.checked(data, from, extension, value), null);
+    }
+    const page = tab(t, { href: home, initialURL: true });
+    page.location.pathname = '/Weekly';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.deepEqual(page.host.sent, [frame(page.messages[0], 'team/Weekly')]);
+    await page.host.click();
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    page.location.pathname = '/OtherRoom';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    assert.equal(page.host.sent.at(-1).roomTag, frame(page.messages.at(-1), 'team/OtherRoom').roomTag);
+    const panel = await page.host.panel({ panel: 'read' });
+    assert.equal(panel.selected, false);
+});
+
+test('Kontur requires a fresh selection after a second room, a document change or a lost toolbar', async t => {
+    const href = 'https://office.ktalk.ru/RoomOne';
+    const page = tab(t, { href });
+    await settle(page);
+    await page.host.click();
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    const peer = { ...sender, url: 'https://another.ktalk.ru/RoomOne', tab: { ...sender.tab, id: 322 }, documentId: 'peer' };
+    page.host.deliver({ ...packet(1, call, session(2)), provider: 'kontur-talk' }, peer);
+    await settle(page);
+    assert.notEqual(page.host.sent.at(-1).roomTag, page.host.sent[0].roomTag);
+    const panel = await page.host.panel({ panel: 'read' });
+    assert.equal(panel.multiple, true);
+    assert.equal(panel.selected, false);
+    assert.equal(panel.selectable, null);
+    page.host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' });
+    const prior = page.host.sent.length;
+    assert.equal(await page.host.click(), false);
+    assert.equal(page.host.sent.length, prior);
+
+    // A short mute must keep its own timestamp. A delayed open is never delivered.
+    const isolated = worker(t);
+    const emit = (sequence, mute, elapsed) => isolated.deliver(
+        { ...packet(sequence, { ...call, mute }, session(4), elapsed), provider: 'kontur-talk' },
+        { ...sender, url: href });
+    emit(1, 'unmuted', 0);
+    await isolated.flush();
+    isolated.time.advance(15);
+    emit(2, 'muted', 15);
+    isolated.time.advance(650);
+    emit(3, 'unmuted', 35);
+    await isolated.flush();
+    assert.deepEqual(isolated.sent.map(e => [e.sequence, e.mute, e.sampledAtMs - epoch]),
+        [[1, 'unmuted', 0], [2, 'muted', 15]]);
 });
