@@ -8,7 +8,9 @@ import Foundation
 final class MeetingCalendarConnection: ObservableObject {
     static let shared = MeetingCalendarConnection(clients: DirectCalendarClient.configured())
     private static let accountsKey = "MeetingDirectCalendarAccounts.v1"
+    private static let pausedKey = "MeetingDirectCalendarPaused.v1"
     private var refreshGeneration = 0
+    private var selectionGeneration = 0
     @Published private(set) var access: MeetingCalendarAccess = .notDetermined
     @Published private(set) var calendars: [MeetingCalendarSource] = []
     @Published private(set) var isConnecting = false
@@ -16,7 +18,8 @@ final class MeetingCalendarConnection: ObservableObject {
     @Published private(set) var accounts: [DirectCalendarAccount] = []
     @Published private(set) var directSources: [UUID: [MeetingCalendarSource]] = [:]
     @Published private(set) var unavailable: Set<UUID> = []
-    @Published private(set) var revision = 0 { didSet { self.cancelReads() } }
+    @Published private(set) var needsSignIn: Set<UUID> = []
+    @Published private(set) var revision = 0
     @Published private(set) var connecting: DirectCalendarProvider?
     @Published private(set) var directError: String?
 
@@ -63,7 +66,11 @@ final class MeetingCalendarConnection: ObservableObject {
         (self.appleConnected ? self.calendars : []) + self.accounts.flatMap { self.directSources[$0.id] ?? [] }
     }
 
-    var selected: Set<String> { Set(self.accounts.flatMap(\.selection)) }
+    private var activeAccounts: [DirectCalendarAccount] {
+        self.accounts.filter { !$0.removalPending && !self.needsSignIn.contains($0.id) }
+    }
+
+    var selected: Set<String> { Set(self.activeAccounts.flatMap(\.selection)) }
 
     func connect() async {
         guard !self.suspended, !self.isConnecting else { return }
@@ -73,7 +80,7 @@ final class MeetingCalendarConnection: ObservableObject {
         let granted = (try? await self.provider.requestAccess()) ?? false
         guard generation == self.profileGeneration, !self.suspended, !Task.isCancelled else { return }
         self.settings.meetingCalendarEnabled = granted
-        self.revision &+= 1
+        self.selectionChanged()
         await self.refresh()
     }
 
@@ -86,7 +93,7 @@ final class MeetingCalendarConnection: ObservableObject {
         self.calendars = []
         self.settings.meetingCalendarEnabled = false
         self.settings.meetingCalendarPromptDismissed = false
-        self.revision &+= 1
+        self.selectionChanged()
     }
 
     func refresh() async {
@@ -103,14 +110,20 @@ final class MeetingCalendarConnection: ObservableObject {
         if self.calendars != snapshot.1 { self.calendars = snapshot.1 }
         if !self.hasLoaded { self.hasLoaded = true }
         await withTaskGroup(of: (UUID, [MeetingCalendarSource]?).self) { group in
-            for (id, reader) in self.readers {
-                group.addTask { (id, try? await reader.calendars()) }
+            for account in self.activeAccounts {
+                guard let reader = self.readers[account.id] else { continue }
+                group.addTask { [weak self] in
+                    let sources = try? await reader.calendars()
+                    if await reader.needsSignIn { await self?.pause(account.id, reader: reader) }
+                    return (account.id, sources)
+                }
             }
             for await (id, sources) in group where generation == self.refreshGeneration && !Task.isCancelled && self.readers[id] != nil {
+                guard !self.needsSignIn.contains(id) else { continue }
                 self.setUnavailable(id, sources == nil)
                 if let sources, self.directSources[id] != sources {
                     self.directSources[id] = sources
-                    self.revision &+= 1
+                    self.selectionChanged()
                 }
             }
         }
@@ -213,6 +226,7 @@ final class MeetingCalendarConnection: ObservableObject {
             for read in retiring { await read.worker.value }
             guard !self.suspended, oldGeneration == self.profileGeneration else { return }
             try self.save(self.accounts.filter { $0.id != account.id })
+            if self.needsSignIn.remove(account.id) != nil { self.persistPausedAccounts() }
             self.settings.meetingCalendarPromptDismissed = false
         } catch {
             guard !self.suspended, oldGeneration == self.profileGeneration else { return }
@@ -246,13 +260,29 @@ final class MeetingCalendarConnection: ObservableObject {
         if failed { self.unavailable.insert(id) } else { self.unavailable.remove(id) }
     }
 
+    private func pause(_ id: UUID, reader: DirectCalendarReader) {
+        guard !self.suspended, self.readers[id] === reader, self.needsSignIn.insert(id).inserted else { return }
+        self.directSources[id] = nil
+        self.unavailable.insert(id)
+        self.persistPausedAccounts()
+        // Retire visible suggestions immediately. Other accounts may still have
+        // useful results in this same read, so do not cancel their workers.
+        self.revision &+= 1
+    }
+
+    private func persistPausedAccounts() {
+        self.settings.defaults.set(self.needsSignIn.map(\.uuidString).sorted(), forKey: Self.pausedKey)
+    }
+
     private func loadAccounts() {
         guard let data = self.settings.defaults.data(forKey: Self.accountsKey),
               let saved = try? JSONDecoder().decode([DirectCalendarAccount].self, from: data),
               Set(saved.map(\.id)).count == saved.count, saved.allSatisfy({ $0.number > 0 && $0.number < Int.max }) else { return }
         self.accounts = saved
+        let paused = Set((self.settings.defaults.stringArray(forKey: Self.pausedKey) ?? []).compactMap(UUID.init(uuidString:)))
+        self.needsSignIn = paused.intersection(saved.map(\.id))
         for account in saved {
-            if account.removalPending { self.unavailable.insert(account.id) }
+            if account.removalPending || self.needsSignIn.contains(account.id) { self.unavailable.insert(account.id) }
             self.readers[account.id] = self.makeReader(account, self.clients[account.provider])
         }
     }
@@ -262,7 +292,7 @@ final class MeetingCalendarConnection: ObservableObject {
         self.settings.defaults.set(data, forKey: Self.accountsKey)
         guard self.settings.defaults.data(forKey: Self.accountsKey) == data else { throw AccountError.invalidState }
         self.accounts = accounts
-        self.revision &+= 1
+        self.selectionChanged()
     }
 
     private var profileGeneration = UUID()
@@ -271,11 +301,12 @@ final class MeetingCalendarConnection: ObservableObject {
         self.suspended = true
         self.profileGeneration = UUID()
         self.refreshGeneration &+= 1
-        self.revision &+= 1
+        self.selectionChanged()
         self.pending?.cancel()
         self.accounts = []
         self.directSources = [:]
         self.unavailable = []
+        self.needsSignIn = []
         self.calendars = []
         self.hasLoaded = false
         let retiring = self.reads.values
@@ -291,7 +322,7 @@ final class MeetingCalendarConnection: ObservableObject {
         self.suspended = false
         self.access = self.provider.access()
         self.loadAccounts()
-        self.revision &+= 1
+        self.selectionChanged()
     }
 
     func next(from now: Date, until end: Date) async -> MeetingInviteSummary? {
@@ -300,7 +331,7 @@ final class MeetingCalendarConnection: ObservableObject {
     }
 
     private nonisolated enum ReadUpdate: Sendable {
-        case calendar(DirectCalendarReader.Result)
+        case calendar(UUID?, DirectCalendarReader.Result)
         case completed(UUID, Bool)
     }
 
@@ -319,7 +350,9 @@ final class MeetingCalendarConnection: ObservableObject {
 
     private var reads = [UUID: Read]()
 
-    private func cancelReads() {
+    private func selectionChanged() {
+        self.selectionGeneration &+= 1
+        self.revision &+= 1
         for read in self.reads.values { read.cancel() }
     }
 
@@ -328,9 +361,9 @@ final class MeetingCalendarConnection: ObservableObject {
         let deadline = ContinuousClock.now.advanced(by: forPrompt ? .seconds(3) : .seconds(15))
         let excluded = self.settings.meetingCalendarDisabledIDs
         let apple = self.appleConnected
-        let generation = self.revision
+        let generation = self.selectionGeneration
         let provider = self.provider
-        let sources = self.accounts.filter { !$0.selection.isEmpty && !$0.removalPending }
+        let sources = self.activeAccounts.filter { !$0.selection.isEmpty }
         guard apple || !sources.isEmpty else { return [] }
         let readers = self.readers
         let id = UUID()
@@ -342,16 +375,17 @@ final class MeetingCalendarConnection: ObservableObject {
                         guard !Task.isCancelled else { return }
                         let events = provider.events(from: start, to: end, excludingCalendarIDs: excluded, forPrompt: !forRecording)
                         if !Task.isCancelled, ContinuousClock.now < deadline {
-                            output.yield(.calendar(.init(events: events)))
+                            output.yield(.calendar(nil, .init(events: events)))
                         }
                     }
                 }
                 for account in sources {
                     guard let reader = readers[account.id] else { continue }
-                    group.addTask {
+                    group.addTask { [weak self] in
                         let complete = await reader.events(selected: account.selection, from: start, to: end) { batch in
-                            if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.calendar(batch)) }
+                            if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.calendar(account.id, batch)) }
                         }
+                        if await reader.needsSignIn { await self?.pause(account.id, reader: reader) }
                         if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.completed(account.id, complete)) }
                     }
                 }
@@ -365,15 +399,13 @@ final class MeetingCalendarConnection: ObservableObject {
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             read.cancel()
         }
-        var events = [MeetingCalendarEvent]()
-        var superseded = Set<String>()
+        var batches = [(UUID?, DirectCalendarReader.Result)]()
         var unavailable = Set(sources.map(\.id))
         for await update in stream {
-            guard !Task.isCancelled, generation == self.revision, !self.suspended else { break }
+            guard !Task.isCancelled, generation == self.selectionGeneration, !self.suspended else { break }
             switch update {
-            case let .calendar(batch):
-                events.append(contentsOf: batch.events)
-                superseded.formUnion(batch.superseded)
+            case let .calendar(account, batch):
+                batches.append((account, batch))
             case let .completed(account, complete):
                 if complete { unavailable.remove(account) }
             }
@@ -381,22 +413,31 @@ final class MeetingCalendarConnection: ObservableObject {
         timer.cancel()
         read.cancel()
         await timer.value
-        guard !Task.isCancelled, self.revision == generation, self.appleConnected == apple,
+        guard !Task.isCancelled, self.selectionGeneration == generation, self.appleConnected == apple,
               excluded == self.settings.meetingCalendarDisabledIDs else { return [] }
-        for account in sources { self.setUnavailable(account.id, unavailable.contains(account.id)) }
+        for account in sources where !self.needsSignIn.contains(account.id) {
+            self.setUnavailable(account.id, unavailable.contains(account.id))
+        }
+        var events = [MeetingCalendarEvent]()
+        var superseded = Set<String>()
+        for (account, batch) in batches {
+            if let account, self.needsSignIn.contains(account) { continue }
+            events.append(contentsOf: batch.events)
+            superseded.formUnion(batch.superseded)
+        }
         return MeetingCalendarSnapshot.merge(events, excluding: excluded, order: self.settings.meetingCalendarOrder, superseded: superseded)
     }
 }
 
 extension MeetingCalendarConnection: MeetingRecordingCalendarProviding {
     var recordingCalendarEnabled: Bool {
-        !self.suspended && (self.appleConnected || self.accounts.contains { !$0.removalPending && !$0.selection.isEmpty })
+        !self.suspended && (self.appleConnected || self.activeAccounts.contains { !$0.selection.isEmpty })
     }
 
     func acceptsRecordingEvent(_ event: MeetingCalendarEvent) -> Bool {
         guard !self.suspended, event.canImport(excluding: self.settings.meetingCalendarDisabledIDs) else { return false }
         if !event.isDirectInvitation { return self.appleConnected }
-        return self.accounts.contains { !$0.removalPending && $0.selection.contains(event.calendarID) }
+        return self.activeAccounts.contains { $0.selection.contains(event.calendarID) }
     }
 
     /// Network reads only run beside active capture. Reprocessing old recordings or
@@ -405,7 +446,7 @@ extension MeetingCalendarConnection: MeetingRecordingCalendarProviding {
         from start: Date, to end: Date, finishing: Bool, excluding _: Set<String>, order _: [String]
     ) async -> (events: [MeetingCalendarEvent], order: [String])? {
         guard self.recordingCalendarEnabled, !Task.isCancelled else { return nil }
-        let version = self.revision
+        let version = self.selectionGeneration
         let disabled = self.settings.meetingCalendarDisabledIDs
         let order = self.settings.meetingCalendarOrder
         // A partial local re-read would resurrect cancelled or moved copies
@@ -416,12 +457,12 @@ extension MeetingCalendarConnection: MeetingRecordingCalendarProviding {
             let local = await self.provider.recordingInvitations(
                 from: start, to: end, finishing: finishing, excluding: disabled, order: order
             )
-            guard !Task.isCancelled, self.appleConnected, self.revision == version,
+            guard !Task.isCancelled, self.appleConnected, self.selectionGeneration == version,
                   disabled == self.settings.meetingCalendarDisabledIDs else { return nil }
             return local
         }
         let events = await self.invitations(from: start, to: end, forPrompt: true, forRecording: true)
-        guard !Task.isCancelled, self.revision == version, self.recordingCalendarEnabled,
+        guard !Task.isCancelled, self.selectionGeneration == version, self.recordingCalendarEnabled,
               disabled == self.settings.meetingCalendarDisabledIDs else { return nil }
         return (events.filter(self.acceptsRecordingEvent), order)
     }

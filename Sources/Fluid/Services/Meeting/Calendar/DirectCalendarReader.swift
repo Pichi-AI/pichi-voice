@@ -38,6 +38,7 @@ actor DirectCalendarReader {
     private var catalogTask: CalendarFlight<[MeetingCalendarSource]>?
     private var refreshTask: CalendarFlight<DirectCalendarGrant>?
     private var stopped = false
+    private(set) var needsSignIn = false
 
     init(account: DirectCalendarAccount, client: DirectCalendarClient?, credentials: any DirectCalendarCredentials, http: any AccountHTTPRequesting) {
         self.client = client
@@ -46,8 +47,17 @@ actor DirectCalendarReader {
     }
 
     private func checkActive() throws {
+        if self.needsSignIn { throw AccountError.reauthenticationRequired }
         guard !self.stopped, !self.api.account.removalPending else { throw CancellationError() }
         try Task.checkCancellation()
+    }
+
+    /// A rejected account is inert until the user disconnects it. Keep the credential
+    /// for that explicit action because the shared transport also maps HTTP 400 here.
+    private func pauseAfterRejection() async {
+        guard !self.stopped, !Task.isCancelled else { return }
+        self.needsSignIn = true
+        try? await self.stop(removing: false)
     }
 
     func connect(browser: any AccountBrowserAuthenticating) async throws -> [MeetingCalendarSource] {
@@ -71,7 +81,8 @@ actor DirectCalendarReader {
         if let refreshTask { return try await refreshTask.value().access }
         let grant = try self.credentials.read()
         guard grant.clientID == client.clientID else { throw AccountError.reauthenticationRequired }
-        if grant.expires.timeIntervalSinceNow > 60 { return grant.access }
+        let renewable = client.provider != .yandex && grant.refresh?.isEmpty == false
+        if grant.expires.timeIntervalSinceNow > (renewable ? 60 : 0) { return grant.access }
         let task = CalendarFlight(Task {
             let fresh = try await client.refresh(grant, http: self.api.http)
             try self.checkActive()
@@ -85,11 +96,16 @@ actor DirectCalendarReader {
 
     func calendars() async throws -> [MeetingCalendarSource] {
         try self.checkActive()
-        if let catalogTask { return try await catalogTask.value() }
-        let task = CalendarFlight(Task { try await self.loadCatalog() })
-        self.catalogTask = task
-        defer { self.catalogTask = nil }
-        return try await task.value()
+        do {
+            if let catalogTask { return try await catalogTask.value() }
+            let task = CalendarFlight(Task { try await self.loadCatalog() })
+            self.catalogTask = task
+            defer { self.catalogTask = nil }
+            return try await task.value()
+        } catch AccountError.reauthenticationRequired {
+            await self.pauseAfterRejection()
+            throw AccountError.reauthenticationRequired
+        }
     }
 
     private func loadCatalog() async throws -> [MeetingCalendarSource] {
@@ -106,6 +122,7 @@ actor DirectCalendarReader {
         var events = [MeetingCalendarEvent]()
         var superseded = Set<String>()
         var failed = false
+        var authorizationRejected = false
     }
 
     /// Publish each completed calendar as soon as its pages are validated. Limit
@@ -124,14 +141,17 @@ actor DirectCalendarReader {
             let token = try await self.token()
             try self.checkActive()
             let api = self.api
-            return await withTaskGroup(of: Result.self) { group in
+            return await withTaskGroup(of: Result?.self) { group in
                 var complete = calendars.count == selected.count
+                var checkedAccount = false
                 var entries = calendars.makeIterator()
                 func enqueue(_ entry: DirectCalendarEntry) {
                     group.addTask {
                         do {
                             try Task.checkCancellation()
                             return try await api.events(calendar: entry, from: start, to: end, token: token)
+                        } catch AccountError.reauthenticationRequired {
+                            return Result(failed: true, authorizationRejected: true)
                         } catch { return Result(failed: true) }
                     }
                 }
@@ -140,12 +160,26 @@ actor DirectCalendarReader {
                 }
                 for await batch in group {
                     guard !self.stopped, !Task.isCancelled else { group.cancelAll(); return false }
+                    guard let batch else { continue }
+                    if !batch.failed { checkedAccount = true }
+                    if batch.authorizationRejected, !checkedAccount {
+                        // One malformed events query must not disable an account. The
+                        // catalog check must not hold up results from another calendar.
+                        checkedAccount = true
+                        group.addTask {
+                            _ = try? await self.calendars()
+                            return nil
+                        }
+                    }
                     if batch.failed { complete = false }
                     publish(batch)
                     if let entry = entries.next() { enqueue(entry) }
                 }
                 return complete
             }
+        } catch AccountError.reauthenticationRequired {
+            await self.pauseAfterRejection()
+            return false
         } catch { return false }
     }
 
