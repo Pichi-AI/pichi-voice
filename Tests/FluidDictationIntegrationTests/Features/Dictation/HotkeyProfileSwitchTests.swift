@@ -18,10 +18,14 @@ final class HotkeyProfileSwitchTests: XCTestCase {
 
     func testHostedManagersNeverInstallSessionWideKeyboardListeners() async throws {
         let manager = GlobalHotkeyManager(
-            asrService: ASRService(), primaryShortcuts: [self.previous],
-            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []), commandModeShortcut: nil,
-            rewriteModeShortcut: self.previousEdit, promptModeShortcutEnabled: false,
-            commandModeShortcutEnabled: false, rewriteModeShortcutEnabled: false
+            asrService: ASRService(),
+            primaryShortcuts: [self.previous],
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []),
+            commandModeShortcut: nil,
+            rewriteModeShortcut: self.previousEdit,
+            promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false,
+            rewriteModeShortcutEnabled: false
         )
         XCTAssertEqual(manager.listenerStatus, .unavailable)
         manager.reinitialize()
