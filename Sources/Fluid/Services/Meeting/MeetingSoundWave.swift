@@ -90,7 +90,11 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
                     continuous = false
                     continue
                 }
-                tolerance = 1 / rate + 1.0 / 48_000
+                // A mix with rate conversion can trim filter delay (six 16 kHz
+                // samples in the 16/48 kHz fixture). Allow at most one millisecond
+                // for a mix and never an entire visible interval.
+                let precision = tracks.count == 1 ? 1 / rate + 1.0 / 48_000 : 0.001
+                tolerance = min(precision, duration / Double(self.steps) / 2)
                 if origin > through + tolerance { continuous = false }
                 through = max(through, origin + Double(buffer.numSamples) / rate)
                 guard clock.now - began > .milliseconds(200) else { continue }
