@@ -2765,8 +2765,7 @@ private struct MeetingSetupCanvas: View {
                         }
                     }
                     MeetingVideoSwitch(
-                        draft: self.draft,
-                        application: self.resolvedApplication?.identity,
+                        mode: self.draft.mode,
                         isStarting: self.isStarting,
                         pageOffersScreenAccess: self.readiness.showScreenRecordingSettingsAction
                     )

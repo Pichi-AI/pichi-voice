@@ -3,13 +3,12 @@ import ApplicationServices
 import SwiftUI
 
 enum MeetingVideoHint: String {
-    case protected, screenAccess, accessibility, source, retention, reminder
+    case protected, screenAccess, accessibility, retention, reminder
 
     init(
         isProtected: Bool,
         needsScreenAccess: Bool,
         isAccessibilityAllowed: Bool,
-        canRecordSource: Bool,
         retentionPolicy: MeetingAudioRetentionPolicy
     ) {
         if isProtected {
@@ -18,8 +17,6 @@ enum MeetingVideoHint: String {
             self = .screenAccess
         } else if !isAccessibilityAllowed {
             self = .accessibility
-        } else if !canRecordSource {
-            self = .source
         } else {
             self = retentionPolicy == .afterTranscription ? .retention : .reminder
         }
@@ -30,18 +27,9 @@ enum MeetingVideoHint: String {
         case .protected: "Protected meetings are recorded without video."
         case .screenAccess: "Video needs Screen Recording access."
         case .accessibility: "Video needs Accessibility access."
-        case .source: "Video works only with the Zoom app for now."
         case .retention: "The video is deleted after transcription."
-        case .reminder: "Records the Zoom window. Tell the participants."
+        case .reminder: "Tell the participants about the video recording."
         }
-    }
-}
-
-extension MeetingTranscriptionSetupDraft {
-    func canRecordVideo(of application: MeetingApplicationIdentity?) -> Bool {
-        let chosen = self.selectedApplicationBundleIdentifier.map { MeetingApplicationIdentity(bundleIdentifier: $0, displayName: $0) }
-        guard self.applicationAudioScope == .selectedApplication, let source = application ?? chosen else { return true }
-        return MeetingVideoWindowSelector(application: source, modules: MeetingCommunicationModuleHost.snapshot).canFindWindow
     }
 }
 
@@ -53,43 +41,51 @@ extension SettingsStore {
     }
 }
 
+nonisolated struct MeetingVideoAccess {
+    var makeScreenAccess: @MainActor () -> DictationScreenPermissionController = { DictationScreenPermissionController() }
+    var checkAccessibility: @MainActor () -> Bool = { AXIsProcessTrusted() }
+    var openAccessibilitySettings: @MainActor () -> Void = {
+        if let url = DeliveryFailureOverlayController.accessibilitySettingsURL { NSWorkspace.shared.open(url) }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var meetingVideoAccess = MeetingVideoAccess()
+}
+
 struct MeetingVideoSwitch: View {
-    let draft: MeetingTranscriptionSetupDraft
-    let application: MeetingApplicationIdentity?
+    let mode: MeetingCaptureMode
     let isStarting: Bool
     let pageOffersScreenAccess: Bool
+    var settings: SettingsStore = .shared
 
-    @Environment(\.theme) private var theme
-    @ObservedObject private var settings: SettingsStore
-    @StateObject private var screenAccess: DictationScreenPermissionController
-    @State private var isAccessibilityAllowed = true
-    private let checkAccessibility: @MainActor () -> Bool
-    private let openAccessibilitySettings: @MainActor () -> Void
-
-    init(
-        draft: MeetingTranscriptionSetupDraft,
-        application: MeetingApplicationIdentity?,
-        isStarting: Bool,
-        pageOffersScreenAccess: Bool,
-        settings: SettingsStore? = nil,
-        screenAccess: DictationScreenPermissionController? = nil,
-        checkAccessibility: @escaping @MainActor () -> Bool = { AXIsProcessTrusted() },
-        openAccessibilitySettings: @escaping @MainActor () -> Void = {
-            if let url = DeliveryFailureOverlayController.accessibilitySettingsURL { NSWorkspace.shared.open(url) }
-        }
-    ) {
-        self.draft = draft
-        self.application = application
-        self.isStarting = isStarting
-        self.pageOffersScreenAccess = pageOffersScreenAccess
-        self.settings = settings ?? .shared
-        self._screenAccess = StateObject(wrappedValue: screenAccess ?? DictationScreenPermissionController())
-        self.checkAccessibility = checkAccessibility
-        self.openAccessibilitySettings = openAccessibilitySettings
-    }
+    @Environment(\.meetingVideoAccess) private var access
 
     var body: some View {
-        if self.draft.mode.capturesComputerAudio {
+        MeetingVideoSwitchContent(
+            mode: self.mode,
+            isStarting: self.isStarting,
+            pageOffersScreenAccess: self.pageOffersScreenAccess,
+            access: self.access,
+            settings: self.settings,
+            screenAccess: self.access.makeScreenAccess()
+        )
+    }
+}
+
+private struct MeetingVideoSwitchContent: View {
+    let mode: MeetingCaptureMode
+    let isStarting: Bool
+    let pageOffersScreenAccess: Bool
+    let access: MeetingVideoAccess
+    @ObservedObject var settings: SettingsStore
+    @StateObject var screenAccess: DictationScreenPermissionController
+
+    @Environment(\.theme) private var theme
+    @State fileprivate var isAccessibilityAllowed = true
+
+    var body: some View {
+        if self.mode.capturesComputerAudio {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 Toggle("Record video", isOn: self.$settings.meetingVideoEnabled)
                     .fluidSwitch()
@@ -118,7 +114,6 @@ struct MeetingVideoSwitch: View {
             isProtected: self.settings.nextMeetingIsProtected,
             needsScreenAccess: !self.screenAccess.isAllowed && !self.pageOffersScreenAccess,
             isAccessibilityAllowed: self.isAccessibilityAllowed,
-            canRecordSource: self.draft.canRecordVideo(of: self.application),
             retentionPolicy: self.settings.meetingAudioRetentionPolicy
         )
     }
@@ -138,17 +133,17 @@ struct MeetingVideoSwitch: View {
             .disabled(self.screenAccess.isRequesting)
             .accessibilityIdentifier("meeting.setup.video.allow-screen")
         case .accessibility:
-            Button("Open Accessibility Settings", action: self.openAccessibilitySettings)
+            Button("Open Accessibility Settings", action: self.access.openAccessibilitySettings)
                 .fluidAction()
                 .accessibilityIdentifier("meeting.setup.video.allow-accessibility")
-        case .protected, .source, .retention, .reminder:
+        case .protected, .retention, .reminder:
             EmptyView()
         }
     }
 
     private func refreshAccess() async {
         guard self.settings.meetingVideoEnabled else { return self.screenAccess.cancel() }
-        self.isAccessibilityAllowed = self.checkAccessibility()
+        self.isAccessibilityAllowed = self.access.checkAccessibility()
         await self.screenAccess.refresh()
     }
 }

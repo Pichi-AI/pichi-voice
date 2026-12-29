@@ -1230,14 +1230,15 @@ final class MeetingVideoRecorderTests: XCTestCase {
         let meeting = try await VideoMeeting(self, isEnabled: settings.meetingVideoEnabled)
         let host = PichiMeetingUIHost(
             MeetingVideoSwitch(
-                draft: .init(defaults: .unconfigured, autoDetectEnabled: false, browserDetectionEnabled: false, fallbackLanguageCode: "ru"),
-                application: nil,
+                mode: .onlineCall,
                 isStarting: false,
                 pageOffersScreenAccess: false,
-                settings: settings,
-                screenAccess: .init(check: { true }, request: { false }),
+                settings: settings
+            )
+            .environment(\.meetingVideoAccess, .init(
+                makeScreenAccess: { .init(check: { true }, request: { false }) },
                 checkAccessibility: { true }
-            ),
+            )),
             size: NSSize(width: 664, height: 500)
         )
         defer { host.close() }

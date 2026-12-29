@@ -92300,23 +92300,6 @@
         }
       }
     },
-    "Video works only with the Zoom app for now.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Video works only with the Zoom app for now."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Видео пока только из приложения Zoom."
-          }
-        }
-      }
-    },
     "The video is deleted after transcription.": {
       "extractionState": "manual",
       "localizations": {
@@ -92334,19 +92317,19 @@
         }
       }
     },
-    "Records the Zoom window. Tell the participants.": {
+    "Tell the participants about the video recording.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Records the Zoom window. Tell the participants."
+            "value": "Tell the participants about the video recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пишется окно Zoom. Предупредите участников."
+            "value": "Предупредите участников о записи видео."
           }
         }
       }

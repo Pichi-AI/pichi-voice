@@ -8,9 +8,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
     private let videoSwitch = "meeting.setup.video"
     private let allowScreen = "meeting.setup.video.allow-screen"
     private let allowAccessibility = "meeting.setup.video.allow-accessibility"
-    private let hints: [MeetingVideoHint] = [.protected, .screenAccess, .accessibility, .source, .retention, .reminder]
-    private let zoom = MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 1, displayName: "Zoom")
-    private let chrome = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 2, displayName: "Google Chrome")
+    private let hints: [MeetingVideoHint] = [.protected, .screenAccess, .accessibility, .retention, .reminder]
 
     override func setUp() async throws {
         try await super.setUp()
@@ -19,7 +17,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
     func testSwitchedOffNoAccessIsCheckedAndNothingIsSaid() async throws {
         let access = VideoAccess(), settings = try self.makeSettings(isOn: false, .afterTranscription)
-        let host = self.show(access, settings, self.draft(self.chrome))
+        let host = self.show(access, settings)
         defer { host.close() }
         await self.wait(for: self.videoSwitch, in: host)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -31,8 +29,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
     func testOneLineIsShownAndTheMostImportantFirst() async throws {
         let access = VideoAccess(), settings = try self.makeSettings(isOn: true, .afterTranscription)
-        let page = SwitchPage(self.draft(self.chrome))
-        let host = self.show(access, settings, page)
+        let host = self.show(access, settings)
         defer { host.close() }
         await self.wait(for: .screenAccess, in: host)
 
@@ -42,12 +39,9 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
         access.allow(screen: true, accessibility: true)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        await self.wait(for: .source, in: host)
+        await self.wait(for: .retention, in: host)
         XCTAssertFalse(self.isShown(self.allowScreen, in: host))
         XCTAssertFalse(self.isShown(self.allowAccessibility, in: host))
-
-        page.draft = self.draft(self.zoom)
-        await self.wait(for: .retention, in: host)
 
         settings.meetingAudioRetentionPolicy = .days7
         await self.wait(for: .reminder, in: host)
@@ -60,7 +54,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
     func testMissingAccessIsNamedOneAtATimeAndItsButtonLeadsToIt() async throws {
         let access = VideoAccess(), settings = try self.makeSettings(isOn: false)
-        let host = self.show(access, settings, self.draft(self.zoom))
+        let host = self.show(access, settings)
         defer { host.close() }
         await self.wait(for: self.videoSwitch, in: host)
         try self.press(self.videoSwitch, in: host)
@@ -89,7 +83,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
     }
 
     func testScreenAccessIsLeftToThePageThatOffersIt() async throws {
-        let access = VideoAccess(), page = SwitchPage(self.draft(self.zoom))
+        let access = VideoAccess(), page = SwitchPage()
         page.offersScreenAccess = true
         let host = self.show(access, try self.makeSettings(isOn: true), page)
         defer { host.close() }
@@ -109,7 +103,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
         for (name, turn) in protections {
             let access = VideoAccess(), settings = try self.makeSettings(isOn: true)
             XCTAssertFalse(settings.nextMeetingIsProtected, name)
-            let host = self.show(access, settings, self.draft(self.zoom))
+            let host = self.show(access, settings)
             defer { host.close() }
             await self.wait(for: .screenAccess, in: host)
             turn(settings, true)
@@ -122,7 +116,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
     func testAccessIsCheckedAgainOnlyOnReturnToTheApp() async throws {
         let access = VideoAccess()
-        let host = self.show(access, try self.makeSettings(isOn: true), self.draft(self.zoom))
+        let host = self.show(access, try self.makeSettings(isOn: true))
         defer { host.close() }
         await self.wait(for: .screenAccess, in: host)
         let checks = access.checks
@@ -133,21 +127,6 @@ final class MeetingVideoSwitchTests: XCTestCase {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         await self.wait(for: .reminder, in: host)
         XCTAssertEqual(access.requests, 0)
-    }
-
-    func testOnlySourcesWithVideoAreFit() {
-        XCTAssertTrue(self.draft(self.zoom).canRecordVideo(of: self.zoom))
-        XCTAssertFalse(self.draft(self.chrome).canRecordVideo(of: self.chrome))
-        XCTAssertFalse(self.draft(self.chrome).canRecordVideo(of: nil), "The chosen program is closed")
-
-        var systemAudio = self.draft(self.chrome)
-        systemAudio.chooseSystemAudio()
-        XCTAssertTrue(systemAudio.canRecordVideo(of: nil))
-
-        let automatic = self.draft(nil)
-        XCTAssertTrue(automatic.canRecordVideo(of: nil))
-        XCTAssertTrue(automatic.canRecordVideo(of: self.zoom))
-        XCTAssertFalse(automatic.canRecordVideo(of: self.chrome), "A detected call in the browser gets no video")
     }
 
     func testEveryLineIsTranslated() {
@@ -161,8 +140,8 @@ final class MeetingVideoSwitchTests: XCTestCase {
         self.keepSharedSetting()
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
-        let page = SwitchPage(self.draft(nil))
-        let host = PichiMeetingUIHost(SetupPage(page: page), size: NSSize(width: 520, height: 820))
+        let page = SwitchPage()
+        let host = PichiMeetingUIHost(SetupPage(page: page, access: VideoAccess()), size: NSSize(width: 520, height: 820))
         defer { host.close() }
         await self.wait(for: self.videoSwitch, in: host)
         let frame = host.window.convertFromScreen(
@@ -191,6 +170,22 @@ final class MeetingVideoSwitchTests: XCTestCase {
         XCTAssertTrue(SettingsStore.shared.meetingVideoEnabled, "A meeting in person does not change the choice")
     }
 
+    func testPageWithItsOwnScreenAccessButtonHidesOurs() async throws {
+        self.keepSharedSetting(isOn: true)
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let access = VideoAccess(), page = SwitchPage()
+        access.allow(screen: false, accessibility: true)
+        let host = PichiMeetingUIHost(SetupPage(page: page, access: access), size: NSSize(width: 520, height: 820))
+        defer { host.close() }
+        await self.wait(for: .screenAccess, in: host)
+        XCTAssertTrue(self.isShown(self.allowScreen, in: host))
+
+        page.offersScreenAccess = true
+        await self.wait(for: .reminder, in: host)
+        XCTAssertFalse(self.isShown(self.allowScreen, in: host))
+    }
+
     func testEveryAbsenceHasItsOwnReason() {
         let absences: [MeetingVideoAbsence] = [
             .protectedMeeting, .noComputerAudio, .screenAccessDenied, .accessibilityDenied, .windowNotFound,
@@ -203,11 +198,15 @@ final class MeetingVideoSwitchTests: XCTestCase {
     // MARK: - Page
 
     private final class SwitchPage: ObservableObject {
-        @Published var draft: MeetingTranscriptionSetupDraft
+        @Published var draft = MeetingTranscriptionSetupDraft(
+            defaults: .unconfigured,
+            autoDetectEnabled: false,
+            browserDetectionEnabled: false,
+            fallbackLanguageCode: "ru"
+        )
         @Published var isStarting = false
         @Published var offersScreenAccess = false
         var starts = 0
-        init(_ draft: MeetingTranscriptionSetupDraft) { self.draft = draft }
     }
 
     private struct HostedSwitch: View {
@@ -217,20 +216,18 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
         var body: some View {
             MeetingVideoSwitch(
-                draft: self.page.draft,
-                application: nil,
+                mode: self.page.draft.mode,
                 isStarting: self.page.isStarting,
                 pageOffersScreenAccess: self.page.offersScreenAccess,
-                settings: self.settings,
-                screenAccess: self.access.controller,
-                checkAccessibility: { self.access.checkAccessibility() },
-                openAccessibilitySettings: { self.access.accessibilityOpened += 1 }
+                settings: self.settings
             )
+            .environment(\.meetingVideoAccess, self.access.environment)
         }
     }
 
     private struct SetupPage: View {
         @ObservedObject var page: SwitchPage
+        let access: VideoAccess
         let notes = MeetingNotesModel { _, _ in throw CancellationError() }
 
         var body: some View {
@@ -239,7 +236,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
                 state: .setup(isStarting: self.page.isStarting, recentSession: nil),
                 applications: [],
                 microphones: [],
-                readiness: .checking,
+                readiness: self.readiness,
                 errorMessage: nil,
                 notes: self.notes,
                 onStart: { self.page.starts += 1 },
@@ -260,26 +257,19 @@ final class MeetingVideoSwitchTests: XCTestCase {
                 isRetrying: false,
                 onCloseSelection: nil
             )
+            .environment(\.meetingVideoAccess, self.access.environment)
+        }
+
+        private var readiness: MeetingSetupReadiness {
+            var readiness = MeetingSetupReadiness.checking
+            readiness.isCheckingSources = false
+            readiness.showScreenRecordingSettingsAction = self.page.offersScreenAccess
+            return readiness
         }
     }
 
-    private func draft(_ application: MeetingApplicationIdentity?) -> MeetingTranscriptionSetupDraft {
-        var draft = MeetingTranscriptionSetupDraft(
-            defaults: .unconfigured,
-            autoDetectEnabled: false,
-            browserDetectionEnabled: false,
-            fallbackLanguageCode: "ru"
-        )
-        draft.chooseApplication(application)
-        return draft
-    }
-
-    private func show(_ access: VideoAccess, _ settings: SettingsStore, _ draft: MeetingTranscriptionSetupDraft) -> PichiMeetingUIHost {
-        self.show(access, settings, SwitchPage(draft))
-    }
-
-    private func show(_ access: VideoAccess, _ settings: SettingsStore, _ page: SwitchPage) -> PichiMeetingUIHost {
-        PichiMeetingUIHost(HostedSwitch(page: page, access: access, settings: settings), size: NSSize(width: 420, height: 300))
+    private func show(_ access: VideoAccess, _ settings: SettingsStore, _ page: SwitchPage? = nil) -> PichiMeetingUIHost {
+        PichiMeetingUIHost(HostedSwitch(page: page ?? SwitchPage(), access: access, settings: settings), size: NSSize(width: 420, height: 300))
     }
 
     private func shownHints(in host: PichiMeetingUIHost) -> [MeetingVideoHint] {
@@ -317,10 +307,10 @@ final class MeetingVideoSwitchTests: XCTestCase {
         return SettingsStore(defaults: defaults, initializeDesktop: false)
     }
 
-    private func keepSharedSetting() {
+    private func keepSharedSetting(isOn: Bool = false) {
         let defaults = SettingsStore.shared.defaults, key = SettingsStore.Keys.meetingVideoEnabled
         let saved = defaults.object(forKey: key)
-        defaults.removeObject(forKey: key)
+        defaults.set(isOn, forKey: key)
         self.addTeardownBlock { @MainActor in
             if let saved { defaults.set(saved, forKey: key) } else { defaults.removeObject(forKey: key) }
         }
@@ -381,7 +371,15 @@ private final class VideoAccess {
         self.isAccessibilityAllowed = accessibility
     }
 
-    func checkAccessibility() -> Bool {
+    var environment: MeetingVideoAccess {
+        .init(
+            makeScreenAccess: { self.controller },
+            checkAccessibility: { self.checkAccessibility() },
+            openAccessibilitySettings: { self.accessibilityOpened += 1 }
+        )
+    }
+
+    private func checkAccessibility() -> Bool {
         self.accessibilityChecks += 1
         return self.isAccessibilityAllowed
     }
