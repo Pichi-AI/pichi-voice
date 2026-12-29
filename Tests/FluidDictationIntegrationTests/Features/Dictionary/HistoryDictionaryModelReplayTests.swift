@@ -434,6 +434,73 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertFalse(again)
     }
 
+    func testUndoDuringARejectedReplacementStillRemovesTheOldSample() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let result = try await self.save("parakeet-v3")
+        let previous = try XCTUnwrap(result)
+        let evidence = self.evidence("parakeet-v3")
+        let worker = try XCTUnwrap(self.worker)
+        let failed = expectation(description: "Replacement rejected")
+        var undo: Task<Bool, Error>?
+        XCTAssertTrue(worker.enqueue(entry: other,
+            evidenceID: UUID(),
+            isValid: { true },
+            publishTarget: {
+                // The new sample is on disk, the answer is no, and the user undoes the old one.
+                undo = Task { try await worker.undoSavedCorrection(previous) }
+                return .rejected
+            },
+            didFail: { failed.fulfill() },
+            prepare: { evidence }))
+        await fulfillment(of: [failed], timeout: 3)
+        let undone = try await XCTUnwrap(undo).value
+        XCTAssertTrue(undone)
+        let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertTrue(reloaded.isEmpty)
+    }
+
+    /// The second round starts an Undo while the worker still decides. Neither may wait for the other forever.
+    func testReplacementByAWordThatAlreadyHoldsTheSpeechRetiresTheOldSample() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let kept = UUID()
+        let evidence = self.evidence("parakeet-v3")
+        let worker = try XCTUnwrap(self.worker)
+        let inserted = try await self.store.learnOriginalAudio(
+            entryID: other.id,
+            label: other.replacement,
+            evidenceID: kept,
+            evidence: evidence,
+            capture: .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey),
+            expectedRevision: self.store.revision(for: other.id)
+        )
+        XCTAssertTrue(inserted)
+        for undoes in [false, true] {
+            let first = try await self.save("parakeet-v3")
+            let previous = try XCTUnwrap(first)
+            let completed = expectation(description: "Replacement acknowledged")
+            var receipt: Receipt?
+            var undo: Task<Bool, Error>?
+            XCTAssertTrue(worker.enqueue(entry: other,
+                evidenceID: UUID(),
+                isValid: { true },
+                publishTarget: {
+                    if undoes { undo = Task { try await worker.undoSavedCorrection(previous) } }
+                    return .unchanged
+                },
+                didPersist: { receipt = $0; completed.fulfill() },
+                didFail: { completed.fulfill() },
+                prepare: { evidence }))
+            await fulfillment(of: [completed], timeout: 3)
+            XCTAssertEqual(receipt?.wasAlreadyPresent, true)
+            _ = try await undo?.value
+            let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+            XCTAssertEqual(reloaded.map(\.dictionaryEntryID), [other.id])
+            XCTAssertEqual(reloaded.first?.enrollments.map(\.originalAudioID), [kept])
+        }
+    }
+
     func testWarmupInvalidationCannotSplitPublicationFromItsReceipt() async throws {
         self.settings.customDictionaryEntries = []
         let evidence = self.evidence("parakeet-v3")
