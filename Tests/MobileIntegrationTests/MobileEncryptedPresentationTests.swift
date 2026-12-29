@@ -98,9 +98,13 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             if modelChecks == 1 { firstCheck.fulfill() }
         }, speakerStore: { _ in nil })
         var reads = 0
-        let services = AppServices(store: store, settings: settings,
-            meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account,
-            requiredResources: required, wordDictionary: {
+        let services = AppServices(
+            store: store,
+            settings: settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: required,
+            wordDictionary: {
                 reads += 1
                 return dictionary
             })

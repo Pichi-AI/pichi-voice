@@ -322,6 +322,33 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
     }
 
+    func testRemovedWordCannotBeAnnouncedOrWarmedAfterAnApprovedSave() async {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("synthetic-gigaam")
+        let finished = expectation(description: "The following request saw no valid target")
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                let result = self.worker.publishHistoryTarget(self.entry)
+                self.settings.customDictionaryEntries = []
+                return result
+            },
+            didPublishTarget: { XCTFail("A removed target must not be announced") },
+            didPersist: { _ in XCTFail("A removed word cannot receive an active receipt") },
+            didFail: { XCTFail("Committed work cannot fall back and recreate a removed word") },
+            prepare: { evidence }))
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            prepare: { finished.fulfill(); return nil }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+        XCTAssertTrue(self.warmed.isEmpty)
+    }
+
     func testPreemptedPreparationReturningNilRetriesWithoutFallback() async {
         let evidence = self.evidence("parakeet-v3")
         let finished = expectation(description: "Preempted preparation resolved")

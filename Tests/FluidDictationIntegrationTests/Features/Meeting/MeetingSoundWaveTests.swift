@@ -85,9 +85,11 @@ final class MeetingSoundWaveTests: XCTestCase {
 
     func testAACReadFromInsideAPacketPreservesTheGapOnTheRecordingClock() async throws {
         let url = try self.file(compressed: true)
-        let wave = try await MeetingSoundWave.read(AVURLAsset(url: url), stretches: [
-            .init(position: 0, elapsed: 0.1235, duration: 0.8), .init(position: 1.2, elapsed: 0.9235, duration: 0.8)
-        ], duration: 2) { _ in }
+        let stretches = [
+            MeetingSegmentPlaybackPlan.Stretch(position: 0, elapsed: 0.1235, duration: 0.8),
+            .init(position: 1.2, elapsed: 0.9235, duration: 0.8),
+        ]
+        let wave = try await MeetingSoundWave.read(AVURLAsset(url: url), stretches: stretches, duration: 2) { _ in }
         XCTAssertTrue(wave.isComplete)
         XCTAssertGreaterThan(try XCTUnwrap(wave.powers[200]), 0)
         XCTAssertNil(wave.powers[480])
@@ -108,7 +110,8 @@ final class MeetingSoundWaveTests: XCTestCase {
             let asset = AVURLAsset(url: url), voice = try await asset.loadTracks(withMediaType: .audio)
             let track = try XCTUnwrap(sound.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
             let length = CMTime(seconds: voiceLength, preferredTimescale: 48_000)
-            try track.insertTimeRange(.init(start: .zero, duration: length), of: XCTUnwrap(voice.first),
+            try track.insertTimeRange(.init(start: .zero, duration: length),
+                                      of: XCTUnwrap(voice.first),
                                       at: CMTime(seconds: start, preferredTimescale: 48_000))
         }
         return sound
