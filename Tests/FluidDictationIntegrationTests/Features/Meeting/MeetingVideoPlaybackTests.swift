@@ -99,6 +99,42 @@ final class MeetingVideoPlaybackTests: XCTestCase {
         XCTAssertEqual(brightness, MeetingVideoFixture.brightness(picture), accuracy: 10, "\(second)", line: line)
     }
 
+    private func brightness(givenBy output: AVPlayerItemVideoOutput, at second: Double) async throws -> Int {
+        let given = expectation(description: "The player gives a picture at \(second)")
+        var picture: CVPixelBuffer?
+        let observation = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect().sink { _ in
+            guard picture == nil else { return }
+            picture = output.copyPixelBuffer(forItemTime: CMTime(seconds: second, preferredTimescale: 600), itemTimeForDisplay: nil)
+            if picture != nil { given.fulfill() }
+        }
+        defer { observation.cancel() }
+        await fulfillment(of: [given], timeout: 10)
+        let pixels = try XCTUnwrap(picture)
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        return Int(try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).load(as: UInt8.self))
+    }
+
+    private func damageThirdPicture(of video: URL, isClosed: Bool) async throws {
+        var data = try Data(contentsOf: video)
+        if isClosed {
+            let asset = AVURLAsset(url: video)
+            defer { withExtendedLifetime(asset) {} }
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let time = CMTime(seconds: 2.5, preferredTimescale: 600)
+            let place = try XCTUnwrap(tracks.first?.makeSampleCursor(presentationTimeStamp: time)).currentSampleStorageRange
+            guard place.offset > 0, place.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let bytes = Int(place.offset)..<Int(place.offset + place.length)
+            data.replaceSubrange(bytes, with: Data(repeating: 0xFF, count: bytes.count))
+        } else {
+            let pictures = try XCTUnwrap(data.range(of: Data("mdat".utf8), options: .backwards)).upperBound
+            data = data.prefix(pictures + (data.count - pictures) / 4)
+        }
+        try data.write(to: video)
+        let shown = try? await MeetingVideoFixture.brightness(of: AVURLAsset(url: video), at: 2.5)
+        XCTAssertGreaterThan(abs((shown ?? 0) - MeetingVideoFixture.brightness(2)), 10, "The picture is damaged, closed: \(isClosed)")
+    }
+
     func testPauseOfTheRecordingLeavesPictureAndSoundTogether() async throws {
         let recording = try await self.recording(sound: [0..<4, 8..<12])
         try await MeetingVideoFixture.write(
@@ -150,6 +186,15 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             )
             let heard = try await XCTUnwrap(sound.first).load(.segments)
             XCTAssertFalse(heard.contains { $0.isEmpty })
+
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            ])
+            try XCTUnwrap(player.currentItem).add(output)
+            playback.seek(to: 5)
+            await self.reach(5, in: player)
+            let shown = try await self.brightness(givenBy: output, at: 5)
+            XCTAssertEqual(shown, MeetingVideoFixture.brightness(1), accuracy: 10, "The player shows it too, closed: \(isClosed)")
         }
     }
 
@@ -248,6 +293,31 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             XCTAssertEqual(sound.count, 1, "\(index)")
             XCTAssertTrue(video.isEmpty, "\(index)")
             playback.stop()
+        }
+    }
+
+    func testDamagedPictureDoesNotStopTheSound() async throws {
+        for isClosed in [true, false] {
+            let recording = try await self.recording(sound: [0..<5])
+            try await MeetingVideoFixture.write(in: recording.directory, hostSeconds: 0, isClosed: isClosed)
+            try await self.damageThirdPicture(of: Source.callVideo(in: recording.directory), isClosed: isClosed)
+            let playback = MeetingSegmentPlayback(store: recording.store)
+            defer { playback.stop() }
+            let player = try await self.pausedVideo(of: recording, in: playback)
+            XCTAssertEqual(playback.windowVideo, isClosed ? .completed : .interrupted)
+            let item = try XCTUnwrap(player.currentItem)
+
+            playback.seek(to: 1.5)
+            XCTAssertTrue(playback.setPaused(false), "closed: \(isClosed)")
+            let stopped = expectation(description: "The sound ends, fails or pauses, closed: \(isClosed)")
+            let observation = playback.progress.$isPlaying.first { !$0 }.sink { _ in stopped.fulfill() }
+            defer { observation.cancel() }
+            await fulfillment(of: [stopped], timeout: 15)
+            let outcome = "closed: \(isClosed), at \(item.currentTime().seconds), error: \(String(describing: item.error))"
+            XCTAssertNil(playback.errorMessage, outcome)
+            XCTAssertTrue(playback.hasEnded, outcome)
+            XCTAssertTrue(playback.player === player, outcome)
+            XCTAssertEqual(item.currentTime().seconds, 5, accuracy: 0.1, outcome)
         }
     }
 
