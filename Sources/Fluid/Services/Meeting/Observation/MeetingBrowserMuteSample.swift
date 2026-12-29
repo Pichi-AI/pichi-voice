@@ -46,15 +46,22 @@ nonisolated struct MeetingBrowserMuteSample: Sendable {
     /// Use the same canonical identity as calendar matching. No URL, title,
     /// password, participant name or join token crosses the native transport.
     func matches(_ application: MeetingApplicationIdentity?, moduleID: String?, document: String?) -> Bool {
-        guard application?.bundleIdentifier == "com.google.Chrome", application?.processID == self.pid,
-              moduleID == self.signal.provider, let document, let url = URL(string: document),
+        application?.bundleIdentifier == "com.google.Chrome" && application?.processID == self.pid &&
+            moduleID == self.signal.provider && self.signal.roomTag == self.roomTag && self.signal.room.matches(document: document) == true
+    }
+}
+
+extension MeetingBrowserSignal.Room {
+    /// An absent tag or an unrecognized address does not establish a different room.
+    nonisolated func matches(document: String?) -> Bool? {
+        guard let tag, let document, let url = URL(string: document),
               let link = MeetingCallLink.invitationLink(url), let room = link.room,
-              (link.service == .googleMeet && moduleID == "google-meet") ||
-              (link.service == .yandexTelemost && moduleID == "yandex-telemost")
-        else { return false }
-        let input = [self.signal.session.uuidString.lowercased(), self.signal.provider, room].joined(separator: "\n")
+              (link.service == .googleMeet && self.provider == "google-meet") ||
+              (link.service == .yandexTelemost && self.provider == "yandex-telemost")
+        else { return nil }
+        let input = [self.session.uuidString.lowercased(), self.provider, room].joined(separator: "\n")
         let hash = SHA256.hash(data: Data(input.utf8))
-        return hash.map { String(format: "%02x", $0) }.joined() == self.roomTag
+        return hash.map { String(format: "%02x", $0) }.joined() == tag
     }
 }
 #endif

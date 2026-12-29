@@ -114,6 +114,7 @@ final class MeetingAutoDetector {
         var unregistered = false
         var genericMatch: MeetingGenericCallMatch?
         var verifiedBrowserWindowID: UInt32?
+        var pageRoom: MeetingBrowserSignal.Room?
         var previewSource: Preview?
         var joinedFromPreview = false
     }
@@ -566,7 +567,19 @@ final class MeetingAutoDetector {
         if record.windowEvidenceKey?.hasPrefix("page:") == true {
             return self.browserObservation(for: record.pid) != nil
         }
-        return record.bundleIdentifier != "com.google.Chrome" || self.pageSignals?.evidence(for: record.pid) != .ambiguous
+        guard record.bundleIdentifier == "com.google.Chrome", let source = self.pageSignals else { return true }
+        switch source.evidence(for: record.pid) {
+        case .absent: return true
+        case .ambiguous: return false
+        case let .connected(signal):
+            return self.matchesRoom(signal.room, record: record) != false
+        }
+    }
+
+    private func matchesRoom(_ room: MeetingBrowserSignal.Room, record: CandidateRecord) -> Bool? {
+        guard let key = record.windowEvidenceKey, key.hasPrefix("url:") else { return nil }
+        if let module = record.communicationModuleID, module != room.provider { return false }
+        return self.pageSignals?.matchesRoom(room, document: "https://" + String(key.dropFirst(4)))
     }
 
     /// A browser process may own several documents. Never infer a safe microphone
@@ -578,7 +591,8 @@ final class MeetingAutoDetector {
         case .absent: return false
         case .ambiguous: return true
         case let .connected(signal):
-            return signal.provider != record.communicationModuleID || signal.mute != .unmuted || record.verifiedBrowserWindowID == nil
+            return signal.provider != record.communicationModuleID || signal.mute != .unmuted ||
+                record.verifiedBrowserWindowID == nil || self.matchesRoom(signal.room, record: record) == false
         }
     }
 
@@ -602,6 +616,7 @@ final class MeetingAutoDetector {
             }
             self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
             self.records[pid]?.windowEvidenceKey = nil
+            self.records[pid]?.pageRoom = nil
             self.records[pid]?.windowEvidenceAt = nil
             self.records[pid]?.communicationCallState = ended ? .ended : nil
             self.records[pid]?.communicationModuleID = nil
@@ -614,8 +629,12 @@ final class MeetingAutoDetector {
         }
         guard case let .connected(signal) = evidence,
               MeetingCommunicationModuleHost.snapshot.registration(id: signal.provider) != nil else {
-            if bound { self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
-            return bound
+            if bound, self.records[pid]?.hasLiveWindow == true {
+                self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            }
+            // The old key suppresses duplicate prompts, but has no authority
+            // to prevent an independent read of the current browser window.
+            return false
         }
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
@@ -630,6 +649,7 @@ final class MeetingAutoDetector {
         current.windowEvidenceWindowID = nil
         current.windowEvidenceAt = now
         current.windowEvidenceKey = signal.key
+        current.pageRoom = signal.room
         current.hasLiveWindow = true
         current.windowLostAt = nil
         current.previewSource = nil
@@ -644,13 +664,43 @@ final class MeetingAutoDetector {
         return true
     }
 
+    /// A missing page signal is not a hangup. Keep only the duplicate suppression
+    /// for the same room. A different room must earn its own native episode.
+    private func reconcilePageOffer(previous: String?, current: CandidateRecord) {
+        guard let previous, previous.hasPrefix("page:"), let key = current.windowEvidenceKey,
+              let room = current.pageRoom
+        else { return }
+        let oldKey = "pid:\(current.pid)|\(previous)"
+        let sameRoom = self.matchesRoom(room, record: current)
+        if sameRoom == true, self.watchedRecording?.pid == current.pid,
+           self.watchedRecording?.incarnation == current.incarnation, self.watchedRecording?.browserCallEvidenceKey == previous {
+            self.watchedRecording?.browserCallEvidenceKey = key
+        }
+        self.records[current.pid]?.pageRoom = nil
+        guard var offer = self.episodesByKey.removeValue(forKey: oldKey) else { return }
+        if self.activeConsumedEpisodeKey == oldKey { self.activeConsumedEpisodeKey = nil }
+        // Older signals carry no room fingerprint. Suppress a possible duplicate
+        // on this service without transferring its prompt identity or permission.
+        let withdraw = sameRoom != true && !offer.consumed
+        let oldID = offer.id
+        if sameRoom != false {
+            offer.key = "pid:\(current.pid)|\(key)"
+            if sameRoom == nil {
+                offer.id = UUID()
+                offer.consumed = true
+            }
+            if self.episodesByKey[offer.key] == nil { self.episodesByKey[offer.key] = offer }
+        }
+        if withdraw { self.onEpisodeInvalidated?(oldID) }
+    }
+
     private func pollBrowserTabsIfDue(at now: Date, runGeneration: UInt64, immediate: Bool) async {
         for (pid, record) in self.records where record.tier == .browserTier2 {
             guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
             guard self.needsWindow(record) else { continue }
             // Prefer an independently observed AX call. A page alone can offer setup
-            // but never authorizes capture or selects a source. Do not switch evidence
-            // keys underneath an outstanding prompt.
+            // but never authorizes capture or selects a source. A stale hint
+            // cannot block current controls or prove a browser hangup.
             if record.windowEvidenceKey?.hasPrefix("page:") == true || self.pageSignals?.evidence(for: pid) == .ambiguous {
                 if self.observePage(record, at: now) { continue }
             }
@@ -667,6 +717,8 @@ final class MeetingAutoDetector {
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
             if !immediate { self.lastBrowserPollAt[pid] = now }
+            if record.pageRoom != nil, self.audioQueryUnknown || self.ambiguousOwners.contains(pid) ||
+                (!record.processAudioWasActive && self.watchedRecording?.pid != pid) { continue }
             if url?.callState != .inCall, url?.communicationCallState != .inCall,
                self.observePage(record, at: self.clock.now()) { continue }
             if self.inputListening, url?.communicationModuleID == nil, url?.callState != .ended,
@@ -941,6 +993,7 @@ final class MeetingAutoDetector {
         }
         guard record.processAudioWasActive else { return }
         record.genericMatch = match
+        record.pageRoom = nil
         record.verifiedBrowserWindowID = nil
         record.hasLiveWindow = true
         record.windowLostAt = nil
@@ -1310,12 +1363,14 @@ final class MeetingAutoDetector {
             }
             return
         }
+        let previous = self.records[pid]?.windowEvidenceKey
         let wasLiveWindow = self.records[pid]?.hasLiveWindow == true
         self.records[pid]?.windowEvidenceAt = now
         self.records[pid]?.windowEvidenceKey = "url:\(url.host)\(url.path)"
         self.records[pid]?.verifiedBrowserWindowID = url.verifiedWindowID
         self.records[pid]?.hasLiveWindow = true
         self.records[pid]?.windowLostAt = nil
+        if let current = self.records[pid] { self.reconcilePageOffer(previous: previous, current: current) }
         if !wasLiveWindow {
             DebugLogger.shared.log("window-evidence-found bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
         }
@@ -1774,6 +1829,7 @@ final class MeetingAutoDetector {
                 if record.windowEvidenceKey?.hasPrefix("page:") != true ||
                     now.timeIntervalSince(windowLostAt) >= Self.micReleaseEpisodeEndSeconds {
                     record.windowEvidenceKey = nil
+                    record.pageRoom = nil
                 }
                 record.windowEvidenceWindowID = nil
             }
