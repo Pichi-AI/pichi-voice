@@ -242,9 +242,7 @@ final class AppServices: ObservableObject {
                 return !self.meetingSessionCoordinator.isQuiescent || self.privateProfiles.hasRetainedCaptureStopHandler
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
-                self.launchChores?.cancel(); await self.launchChores?.value
-                self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
-                self.requiredPreparationTask = nil
+                await self.cancelLaunchChores()
                 await self.updateIdlePreparation()
                 await MobileWordDictionary.shared.prepareForProfileTransition()
                 try await PrivateProfileSources.prepare(coordinator: self.meetingSessionCoordinator, asr: self.asr)
@@ -328,7 +326,10 @@ final class AppServices: ObservableObject {
         guard !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
         let profile = PrivateProfileStorage.current
         await meetingSessionCoordinator.ensureRestored()
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return }
+        // The launch and a protected-data notification can both join the same
+        // recovery scan. Only the first to resume owns the remaining startup work.
+        guard !hasRestoredInitialState, PrivateProfileStorage.acceptsNewWork,
+              PrivateProfileStorage.isReadable(profile) else { return }
         hasRestoredInitialState = true
         privacyActivation.restore()
         owesModelCheck = true
@@ -449,6 +450,15 @@ final class AppServices: ObservableObject {
         await speakerPreparation?.retire()
     }
 
+    private func cancelLaunchChores() async {
+        launchChores?.cancel()
+        await launchChores?.value
+        launchChores = nil
+        requiredPreparationTask?.cancel()
+        await requiredPreparationTask?.value
+        requiredPreparationTask = nil
+    }
+
     func shutdownForTermination() async {
         await recordingActivity?.shutdown()
         accountRestorationTask?.cancel(); await accountRestorationTask?.value
@@ -457,8 +467,7 @@ final class AppServices: ObservableObject {
         accountValidationTask = nil
         await cloudPublicationActivation?.shutdown()
         await accountSession.shutdown()
-        launchChores?.cancel()
-        await launchChores?.value
+        await cancelLaunchChores()
         await idlePreparation.shutdown()
         await speakerPreparation?.retire(terminating: true)
         await meetingSessionCoordinator.shutdownForTermination()

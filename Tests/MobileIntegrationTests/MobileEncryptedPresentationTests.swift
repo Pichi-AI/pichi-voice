@@ -92,7 +92,11 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         let settings = SettingsStore(defaults: defaults)
         let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
         let firstCheck = expectation(description: "The guest can check local resources after admission")
-        let required = MobileRequiredResources(prepareSpeech: { firstCheck.fulfill() }, speakerStore: { _ in nil })
+        var modelChecks = 0
+        let required = MobileRequiredResources(prepareSpeech: {
+            modelChecks += 1
+            if modelChecks == 1 { firstCheck.fulfill() }
+        }, speakerStore: { _ in nil })
         var reads = 0
         let services = AppServices(store: store, settings: settings,
             meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account,
@@ -138,9 +142,11 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.hasRestoredAccount)
         XCTAssertEqual(lifetime.mounts, 0, "Opacity must not start private readers before restoration")
         XCTAssertEqual(lifetime.tasks, 0)
-        let launch = Task { await services.signalUIReady() }
-        let notification = Task { await services.protectedDataDidBecomeAvailable() }
-        await Task.yield()
+        let joining = expectation(description: "Both startup paths join the suspended account restoration")
+        joining.expectedFulfillmentCount = 2
+        let launch = Task { @MainActor in joining.fulfill(); await services.signalUIReady() }
+        let notification = Task { @MainActor in joining.fulfill(); await services.protectedDataDidBecomeAvailable() }
+        await fulfillment(of: [joining], timeout: 5)
         XCTAssertFalse(services.hasRestoredAccount)
         await credentials.release()
         await notification.value
@@ -160,6 +166,7 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.privateProfiles.isPrivateDataVisible)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(lifetime.unmounts, 0, "Later concealment must retain the mounted capture controller")
+        XCTAssertEqual(modelChecks, 1, "A concurrent launch must not start a second check after the first finishes")
         #endif
     }
 
