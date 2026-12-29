@@ -230,9 +230,9 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
                 hostTime: host,
                 handler: control.observe
             )
-            func poll(confirm: Bool = false, muted: Bool = false) async {
+            func poll(confirm: Bool = false, muted: Bool = false, frame: Int = 1) async {
                 let read = expectation(description: "Read \(scenario)")
-                probe.configure(confirm ? [42: (muted ? "Turn on microphone" : "Turn off microphone", 1)] : [:])
+                probe.configure(confirm ? [42: (muted ? "Turn on microphone" : "Turn off microphone", frame)] : [:])
                 probe.onRead = { _ in read.fulfill() }
                 observer.requestPoll()
                 await fulfillment(of: [read], timeout: 2)
@@ -266,7 +266,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             case "newMute": source.receive(42, data: page.event(3, "muted"))
             default: XCTFail(scenario)
             }
-            await poll(confirm: true, muted: scenario == "sameRoomMute")
+            await poll(confirm: true, muted: scenario == "sameRoomMute", frame: scenario == "sameRoomMute" ? 2 : 1)
             await poll()
             XCTAssertEqual(states.states, closed, scenario)
             if scenario == "live" || scenario == "sameRoomMute" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
@@ -364,7 +364,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
 
     @MainActor
     func testNativeRecoveryRequiresCurrentBrowserSilenceIncludingV1AndOverflow() async throws {
-        for scenario in ["otherLive", "otherExpired", "overflow", "otherProcess", "beforeWindow"] {
+        for scenario in ["otherLive", "otherExpired", "overflow", "otherProcess", "beforeWindow", "vetoOnly"] {
             let clock = TileBindingClock()
             let origin = mach_absolute_time()
             let host: @Sendable () -> UInt64 = {
@@ -387,12 +387,12 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             source.receive(42, data: page.event(1, "muted", pinned: true))
             let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
             observer.start(browser: initial)
-            func poll(_ label: String) async {
+            func poll(_ label: String, muteOnly: Bool = false) async {
                 // The observer enqueues each result before onRead. The second
                 // request confirms the preceding result ran on this clock.
                 for _ in 0..<2 {
                     let read = expectation(description: "Read \(scenario)")
-                    probe.configure([42: (label, 1)])
+                    probe.configure([42: (label, 1)], muteOnly: muteOnly)
                     probe.onRead = { _ in read.fulfill() }
                     observer.requestPoll()
                     await fulfillment(of: [read], timeout: 2)
@@ -407,7 +407,8 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             }
             await poll("Turn on microphone")
             clock.set(5)
-            for _ in 0..<(scenario == "overflow" ? 24 : 1) where scenario != "beforeWindow" {
+            if scenario == "vetoOnly" { await poll("Turn on microphone", muteOnly: true) }
+            for _ in 0..<(scenario == "overflow" ? 24 : 1) where scenario != "beforeWindow" && scenario != "vetoOnly" {
                 let v1 = Data("""
                 {"version":1,"provider":"microsoft-teams","session":"\(UUID().uuidString)","sequence":1,
                 "phase":"connected","mute":"unmuted","sharing":"unknown","participants":null,"activeSpeakers":null}
@@ -419,7 +420,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             }
             clock.set(11)
             await poll("Turn off microphone")
-            if scenario != "otherProcess" { XCTAssertEqual(states.states, [.muted], scenario) }
+            if scenario != "otherProcess" && scenario != "vetoOnly" { XCTAssertEqual(states.states, [.muted], scenario) }
             if scenario == "otherExpired" || scenario == "overflow" {
                 clock.set(16)
                 XCTAssertEqual(states.states, [.muted], "Expiry alone cannot unmute")

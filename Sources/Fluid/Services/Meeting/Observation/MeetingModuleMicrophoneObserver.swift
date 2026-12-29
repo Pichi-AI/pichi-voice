@@ -247,8 +247,13 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
-            if let page = self.boundPage ?? self.unverifiedMute,
-               !page.matches(bound, moduleID: observation.evidence.moduleID, document: source.documentURL) { return }
+            if let page = self.boundPage ?? self.pendingPage ?? self.unverifiedMute {
+                // A different tab can show the very same room. Do not pin its
+                // AX document while our only evidence predates a competing call.
+                guard page.activity == nil || page.currentPairRevision != nil,
+                      page.matches(bound, moduleID: observation.evidence.moduleID, document: source.documentURL)
+                else { return }
+            }
             self.application = bound
             self.moduleID = observation.evidence.moduleID
             self.windowID = source.windowID
@@ -268,8 +273,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
         }
         if observation.muteOnly {
+            // This cannot establish ownership. A prior confirmation of this exact
+            // document remains valid for a later, fully verified native recovery.
             self.pendingPage = nil
-            self.pageConfirmedByWindow = false
             if self.transition.observe(.muted, at: observation.acquiredAtHostTime) {
                 self.publish(.muted, at: observation.acquiredAtHostTime)
             }
