@@ -572,6 +572,7 @@ final class MeetingAutoDetector {
         case .absent: return true
         case .ambiguous: return false
         case let .connected(signal):
+            // A known conflict suppresses the offer. An unknown room can still offer setup.
             return self.matchesRoom(signal.room, record: record) != false
         }
     }
@@ -591,8 +592,10 @@ final class MeetingAutoDetector {
         case .absent: return false
         case .ambiguous: return true
         case let .connected(signal):
-            return signal.provider != record.communicationModuleID || signal.mute != .unmuted ||
-                record.verifiedBrowserWindowID == nil || self.matchesRoom(signal.room, record: record) == false
+            guard signal.provider == record.communicationModuleID, signal.mute == .unmuted,
+                  record.verifiedBrowserWindowID != nil else { return true }
+            // Only v1 lacks a room tag. A v2 shortcut requires a positive match to the AX document.
+            return signal.version != 1 && self.matchesRoom(signal.room, record: record) != true
         }
     }
 

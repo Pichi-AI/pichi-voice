@@ -6,11 +6,17 @@
     let hadCall = false, timed = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
     const initialPath = location.pathname;
+    function observation(snapshot, sampledAtMs) {
+        const message = { provider, session, sequence: ++sequence, ...snapshot };
+        if (timed) message.sampledAtMs = sampledAtMs;
+        return message;
+    }
     function emit(snapshot, sampledAtMs = Date.now()) {
         try {
-            const message = { provider, session, sequence: ++sequence, ...snapshot };
-            if (timed) message.sampledAtMs = sampledAtMs;
-            const navigated = timed && route !== initialPath;
+            const message = observation(snapshot, sampledAtMs);
+            // The original Chrome sender can already name a different room by
+            // document_idle. Bind the first workspace event to the live document.
+            const navigated = timed && (provider === 'kontur-talk' || route !== initialPath);
             chrome.runtime.sendMessage(navigated ? { navigated: message } : message).catch(() => {});
         } catch {
             // Extension was removed or reloaded.
@@ -122,7 +128,7 @@
         watchStage(null, roots[0] || null);
         return stage || (confirmedFrame ? null : document);
     }
-    function refresh(renew = false) {
+    function refresh(renew = false, selecting = false) {
         if (!opened) return;
         clearTimeout(tick);
         tick = null;
@@ -150,6 +156,17 @@
         if (connected && frame && stage && !confirmedFrame) confirmedFrame = new WeakRef(stage);
         hadCall ||= connected;
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
+        // A selection response goes back to its requesting worker, never to the
+        // normal delivery queue before the worker rechecks the active choice.
+        if (selecting && connected) {
+            // A delayed or abandoned click must not consume a newly observed
+            // mute. The ordinary channel always carries that boundary first.
+            if (changed && snapshot.mute === 'muted') emit(snapshot, sampledAtMs);
+            last = snapshot;
+            clearTimeout(heartbeat);
+            heartbeat = setTimeout(() => refresh(true), 4000);
+            return observation(snapshot, sampledAtMs);
+        }
         if ((changed && (connected || last?.phase === 'connected' || (hadCall && snapshot.phase === 'ended'))) || (renew && connected)) {
             emit(snapshot, sampledAtMs);
             clearTimeout(heartbeat);
@@ -192,6 +209,8 @@
         if (!addedNodes) return false;
         for (let i = 0; i < Math.min(addedNodes.length, 16); i++) {
             const node = addedNodes[i];
+            if (provider === 'kontur-talk' && (node?.matches?.('conference-toolbar,.toolbar-buttons,conference-device-button') ||
+                node?.querySelector?.('conference-toolbar'))) return true;
             if (candidate(node) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
                 node.getRootNode() === (stage || document))) return true;
         }
@@ -263,12 +282,17 @@
         // session. The page cannot request a pin or issue a command.
         if (!timed || request.resample !== session ||
             !session || location.pathname !== route || last?.phase !== 'connected') return;
-        refresh(true);
-        reply(last?.phase === 'connected' && session === request.resample);
+        const sample = refresh(true, true);
+        reply(session === request.resample ? sample : null);
     });
     addEventListener('pagehide', close);
     addEventListener('pageshow', event => { if (event.persisted) open(); });
-    addEventListener('popstate', schedule);
+    function navigationChanged() {
+        // A -> B -> A within the batching interval is still a new visit.
+        if (opened && provider === 'kontur-talk' && location.pathname !== route) retire();
+        schedule();
+    }
+    addEventListener('popstate', navigationChanged);
     // Creating a Telemost room mounts its iframe in the existing home
     // document. A captured load also wakes the sensor if History events were
     // missed. Never attach an idle mutation observer to the chat page.
@@ -277,7 +301,7 @@
             event.target?.matches?.('.yamb-windowed-meeting iframe') &&
             PichiMeetingRoutes.provider(location.href) === 'yandex-telemost') schedule();
     }, true);
-    window.navigation?.addEventListener('currententrychange', schedule);
+    window.navigation?.addEventListener('currententrychange', navigationChanged);
     document.addEventListener('visibilitychange', schedule);
     document.addEventListener('freeze', close);
     document.addEventListener('resume', open);

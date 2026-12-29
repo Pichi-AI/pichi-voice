@@ -86,8 +86,11 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         }
         func root(_ control: Control, marker: String) throws -> Element? {
             var marked = false
+            let opposite = marker == toolbar.leave ? toolbar.localMicrophone : toolbar.leave
             for node in control.path.dropLast().suffix(7).reversed() {
                 let labels = try classes(node)
+                // A flattened group carrying both wrappers cannot distinguish the two actions.
+                if toolbar.requiredSectionClass != nil, contains(labels, opposite) { return nil }
                 if contains(labels, toolbar.root) {
                     if let section = toolbar.requiredSectionClass, !labels.contains(section) { return nil }
                     return marked ? node : nil

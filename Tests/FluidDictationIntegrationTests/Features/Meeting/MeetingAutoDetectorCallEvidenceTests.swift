@@ -890,6 +890,81 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
     }
 
+    func testV2OffersOnlySetupUntilTheVerifiedDocumentMatchesTheRoom() async throws {
+        for (room, host, path) in [
+            (BrowserMuteFixture(konturRoom: "team/sample-room"), "team.ktalk.ru", "/sample-room"),
+            (BrowserMuteFixture(), "meet.google.com", "/abc-defg-hij"),
+            (BrowserMuteFixture("yandex-telemost"), "telemost.yandex.ru", "/j/12345678901234")
+        ] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil)
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            h.browserReader.result = BrowserTabURL(
+                host: host,
+                path: "/join/other-room",
+                callState: .inCall,
+                communicationCallState: .inCall,
+                communicationModuleID: room.provider,
+                verifiedWindowID: 12
+            )
+            source.receive(8, data: room.event(1, "unmuted"))
+            await h.detector.pollTick()
+            let setup = try XCTUnwrap(h.prompts.first, host)
+            XCTAssertEqual(setup.browserCallEvidence, host + "/join/other-room", host)
+            XCTAssertEqual(setup.cta, .setup, host)
+            XCTAssertNil(h.detector.resolvedTarget(for: setup.episodeID), host)
+            XCTAssertNil(h.detector.automaticTarget, host)
+            XCTAssertFalse(h.detector.canStart(episodeID: setup.episodeID), host)
+            let unverified = await h.detector.verifyStart(episodeID: setup.episodeID)
+            XCTAssertFalse(unverified, host)
+
+            h.browserReader.result?.path = path
+            h.advance(2)
+            await h.detector.pollTick()
+            let matched = try XCTUnwrap(h.prompts.last, host)
+            XCTAssertEqual(matched.cta, .record, host)
+            XCTAssertEqual(h.detector.automaticTarget?.pid, 8, host)
+            XCTAssertFalse(h.detector.canStart(episodeID: setup.episodeID), host)
+            let verified = await h.detector.verifyStart(episodeID: matched.episodeID)
+            XCTAssertTrue(verified, host)
+
+            XCTAssertTrue(h.detector.startTapped(episodeID: matched.episodeID), host)
+            h.gate.isIdle = false
+            h.browserReader.result?.path = "/join/other-room"
+            h.advance(2)
+            await h.detector.pollTick()
+            h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+            h.detector.tick(at: h.clock.now())
+            XCTAssertEqual(h.nudges, 0, host)
+        }
+    }
+
+    func testLateV2SignalBlocksShortcutForAnUnidentifiedDocumentInTheSameWindow() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/lookup/other-room"
+        h.browserReader.result?.verifiedWindowID = 12
+        events.changed?()
+        await h.detector.pollTick()
+        let offer = try XCTUnwrap(h.prompts.first)
+        XCTAssertTrue(h.detector.canStart(episodeID: offer.episodeID))
+
+        source.receive(8, data: BrowserMuteFixture().event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertFalse(h.detector.canStart(episodeID: offer.episodeID))
+        let valid = await h.detector.verifyStart(episodeID: offer.episodeID)
+        XCTAssertFalse(valid)
+    }
+
     func testKonturTalkV2RequiresTheMatchingRoomAndRechecksTheWindowAtStart() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)

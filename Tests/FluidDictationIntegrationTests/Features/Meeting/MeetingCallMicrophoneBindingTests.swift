@@ -107,8 +107,8 @@ nonisolated struct BrowserMuteFixture {
         """.utf8)
     }
 
-    func roster(_ sequence: Int, pinned: Bool, count: Int, active: Int, sharing: String) throws -> Data {
-        let packet = self.event(sequence, "muted", pinned: pinned)
+    func roster(_ sequence: Int, mute: String = "muted", pinned: Bool, count: Int, active: Int, sharing: String) throws -> Data {
+        let packet = self.event(sequence, mute, pinned: pinned)
         var row = try XCTUnwrap(JSONSerialization.jsonObject(with: packet) as? [String: Any])
         row["participants"] = count
         row["activeSpeakers"] = active
@@ -124,8 +124,202 @@ nonisolated struct BrowserMuteFixture {
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
     @MainActor
+    func testQueuedUnmuteUsesTheSelectedProcessScopeAndGlobalOverflowFence() throws {
+        let now = mach_absolute_time()
+        let source = MeetingBrowserSignals(transport: nil, hostTime: { now }, now: { 0 })
+        let page = BrowserMuteFixture()
+        var chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let exactID = UUID(), allID = UUID()
+        source.start {}
+        defer {
+            source.removeMicrophone(id: exactID)
+            source.removeMicrophone(id: allID)
+            source.stop()
+        }
+        source.receive(42, data: page.event(1, "unmuted"))
+        let exact = try XCTUnwrap(source.observeMicrophone(id: exactID, application: chrome) { _ in })
+        chrome.capturesAllInstances = true
+        let all = try XCTUnwrap(source.observeMicrophone(id: allID, application: chrome) { _ in })
+        XCTAssertTrue(exact.canUnmute(at: now))
+        XCTAssertTrue(all.canUnmute(at: now))
+
+        let other = BrowserMuteFixture("yandex-telemost")
+        source.receive(99, data: other.event(1, "muted"))
+        source.receive(99, data: other.event(2, "unknown", phase: "ended"))
+        XCTAssertFalse(all.canUnmute(at: now))
+        XCTAssertTrue(exact.canUnmute(at: now))
+        source.forget(99)
+        XCTAssertTrue(exact.canUnmute(at: now))
+        for _ in 0..<24 { source.receive(99, data: BrowserMuteFixture().event(1, "muted")) }
+        XCTAssertFalse(exact.canUnmute(at: now))
+    }
+
+    @MainActor
+    func testDeferredKonturUnmuteRequiresUninterruptedUniquenessUntilWindowConfirmation() async {
+        for scenario in ["live", "brief", "legacy", "expired", "newMute"] {
+            let clock = TileBindingClock()
+            let origin = mach_absolute_time()
+            let host: @Sendable () -> UInt64 = {
+                origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+            }
+            let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+            let page = BrowserMuteFixture(konturRoom: "team/sample-room")
+            let other = BrowserMuteFixture()
+            let probe = BindingProbe(
+                bundle: BrowserMuteFixture.chrome,
+                url: "https://team.ktalk.ru/sample-room",
+                leave: "Leave meeting",
+                hostTime: host
+            )
+            let chrome = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+            let states = BindingStates([])
+            let gate = MeetingMicrophonePrivacyGate(
+                configuration: .init(admissionPolicy: .latchedTransitions),
+                hostTime: host,
+                automaticWatchdog: false
+            )
+            let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host, publish: states.appendState)
+            let observer = MeetingModuleMicrophoneObserver(
+                application: chrome,
+                snapshot: MeetingCommunicationModuleHost.snapshot,
+                probe: probe,
+                hostTime: host,
+                handler: control.observe
+            )
+            func poll(confirm: Bool = false) async {
+                let read = expectation(description: "Read \(scenario)")
+                probe.configure(confirm ? [42: ("Turn off microphone", 1)] : [:])
+                probe.onRead = { _ in read.fulfill() }
+                observer.requestPoll()
+                await fulfillment(of: [read], timeout: 2)
+                probe.onRead = nil
+            }
+            let id = UUID()
+            source.start {}
+            source.receive(42, data: page.event(1, "muted"))
+            let initial = source.observeMicrophone(id: id, application: chrome) { observer.receiveBrowser($0) }
+            observer.start(browser: initial)
+            let closed: [MeetingMicrophoneMuteState] = [.unmuted, .muted]
+            XCTAssertEqual(states.states, closed, scenario)
+            clock.set(0.1)
+            source.receive(42, data: page.event(2, "unmuted"))
+            await poll() // The observer has queued A, but has not seen any window yet.
+            clock.set(0.2)
+            switch scenario {
+            case "live", "brief":
+                source.receive(42, data: other.event(1, "unmuted"))
+                if scenario == "brief" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
+            case "legacy":
+                // No v2 callback reaches the observer for either Teams event.
+                for (sequence, phase, mute) in [(1, "connected", "unmuted"), (2, "ended", "unknown")] {
+                    source.receive(42, data: Data("""
+                    {"version":1,"provider":"microsoft-teams","session":"\(other.session.uuidString)","sequence":\(sequence),
+                    "phase":"\(phase)","mute":"\(mute)","sharing":"unknown","participants":null,"activeSpeakers":null}
+                    """.utf8))
+                }
+            case "expired": clock.set(0.8)
+            case "newMute": source.receive(42, data: page.event(3, "muted"))
+            default: XCTFail(scenario)
+            }
+            await poll(confirm: true)
+            await poll()
+            XCTAssertEqual(states.states, closed, scenario)
+            if scenario == "live" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
+            if scenario == "expired" { clock.set(11) }
+            await poll(confirm: true)
+            await poll()
+            XCTAssertEqual(states.states, closed, "Window alone cannot revive \(scenario)")
+
+            clock.set(clock.now + 0.1)
+            source.receive(42, data: page.event(4, "unmuted"))
+            await poll()
+            XCTAssertEqual(states.states, closed, "A discarded grant must not bind the page in \(scenario)")
+            await poll(confirm: true)
+            await observer.stop()
+            source.removeMicrophone(id: id)
+            source.stop()
+            control.finish()
+            await gate.stop()
+            XCTAssertEqual(states.states, closed + [.unmuted], "Fresh joint confirmation after \(scenario)")
+        }
+    }
+
+    @MainActor
+    func testPinnedUnmuteQueuedBeforeMuteOrEndCannotOpenEvenWithAnUnchangedRoster() async throws {
+        let clock = TileBindingClock()
+        let origin = mach_absolute_time()
+        let host: @Sendable () -> UInt64 = {
+            origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+        }
+        let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+        let page = BrowserMuteFixture("yandex-telemost")
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let id = UUID()
+        var queued: [MeetingBrowserMuteSample] = []
+        source.start {}
+        defer {
+            source.removeMicrophone(id: id)
+            source.stop()
+        }
+        source.receive(42, data: page.event(1, "muted", pinned: true))
+        let initial = try XCTUnwrap(source.observeMicrophone(id: id, application: chrome) { queued.append($0) })
+        let unmute = try page.roster(2, mute: "unmuted", pinned: true, count: 2, active: 0, sharing: "inactive")
+        let mute = try page.roster(3, pinned: true, count: 2, active: 0, sharing: "inactive")
+        let states = BindingStates([])
+        let probe = BindingProbe()
+        let observer = MeetingModuleMicrophoneObserver(
+            application: chrome,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: host,
+            handler: states.append
+        )
+        observer.start(browser: initial)
+        func deliver() {
+            for sample in queued { observer.receiveBrowser(sample) }
+            queued.removeAll()
+        }
+        func drain() async {
+            let read = expectation(description: "The empty probe follows the queued browser events")
+            probe.onRead = { _ in read.fulfill() }
+            observer.requestPoll()
+            await fulfillment(of: [read], timeout: 2)
+            probe.onRead = nil
+        }
+        // Delay dispatch until the transport has seen a newer event. Both
+        // transitions still have an eligible pinned two-person roster.
+        clock.set(0.1)
+        source.receive(42, data: unmute)
+        XCTAssertEqual(queued.first?.canUnmute(at: host()), true)
+        source.receive(42, data: mute)
+        XCTAssertEqual(queued.first?.canUnmute(at: host()), false)
+        deliver()
+        await drain()
+        XCTAssertEqual(states.states, [.muted])
+        clock.set(0.2)
+        source.receive(42, data: page.event(4, "unmuted", pinned: true))
+        deliver()
+        await drain()
+        XCTAssertEqual(states.states, [.muted, .unmuted])
+        clock.set(0.3)
+        let other = BrowserMuteFixture()
+        source.receive(42, data: page.event(5, "muted", pinned: true))
+        source.receive(42, data: other.event(1, "unmuted"))
+        deliver()
+        await drain()
+        XCTAssertEqual(states.states, [.muted, .unmuted, .muted])
+        clock.set(0.4)
+        source.receive(42, data: other.event(2, "unknown", phase: "ended"))
+        source.receive(42, data: page.event(6, "unmuted", pinned: true))
+        source.receive(42, data: page.event(7, "unknown", phase: "ended"))
+        deliver()
+        await observer.stop()
+        XCTAssertEqual(states.states, [.muted, .unmuted, .muted])
+    }
+
+    @MainActor
     func testNativeRecoveryRequiresCurrentBrowserSilenceIncludingV1AndOverflow() async throws {
-        for scenario in ["otherLive", "otherExpired", "overflow", "otherProcess"] {
+        for scenario in ["otherLive", "otherExpired", "overflow", "otherProcess", "beforeWindow"] {
             let clock = TileBindingClock()
             let origin = mach_absolute_time()
             let host: @Sendable () -> UInt64 = {
@@ -161,9 +355,14 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
                 }
             }
             clock.set(0.1)
+            if scenario == "beforeWindow" {
+                let other = BrowserMuteFixture()
+                source.receive(42, data: other.event(1, "unmuted"))
+                source.receive(42, data: other.event(2, "unknown", phase: "ended"))
+            }
             await poll("Turn on microphone")
             clock.set(5)
-            for _ in 0..<(scenario == "overflow" ? 24 : 1) {
+            for _ in 0..<(scenario == "overflow" ? 24 : 1) where scenario != "beforeWindow" {
                 let v1 = Data("""
                 {"version":1,"provider":"microsoft-teams","session":"\(UUID().uuidString)","sequence":1,
                 "phase":"connected","mute":"unmuted","sharing":"unknown","participants":null,"activeSpeakers":null}
@@ -184,7 +383,8 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             await observer.stop()
             source.removeMicrophone(id: id)
             source.stop()
-            XCTAssertEqual(states.states, scenario == "otherLive" ? [.muted] : [.muted, .unmuted], scenario)
+            let blocked = scenario == "otherLive" || scenario == "beforeWindow"
+            XCTAssertEqual(states.states, blocked ? [.muted] : [.muted, .unmuted], scenario)
         }
     }
 

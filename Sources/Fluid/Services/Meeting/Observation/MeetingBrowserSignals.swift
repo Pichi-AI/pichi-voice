@@ -97,7 +97,7 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
             $0.expires > now && $0.signal.phase == .connected && (pid == nil || pid == $0.pid)
         }
         guard active.count == 1, var initial = active[0].microphone else { return nil }
-        self.updateActivity(now: now)
+        self.updateActivity(now: now, for: [listener])
         initial.activity = listener.activity
         return initial
     }
@@ -109,15 +109,19 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
 
     func forget(_ pid: Int32) {
         self.entries = self.entries.filter { $0.value.pid != pid }
-        self.updateActivity(now: self.now())
+        self.updateActivity(now: self.now(), for: self.listeners(for: pid))
+    }
+
+    private func listeners(for pid: Int32) -> [Listener] {
+        self.listeners.values.filter { $0.pid == nil || $0.pid == pid }
     }
 
     /// Include every active protocol and the overflow fence. On expiration,
     /// the native observer still requires fresh evidence in its original window.
-    private func updateActivity(now: TimeInterval) {
-        guard !self.listeners.isEmpty else { return }
+    private func updateActivity(now: TimeInterval, for listeners: [Listener], muteBegan: Bool = false) {
+        guard !listeners.isEmpty else { return }
         let host = self.hostTime()
-        for listener in self.listeners.values {
+        for listener in listeners {
             var until = self.saturatedUntil
             var count = 0
             var twoPeople = false
@@ -131,7 +135,8 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
             }
             let remaining = max(0, min(Self.lifetime, until - now))
             let ticks = MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(remaining * 1_000_000_000))
-            listener.activity.update(until: host &+ ticks, pairStillPossible: count == 1 && twoPeople && now >= self.saturatedUntil)
+            // A mute revokes a queued unmute even if the pinned two-person roster did not change.
+            listener.activity.update(until: host &+ ticks, pairStillPossible: !muteBegan && count == 1 && twoPeople && now >= self.saturatedUntil)
         }
     }
 
@@ -188,14 +193,18 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         } else if self.entries.count >= 24 {
             let wasSaturated = self.saturatedUntil > now
             self.saturatedUntil = now + Self.lifetime
-            self.updateActivity(now: now)
+            self.updateActivity(now: now, for: Array(self.listeners.values))
             if !wasSaturated { self.changed?() }
             return
         }
         self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + Self.lifetime, microphone: sample)
-        self.updateActivity(now: now)
+        let listeners = self.listeners(for: pid)
+        let muteBegan = signal.mute == .muted && previous?.signal.mute != .muted
+        if signal.phase == .connected || previous?.signal.phase == .connected {
+            self.updateActivity(now: now, for: listeners, muteBegan: muteBegan)
+        }
         if var sample {
-            for listener in self.listeners.values where listener.pid == nil || listener.pid == pid {
+            for listener in listeners {
                 sample.activity = listener.activity
                 sample.unique = now >= self.saturatedUntil && !self.entries.values.contains {
                     (listener.pid == nil || listener.pid == $0.pid) && $0.signal.phase == .connected &&
@@ -204,7 +213,7 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
                 listener.notify(sample)
             }
         }
-        if previous?.signal.phase != signal.phase || (signal.mute == .muted && previous?.signal.mute != .muted) {
+        if previous?.signal.phase != signal.phase || muteBegan {
             self.changed?()
         }
     }

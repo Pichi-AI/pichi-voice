@@ -46,7 +46,11 @@ function liveBoundary(item) {
     // cannot cancel an unacknowledged initial close. An actual open can.
     if (!item.boundary && !(item.initial && item.attempts > 0 && !item.room.opened)) return false;
     const age = Date.now() - item.event.sampledAtMs;
-    return current(item) && age >= -2 && age < boundaryAge;
+    // A neutral frame after a mute may be a tab freeze. Send the queued close
+    // once in order, but never retry it after retirement or on another document.
+    const closing = item.boundary && !item.posted && rooms.get(item.tab) === item.room &&
+        item.room.phase !== 'ended' && item.room.retiredAt === item.retiredAt;
+    return (current(item) || closing) && age >= -2 && age < boundaryAge;
 }
 
 // Preserve the original close timestamp, even for a short mute/unmute pair.
@@ -119,7 +123,11 @@ async function drain() {
         if (next.boundary && !liveBoundary(next)) return failed();
         const age = Date.now() - (event.sampledAtMs ?? next.started);
         if (age > maximumAge || (room && event.mute === 'unmuted' && (age >= 600 || !current(next)))) return failed();
+        if (event.pinned && (!current(next) || !room.pinned || room.choice !== next.choice || otherRoom(event.session))) {
+            event.pinned = false;
+        }
         awaitingReply = true;
+        next.posted = true;
         port.postMessage(event);
     } catch {
         if (pending[0] === next) failed();
@@ -141,18 +149,27 @@ async function confirmStage(message, sender) {
         !Number.isSafeInteger(message.sequence) || message.sequence <= 0) return;
     const previous = checks.get(id);
     if (previous?.documentId === documentId && previous.latest.session === message.session) {
-        if (previous.latest.sequence < message.sequence) previous.latest = message;
+        if (previous.latest.sequence < message.sequence) {
+            if (!previous.close && message.mute === 'muted') previous.close = message;
+            previous.latest = message;
+        }
         return;
     }
     if (checks.size >= 24) return;
-    const check = { documentId, latest: message };
+    const check = { documentId, latest: message, close: message.mute === 'muted' ? message : null };
     checks.set(id, check);
+    // A pending room is not a confirmed call, but the current selection
+    // cannot be trusted while a competing document is being resolved.
+    revokeContestedChoices();
     const expiry = setTimeout(() => {
         if (checks.get(id) === check) checks.delete(id);
     }, 600);
     try {
         const code = await chrome.tabs.sendMessage(id, { confirmStage: message.session }, { documentId, frameId: 0 });
         if (checks.get(id) !== check || typeof code !== 'string') return;
+        // Until the document answers, keep the earliest close and the latest
+        // observation. Coalescing two closes must not move the first boundary.
+        if (check.close && check.close !== check.latest) accept(check.close, sender, code);
         accept(check.latest, sender, code);
     } catch {
         // The document may close or be replaced before the first sample.
@@ -196,8 +213,11 @@ function accept(message, sender, verifiedRoom) {
         }
         return;
     }
+    enqueue(checked, sender.tab.id, sender.documentId, verifiedRoom ? sender.origin : null);
+}
+
+function enqueue(checked, tab, documentId, verifiedOrigin) {
     const { event, code } = checked;
-    const tab = sender.tab.id;
     checks.delete(tab);
     const started = Date.now();
     let room, boundary = false, initial = false;
@@ -210,22 +230,23 @@ function accept(message, sender, verifiedRoom) {
             // SPA navigation can retire the old session after the sender URL has
             // changed. Never retry across a document change, even if the stale
             // sender still uses the previous session.
-            if (room.documentId !== sender.documentId || room.provider !== event.provider ||
+            if (room.documentId !== documentId || room.provider !== event.provider ||
                 (room.code !== code && event.phase !== 'unknown')) {
                 room.generation++;
+                room.retiredAt = room.generation;
                 room.pinned = false;
                 return;
             }
         } else {
             rooms.delete(tab);
             if (rooms.size >= 24) rooms.delete(rooms.keys().next().value);
-            room = { code, session: event.session, provider: event.provider, documentId: sender.documentId,
-                verifiedOrigin: verifiedRoom ? sender.origin : null,
-                generation: 0, pinned: false };
+            room = { code, session: event.session, provider: event.provider, documentId, verifiedOrigin,
+                generation: 0, choice: 0, pinned: false };
             rooms.set(tab, room);
         }
         if (event.phase !== 'connected' || (room.seen && started - room.seen > 10000)) room.pinned = false;
         if (event.phase !== 'connected') room.generation++;
+        if (event.phase === 'lobby' || event.phase === 'ended' || room.code !== code) room.retiredAt = room.generation;
         if (typeof room.documentId === 'string' && room.documentId && event.mute === 'muted' && age < boundaryAge) {
             boundary = room.mute === 'unmuted';
             initial = !room.mute;
@@ -245,6 +266,8 @@ function accept(message, sender, verifiedRoom) {
         for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
         if (activeSessions.size === 24 && !activeSessions.has(event.session)) saturatedUntil = started + 10000;
         else activeSessions.set(event.session, { sequence: event.sequence, expires: started + 10000 });
+        revokeContestedChoices();
+        if (room) event.pinned = room.pinned;
     }
     if (pending.length >= 24) {
         failed();
@@ -253,7 +276,8 @@ function accept(message, sender, verifiedRoom) {
     // A newer sample takes precedence over an initial mute waiting for a
     // retry. A true closing edge remains in the queue with its original time.
     if (!port && pending[0]?.initial && pending[0].room === room && pending[0].attempts) pending.shift();
-    pending.push({ event, room, tab, started, generation: room?.generation, initial, boundary, attempts: 0 });
+    pending.push({ event, room, tab, started, generation: room?.generation, choice: room?.choice,
+        retiredAt: room?.retiredAt, initial, boundary, attempts: 0 });
     if (pending.length === 1) drain();
     else if (boundary && urgent == null) {
         // Never wait a full ordinary ACK timeout behind a blocked native port.
@@ -275,9 +299,21 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
     if (changes.status === 'loading') forget(tab);
 });
 
+// A brief overlap also invalidates a selection in flight. Removing the
+// competitor must not silently reselect a tab on the next heartbeat.
+function revokeContestedChoices() {
+    for (const room of rooms.values()) {
+        if ((room.pinned || room.selecting) && otherRoom(room.session)) {
+            room.choice++;
+            room.pinned = false;
+        }
+    }
+}
+
 function otherRoom(session) {
     const now = Date.now();
     if (saturatedUntil > now) return true;
+    for (const check of checks.values()) if (check.latest.session !== session) return true;
     for (const [id, entry] of activeSessions) {
         if (id !== session && entry.expires > now) return true;
     }
@@ -324,15 +360,20 @@ async function select(tab, expected) {
     // worker's previous observation or grant a pin to a future navigation.
     room.selecting = true;
     const target = { frameId: 0, documentId: room.documentId };
-    const generation = room.generation;
+    const generation = room.generation, choice = ++room.choice;
+    room.pinned = false;
     const valid = () => rooms.get(tab.id) === room && room.phase === 'connected' &&
-        generation === room.generation && Date.now() - room.seen < 10000 && !otherRoom(expected);
+        generation === room.generation && room.choice === choice && Date.now() - room.seen < 10000 && !otherRoom(expected);
     try {
         const ready = await bounded(chrome.tabs.sendMessage(tab.id, { canSelect: expected }, target));
         if (ready !== true || !valid()) return false;
+        const sample = await bounded(chrome.tabs.sendMessage(tab.id, { resample: expected }, target));
+        if (!valid() || sample?.session !== expected || sample.phase !== 'connected' ||
+            sample.sequence <= room.sequence) return false;
+        const checked = PichiMeetingRoutes.observation(sample, room.provider, room.code);
+        if (!checked || Date.now() - sample.sampledAtMs < -2 || Date.now() - sample.sampledAtMs >= 600) return false;
         room.pinned = true;
-        const confirmed = await bounded(chrome.tabs.sendMessage(tab.id, { resample: expected }, target));
-        if (confirmed !== true || !valid()) room.pinned = false;
+        enqueue(checked, tab.id, room.documentId, room.verifiedOrigin);
     } catch {
         room.pinned = false;
     } finally {

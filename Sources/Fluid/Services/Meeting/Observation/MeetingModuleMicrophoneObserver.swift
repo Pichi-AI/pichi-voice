@@ -93,6 +93,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
               self.application?.processID == nil || self.application?.processID == sample.pid else { return }
         let signal = sample.signal
         let now = self.hostTime()
+        // This runs again when AX confirms a pending page. A stale unmute
+        // must not bind a document or supply proof for later native recovery.
+        let staleUnmute = signal.mute == .unmuted && !sample.canUnmute(at: now)
         let age = MeetingMicrophoneMuteMonitor.elapsed(since: sample.sampledAt, until: now)
         if let bound = self.boundPage {
             // A terminal observation from our bound document still retires
@@ -103,7 +106,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 if signal.phase == .connected, bound.activity == nil { self.lastCompetingPage = now }
                 return
             }
-            guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended else { return }
+            guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended, !staleUnmute else { return }
         } else {
             if let veto = self.unverifiedMute {
                 guard veto.samePage(as: sample), veto.signal.phase != .ended,
@@ -115,7 +118,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                     return
                 }
             }
-            guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected else {
+            guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected, !staleUnmute else {
                 self.pendingPage = nil
                 return
             }
@@ -153,8 +156,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if signal.phase == .ended || signal.mute == .muted {
             self.pageMuted = true
             self.observePageMute(sample, now: now)
-        } else if signal.phase == .connected, signal.mute == .unmuted,
-                  sample.unique, age <= 0.6, (previous?.sampledAt ?? 0) <= sample.sampledAt {
+        } else if (previous?.sampledAt ?? 0) <= sample.sampledAt, sample.canUnmute(at: self.hostTime()) {
             // A delayed heartbeat or an AX result queued before the last mute
             // is not an unmute. All grants still pass through the PTT latch,
             // local user intent, the delivery fence and the PCM time checks.
@@ -283,7 +285,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         case .prejoin, .indeterminate: state = nil
         }
         if let page = self.boundPage, let state, observation.evidence.callState == .inCall,
-           page.signal.phase == .connected, page.unique, self.documentVersion?.frames.isEmpty == false,
+           page.signal.phase == .connected, page.unique, page.activity == nil || page.currentPairRevision != nil,
+           self.documentVersion?.frames.isEmpty == false,
            observation.acquiredAtHostTime >= page.sampledAt,
            MeetingMicrophoneMuteMonitor.elapsed(since: page.receivedAt, until: observation.acquiredAtHostTime) < MeetingBrowserSignals.lifetime,
            (state == .muted && page.signal.mute == .muted || state == .unmuted && page.signal.mute == .unmuted) {
