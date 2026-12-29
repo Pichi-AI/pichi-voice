@@ -68,14 +68,12 @@ class BuildIdentityTests(unittest.TestCase):
                 for source in (ROOT / folder).glob('*.swift'):
                     (root / folder / source.name).touch()
             (root / 'Fluid.xcodeproj/xcshareddata/xcschemes').mkdir(parents=True)
-            for name in ['MobileRegisteredModelInferenceTests.swift', 'MeetingOwnerVoiceProfileTests.swift',
-                         'MeetingTranscriptAssemblerTests.swift', 'Features/Meeting/MeetingLocationAddressTests.swift',
-                         'Features/Meeting/MeetingChunkNumberHoleTests.swift', 'Features/Meeting/MeetingAudioCompactionTests.swift',
-                         'Features/Publication/RecordingShareTests.swift']:
-                if (ROOT / 'Tests/FluidDictationIntegrationTests' / name).is_file():
-                    destination = root / 'Tests/FluidDictationIntegrationTests' / name
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.touch()
+            # Mirror the source tree instead of duplicating the generator's portable-test list.
+            integration = ROOT / 'Tests/FluidDictationIntegrationTests'
+            for source in integration.rglob('*.swift'):
+                destination = root / source.relative_to(ROOT)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.touch()
             generator = root / 'scripts/dev/update-mobile-project.py'
             subprocess.run([sys.executable, '-S', str(generator)], check=True, capture_output=True)
             regenerated = (root / 'Fluid.xcodeproj/project.pbxproj').read_text()

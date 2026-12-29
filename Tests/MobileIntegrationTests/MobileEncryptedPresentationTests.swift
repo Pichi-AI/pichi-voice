@@ -35,6 +35,11 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             PrivateProfileStorage.select(profile)
             let store = PrivateProfileMeetingStore()
             let history = MeetingHistorySnapshot { try await store.loadHistory() }
+            let page = try await store.loadRecentHistory(limit: 1)
+            let whole = try await store.loadHistoryList()
+            if whole.count > 1 || !page.isEmpty {
+                XCTAssertEqual(page, Array(whole.prefix(1)))
+            }
             await history.refresh()
             XCTAssertTrue(history.hasLoaded)
             XCTAssertNil(history.errorMessage)
@@ -84,8 +89,25 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             apiBaseURL: URL(string: "https://api.example")!, clientID: "synthetic",
             apiAudience: "synthetic", bundleIdentifier: "ai.example.voice"),
             browser: ColdHistoryBrowser(), transport: ColdHistoryTransport(), credentials: credentials)
-        let services = AppServices(store: store, settings: SettingsStore(defaults: defaults),
-            meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account)
+        let settings = SettingsStore(defaults: defaults)
+        let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
+        let firstCheck = expectation(description: "The guest can check local resources after admission")
+        var modelChecks = 0
+        let required = MobileRequiredResources(prepareSpeech: {
+            modelChecks += 1
+            if modelChecks == 1 { firstCheck.fulfill() }
+        }, speakerStore: { _ in nil })
+        var reads = 0
+        let services = AppServices(
+            store: store,
+            settings: settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: required,
+            wordDictionary: {
+                reads += 1
+                return dictionary
+            })
         let captureID = UUID()
         addTeardownBlock { @MainActor in
             await credentials.release()
@@ -124,8 +146,19 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.hasRestoredAccount)
         XCTAssertEqual(lifetime.mounts, 0, "Opacity must not start private readers before restoration")
         XCTAssertEqual(lifetime.tasks, 0)
+        let joining = expectation(description: "Both startup paths join the suspended account restoration")
+        joining.expectedFulfillmentCount = 2
+        let launch = Task { @MainActor in joining.fulfill(); await services.signalUIReady() }
+        let notification = Task { @MainActor in joining.fulfill(); await services.protectedDataDidBecomeAvailable() }
+        await fulfillment(of: [joining], timeout: 5)
+        XCTAssertFalse(services.hasRestoredAccount)
         await credentials.release()
-        await fulfillment(of: [read], timeout: 90)
+        await notification.value
+        await launch.value
+        let loads = await credentials.loadCount
+        XCTAssertEqual(loads, 1, "Protected data became available during the pending guest restore")
+        await fulfillment(of: [read, firstCheck], timeout: 90)
+        XCTAssertEqual(reads, 1, "Concurrent launch and protected-data callbacks should share the dictionary and history scan")
         XCTAssertTrue(services.hasRestoredAccount)
         XCTAssertEqual(services.privateProfiles.sourceRevision, sourceRevision, "Guest startup performs no profile switch")
         XCTAssertEqual(history.sessions.map(\.id), [saved.id], "The first admitted load reads saved meetings without user refresh")
@@ -137,6 +170,135 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertFalse(services.privateProfiles.isPrivateDataVisible)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(lifetime.unmounts, 0, "Later concealment must retain the mounted capture controller")
+        XCTAssertEqual(modelChecks, 1, "A concurrent launch must not start a second check after the first finishes")
+        #endif
+    }
+
+    func testUnlockAfterShutdownCannotReadmitTheGuestOrStartLaunchWork() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let fixture = try SharedGuestNativeFixture()
+        defer { try? fixture.cleanup() }
+        PrivateProfileStorage.select(fixture.guest)
+        let account = AccountSessionService(
+            configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
+        let required = MobileRequiredResources(prepareSpeech: {
+            XCTFail("Terminated services checked models")
+        }, speakerStore: { _ in nil })
+        let services = AppServices(
+            store: MeetingSessionStore(rootDirectory: fixture.guest.directory("Meetings")),
+            settings: fixture.settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: required,
+            wordDictionary: {
+                XCTFail("Terminated services opened the dictionary")
+                return MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
+            })
+        await services.shutdownForTermination()
+        // A successful shutdown can commit the guest. The subsequent
+        // notification must not reopen an admission closed after that handoff.
+        PrivateProfileStorage.closeAdmission()
+        let afterShutdown = PrivateProfileStorage.current
+        await services.protectedDataDidBecomeAvailable()
+        XCTAssertFalse(services.hasRestoredAccount)
+        XCTAssertEqual(PrivateProfileStorage.current, afterShutdown)
+        XCTAssertFalse(PrivateProfileStorage.acceptsNewWork)
+        XCTAssertFalse(required.isPreparing)
+        #endif
+    }
+
+    func testTwoWindowsShareOneRetryForAnInitiallyLockedEncryptedLibrary() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let fixture = try SharedGuestNativeFixture()
+        addTeardownBlock { @MainActor in try fixture.cleanup() }
+        PrivateProfileStorage.select(fixture.guest)
+        let cipher = try MeetingRecordingCipher(profileID: fixture.guest.id, key: Data(repeating: 0x41, count: 32))
+        let writer = MeetingSessionStore(rootDirectory: fixture.guest.directory("Meetings"), encryptionCipher: cipher)
+        var saved = session(title: "Synthetic encrypted recording", concealed: true)
+        saved.profileOwnership = .guest
+        saved.state = .completed
+        saved.endedAt = saved.startedAt.addingTimeInterval(30)
+        saved.audioStorageMode = .memoryOnly
+        saved.transcriptTimeDomain = .meetingRelative
+        saved.audioTracks = [.init(
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic",
+            format: nil,
+            timebase: saved.timebase,
+            health: .waiting,
+            chunks: [])]
+        try await writer.create(saved)
+        let meetings = PrivateProfileMeetingStore()
+        let keyRequested = expectation(description: "The first attempt waits for the local recording key")
+        let retry = expectation(description: "Unlock retries the local key")
+        let ready = expectation(description: "Startup checks resources after opening the guest library")
+        let gate = AsyncStream<Void>.makeStream()
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("Dictionaries"), settings: fixture.settings)
+        let account = AccountSessionService(configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
+        var attempts = 0, checks = 0
+        let required = MobileRequiredResources(prepareSpeech: {
+            checks += 1
+            if checks == 1 { ready.fulfill() }
+        }, speakerStore: { _ in nil })
+        let services = AppServices(
+            store: meetings,
+            settings: fixture.settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            recordingCipher: { profile in
+                XCTAssertEqual(profile.id, cipher.profileID)
+                attempts += 1
+                if attempts == 1 {
+                    keyRequested.fulfill()
+                    for await _ in gate.stream {}
+                    throw MeetingRecordingCipher.Failure.unavailableKey
+                }
+                if attempts == 2 { retry.fulfill() }
+                return cipher
+            },
+            requiredResources: required,
+            wordDictionary: { dictionary })
+        let initial = Task { await services.signalUIReady() }
+        addTeardownBlock { @MainActor in
+            gate.continuation.finish()
+            await initial.value
+            await services.shutdownForTermination()
+            await meetings.finishProfileTransition()
+        }
+        await fulfillment(of: [keyRequested], timeout: 8)
+        XCTAssertFalse(services.hasRestoredAccount)
+        XCTAssertEqual(checks, 0)
+        let waiting = expectation(description: "Both windows receive the same protected-data notification")
+        waiting.expectedFulfillmentCount = 2
+        let unlocks = (0..<2).map { _ in
+            Task { @MainActor in
+                waiting.fulfill()
+                await services.protectedDataDidBecomeAvailable()
+            }
+        }
+        await fulfillment(of: [waiting], timeout: 5)
+        gate.continuation.finish()
+        await initial.value
+        for unlock in unlocks { await unlock.value }
+        await fulfillment(of: [retry, ready], timeout: 8)
+        XCTAssertTrue(services.hasRestoredAccount)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(checks, 1)
+        let history = try await meetings.loadHistoryList()
+        XCTAssertEqual(history.map(\.id), [saved.id])
+        XCTAssertEqual(history.first?.displayTitle, saved.displayTitle)
         #endif
     }
 
@@ -317,11 +479,13 @@ final class MobileEncryptedPresentationTests: XCTestCase {
 }
 
 private actor ColdHistoryCredentials: AccountCredentialStoring {
+    private(set) var loadCount = 0
     let started: XCTestExpectation
     private var gate: CheckedContinuation<Void, Never>?
     private var released = false
     init(started: XCTestExpectation) { self.started = started }
     func load() async -> AccountGrant? {
+        loadCount += 1
         guard !released else { return nil }
         await withCheckedContinuation { gate = $0; started.fulfill() }
         return nil

@@ -32,6 +32,7 @@ final class AppServices: ObservableObject {
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
+    private var isTerminating = false
     private var accountValidationTask: Task<Void, Never>?
     private static var didCleanExportStaging = false
     private let settings: SettingsStore
@@ -45,15 +46,18 @@ final class AppServices: ObservableObject {
     private var isSceneActive = false
     private var hasRestoredInitialState = false
     private var lastIdleDecision: [String: String]?
+    private let speakerPreparation: MobileSpeakerPreparation?
     private lazy var idlePreparation = MeetingIdlePreparationController<MeetingIdlePreparationToken>(
-        prepare: { [settings, transcriptPrivacy, meetingProcessingPipeline] in
+        prepare: { [settings, transcriptPrivacy, meetingProcessingPipeline, speakerPreparation] in
             MeetingTimelineTrace.shared?.record("idle_preparation_request")
             do {
-                let token = try await meetingProcessingPipeline.prepareSelectedIdleResources(prepareFirst: {
-                    guard await settings.meetingPIIRedactionEnabled,
-                          let token = try await transcriptPrivacy.prepareInstalledForIdle() else { return nil }
-                    return { await transcriptPrivacy.releaseIdlePreparation(token) }
-                })
+                let token = try await MobileSpeakerPreparation.$current.withValue(speakerPreparation) {
+                    try await meetingProcessingPipeline.prepareSelectedIdleResources(prepareFirst: {
+                        guard await settings.meetingPIIRedactionEnabled,
+                              let token = try await transcriptPrivacy.prepareInstalledForIdle() else { return nil }
+                        return { await transcriptPrivacy.releaseIdlePreparation(token) }
+                    })
+                }
                 MeetingTimelineTrace.shared?.record("idle_preparation_result", fields: ["outcome": token == nil ? "no_resource" : "resource_ready"])
                 return token
             } catch {
@@ -83,6 +87,8 @@ final class AppServices: ObservableObject {
             && privateProfiles == nil && injectedCapture == nil && privacy == nil && privacyRedactor == nil
             && microphoneResolver == nil && publicationHTTP == nil && recordingCipher == nil
             && meetingModelResidency == nil
+        self.speakerPreparation = isProductionComposition && !Self.isHostedUnitTest
+            ? MobileSpeakerPreparation.makeIfSupported() : nil
         // Before anything here can open a model.
         if isProductionComposition { MobileCompiledModelCache.remove(MobileCompiledModelCache.retireEarlierVersions()) }
         // Only a deliberate facade injection can install an observer in a fixture.
@@ -237,9 +243,7 @@ final class AppServices: ObservableObject {
                 return !self.meetingSessionCoordinator.isQuiescent || self.privateProfiles.hasRetainedCaptureStopHandler
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
-                self.launchChores?.cancel(); await self.launchChores?.value
-                self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
-                self.requiredPreparationTask = nil
+                await self.cancelLaunchChores()
                 await self.updateIdlePreparation()
                 await MobileWordDictionary.shared.prepareForProfileTransition()
                 try await PrivateProfileSources.prepare(coordinator: self.meetingSessionCoordinator, asr: self.asr)
@@ -320,10 +324,13 @@ final class AppServices: ObservableObject {
     }
 
     private func restoreInitialLocalStateIfReady() async {
-        guard !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
+        guard !isTerminating, !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
         let profile = PrivateProfileStorage.current
         await meetingSessionCoordinator.ensureRestored()
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return }
+        // The launch and a protected-data notification can both join the same
+        // recovery scan. Only the first to resume owns the remaining startup work.
+        guard !isTerminating, !hasRestoredInitialState, PrivateProfileStorage.acceptsNewWork,
+              PrivateProfileStorage.isReadable(profile) else { return }
         hasRestoredInitialState = true
         privacyActivation.restore()
         owesModelCheck = true
@@ -368,6 +375,7 @@ final class AppServices: ObservableObject {
     }
 
     func restoreAccountBeforePrivateUI() async {
+        guard !isTerminating else { return }
         if accountRestorationTask == nil {
             accountRestorationTask = Task { @MainActor in
                 if let publication = cloudPublicationActivation {
@@ -413,7 +421,17 @@ final class AppServices: ObservableObject {
         await recordingActivity?.resumeAfterProfileCommit()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
+        // The server may have replaced a saved account while startup was
+        // waiting for its recovery scan. Only the committed profile can resume it.
+        if isUIReady, !hasRestoredInitialState {
+            await restoreInitialLocalStateIfReady()
+            guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
+                  PrivateProfileStorage.isReadable(profile) else { return }
+        }
         await cloudPublicationActivation?.activateAfterAccountCommand()
+        guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
+              PrivateProfileStorage.isReadable(profile) else { return }
+        await updateIdlePreparation()
     }
 
     func setSceneActive(_ active: Bool) async {
@@ -424,20 +442,38 @@ final class AppServices: ObservableObject {
     }
 
     func protectedDataDidBecomeAvailable() async {
+        guard !isTerminating else { return }
         if !hasRestoredAccount {
-            await accountRestorationTask?.value
-            accountRestorationTask = nil
-            await restoreAccountBeforePrivateUI()
+            let observed = accountRestorationTask
+            await observed?.value
+            guard !isTerminating, !Task.isCancelled else { return }
+            if !hasRestoredAccount {
+                // Another window may already be retrying after the same failed attempt.
+                if accountRestorationTask == observed { accountRestorationTask = nil }
+                await restoreAccountBeforePrivateUI()
+            }
+            guard !isTerminating, !Task.isCancelled else { return }
             await restoreInitialLocalStateIfReady()
         }
-        await cloudPublication?.notifyServerAvailabilityChanged()
+        if !isTerminating { await cloudPublication?.notifyServerAvailabilityChanged() }
     }
 
     func didReceiveMemoryWarning() async {
         await idlePreparation.didReceiveMemoryWarning()
+        await speakerPreparation?.retire()
+    }
+
+    private func cancelLaunchChores() async {
+        launchChores?.cancel()
+        await launchChores?.value
+        launchChores = nil
+        requiredPreparationTask?.cancel()
+        await requiredPreparationTask?.value
+        requiredPreparationTask = nil
     }
 
     func shutdownForTermination() async {
+        isTerminating = true
         await recordingActivity?.shutdown()
         accountRestorationTask?.cancel(); await accountRestorationTask?.value
         accountRestorationTask = nil
@@ -445,9 +481,9 @@ final class AppServices: ObservableObject {
         accountValidationTask = nil
         await cloudPublicationActivation?.shutdown()
         await accountSession.shutdown()
-        launchChores?.cancel()
-        await launchChores?.value
+        await cancelLaunchChores()
         await idlePreparation.shutdown()
+        await speakerPreparation?.retire(terminating: true)
         await meetingSessionCoordinator.shutdownForTermination()
         await asr.shutdownForTermination()
     }
@@ -494,6 +530,12 @@ final class AppServices: ObservableObject {
         await idlePreparation.update(.init(isSceneActive: isSceneActive, isUIReady: isUIReady && hasRestoredInitialState && PrivateProfileStorage.acceptsNewWork,
             preparationEnabled: enabled, configurationIdentity: identity,
             hasRecordingActivity: meetingActivity, hasOtherModelWork: otherWork, resourceRevision: idleResourceRevision))
+        if !PrivateProfileStorage.acceptsNewWork || !settings.meetingSpeakerLabelsEnabled ||
+            settings.meetingSpeakerProcessingMode(for: .inRoom) != .streaming {
+            await speakerPreparation?.retire()
+        } else if !isSceneActive && !meetingActivity {
+            await speakerPreparation?.retire(keepFile: true)
+        }
     }
 
     private var isPreparingIdleResources: Bool {

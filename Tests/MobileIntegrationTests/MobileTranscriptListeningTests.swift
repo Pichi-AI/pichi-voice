@@ -231,14 +231,17 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.isWholeRecording)
         try await page.wait("the sound") { playback.progress.elapsed > 0.1 }
         XCTAssertEqual(playback.progress.duration, 8, accuracy: 0.05)
-        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
-        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
+        let player = try XCTUnwrap(playback.player)
 
         playback.seek(to: 4.4)
         XCTAssertEqual(playback.activeSegmentID, first)
-        try await page.wait("the next paragraph") { page.spoken(1) == "Хорошо" && page.spoken(0) == nil }
+        XCTAssertEqual(playback.progress.elapsed, 4.4, accuracy: 0.001)
+        // A seek changes the active paragraph before the text views clear their old marks.
+        try await page.wait("the next paragraph") {
+            playback.activeSegmentID == second && page.spoken(1) == "Хорошо" && page.spoken(0) == nil
+        }
         XCTAssertTrue(playback.progress.isPlaying, "The end of a paragraph is not the end of the recording")
-        XCTAssertEqual(playback.activeSegmentID, second)
+        XCTAssertGreaterThan(player.currentTime().seconds, 4.4)
 
         playback.togglePause()
         playback.seek(to: 2.3)
@@ -258,6 +261,18 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("the beginning again") { playback.progress.elapsed > 0.1 && playback.progress.elapsed < 4 }
         XCTAssertEqual(playback.activeSegmentID, first)
         XCTAssertTrue(playback.progress.isPlaying)
+
+        // Check the wave after the transition. Reading it can take longer than the first paragraph.
+        let asset = try XCTUnwrap(page.session.audioTracks.first?.chunks.first?.captureAnalysisAsset)
+        try await page.wait("a completed reading of the sound", details: {
+            let known = playback.progress.wave?.powers.compactMap { $0 }.count ?? 0
+            return "read \(known)/\(MeetingSoundWave.steps), \(asset.encoding.rawValue), \(asset.frameCount ?? -1) frames"
+        }) { playback.progress.wave?.isComplete == true }
+        let wave = try XCTUnwrap(playback.progress.wave)
+        let missing = wave.powers.indices.filter { wave.powers[$0] == nil }
+        XCTAssertEqual(wave.powers.count, MeetingSoundWave.steps)
+        XCTAssertTrue(missing.isEmpty, "Missing \(missing.count) intervals, beginning with \(missing.prefix(10))")
+        XCTAssertEqual(wave.duration, playback.progress.duration)
         playback.stop()
         XCTAssertFalse(playback.isWholeRecording)
     }
@@ -474,6 +489,9 @@ private final class Page {
         ) { _ in }
         let playback = MeetingSegmentPlayback(store: store, audioSession: self.audio), session = self.session, words = self.words
         self.playback = playback
+        // XCTest runs teardown in reverse order. Join the detached readers
+        // before the earlier block removes the test recording.
+        test.addTeardownBlock { @MainActor in try await playback.prepareForPrivateProfileTransition() }
         let following = self.following
         following.follow(playback)
         XCTAssertEqual(words.paragraphs.map(\.text), ["Добрый день. Начнём с планов.", "Хорошо. Остальное завтра."])
@@ -528,9 +546,9 @@ private final class Page {
         self.views[paragraph].spoken.map { (self.paragraphs[paragraph].text as NSString).substring(with: $0) }
     }
 
-    func wait(_ what: String, until isDone: () -> Bool) async throws {
+    func wait(_ what: String, details: () -> String = { "" }, until isDone: () -> Bool) async throws {
         for _ in 0..<500 where !isDone() { try await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertTrue(isDone(), "Waited for \(what)")
+        XCTAssertTrue(isDone(), "Waited for \(what) \(details())")
     }
 
     func anotherRecording() async throws -> MeetingSession {
@@ -565,7 +583,17 @@ private final class Page {
             )))
             _ = await writer.snapshot()
         }
-        session.audioTracks = [await writer.stop()]
+        let finished = await writer.stop()
+        XCTAssertEqual(finished.health.droppedSampleCount, 0)
+        XCTAssertEqual(finished.chunks.count, 1)
+        let chunk = try XCTUnwrap(finished.chunks.first)
+        XCTAssertEqual(chunk.finalizationState, .finalized)
+        let recorded = try XCTUnwrap(chunk.captureAnalysisAsset)
+        XCTAssertEqual(recorded.encoding, .aacLCRecordingV1)
+        let rate = try XCTUnwrap(recorded.sampleRate)
+        XCTAssertEqual(Double(try XCTUnwrap(recorded.frameCount)), 8 * rate, accuracy: 1)
+        XCTAssertEqual(chunk.presentationEnd.seconds - chunk.presentationStart.seconds, 8, accuracy: 1.0 / 16_000)
+        session.audioTracks = [finished]
         session.speakerLabelsEnabled = true
         session.speakers = ["Анна", "Борис"].map { name in
             var person = MeetingSessionSpeaker(

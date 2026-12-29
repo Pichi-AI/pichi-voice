@@ -37,6 +37,9 @@ public nonisolated struct Nemotron3Models {
     private let hiresBacking: MLMultiArray
     private let embsBacking: MLMultiArray?
     private let predictionOptions: MLPredictionOptions
+    #if os(iOS)
+    var firstPrediction: MobileSpeakerShortPrediction?
+    #endif
 
     private static let logger = AppLogger(category: "Nemotron3Models")
 
@@ -282,6 +285,16 @@ public nonisolated struct Nemotron3Models {
         spkcacheLengthArray[0] = NSNumber(value: Int32(state.spkcacheLength))
         fifoLengthArray[0] = NSNumber(value: Int32(state.fifoLength))
 
+        #if os(iOS)
+        if let output = try self.firstPrediction?.run(
+            config: config,
+            state: state,
+            mel: chunkLength,
+            input: (chunkArray, spkcacheArray, fifoArray),
+            start: inputPrepStart,
+            detailed: detailedProfile
+        ) { return output }
+        #endif
         let inputs = try MLDictionaryFeatureProvider(dictionary: [
             "chunk": MLFeatureValue(multiArray: chunkArray),
             "chunk_lengths": MLFeatureValue(multiArray: chunkLengthArray),

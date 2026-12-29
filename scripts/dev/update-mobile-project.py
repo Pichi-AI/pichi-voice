@@ -63,6 +63,7 @@ resource_paths = [
     "Sources/Mobile/Resources/brand-distribution.json", "Sources/Mobile/Resources/MobileAssets.xcassets",
     "Sources/Mobile/Resources/PrivacyInfo.xcprivacy", "Sources/Mobile/Resources/companies.csv",
     "Sources/Mobile/Resources/medicine.csv", "Sources/Mobile/Resources/office.csv",
+    "Sources/Mobile/Resources/nemotron-fast128-228.recipe",
 ]
 file_ids, source_builds, resource_builds = [], [], []
 file_refs = {}
@@ -70,7 +71,7 @@ def file_ref(path, label="Mobile file "):
     if path not in file_refs:
         kind = {".swift":"sourcecode.swift", ".xcstrings":"text.json.xcstrings", ".xcassets":"folder.assetcatalog",
                 ".strings":"text.plist.strings", ".xcprivacy":"text.xml", ".json":"text.json", ".xcconfig":"text.xcconfig", ".csv":"text",
-                ".mlpackage":"folder.mlpackage"}.get(Path(path).suffix, "folder")
+                ".mlpackage":"folder.mlpackage", ".recipe":"file"}.get(Path(path).suffix, "folder")
         file_refs[path] = obj(label + path, f"isa = PBXFileReference; lastKnownFileType = {kind}; path = {quoted(path)}; sourceTree = SOURCE_ROOT;")
         file_ids.append(file_refs[path])
     return file_refs[path]
@@ -182,7 +183,8 @@ integration_builds = []
 integration_paths = list((ROOT / "Tests/MobileIntegrationTests").glob("*.swift"))
 for portable_name in ["MobileRegisteredModelInferenceTests.swift", "MeetingOwnerVoiceProfileTests.swift", "MeetingTranscriptAssemblerTests.swift",
                       "Features/Meeting/MeetingLocationAddressTests.swift", "Features/Meeting/MeetingChunkNumberHoleTests.swift",
-                      "Features/Meeting/MeetingAudioCompactionTests.swift", "Features/Publication/RecordingShareTests.swift"]:
+                      "Features/Meeting/MeetingAudioCompactionTests.swift", "Features/Meeting/MeetingPreparedOwnerEncoderTests.swift",
+                      "Features/Meeting/ParakeetInstalledIdleTests.swift", "Features/Publication/RecordingShareTests.swift"]:
     portable_test = ROOT / "Tests/FluidDictationIntegrationTests" / portable_name
     if portable_test.is_file(): integration_paths.append(portable_test)
 for path in sorted(integration_paths):

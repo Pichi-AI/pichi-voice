@@ -141,6 +141,38 @@ final class MeetingPageEventsTests: XCTestCase {
         XCTAssertTrue(off, page.host.dump())
     }
 
+    func testSavingOnlyRetentionLeavesAnUnconfiguredMeetingUnconfigured() async throws {
+        let kept = PichiKeptSettings(\.meetingAudioRetentionPolicy, \.selectedSpeechModel, \.fluidMeetEnabled)
+        defer { kept.restore() }
+        let settings = SettingsStore.shared
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .gigaam
+        settings.meetingAudioRetentionPolicy = .days7
+        settings.meetingRecordingDefaults = .unconfigured
+        let page = try await self.open(isSettingsEditor: true)
+        let host = page.host
+        let name = AppLocalization.text("Audio retention")
+        func retentionMenu() -> NSObject? { AccessibilityTree.menus(under: host.view).first { $0.name == name }?.menu }
+        await host.settle(timeout: 15) { retentionMenu() != nil }
+        let menu = try XCTUnwrap(retentionMenu())
+        let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: menu))
+        let label = AppLocalization.text(MeetingAudioRetentionPolicy.never.displayName)
+        let titles = host.chooseFromMenu(at: NSPoint(x: frame.midX, y: frame.midY)) { items in
+            items.firstIndex { $0.title == label }
+        }
+        XCTAssertTrue(try XCTUnwrap(titles).contains(label))
+        await self.expect(AppLocalization.text("Cancel"), in: host)
+        XCTAssertEqual(settings.meetingAudioRetentionPolicy, .days7, "The menu changes only the draft")
+        let save = try XCTUnwrap(AccessibilityTree.element("meeting.settings.save", under: host.view))
+        AccessibilityTree.press(save)
+        let saved = await host.settle(timeout: 3) { settings.meetingAudioRetentionPolicy == .never }
+        XCTAssertTrue(saved)
+        XCTAssertEqual(settings.meetingRecordingDefaults, .unconfigured)
+        XCTAssertNil(settings.meetingRecentApplication)
+        XCTAssertFalse(page.coordinator.isRecording)
+        XCTAssertNil(host.window.attachedSheet)
+    }
+
     /// Unsaved choices of the editor must not overwrite what a backup has just brought back.
     func testARestoredBackupWinsOverUnsavedChoicesInTheEditor() async throws {
         var saved = MeetingRecordingDefaults.unconfigured

@@ -64,6 +64,29 @@ final class PronunciationRollbackTests: XCTestCase {
         await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
     }
 
+    func testFailedProfileWriteAtCapacityKeepsAllFilesAndReleasesNewEvidence() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let original = await store.allProfiles()
+        let before = try self.files()
+        let backup = self.directory.appendingPathComponent("original.json")
+        try FileManager.default.moveItem(at: self.fileURL, to: backup)
+        try FileManager.default.createDirectory(at: self.fileURL, withIntermediateDirectories: false)
+        do {
+            try await self.learn(store, evidenceID: UUID(), publicationID: UUID())
+            XCTFail("The directory must block the profile write")
+        } catch {
+            XCTAssertTrue(try self.fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        }
+        try FileManager.default.removeItem(at: self.fileURL)
+        try FileManager.default.moveItem(at: backup, to: self.fileURL)
+        let cached = await store.allProfiles()
+        let reloaded = await self.reloaded()
+        XCTAssertEqual(cached, original)
+        XCTAssertEqual(reloaded, original)
+        XCTAssertEqual(try self.files(), before)
+    }
+
     func testCancelledPublicationRestoresEveryDisplacedFileAtCapacity() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()

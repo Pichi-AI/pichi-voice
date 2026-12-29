@@ -111,11 +111,11 @@ struct IdleSceneSettingsProbe {
     let meetingTranscriptionBackendID = Value(rawValue: "synthetic-backend")
     let meetingRecordingDefaults = RecordingDefaults()
     let meetingPIIRedactionEnabled = true
-    let meetingSpeakerLabelsEnabled = false
+    var meetingSpeakerLabelsEnabled = true
     let meetingSaveAudio = false
-    enum SpeakerMode: String { case off, streaming }
+    enum SpeakerMode: String { case streaming }
     enum Mode { case inRoom }
-    func meetingSpeakerProcessingMode(for _: Mode) -> SpeakerMode { .off }
+    func meetingSpeakerProcessingMode(for _: Mode) -> SpeakerMode { .streaming }
 }
 @MainActor final class IdleSceneASRProbe {
     enum Activity { case meeting, other }
@@ -144,6 +144,11 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     func setSceneActive(_ active: Bool) { sceneEvents.append(active) }
     func waitForLinks() async { await link?.wait(); link = nil }
 }
+/// Observe the native owner's lifecycle boundary without loading Core ML in this executable.
+@MainActor final class IdleSpeakerPreparationProbe {
+    private(set) var keepFile: [Bool] = []
+    func retire(keepFile: Bool = false) async { self.keepFile.append(keepFile) }
+}
 @MainActor final class IdleSceneHostProbe {
     let meetingSessionCoordinator = IdleSceneCoordinatorProbe()
     let privacyActivation = IdleScenePrivacyActivationProbe()
@@ -153,13 +158,15 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     let asr = IdleSceneASRProbe()
     let meetingModelResidency = IdleSceneResidencyProbe()
     let transcriptPrivacy = IdleScenePrivacyProbe()
-    let settings = IdleSceneSettingsProbe()
+    var settings = IdleSceneSettingsProbe()
+    let speakerPreparation: IdleSpeakerPreparationProbe? = IdleSpeakerPreparationProbe()
     let words = IdleSceneWordDictionaryProbe()
     var wordDictionary: () -> IdleSceneWordDictionaryProbe { { self.words } }
     var launchChores: Task<Void, Never>?
     var owesModelCheck = false
     var requiredPreparationTask: Task<Void, Never>?
     var isUIReady = false
+    var isTerminating = false
     var hasRestoredInitialState = false
     var hasRestoredAccount = false
     var accountRestorationAllowed = true
@@ -219,6 +226,22 @@ struct PrivacyIdlePreparationTests {
     static func main() async throws {
         let originalProfile = PrivateProfileStorage.current
         defer { PrivateProfileStorage.select(originalProfile) }
+        // Execute the extracted mobile decisions, including the optional speaker owner.
+        do {
+            let host = IdleSceneHostProbe()
+            await host.setSceneActive(true)
+            check(host.speakerPreparation?.keepFile == [], "The active scene keeps its speaker work")
+            host.meetingSessionCoordinator.isRecording = true
+            await host.setSceneActive(false)
+            check(host.speakerPreparation?.keepFile == [], "An admitted recording keeps its speaker work")
+            host.meetingSessionCoordinator.isRecording = false
+            await host.setSceneActive(false)
+            check(host.speakerPreparation?.keepFile == [true], "The inactive scene keeps only the reusable file")
+            host.settings.meetingSpeakerLabelsEnabled = false
+            await host.setSceneActive(true)
+            check(host.speakerPreparation?.keepFile == [true, false], "Disabling speaker labels also retires the file")
+            await host.controller.shutdown()
+        }
         // The initial view task captures an inactive phase while restore is suspended.
         // A later actual foreground event must remain authoritative after restore joins.
         // Both host methods and the task's service calls are extracted from MobileApp.
@@ -513,6 +536,40 @@ struct PrivacyIdlePreparationTests {
             check(await loader.counts().loads == 2, "An idle failure cannot poison the ordinary recording path")
             try await owner.unload()
         }
+        // Profile admission can reopen without a scene change or a different model ID.
+        do {
+            var openings = 0, retirements = 0
+            let controller = MeetingIdlePreparationController<UUID>(prepare: {
+                await MainActor.run { openings += 1 }
+                return UUID()
+            }, release: { _ in await MainActor.run { retirements += 1 } })
+            func admission(_ ready: Bool) -> MeetingIdlePreparationController<UUID>.Input {
+                .init(
+                    isSceneActive: true,
+                    isUIReady: ready,
+                    preparationEnabled: true,
+                    configurationIdentity: "a1/one",
+                    hasRecordingActivity: false,
+                    hasOtherModelWork: false
+                )
+            }
+            await controller.update(admission(true))
+            await until { await MainActor.run { openings == 1 } }
+            await controller.update(admission(false))
+            check(retirements == 1, "Concealment must release the previous profile's warm model")
+            await controller.update(admission(true))
+            await until { await MainActor.run { openings == 2 } }
+            check(openings == 2, "Restoring the same selection must give the new profile its own preparation")
+            await controller.update(admission(true))
+            await settle()
+            check(openings == 2, "Ordinary readiness events must not duplicate the restored load")
+            await controller.didReceiveMemoryWarning()
+            await controller.update(admission(false))
+            await controller.update(admission(true))
+            await settle()
+            check(openings == 2 && retirements == 2, "Admission reopening must not reset a memory warning")
+            await controller.shutdown()
+        }
         // Foreground lifecycle and memory warning release only an idle-owned resource.
         do {
             let loader = Loader(), owner = owner(loader), controller = controller(owner)
@@ -591,6 +648,6 @@ struct PrivacyIdlePreparationTests {
             await controller.update(state); await settle()
             check(attempts == 2, "Shutdown cannot restart optional preparation")
         }
-        print("Privacy idle preparation tests passed: \(assertions) assertions across 24 ownership/lifecycle scenarios")
+        print("Privacy idle preparation tests passed: \(assertions) ownership and lifecycle assertions")
     }
 }

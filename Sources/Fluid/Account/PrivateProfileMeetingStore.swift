@@ -258,6 +258,33 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         try await visibleCatalog { try await $0.loadHistory() }
     }
 
+    func loadRecentHistory(limit: Int) async throws -> [MeetingSession] {
+        guard limit > 0 else { return [] }
+        let reader = try readableProfile()
+        let primary = store(for: reader)
+        if reader.isGuest {
+            let rows = try await primary.loadRecentHistory(limit: limit)
+            try checkReadable(reader)
+            return rows.filter { permits($0, in: reader) }
+        }
+        // A shared guest directory may be shadowed by a damaged, missing or foreign
+        // account manifest. Do not publish either half of an unmerged catalog.
+        let (guest, shared) = try await sharedGuestStore(for: reader)
+        let hidden = try await primary.existingCatalogDirectories()
+        try checkReadable(reader)
+        let own = try await primary.recentHistory(limit: limit, excluding: [])
+        try checkReadable(reader)
+        let guests = try await shared.recentHistory(limit: limit, excluding: hidden)
+        try checkReadable(reader)
+        var rows = own.filter { permits($0, in: reader) }
+        for row in guests where permits(row, in: guest) {
+            guard try await primary.existingSessionDirectory(for: row.id) == nil else { return [] }
+            try checkReadable(reader)
+            rows.append(projected(row, source: guest, reader: reader))
+        }
+        return Array(rows.sorted(by: MeetingSession.historyPrecedes).prefix(limit))
+    }
+
     func loadHistoryList() async throws -> [MeetingSession] {
         try await visibleCatalog { try await $0.loadHistoryList() }
     }

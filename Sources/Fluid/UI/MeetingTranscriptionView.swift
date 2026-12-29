@@ -135,6 +135,12 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         self.selectedMicrophoneID = microphone?.captureDeviceID
     }
 
+    /// Compare everything but the microphone, whose picker tracks its own edit.
+    mutating func adoptMicrophone(of other: Self) {
+        self.selectedMicrophoneID = other.selectedMicrophoneID
+        self.editedMicrophone = other.editedMicrophone
+    }
+
     /// A catalog refresh can hide an unavailable choice. It must never substitute a different input.
     mutating func applyExplicitMicrophone(_ saved: MeetingMicrophoneIdentity?, from identities: [MeetingMicrophoneIdentity]) -> Bool {
         guard let choice = self.editedMicrophone ?? saved else { return false }
@@ -265,6 +271,7 @@ struct MeetingSetupReadiness: Equatable {
     var showMicrophoneSettingsAction: Bool
     var showScreenRecordingSettingsAction: Bool
     var blockingMessage: String?
+    var sourceIssue: SourceIssue?
 
     static let checking = Self(
         isCheckingSources: true,
@@ -832,6 +839,7 @@ struct MeetingTranscriptionView: View {
     private func canvas(for state: MeetingTranscriptionCanvasState) -> some View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
+        let readiness = self.readiness
         return MeetingTranscriptionCanvas(
             setupDraft: self.$privateState.setupDraft,
             windowVideo: self.$windowVideo,
@@ -845,7 +853,7 @@ struct MeetingTranscriptionView: View {
             },
             applications: self.applications,
             microphones: self.microphones,
-            readiness: self.readiness,
+            readiness: readiness,
             errorMessage: self.privateState.actionErrorMessage,
             notes: self.notes,
             notesTabSessionID: self.$notesTabSessionID,
@@ -888,9 +896,18 @@ struct MeetingTranscriptionView: View {
                     && self.coordinator.canMutateSession($0, afterOtherEdits: self.historySnapshot.isSavingEdits)
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
-            onRepairSetup: self.repairRecordingSetup,
-            onOpenScreenAccess: self.openScreenRecordingSettings,
-            onEditSetup: self.openMeetingSettings,
+            onRepairSetup: {
+                guard self.privateState.accepts(projection), let issue = readiness.repairIssue,
+                      issue == self.readiness.repairIssue else { return }
+                issue.repair(
+                    requestMicrophone: { self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) } },
+                    microphoneSettings: Self.openMicrophoneSettings,
+                    screenSettings: self.openScreenRecordingSettings,
+                    recordingSettings: self.openMeetingSettings
+                )
+            },
+            onOpenScreenAccess: { if self.privateState.accepts(projection) { self.openScreenRecordingSettings() } },
+            onEditSetup: { if self.privateState.accepts(projection) { self.openMeetingSettings() } },
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
                 && self.summaryActivity.selectionLock == nil,
             // Another meeting opened meanwhile is not the one being retried.
@@ -1044,19 +1061,20 @@ struct MeetingTranscriptionView: View {
             microphoneStatusText = AppLocalization.text("Access unavailable")
         }
 
+        let needsScreenAccess = self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess
+        let sourceIssue = MeetingSetupReadiness.SourceIssue.first(
+            microphone: microphoneStatus,
+            hasMicrophone: !self.microphones.isEmpty,
+            selected: self.privateState.setupDraft.selectedMicrophoneID != nil,
+            needsScreenAccess: needsScreenAccess
+        )
         let blockingMessage: String?
         if self.isRefreshingSources {
             blockingMessage = AppLocalization.text("Checking recording access and sources.")
         } else if let conflictingActivity {
             blockingMessage = AppLocalization.format("Wait for the active %@ to finish.", AppLocalization.text(conflictingActivity.displayName))
-        } else if microphoneStatus == .restricted {
-            blockingMessage = AppLocalization.text("Microphone access is restricted by system policy.")
-        } else if !microphoneReady {
-            blockingMessage = AppLocalization.text("Allow microphone access, then refresh sources.")
-        } else if self.microphones.isEmpty {
-            blockingMessage = AppLocalization.text("Connect a microphone, then refresh sources.")
-        } else if self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess {
-            blockingMessage = AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
+        } else if let sourceIssue {
+            blockingMessage = sourceIssue.message
         } else if self.privateState.setupDraft.mode == .onlineCall && !applicationResolved {
             blockingMessage = self.privateState.setupDraft.usesAutomaticApplication
                 ? AppLocalization.text("Choose an app under Computer audio or turn it off to record in the room.")
@@ -1090,9 +1108,10 @@ struct MeetingTranscriptionView: View {
             storageReady: self.cachedStorageReady,
             activityStatus: conflictingActivity.map { AppLocalization.format("Wait for %@", AppLocalization.text($0.displayName)) } ?? AppLocalization.text("Ready"),
             activityReady: activityReady,
-            showMicrophoneSettingsAction: microphoneStatus == .denied,
-            showScreenRecordingSettingsAction: self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess,
-            blockingMessage: blockingMessage
+            showMicrophoneSettingsAction: sourceIssue == .microphoneSettings,
+            showScreenRecordingSettingsAction: needsScreenAccess,
+            blockingMessage: blockingMessage,
+            sourceIssue: sourceIssue
         )
     }
 
@@ -1107,7 +1126,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func refreshSourcesFromUserAction() {
-        self.privateState.run { _ in await self.refreshSources(requestPermissions: true) }
+        let issue = self.readiness.repairIssue
+        self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) }
     }
 
     @MainActor
@@ -1163,7 +1183,7 @@ struct MeetingTranscriptionView: View {
     }
 
     @MainActor
-    private func refreshSources(requestPermissions: Bool) async {
+    private func refreshSources(requestPermissions: Bool, for issue: MeetingSetupReadiness.SourceIssue? = nil) async {
         guard let stamp = self.privateState.capture() else { return }
         guard SettingsStore.shared.fluidMeetEnabled, !self.isRefreshingSources else { return }
         self.isRefreshingSources = true
@@ -1177,7 +1197,7 @@ struct MeetingTranscriptionView: View {
 
         self.privateState.actionErrorMessage = nil
 
-        if requestPermissions, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        if requestPermissions, issue == .requestMicrophone, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             _ = await Self.requestMicrophoneAccess()
             guard self.privateState.accepts(stamp) else { return }
         }
@@ -1196,7 +1216,8 @@ struct MeetingTranscriptionView: View {
 
         // The audio menu is available even when computer audio is currently off.
         // Never prompt for screen permission merely because an in-room source was chosen.
-        if requestPermissions, self.privateState.setupDraft.mode == .onlineCall, !CGPreflightScreenCaptureAccess() {
+        if requestPermissions, issue == .screenSettings, self.privateState.setupDraft.mode == .onlineCall,
+           self.cachedMicrophoneStatus == .authorized, !CGPreflightScreenCaptureAccess() {
             _ = CGRequestScreenCaptureAccess()
         }
 
@@ -2009,7 +2030,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private var recordingSettings: some View {
-        MeetingRecordingSettings(
+        let projection = self.privateState.capture()
+        return MeetingRecordingSettings(
             draft: self.$privateState.setupDraft,
             retentionPolicy: self.$privateState.draftMeetingAudioRetentionPolicy,
             applications: self.applications,
@@ -2021,7 +2043,8 @@ struct MeetingTranscriptionView: View {
             onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
             onOpenVoiceEngine: self.onOpenVoiceEngine,
             onCancel: self.cancelMeetingSettings,
-            onSave: self.saveMeetingSettings,
+            onSave: { self.privateState.accepts(projection) && self.saveMeetingSettings() },
+            onSaveRetentionOnly: { self.privateState.accepts(projection) && self.saveRetentionOnly() },
             onModelImported: { self.privateState.run { _ in await self.refreshModelReadiness() } }
         )
     }
@@ -2034,21 +2057,27 @@ struct MeetingTranscriptionView: View {
         self.onOpenSettings(.recording)
     }
 
-    private func repairRecordingSetup() {
-        if self.readiness.showMicrophoneSettingsAction {
-            Self.openMicrophoneSettings()
-        } else if self.readiness.showScreenRecordingSettingsAction {
-            self.openScreenRecordingSettings()
-        } else {
-            self.openMeetingSettings()
-        }
-    }
-
     private func cancelMeetingSettings() {
         if self.finishRestoredMeetingSettingsIfPending() { return }
         self.privateState.setupDraft = self.privateState.setupDraftBeforeEditing
         self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
         self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+    }
+
+    /// A storage edit does not configure capture, select inputs or prepare a model.
+    private func saveRetentionOnly() -> Bool {
+        guard self.settings.fluidMeetEnabled, !self.finishRestoredMeetingSettingsIfPending(),
+              self.privateState.capture() != nil else { return false }
+        self.applyRetention(previous: self.settings.meetingAudioRetentionPolicy)
+        self.privateState.actionErrorMessage = nil
+        return true
+    }
+
+    private func applyRetention(previous: MeetingAudioRetentionPolicy) {
+        let proposed = self.privateState.draftMeetingAudioRetentionPolicy
+        guard previous != proposed else { return }
+        self.settings.meetingAudioRetentionPolicy = proposed
+        self.privateState.run { _ in await self.coordinator.sweepExpiredAudio() }
     }
 
     private func saveMeetingSettings() -> Bool {
@@ -2097,11 +2126,8 @@ struct MeetingTranscriptionView: View {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
         }
         self.privateState.setupDraft.saveCallObservationChanges(from: self.privateState.setupDraftBeforeEditing, to: settings)
-        settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
+        self.applyRetention(previous: previousRetentionPolicy)
         NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
-        if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {
-            self.privateState.run { _ in await self.coordinator.sweepExpiredAudio() }
-        }
 
         self.privateState.setupDraft.applicationSelectionWasEdited = false
         self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft
@@ -3042,7 +3068,7 @@ private struct MeetingSetupCanvas: View {
                     }
                 }
             }
-            if self.readiness.showScreenRecordingSettingsAction {
+            if self.readiness.repairIssue == .screenSettings {
                 Divider()
                 Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onOpenScreenAccess)
             }

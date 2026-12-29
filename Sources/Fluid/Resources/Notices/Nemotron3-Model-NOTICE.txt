@@ -23,6 +23,10 @@ split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc, learnable_sil_emb.bin and
 pre_encode_proj_t.bin. These are modified conversions of the NVIDIA model,
 not a claim that Pichi Voice trained the original weights.
 
+The optional on-device fast128 CPU layout uses the same installed conversion
+with a smaller fixed input for early windows. Pichi Voice generates the
+layout description and reuses the installed learned parameters locally.
+
 Reference: Streaming Sortformer
 https://arxiv.org/abs/2507.18446
 

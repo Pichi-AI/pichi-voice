@@ -60,8 +60,18 @@ struct TranscriptionHistoryEntry: Identifiable, Sendable {
 }
 @MainActor final class TranscriptionHistoryStore {
     static let shared = TranscriptionHistoryStore()
-    var entries: [TranscriptionHistoryEntry] = []
+    var entries: [TranscriptionHistoryEntry] = [] {
+        didSet { self.clearRevision &+= 1 }
+    }
+    var clearRevision: UInt64 = 0
+    var hasLoaded = true
+    var isLoading = false
+    var admittedRecordingWriteCount = 0
+    func clearAllHistory() { self.entries.removeAll() }
     var selectedEntryID: UUID?
+    var pendingWrite: UUID?
+    func hasPendingRecordingWrite(for entryID: UUID) -> Bool { self.pendingWrite == entryID }
+    func deleteEntry(id: UUID) { self.entries.removeAll { $0.id == id } }
 }
 nonisolated final class DictationAudioHistoryStore: @unchecked Sendable {
     static func scoped(to _: PrivateProfileSnapshot) -> DictationAudioHistoryStore { .init() }
@@ -132,6 +142,28 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         history.selectedEntryID = entry.id
         let owner = HistoryPrivateProjection()
         expect(owner.isVisible, "Unchanged guest projection stays visible")
+        let silent = TranscriptionHistoryEntry(id: UUID(), rawText: "silent", processedText: "silent", processingModel: nil, audio: nil)
+        history.entries.append(silent)
+        history.pendingWrite = silent.id
+        owner.requestDeletion(of: silent.id)
+        expect(owner.pendingDeletion?.entryID == silent.id && history.entries.count == 2, "A pending writer can still attach audio")
+        owner.cancelDeletion()
+        history.pendingWrite = nil
+        owner.requestDeletion(of: silent.id)
+        expect(owner.pendingDeletion == nil && history.entries.map(\.id) == [entry.id], "Text alone is deleted in one action")
+        guard let previous = HistoryClearRequest(history) else { preconditionFailure("A visible history allows confirmation") }
+        profiles.isTransitioning = true
+        previous.confirm(in: history)
+        expect(HistoryClearRequest(history) == nil && history.entries.count == 1, "A profile change prevents clearing")
+        profiles.isTransitioning = false
+        PrivateProfileStorage.acceptsNewWork = false
+        previous.confirm(in: history)
+        expect(HistoryClearRequest(history) == nil && history.entries.count == 1, "Closing admission prevents clearing")
+        PrivateProfileStorage.acceptsNewWork = true
+        profiles.projectionRevision = UUID()
+        previous.confirm(in: history)
+        expect(history.entries.count == 1, "An earlier projection cannot clear this history")
+        guard let beforeGeneration = HistoryClearRequest(history) else { preconditionFailure("New projection expected") }
         let ticket = owner.capture()!
         expect(owner.isCurrent(ticket), "Fresh exact profile/revision ticket accepted")
         PrivateProfileStorage.acceptsNewWork = false
@@ -141,6 +173,8 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         expect(!owner.isCurrent(ticket), "Projection-only revision invalidates held completion")
         let generationTicket = owner.capture()!
         PrivateProfileStorage.current = .init(id: "synthetic-guest", generation: UUID())
+        beforeGeneration.confirm(in: history)
+        expect(history.entries.count == 1, "The same profile ID with a different generation invalidates the old confirmation")
         expect(!owner.isCurrent(generationTicket), "Same profile ID with a new generation is rejected")
         expect(!owner.isVisible, "Old source never rebinds to a new generation")
         profiles.select("synthetic-account-a")
@@ -153,7 +187,9 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         active.searchQuery = "synthetic search"
         active.pinnedOnly = true
         active.pinRevealRequest = .init(entryID: entry.id)
-        active.showClearConfirmation = true
+        active.requestDeletion(of: entry.id)
+        guard let request = active.pendingDeletion else { preconditionFailure("An audio row must ask first") }
+        guard let clear = HistoryClearRequest(history) else { preconditionFailure("The visible history can request a clear") }
         active.showReportConfirmation = true
         active.openAudio(entry)
         expect(active.audioEntryID == entry.id && active.playback.playing == entry.id, "The player opens with its recording")
@@ -171,6 +207,9 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         await until { gate.started }
         profiles.conceal()
         expect(!active.isVisible, "Conceal hides private content before asynchronous cleanup")
+        expect(active.pendingDeletion == nil, "Concealment cancels an open deletion")
+        active.confirmDeletion(request)
+        expect(history.entries.map(\.id) == [entry.id], "A stale alert cannot delete from a concealed profile")
         expect(active.comment.isEmpty && active.selectedReportEntry == nil && active.exportError == nil,
             "Synchronous conceal notification clears payloads even before the async participant is called")
         var finished = false
@@ -192,7 +231,9 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         expect(active.copiedEntryID == nil && active.exportError == nil, "Copy and export feedback cleared")
         expect(history.selectedEntryID == nil, "Selection is cleared through the captured old history store")
         expect(active.searchQuery.isEmpty && !active.pinnedOnly && active.pinRevealRequest == nil, "Search/filter/reveal payloads cleared")
-        expect(!active.showClearConfirmation && !active.showReportConfirmation, "Delete/report confirmations cleared")
+        clear.confirm(in: history)
+        expect(history.entries.map(\.id) == [entry.id], "Concealment invalidates a held global confirmation")
+        expect(!active.showReportConfirmation, "Report confirmation cleared")
         gate.release()
         try await transition.value
         expect(finished && !latePublication, "Cleanup joins work and rejects its late private completion")
