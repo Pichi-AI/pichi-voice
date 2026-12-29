@@ -32,8 +32,12 @@
             !Number.isSafeInteger(sender.tab.id) || sender.tab.id < 0) return false;
         try {
             const url = new URL(sender.url);
-            if (url.origin !== sender.origin || url.protocol !== 'https:' || url.port || url.username || url.password ||
-                (url.pathname !== '/' && !room(sender.url))) return false;
+            if (url.origin !== sender.origin || url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+            // Chrome can retain /new as the messaging URL after Meet replaces the
+            // address. This permits a probe only. The live document must still
+            // confirm its exact, canonical room and a connected call.
+            const creation = url.hostname === 'meet.google.com' && /^\/new\/?$/.test(url.pathname);
+            if (!creation && url.pathname !== '/' && !room(sender.url)) return false;
             if (url.hostname === 'meet.google.com') return 'google-meet';
             return /^telemost\.yandex\.(ru|com)$/.test(url.hostname) ? 'yandex-telemost' : false;
         } catch { return false; }
