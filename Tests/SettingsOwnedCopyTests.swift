@@ -46,6 +46,8 @@ nonisolated final class BrandPackageStore: @unchecked Sendable {
                 self.check(microphone == expected, "Microphone permission instructions must use the chosen interface language")
                 let denied = SettingsCopyFixture(asr: .init(micStatus: .denied), appDisplayName: name)
                 let deniedSteps = Self.shown(denied.microphoneSteps())
+                let restricted = SettingsCopyFixture(asr: .init(micStatus: .restricted), appDisplayName: name)
+                self.check(restricted.microphoneSteps().isEmpty, "Restricted access has no button or steps to grant it")
                 let access = Self.shown(fresh.accessibilitySteps())
                 self.check(deniedSteps.count == 3 && access.count == 4, "Localization must not change the guided action count")
                 let expectedDenied = language == "ru"

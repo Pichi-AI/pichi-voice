@@ -28,15 +28,30 @@ def method(marker):
 renderer = 'Text(Self.markdown(AppLocalization.text(step)))'
 unique(source, renderer)
 render_expression = renderer[len('Text('):-1]
-marker = 'self.accessSteps(\n                self.asr.micStatus == .notDetermined'
-start = unique(source, marker) + len('self.accessSteps(')
-microphone = source[start:source.index('\n            )', start)].strip()
+# Extract the instructions from the microphone group. Verify the same condition
+# that the view uses before showing actions, including restricted system policy.
+group = method('    private var microphoneAccessGroup:')
+opening = 'self.accessSteps(\n'
+start = unique(group, opening) + len(opening)
+lines = group[start:].splitlines()
+end = next(index for index, line in enumerate(lines) if line.strip() == ')')
+expression = '\n'.join(lines[:end]).strip()
+if 'let status = self.asr.micStatus' in group:
+    binding = 'let status = self.asr.micStatus'
+    condition = next(line.strip() for line in group.splitlines() if line.lstrip().startswith('if status == .notDetermined ||'))
+    assert condition.endswith(" {") and unique(group, binding) < unique(group, condition) < start
+    assert expression.startswith('status == .notDetermined')
+    microphone = binding + '\n' + condition + '\nreturn ' + expression + '\n}\nreturn []'
+else:
+    # Allow the baseline revision to be passed as the optional argument.
+    assert expression.startswith('self.asr.micStatus == .notDetermined')
+    microphone = expression
 start = unique(source, 'self.accessSteps([') + len('self.accessSteps(')
 accessibility = source[start:source.index('\n            ])', start) + len('\n            ]')].strip()
 device = method('    private static func outputDeviceDisplayName(')
 markdown = method('    private static func markdown(')
 fixture = ('import Foundation\nstruct SettingsCopyFixture {\n'
-           'enum MicStatus { case notDetermined, denied }\n'
+           'enum MicStatus { case notDetermined, denied, restricted }\n'
            'struct ASR { var micStatus: MicStatus }\n'
            'var asr: ASR\nvar appDisplayName: String\n'
            'func microphoneSteps() -> [String] { ' + microphone + ' }\n'
