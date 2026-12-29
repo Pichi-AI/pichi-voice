@@ -560,11 +560,7 @@ struct MobileMeetingRoot: View {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
                 if finishing {
                     HStack(spacing: theme.metrics.spacing.sm) {
-                        if reduceMotion {
-                            Image(systemName: "hourglass").accessibilityHidden(true)
-                        } else {
-                            ProgressView().accessibilityHidden(true)
-                        }
+                        finishingIndicator
                         Text(AppLocalization.text("Finishing recording…"))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -713,8 +709,10 @@ struct MobileMeetingRoot: View {
         let showsText = canPresent(session) && !session.transcriptSegments.isEmpty
         return VStack(alignment: .leading, spacing: showsText ? 0 : theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
-                Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
-                    .font(theme.typography.sectionTitle)
+                if !showsText || !compactHeight {
+                    Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
+                        .font(theme.typography.sectionTitle)
+                }
                 if showsText {
                     processingStage(stage)
                 } else if canPresent(session) {
@@ -736,7 +734,7 @@ struct MobileMeetingRoot: View {
                     }
                 }
             }
-            .padding(.horizontal, pageInset).padding(.top, theme.metrics.spacing.lg)
+            .padding(.horizontal, pageInset).padding(.top, compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.lg)
             .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
             if showsText {
@@ -752,9 +750,17 @@ struct MobileMeetingRoot: View {
         }
     }
 
+    @ViewBuilder private var finishingIndicator: some View {
+        if reduceMotion {
+            Image(systemName: "hourglass").accessibilityHidden(true)
+        } else {
+            ProgressView().accessibilityHidden(true)
+        }
+    }
+
     private func processingStage(_ stage: MeetingProcessingStage) -> some View {
         HStack(spacing: theme.metrics.spacing.sm) {
-            ProgressView()
+            finishingIndicator
             Text(AppLocalization.text(stageTitle(stage)))
                 .font(theme.typography.body).foregroundStyle(theme.palette.secondaryText)
         }
@@ -1113,6 +1119,8 @@ struct MobileMeetingRoot: View {
                     await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
                 }
         }
+        // Keep the last readable line out from under a floating tab bar.
+        .clipped()
     }
 
     private func participantButton(_ speaker: MeetingSessionSpeaker, session: MeetingSession, colorIndex: Int?) -> some View {
