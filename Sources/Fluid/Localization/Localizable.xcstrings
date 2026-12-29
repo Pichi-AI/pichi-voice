@@ -290,23 +290,6 @@
         }
       }
     },
-    "Allow access": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow access"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Разрешить доступ"
-          }
-        }
-      }
-    },
     "Choose a video source or turn on the microphone.": {
       "extractionState": "manual",
       "localizations": {

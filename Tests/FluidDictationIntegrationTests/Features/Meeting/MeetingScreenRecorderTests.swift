@@ -151,6 +151,19 @@ final class MeetingScreenRecorderTests: XCTestCase {
         XCTAssertEqual(actions, ["screen", "microphone"])
     }
 
+    func testAccessButtonAppearsOnlyWhenItCanAct() {
+        var readiness = MeetingSetupReadiness.checking
+        readiness.showScreenRecordingSettingsAction = true
+        readiness.sourceIssue = .requestMicrophone
+        XCTAssertNil(readiness.accessIssue(microphoneOff: false), "Nothing to repair while the sources are being checked")
+        XCTAssertEqual(readiness.accessIssue(microphoneOff: true), .screenSettings)
+        readiness.isCheckingSources = false
+        readiness.activityReady = true
+        XCTAssertEqual(readiness.accessIssue(microphoneOff: false), .requestMicrophone)
+        readiness.showScreenRecordingSettingsAction = false
+        XCTAssertNil(readiness.accessIssue(microphoneOff: true), "A microphone problem is not shown when the microphone is off")
+    }
+
     func testCountdownCommitsOnceAndRejectsCancellationAndLostConsent() async {
         let timer = MeetingRecordingCountdown(tick: { await Task.yield() })
         var count = 0

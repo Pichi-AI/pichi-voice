@@ -1337,8 +1337,11 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     func testRecordingLinksAChosenCalendarEventAndStopsIntoItsResult() async throws {
         let now = Date()
-        let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
-        let review = PichiMeetingUIFixtures.event("Design review", start: now.addingTimeInterval(-120))
+        // Only invitations with a room can be linked.
+        var weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
+        weekly.callLinks = [.init(service: .googleMeet, room: "abc-defg-hij")]
+        var review = PichiMeetingUIFixtures.event("Design review", start: now.addingTimeInterval(-120))
+        review.callLinks = [.init(service: .googleMeet, room: "xyz-abcd-xyz")]
         let calendar = PichiMeetingUIFakeCalendar(access: .granted, events: [weekly, review])
         let fixture = try await self.makeFixture(calendar: calendar)
         let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(

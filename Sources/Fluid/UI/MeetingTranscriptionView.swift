@@ -897,8 +897,9 @@ struct MeetingTranscriptionView: View {
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: {
-                guard self.privateState.accepts(projection), let issue = readiness.repairIssue,
-                      issue == self.readiness.repairIssue else { return }
+                guard self.privateState.accepts(projection) else { return }
+                guard let issue = readiness.repairIssue else { self.openMeetingSettings(); return }
+                guard issue == self.readiness.repairIssue else { return }
                 issue.repair(
                     requestMicrophone: { self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) } },
                     microphoneSettings: Self.openMicrophoneSettings,
@@ -2979,10 +2980,13 @@ private struct MeetingSetupCanvas: View {
                 .disabled(!self.canStart)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("meeting.setup.begin")
-                if self.readiness.showScreenRecordingSettingsAction || (!self.microphoneOff && !self.readiness.microphoneReady) {
-                    Button("Allow access") {
+                if let issue = self.readiness.accessIssue(microphoneOff: self.microphoneOff), let title = issue.buttonTitle {
+                    Button(title, systemImage: issue.symbol) {
                         self.readiness.repairAccess(microphoneOff: self.microphoneOff, repair: self.onRepairSetup, screen: self.onOpenScreenAccess)
-                    }.fluidAction()
+                    }
+                    .fluidAction()
+                    .disabled(self.isStarting)
+                    .accessibilityIdentifier("meeting.setup.repair")
                 }
                 Spacer()
                 Button { self.showOptions.toggle() } label: { Image(systemName: "slider.horizontal.3") }
@@ -3068,7 +3072,7 @@ private struct MeetingSetupCanvas: View {
                     }
                 }
             }
-            if self.readiness.repairIssue == .screenSettings {
+            if self.readiness.accessIssue(microphoneOff: self.microphoneOff) == .screenSettings {
                 Divider()
                 Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onOpenScreenAccess)
             }

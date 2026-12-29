@@ -62,6 +62,12 @@ struct MeetingRecordingSelection: Equatable {
 }
 
 extension MeetingSetupReadiness {
+    /// What an access button can repair for the inputs that are switched on. Nil hides the button.
+    func accessIssue(microphoneOff: Bool) -> SourceIssue? {
+        guard microphoneOff else { return self.repairIssue }
+        return self.showScreenRecordingSettingsAction ? .screenSettings : nil
+    }
+
     /// Repair only the enabled input. In particular, a missing microphone permission
     /// must never take precedence over screen access when the microphone is off.
     @MainActor func repairAccess(microphoneOff: Bool, repair: () -> Void, screen: () -> Void) {
