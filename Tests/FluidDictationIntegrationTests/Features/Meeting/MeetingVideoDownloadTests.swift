@@ -31,8 +31,10 @@ final class MeetingVideoDownloadTests: XCTestCase {
 
     private func originals() throws -> [String: Data] {
         let tracks = self.directory.appendingPathComponent("tracks")
-        let names = try FileManager.default.contentsOfDirectory(atPath: tracks.path)
-        return try Dictionary(uniqueKeysWithValues: names.map { ($0, try Data(contentsOf: tracks.appendingPathComponent($0))) })
+        let files = try FileManager.default.subpathsOfDirectory(atPath: tracks.path).filter {
+            try tracks.appendingPathComponent($0).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }
+        return try Dictionary(uniqueKeysWithValues: files.map { ($0, try Data(contentsOf: tracks.appendingPathComponent($0))) })
     }
 
     private func downloads() throws -> [String] {
@@ -154,7 +156,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
     }
 
     func testPicturesFromBeforeTheSoundAreCutAndTheRestStayInTheirPlace() async throws {
-        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5, length: 6)
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5, pictures: [0, 1, 2, 3, 5], length: 6)
         try MeetingVideoFixture.writeTimeline(
             #"{"version":1,"timescale":2,"origin":-3,"events":[{"at":5,"kind":"end"}]}"#,
             in: self.directory
@@ -163,7 +165,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
         try await self.assertOneFileWithPictureAndWholeSound(movie)
         let picture = try await self.pictureTime(of: movie)
         XCTAssertEqual(picture.start, 0, accuracy: 0.05)
-        XCTAssertEqual(picture.end, 2.5, accuracy: 0.25)
+        XCTAssertEqual(picture.end, 2.5, accuracy: 0.2)
         try await self.assertPictures([(0.25, 1), (1, 2), (2, 3)], in: movie)
     }
 
@@ -174,7 +176,7 @@ final class MeetingVideoDownloadTests: XCTestCase {
         try await self.assertOneFileWithPictureAndWholeSound(movie, lasting: 15)
         let picture = try await self.pictureTime(of: movie)
         XCTAssertEqual(picture.start, 11, accuracy: 0.05)
-        XCTAssertEqual(picture.end, 15, accuracy: 0.25)
+        XCTAssertEqual(picture.end, 15, accuracy: 0.05)
         try await self.assertPictures([(11.5, 0), (12.5, 1), (13.5, 2), (14.5, 3)], in: movie)
         XCTAssertEqual(try self.originals(), before)
     }
@@ -191,6 +193,43 @@ final class MeetingVideoDownloadTests: XCTestCase {
         try await self.assertOneFileWithPictureAndWholeSound(movie)
         try await self.assertPictures([(2.5, 0), (3.5, 1), (4.5, 2), (5.5, 3)], in: movie)
         XCTAssertEqual(try self.originals(), before)
+    }
+
+    func testLastPictureStaysInTheDownloadWhileOnlyTheVideoWasInterrupted() async throws {
+        for (isClosed, hasIndex) in [(true, false), (false, false), (false, true)] {
+            try await MeetingVideoFixture.write(
+                in: self.directory,
+                hostSeconds: 2,
+                pictures: [0, 1, 6],
+                pauses: [2],
+                length: 7,
+                isClosed: isClosed,
+                hasIndex: hasIndex
+            )
+            let before = try self.originals()
+            let movie = try await self.download()
+            try await self.assertOneFileWithPictureAndWholeSound(movie)
+            let picture = try await self.pictureTime(of: movie)
+            XCTAssertEqual(picture.start, 2, accuracy: 0.05)
+            XCTAssertEqual(picture.end, isClosed ? 9 : 13, accuracy: 0.05, "closed: \(isClosed), index: \(hasIndex)")
+            try await self.assertPictures([(2.5, 0), (3.5, 1), (5, 1), (7.8, 1), (8.5, 2)], in: movie)
+            XCTAssertEqual(try self.originals(), before)
+            try FileManager.default.removeItem(at: movie)
+        }
+    }
+
+    func testStillWindowStaysInTheDownloadUntilTheVideoEnds() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 2, pictures: [0, 1, 1.2], length: 9)
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie)
+        let picture = try await self.pictureTime(of: movie)
+        XCTAssertEqual(picture.start, 2, accuracy: 0.05)
+        XCTAssertEqual(picture.end, 11, accuracy: 0.05)
+        try await self.assertPictures([(2.5, 0), (3.5, 2), (7, 2), (10.7, 2)], in: movie)
+        let tracks = try await AVURLAsset(url: movie).loadTracks(withMediaType: .video)
+        let (size, transform) = try await XCTUnwrap(tracks.first).load(.naturalSize, .preferredTransform)
+        XCTAssertEqual(size, CGSize(width: 320, height: 192))
+        XCTAssertTrue(transform.isIdentity)
     }
 
     func testDamagedCallVideoLeavesNoFile() async throws {

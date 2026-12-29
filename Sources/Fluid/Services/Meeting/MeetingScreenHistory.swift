@@ -64,15 +64,22 @@ nonisolated enum MeetingScreenHistory {
         let movie = MeetingVideoPlaybackSource.callVideo(in: directory)
         switch await MeetingVideoPlaybackSource.find(in: session, directory: directory) {
         case let .video(found) where found.url == movie:
+            let pictures = try await found.pictures()
             let end: Double
             if let closed = found.endSeconds {
                 end = closed
             } else {
-                let length = try await self.asset(at: movie).load(.duration)
+                let length = try await pictures.load(.duration)
                 guard length.isNumeric, length > .zero else { throw CocoaError(.fileReadCorruptFile) }
                 end = found.startSeconds + length.seconds
             }
-            let timing = RecordingShareMovie(version: 1, status: found.status.rawValue, startSeconds: found.startSeconds, endSeconds: end)
+            let timing = RecordingShareMovie(
+                version: 1,
+                status: found.status.rawValue,
+                startSeconds: found.startSeconds,
+                endSeconds: end,
+                pictures: pictures
+            )
             return (timing, movie)
         case .damaged where MeetingVideoPlaybackSource.hasCallVideo(in: directory):
             throw CocoaError(.fileReadCorruptFile)

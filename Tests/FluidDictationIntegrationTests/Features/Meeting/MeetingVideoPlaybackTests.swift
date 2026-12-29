@@ -141,7 +141,7 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             in: recording.directory,
             hostSeconds: 0,
             pictures: [0, 2, 8, 10],
-            pausedAt: 4,
+            pauses: [4],
             length: 12
         )
         let playback = MeetingSegmentPlayback(store: recording.store)
@@ -159,16 +159,39 @@ final class MeetingVideoPlaybackTests: XCTestCase {
         try await self.assertPicture(2, at: player.currentTime().seconds, in: player)
     }
 
+    func testPauseOfTheRecordingAndAStillPictureOfAnUnclosedFileKeepTheirPlaces() async throws {
+        let recording = try await self.recording(sound: [0..<6, 9..<13])
+        try await MeetingVideoFixture.write(
+            in: recording.directory,
+            hostSeconds: 0,
+            pictures: [0, 1, 4, 5, 9, 10],
+            pauses: [2, 6],
+            length: 11,
+            isClosed: false
+        )
+        let playback = MeetingSegmentPlayback(store: recording.store)
+        defer { playback.stop() }
+        let player = try await self.pausedVideo(of: recording, in: playback)
+        XCTAssertEqual(playback.windowVideo, .interrupted)
+        for (second, picture) in [(0.5, 0), (3.9, 1), (4.5, 2), (5.9, 3), (6.1, 4), (7.5, 5), (9.9, 5)] {
+            try await self.assertPicture(picture, at: second, in: player)
+        }
+        playback.seek(to: 9.5)
+        await self.reach(6.5, in: player)
+        XCTAssertEqual(player.currentTime().seconds, 6.5, accuracy: 0.05, "The pause is passed over")
+    }
+
     func testLastPictureStaysWhileOnlyTheVideoIsInterrupted() async throws {
-        for isClosed in [true, false] {
+        for (isClosed, hasIndex) in [(true, true), (true, false), (false, false), (false, true)] {
             let recording = try await self.recording(sound: [0..<9])
             try await MeetingVideoFixture.write(
                 in: recording.directory,
                 hostSeconds: 1,
                 pictures: [0, 1, 6],
-                pausedAt: 2,
+                pauses: [2],
                 length: 7,
-                isClosed: isClosed
+                isClosed: isClosed,
+                hasIndex: hasIndex
             )
             let playback = MeetingSegmentPlayback(store: recording.store)
             defer { playback.stop() }
@@ -179,7 +202,8 @@ final class MeetingVideoPlaybackTests: XCTestCase {
                 try await self.assertPicture(picture, at: second, in: player)
             }
             let video = try await self.tracks(.video, of: player), sound = try await self.tracks(.audio, of: player)
-            let pictures = try await XCTUnwrap(video.first).load(.segments)
+            let (pictures, shown) = try await XCTUnwrap(video.first).load(.segments, .timeRange)
+            XCTAssertEqual(shown.end.seconds, isClosed ? 8 : 9, accuracy: 0.05, "Without an end the last picture stays with the sound")
             XCTAssertTrue(
                 pictures.allSatisfy { !$0.isEmpty || $0.timeMapping.target.end.seconds < 1.01 },
                 "Nothing is empty after the first picture, closed: \(isClosed)"
@@ -193,8 +217,8 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             try XCTUnwrap(player.currentItem).add(output)
             playback.seek(to: 5)
             await self.reach(5, in: player)
-            let shown = try await self.brightness(givenBy: output, at: 5)
-            XCTAssertEqual(shown, MeetingVideoFixture.brightness(1), accuracy: 10, "The player shows it too, closed: \(isClosed)")
+            let given = try await self.brightness(givenBy: output, at: 5)
+            XCTAssertEqual(given, MeetingVideoFixture.brightness(1), accuracy: 10, "The player shows it too, closed: \(isClosed)")
         }
     }
 
@@ -218,7 +242,8 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             }
             let video = try await self.tracks(.video, of: player)
             let range = try await XCTUnwrap(video.first).load(.timeRange)
-            XCTAssertEqual(range.end.seconds, Double(pictures.count) + 1, accuracy: 0.05)
+            XCTAssertEqual(range.end.seconds, 6, accuracy: 0.05)
+            try await self.assertPicture(pictures.count - 1, at: 5.9, in: player)
             XCTAssertEqual(playback.progress.duration, 6, accuracy: 0.05)
             playback.stop()
             XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, before)
@@ -294,6 +319,24 @@ final class MeetingVideoPlaybackTests: XCTestCase {
             XCTAssertTrue(video.isEmpty, "\(index)")
             playback.stop()
         }
+    }
+
+    func testTimesThatDoNotFitThePicturesLeaveTheSoundWithAMessage() async throws {
+        let recording = try await self.recording(sound: [0..<5])
+        try await MeetingVideoFixture.write(in: recording.directory, hostSeconds: 0, isClosed: false)
+        let times = try String(contentsOf: Source.callTimeline(in: recording.directory), encoding: .utf8)
+        let early = times.replacingOccurrences(of: #""at":180000"#, with: #""at":90000"#)
+        XCTAssertNotEqual(early, times)
+        try MeetingVideoFixture.writeTimeline(early, in: recording.directory)
+        let playback = MeetingSegmentPlayback(store: recording.store)
+        defer { playback.stop() }
+        let player = try await self.pausedVideo(of: recording, in: playback)
+        XCTAssertEqual(playback.windowVideo, .unavailable)
+        XCTAssertNil(playback.errorMessage)
+        XCTAssertEqual(playback.progress.duration, 5, accuracy: 0.05)
+        let sound = try await self.tracks(.audio, of: player), video = try await self.tracks(.video, of: player)
+        XCTAssertEqual(sound.count, 1)
+        XCTAssertTrue(video.isEmpty)
     }
 
     func testDamagedPictureDoesNotStopTheSound() async throws {

@@ -188,13 +188,21 @@ is used, because the person chose its source. If `window.mov` is missing or empt
 cannot be read, `video.mp4` is used instead.
 
 - **Place on the timeline.** `origin / timescale` in `video.json` is the host time of the first picture, in seconds.
-  Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions already
-  take up their time inside `video.mp4`, so the file needs one offset and no cuts of its own.
+  Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions
+  already take up their time inside a closed `video.mp4`, so it needs one offset and no cuts of its own.
 - **Pauses.** The player skips the pauses of the recording, for the picture as for the sound. Where only the video
-  was interrupted, the last picture stays and the sound goes on.
+  was interrupted, the last picture stays and the sound goes on. When `video.json` has no `end`, the last picture of
+  the file stays until the sound ends.
 - **Unfinished file.** After a crash the player shows the readable part. Reading never finishes or repairs the file.
+  AVFoundation ignores the start time of a fragment and shows each one right after the one before it (measured on
+  macOS 27 on 2026-12-29), so later pictures would come too early after every still or interrupted picture.
+  `MeetingVideoPlaybackSource.pictures()` therefore places the fragments by their times in `video.json`. The recorder
+  writes `end` to `video.json` before the index of `video.mp4`, so a file with an `end` can still have no index. It is
+  read the same way. When its list of fragments cannot be used, it plays as it is.
 - **Damaged file.** The sound plays and the page shows a message. A meeting without video looks as before.
-- **Download.** The picture and the sound of the meeting go into one new file. The picture is encoded again, and
+- **Download.** The picture and the sound of the meeting go into one new file. The picture is encoded again at an even
+  five pictures a second, so a change can come up to 0.2 s late. Without the even pace `AVAssetExportSession` gives
+  the last picture the length of the one before it, and a window that stood still at the end disappears too early.
   `video.mp4` stays as it is.
 - **Delete video.** Both files go inside `MeetingAudioReading.whileIdle`, which refuses while the meeting is being
   played or exported, or while a copy with sound is being prepared for sharing. The upload itself does not block it.

@@ -60,8 +60,8 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
         case .damaged: return .unavailable
         case let .video(source): record = source
         }
-        let asset = AVURLAsset(url: record.url)
         do {
+            let asset = try await record.pictures()
             let tracks = try await asset.load(.tracks)
             guard tracks.count == 1, let source = tracks.first, source.mediaType == .video,
                   try await source.load(.isPlayable) else { return .unavailable }
