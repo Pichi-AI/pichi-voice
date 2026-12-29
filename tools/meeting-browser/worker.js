@@ -49,7 +49,7 @@ function liveBoundary(item) {
     // A neutral frame after a mute may be a tab freeze. Send the queued close
     // once in order, but never retry it after retirement or on another document.
     const closing = item.boundary && !item.posted && rooms.get(item.tab) === item.room &&
-        item.room.phase === 'unknown' && item.room.generation === item.generation + 1;
+        item.room.phase !== 'ended' && item.room.retiredAt === item.retiredAt;
     return (current(item) || closing) && age >= -2 && age < boundaryAge;
 }
 
@@ -158,6 +158,9 @@ async function confirmStage(message, sender) {
     if (checks.size >= 24) return;
     const check = { documentId, latest: message, close: message.mute === 'muted' ? message : null };
     checks.set(id, check);
+    // A pending room is not a confirmed call, but the current selection
+    // cannot be trusted while a competing document is being resolved.
+    revokeContestedChoices();
     const expiry = setTimeout(() => {
         if (checks.get(id) === check) checks.delete(id);
     }, 600);
@@ -230,6 +233,7 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
             if (room.documentId !== documentId || room.provider !== event.provider ||
                 (room.code !== code && event.phase !== 'unknown')) {
                 room.generation++;
+                room.retiredAt = room.generation;
                 room.pinned = false;
                 return;
             }
@@ -242,6 +246,7 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
         }
         if (event.phase !== 'connected' || (room.seen && started - room.seen > 10000)) room.pinned = false;
         if (event.phase !== 'connected') room.generation++;
+        if (event.phase === 'lobby' || event.phase === 'ended' || room.code !== code) room.retiredAt = room.generation;
         if (typeof room.documentId === 'string' && room.documentId && event.mute === 'muted' && age < boundaryAge) {
             boundary = room.mute === 'unmuted';
             initial = !room.mute;
@@ -261,17 +266,8 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
         for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
         if (activeSessions.size === 24 && !activeSessions.has(event.session)) saturatedUntil = started + 10000;
         else activeSessions.set(event.session, { sequence: event.sequence, expires: started + 10000 });
-        // Removing a competitor cannot restore an earlier choice. A selection
-        // in flight must also fail if the overlap ended before the reply.
-        if (otherRoom(event.session)) {
-            for (const candidate of rooms.values()) {
-                if (candidate.pinned || candidate.selecting) {
-                    candidate.choice++;
-                    candidate.pinned = false;
-                }
-            }
-            if (room) event.pinned = false;
-        }
+        revokeContestedChoices();
+        if (room) event.pinned = room.pinned;
     }
     if (pending.length >= 24) {
         failed();
@@ -280,7 +276,8 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
     // A newer sample takes precedence over an initial mute waiting for a
     // retry. A true closing edge remains in the queue with its original time.
     if (!port && pending[0]?.initial && pending[0].room === room && pending[0].attempts) pending.shift();
-    pending.push({ event, room, tab, started, generation: room?.generation, choice: room?.choice, initial, boundary, attempts: 0 });
+    pending.push({ event, room, tab, started, generation: room?.generation, choice: room?.choice,
+        retiredAt: room?.retiredAt, initial, boundary, attempts: 0 });
     if (pending.length === 1) drain();
     else if (boundary && urgent == null) {
         // Never wait a full ordinary ACK timeout behind a blocked native port.
@@ -302,9 +299,21 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
     if (changes.status === 'loading') forget(tab);
 });
 
+// A brief overlap also invalidates a selection in flight. Removing the
+// competitor must not silently reselect a tab on the next heartbeat.
+function revokeContestedChoices() {
+    for (const room of rooms.values()) {
+        if ((room.pinned || room.selecting) && otherRoom(room.session)) {
+            room.choice++;
+            room.pinned = false;
+        }
+    }
+}
+
 function otherRoom(session) {
     const now = Date.now();
     if (saturatedUntil > now) return true;
+    for (const check of checks.values()) if (check.latest.session !== session) return true;
     for (const [id, entry] of activeSessions) {
         if (id !== session && entry.expires > now) return true;
     }
