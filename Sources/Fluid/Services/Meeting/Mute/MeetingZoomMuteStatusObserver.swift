@@ -204,7 +204,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
         return Self.temporaryHUDTexts.contains(text)
     }
 
-    private static func isVideoRenderer(role: String?, description: String?) -> Bool {
+    static func isVideoRenderer(role: String?, description: String?) -> Bool {
         ["video render", "video renderer"].contains(description?.lowercased() ?? "")
             || ["AXVideoRender", "AXVideoRenderer"].contains(role ?? "")
     }
