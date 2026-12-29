@@ -56469,13 +56469,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The transcript stays; the audio files are deleted from this Mac."
+            "value": "The transcript stays. The audio files and the call video, if there is one, are deleted from this Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расшифровка останется, а аудиофайлы будут удалены с этого Mac."
+            "value": "Расшифровка останется. Аудиофайлы и видео звонка, если оно есть, будут удалены с этого Mac."
           }
         }
       }
