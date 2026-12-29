@@ -445,7 +445,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             let (observation, _) = try self.observe(world, service)
             var reads: [Double] = []
             for uptime in stride(from: 0, through: 60, by: step) {
-                world.windows = Int(uptime / max(step, 1)).isMultiple(of: 2) ? [Fixture.frame()] : []
+                world.windows = observation.status == .source(Fixture.display) ? [] : [Fixture.frame()]
                 let before = world.requests.count
                 await self.run(service, from: uptime, through: uptime)
                 reads += Array(repeating: uptime, count: world.requests.count - before)
