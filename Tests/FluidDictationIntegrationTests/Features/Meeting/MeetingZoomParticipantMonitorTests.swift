@@ -44,7 +44,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
     func testOutlineOrExplicitStatusMustAgreeWithAnOpenMicrophone() throws {
         let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 1))
         let outlines = try XCTUnwrap(MeetingZoomSpeakerFrame.outlines(in: image, window: SyntheticZoomWindow.frame, tiles: SyntheticZoomWindow.tiles))
-        let users = [self.person("A", .on), self.person("B", .on), self.person("C", .off)]
+        let users = [self.person("A", .on, own: true), self.person("B", .on), self.person("C", .off)]
         let tiles = MeetingZoomParticipantMonitor.tiles(users, outlines: outlines)
         XCTAssertEqual(tiles.filter(\.isSpeaking).compactMap(\.name), ["B"])
         var muted = users
@@ -56,15 +56,104 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertTrue(MeetingZoomParticipantMonitor.tiles(users, outlines: []).isEmpty)
         for label in ["B, Computer audio unmuted, Video off, active speaker", "B, Звук компьютера включён, Активный докладчик"] {
             let speaker = try XCTUnwrap(Labels.tile(label))
-            XCTAssertEqual(MeetingZoomParticipantMonitor.tiles([speaker], outlines: nil).first?.isSpeaking, true)
+            let alone = MeetingZoomParticipantMonitor.tiles([speaker], outlines: nil)
+            XCTAssertEqual(alone, [.init(name: "B", ambiguousSelf: true)])
+            let confirmed = MeetingZoomParticipantMonitor.tiles([speaker, self.person("A", .off, own: true)], outlines: nil)
+            XCTAssertEqual(confirmed.filter(\.isSpeaking).compactMap(\.name), ["B"])
         }
+    }
+
+    func testOnlySeparateRendererMetadataCanIdentifyTheLocalTile() throws {
+        let local = Node("AXVideoRender", description: "Лена, Звук компьютера включён, Видео выключено", value: "Звук компьютера включен")
+        let other = Node("AXTabGroup", description: "Pat (me), Computer audio unmuted, Active speaker", value: "Computer audio unmuted")
+        let people = try self.read([other, local])
+        XCTAssertEqual(people.map(\.isOwn), [false, true])
+        XCTAssertEqual(people.compactMap(\.name), ["Pat (me)", "Лена"])
+        XCTAssertEqual(Labels.renderer(description: local.value, value: local.description), people[1])
+        let anonymous = try self.read([Node("AXVideoRenderer", description: "Computer audio muted"), other])
+        XCTAssertTrue(anonymous[0].isOwn)
+        XCTAssertNil(anonymous[0].name)
+        XCTAssertEqual(Labels.renderer(description: nil, value: "Computer audio muted"), anonymous[0])
+        XCTAssertNil(Labels.renderer(description: "X, Computer audio muted", value: "Computer audio unmuted"))
+        XCTAssertNil(Labels.renderer(description: "Computer audio unmuted", value: "X, Computer audio muted"))
+        XCTAssertNil(Labels.renderer(description: "Computer audio muted, Computer audio muted", value: "Computer audio muted"))
+        XCTAssertNil(Labels.renderer(description: "Computer audio muted", value: "Computer audio unmuted"))
+        XCTAssertNil(Labels.renderer(description: "Computer audio muted", value: "Unexpected metadata"))
+        XCTAssertNil(Labels.renderer(description: "Computer audio muted", value: String(repeating: "a", count: 1025)))
+        XCTAssertFalse(try self.read([other])[0].isOwn)
+    }
+
+    func testTabGroupUsesRoleDescriptionAndNeverTreatsANameOrPanelAsLocalEvidence() throws {
+        let named = "Alex, Computer audio unmuted"
+        for role in ["video render", "Video Renderer"] {
+            let tile = Node("AXTabGroup", description: named, value: "Computer audio unmuted", roleDescription: role)
+            let result = try self.read([tile])
+            XCTAssertEqual(result, [self.person("Alex", .on, own: true)])
+        }
+        let imitation = Node("AXTabGroup", description: "Alex (Me), Computer audio unmuted", value: "Computer audio unmuted", roleDescription: "group")
+        XCTAssertFalse(try self.read([imitation])[0].isOwn)
+        var reader = NodeReader(visits: 100)
+        let gallery = try XCTUnwrap(MeetingZoomParticipantMonitor.participants(window: self.zoomWindow(), reader: &reader))
+        XCTAssertFalse(gallery.contains(where: \.isOwn))
+    }
+
+    @MainActor
+    func testOnlyConfirmedRemoteZoomTurnsCanNameApplicationAudio() throws {
+        let local = Node("AXVideoRenderer", description: "Alex, Computer audio unmuted", value: "Computer audio unmuted")
+        let localTalking = Node("AXVideoRenderer", description: "Alex, Computer audio unmuted, Active speaker", value: "Computer audio unmuted")
+        let speaker = Node("AXTabGroup", description: "B, Computer audio unmuted, Active speaker")
+        let unknown = Node("AXTabGroup", description: "Alex (me), Computer audio unmuted")
+        let duplicate = Node("AXTabGroup", description: "  ALEX, Computer audio unmuted, Active speaker")
+        let silent = Node("AXTabGroup", description: "B, Computer audio unmuted")
+        let cases: [([Node], String?)] = [
+            ([speaker], nil), ([unknown, speaker], nil), ([localTalking], nil),
+            ([localTalking, silent], nil), ([localTalking, speaker], nil),
+            ([local, localTalking, speaker], nil), ([local, duplicate], nil),
+            ([local, speaker], "B"), ([speaker, local], "B"),
+        ]
+        for (nodes, expected) in cases {
+            let people = try self.read(nodes)
+            let tiles = MeetingZoomParticipantMonitor.tiles(people, outlines: nil)
+            var timeline = MeetingCallSpeakerTimeline()
+            for tick in 0...5 { timeline.add(tiles, at: Double(tick)) }
+            var call = PichiMeetingUIFixtures.session("Zoom", state: .completed, mode: .onlineCall)
+            var audio = PichiMeetingUICoordinators.microphoneTrack()
+            audio.kind = .applicationAudio
+            call.audioTracks = [audio]
+            call = PichiMeetingUIFixtures.withTranscript(call, names: ["Speaker 1"])
+            call.speakers[0].trackKind = .applicationAudio
+            call.speakers[0].generatedParticipantNumber = 1
+            let count = MeetingCallSpeakerNamer.applyTimeline(to: &call, timeline: timeline)
+            XCTAssertEqual(count, expected == nil ? 0 : 1, "\(tiles)")
+            XCTAssertEqual(call.speakers[0].displayName, expected ?? "Speaker 1")
+        }
+    }
+
+    func testUnverifiedGallerySkipsImageAndCannotUseAFrameAsRemoteProof() async throws {
+        let people = SyntheticZoomWindow.tiles.enumerated().map { index, rect in
+            MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: rect)
+        }
+        let tiles = await MeetingZoomParticipantMonitor.read(frame: SyntheticZoomWindow.frame, participants: { people }) {
+            XCTFail("No image could prove remote identity")
+            return nil
+        }
+        XCTAssertEqual(tiles.compactMap(\.name), people.compactMap(\.name))
+        XCTAssertTrue(tiles.allSatisfy(\.ambiguousSelf))
+        let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 0))
+        let outlines = try XCTUnwrap(MeetingZoomSpeakerFrame.outlines(in: image, window: SyntheticZoomWindow.frame, tiles: SyntheticZoomWindow.tiles))
+        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(people, outlines: outlines).contains(where: \.isSpeaking))
+        var local = people
+        local[0].isOwn = true
+        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(local, outlines: outlines).contains(where: \.isSpeaking))
+        local[1].isOwn = true
+        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(local, outlines: outlines).contains(where: \.isSpeaking))
     }
 
     func testSyntheticZoomFrameIsDiscardedAfterLayoutChangeOrDeniedAccess() async throws {
         let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 1))
         let frame = SyntheticZoomWindow.frame
         let people = SyntheticZoomWindow.tiles.enumerated().map { index, rect in
-            MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: rect)
+            MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: rect, isOwn: index == 0)
         }
         let valid = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { image })
         XCTAssertEqual(valid.filter(\.isSpeaking).compactMap(\.name), ["Tile 1"])
@@ -74,6 +163,12 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
             return image
         }
         XCTAssertTrue(changed.isEmpty)
+        var lostOwner = people
+        let stale = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { lostOwner }) {
+            lostOwner[0].isOwn = false
+            return image
+        }
+        XCTAssertTrue(stale.isEmpty, "A stable layout cannot make the previous self marker current.")
         let denied = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { nil })
         XCTAssertTrue(denied.isEmpty)
         let absent = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { nil }) {
@@ -90,8 +185,13 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertEqual(direct.filter(\.isSpeaking).compactMap(\.name), ["Tile 2"])
     }
 
-    private func person(_ name: String, _ microphone: MeetingZoomParticipant.Microphone) -> MeetingZoomParticipant {
-        MeetingZoomParticipant(name: name, microphone: microphone)
+    private func read(_ nodes: [Node]) throws -> [MeetingZoomParticipant] {
+        var reader = NodeReader(visits: 100)
+        return try XCTUnwrap(MeetingZoomParticipantMonitor.participants(window: Node("AXWindow", children: nodes), reader: &reader))
+    }
+
+    private func person(_ name: String, _ microphone: MeetingZoomParticipant.Microphone, own: Bool = false) -> MeetingZoomParticipant {
+        MeetingZoomParticipant(name: name, microphone: microphone, isOwn: own)
     }
 
     private func panelRow(_ name: String) -> Node {
@@ -126,13 +226,16 @@ private nonisolated struct Node {
     let role: String
     let description: String?
     let value: String?
+    let roleDescription: String?
     let children: [Node]
     let frame: CGRect?
 
-    init(_ role: String, description: String? = nil, value: String? = nil, children: [Node] = [], frame: CGRect? = nil) {
+    init(_ role: String, description: String? = nil, value: String? = nil,
+         roleDescription: String? = nil, children: [Node] = [], frame: CGRect? = nil) {
         self.role = role
         self.description = description
         self.value = value
+        self.roleDescription = roleDescription
         self.children = children
         self.frame = frame
     }
@@ -152,6 +255,7 @@ private nonisolated struct NodeReader: MeetingZoomParticipantTreeReading {
 
     func text(_ element: Node, _ attribute: String) throws -> String? {
         if attribute == kAXRoleAttribute as String { return element.role }
+        if attribute == kAXRoleDescriptionAttribute as String { return element.roleDescription }
         if attribute == kAXDescriptionAttribute as String { return element.description }
         if attribute == kAXValueAttribute as String { return element.value }
         return nil

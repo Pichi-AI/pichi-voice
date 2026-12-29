@@ -9,10 +9,11 @@ nonisolated struct MeetingZoomParticipant: Equatable, Sendable {
         case unknown = "mic_unknown"
     }
 
-    let name: String
+    let name: String?
     let microphone: Microphone
     var active = false
     var frame: CGRect?
+    var isOwn = false
 }
 
 nonisolated enum MeetingZoomParticipantLabels {
@@ -39,6 +40,27 @@ nonisolated enum MeetingZoomParticipantLabels {
               let name = self.validName(String(label[..<comma]))
         else { return nil }
         return MeetingZoomParticipant(name: name, microphone: .unknown)
+    }
+
+    /// Only a renderer's separate status-only field can identify the local tile.
+    /// A name or a combined label, including one that ends in "(me)", cannot.
+    static func renderer(description: String?, value: String?) -> MeetingZoomParticipant? {
+        guard (description?.utf8.count ?? 0) <= 1024, (value?.utf8.count ?? 0) <= 1024 else { return nil }
+        let status = MeetingZoomMuteStatusObserver.selfTileState
+        let primary = status(description)
+        let secondary = status(value)
+        guard let local = primary ?? secondary else { return self.tile(description) }
+        guard secondary == nil || secondary == local else { return nil }
+        let microphone: MeetingZoomParticipant.Microphone = local == .muted ? .off : .on
+        let label = primary == nil ? description : value
+        if var tile = self.tile(label) {
+            guard status(tile.name) == nil, tile.microphone == microphone else { return nil }
+            tile.isOwn = true
+            return tile
+        }
+        // The local renderer may expose only its own audio status, without a name.
+        guard label == nil || label?.isEmpty == true || primary == secondary else { return nil }
+        return MeetingZoomParticipant(name: nil, microphone: microphone, isOwn: true)
     }
 
     private static func microphone(_ value: String) -> MeetingZoomParticipant.Microphone? {
@@ -75,21 +97,32 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     static func read(frame: CGRect, participants: () -> [MeetingZoomParticipant]?,
                      capture: () async -> MeetingZoomWindowImage?) async -> [MeetingCallSpeakerTile] {
-        guard !Task.isCancelled, let people = participants() else { return [] }
-        if people.contains(where: \.active) { return Self.tiles(people, outlines: nil) }
-        guard people.count >= 2, people.contains(where: { $0.microphone == .on }),
+        guard !Task.isCancelled, let people = participants(), !Task.isCancelled else { return [] }
+        if people.contains(where: \.active) || !self.canAttribute(people) { return Self.tiles(people, outlines: nil) }
+        guard people.contains(where: { !$0.isOwn && $0.microphone == .on }),
               people.allSatisfy({ $0.frame.map(frame.contains) == true }),
               !Task.isCancelled, let image = await capture(), !Task.isCancelled, participants() == people else { return [] }
         let outlines = MeetingZoomSpeakerFrame.outlines(in: image, window: frame, tiles: people.compactMap(\.frame))
         return Self.tiles(people, outlines: outlines)
     }
 
+    private static func canAttribute(_ people: [MeetingZoomParticipant]) -> Bool {
+        people.count >= 2 && people.lazy.filter(\.isOwn).count == 1
+    }
+
     static func tiles(_ people: [MeetingZoomParticipant], outlines: [MeetingZoomSpeakerFrame.Outline]?) -> [MeetingCallSpeakerTile] {
         if let outlines, outlines.count != people.count { return [] }
+        let verified = self.canAttribute(people)
         let marked = people.indices.filter { people[$0].active || outlines?[$0].isFramed == true }
         return people.indices.map { index in
-            MeetingCallSpeakerTile(name: people[index].name,
-                isSpeaking: marked.count == 1 && marked.first == index && people[index].microphone == .on)
+            let tile = people[index]
+            let remote = verified && !tile.isOwn && tile.microphone == .on
+            return MeetingCallSpeakerTile(
+                name: tile.name,
+                isOwn: tile.isOwn,
+                isSpeaking: remote && marked.count == 1 && marked.first == index,
+                ambiguousSelf: !verified && !tile.isOwn
+            )
         }
     }
 
@@ -107,10 +140,20 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
         var pending = [(window, 0)]
         var tiles: [MeetingZoomParticipant] = []
         while let (element, depth) = pending.popLast() {
+            try Task.checkCancellation()
             let role = try reader.role(element)
             if ["AXTabGroup", "AXVideoRender", "AXVideoRenderer"].contains(role) {
+                guard tiles.count < 32 else { return nil }
                 let label = try reader.text(element, kAXDescriptionAttribute as String)
-                guard var tile = MeetingZoomParticipantLabels.tile(label), tiles.count < 32 else { return nil }
+                let roleLabel = role == "AXTabGroup" ? try reader.text(element, kAXRoleDescriptionAttribute as String) : nil
+                let participant: MeetingZoomParticipant?
+                if MeetingZoomMuteStatusObserver.isVideoRenderer(role: role, description: roleLabel) {
+                    let value = try reader.text(element, kAXValueAttribute as String)
+                    participant = MeetingZoomParticipantLabels.renderer(description: label, value: value)
+                } else {
+                    participant = MeetingZoomParticipantLabels.tile(label)
+                }
+                guard var tile = participant else { return nil }
                 tile.frame = try reader.frame(element)
                 tiles.append(tile)
                 continue
