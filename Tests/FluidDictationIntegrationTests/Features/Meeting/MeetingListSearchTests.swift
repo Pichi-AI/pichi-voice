@@ -98,7 +98,16 @@ final class MeetingListSearchTests: XCTestCase {
         defer { window.close() }
 
         model.query = "бюджет"
-        try await self.wait { model.found == .init(query: "бюджет", sessionIDs: [said.id]) }
+        try await self.wait { model.found.sessionIDs == [said.id] && !model.found.isSearching(model.query, in: model.sessions) }
+        let later = self.session(said: ["Бюджет"])
+        model.sessions.append(later)
+        XCTAssertTrue(model.found.isSearching(model.query, in: model.sessions))
+        try await self.wait { model.found.sessionIDs == [said.id, later.id] && !model.found.isSearching(model.query, in: model.sessions) }
+        model.sessions[1].updatedAt.addTimeInterval(1)
+        model.sessions[1].notes = "бюджет"
+        XCTAssertTrue(model.found.isSearching(model.query, in: model.sessions))
+        try await self.wait { model.found.sessionIDs.count == 3 && !model.found.isSearching(model.query, in: model.sessions) }
+        XCTAssertFalse(model.found.isSearching("  ", in: model.sessions))
         model.query = ""
         try await self.wait { model.found == .init() }
     }
@@ -116,7 +125,7 @@ final class MeetingListSearchTests: XCTestCase {
 @MainActor private final class SearchModel: ObservableObject {
     @Published var query = ""
     @Published var found = MeetingListSearch.Found()
-    let sessions: [MeetingSession]
+    @Published var sessions: [MeetingSession]
 
     init(sessions: [MeetingSession]) {
         self.sessions = sessions

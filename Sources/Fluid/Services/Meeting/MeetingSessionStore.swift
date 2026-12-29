@@ -508,9 +508,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
         for id in ids where !hidden.contains(id) && !self.tombstonedIDs.contains(id) {
             try Task.checkCancellation()
             let start: Date?
-            if let prior = self.recoveredStarts[id], prior.file == FileSignature(of: self.sessionManifestURL(for: id)),
-               !self.requiresEncryption(for: id) {
-                start = prior.start
+            let cached = self.listedSessions[id].map { (file: $0.file, start: $0.session.startedAt) } ?? self.recoveredStarts[id]
+            if let cached, cached.file == FileSignature(of: self.sessionManifestURL(for: id)), !self.requiresEncryption(for: id) {
+                start = cached.start
             } else {
                 // A failure only suppresses this preview row. The full catalog still owns errors.
                 start = try? self.readRecoveryFields(id: id)?.startedAt

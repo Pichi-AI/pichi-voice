@@ -353,6 +353,67 @@ final class MeetingListMemoryTests: XCTestCase {
         await self.wait { snapshot.sessions == [revision] }
     }
 
+    func testOpeningAPreviewRetriesWhenTheFullHistoryReplacesIt() async {
+        let first = self.meeting("Preview")
+        var changed = first
+        changed.title = "Newer"
+        changed.updatedAt.addTimeInterval(1)
+        changed.transcriptSegments[0].text = "changed"
+        let current = changed
+        let reads = Reads()
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let snapshot = MeetingHistorySnapshot(load: {
+            for await _ in gate.stream {}
+            return [current.listed]
+        }, read: { try await reads.read($0) }, recent: { [first.listed] })
+        let task = Task { await snapshot.refresh() }
+        await self.wait { snapshot.sessions == [first.listed] }
+        snapshot.open(first.id)
+        await self.wait { await reads.asked.count == 1 }
+        gate.continuation.finish()
+        await task.value
+        XCTAssertEqual(snapshot.sessions, [current.listed])
+        await reads.finish(first.id, with: .success(first))
+        await self.wait { await reads.asked.count == 2 }
+        await reads.finish(first.id, with: .success(current))
+        await self.wait { snapshot.sessions == [current] }
+        snapshot.open(nil)
+        XCTAssertEqual(snapshot.sessions, [current.listed])
+        XCTAssertNil(snapshot.unreadableID)
+    }
+
+    func testDeletingAnOpenPreviewIgnoresLateReadsEvenIfTheCatalogFails() async {
+        let first = self.meeting("Preview")
+        let reads = Reads()
+        let gate = AsyncStream.makeStream(of: Void.self)
+        var loads = 0
+        let snapshot = MeetingHistorySnapshot(load: { @MainActor in
+            loads += 1
+            if loads == 1 {
+                for await _ in gate.stream {}
+                return [first.listed]
+            }
+            throw Refused()
+        }, read: { try await reads.read($0) }, recent: { @MainActor in loads == 0 ? [first.listed] : [] })
+        let task = Task { await snapshot.refresh() }
+        await self.wait { loads == 1 && snapshot.sessions == [first.listed] }
+        snapshot.open(first.id)
+        await self.wait { await reads.asked.count == 1 }
+        var foreign = first
+        foreign.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        snapshot.didDelete(foreign)
+        XCTAssertEqual(snapshot.sessions, [first.listed])
+        snapshot.didDelete(first)
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+        await reads.finish(first.id, with: .success(first))
+        gate.continuation.finish()
+        await task.value
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+        XCTAssertEqual(loads, 2)
+        XCTAssertNotNil(snapshot.errorMessage)
+        XCTAssertNil(snapshot.unreadableID)
+    }
+
     func testASaveDuringTheReadIsNotReplacedByTheOlderMeeting() async {
         let meeting = self.meeting(), reads = Reads()
         let snapshot = await self.snapshot([meeting], reads)

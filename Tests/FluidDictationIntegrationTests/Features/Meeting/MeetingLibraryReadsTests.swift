@@ -191,6 +191,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(snapshot.sessions, [stale])
         XCTAssertFalse(snapshot.hasLoaded)
         snapshot.applyCommitted(updated)
+        XCTAssertFalse(snapshot.hasLoaded, "One successful edit cannot finish the older pages")
         gate.continuation.finish()
         await work.value
         XCTAssertTrue(snapshot.hasLoaded)

@@ -159,25 +159,26 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             // Opening one meeting after another reads the last one, not all of them.
             await previous?.task.value
             guard !Task.isCancelled else { return }
-            let session = try? await read(id)
-            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { return }
-            defer { if self.reading?.id == id, !Task.isCancelled { self.reading = nil } }
-            // A save that ended meanwhile has brought the newer meeting.
-            guard self.openedID == id, let index = self.saved.firstIndex(where: { $0.id == id && $0.needsTranscript }) else { return }
-            guard let session, self.canShow(session, for: self.saved[index]) else {
-                self.unreadableID = id
+            // A newer row can replace the preview during either disk I/O or
+            // projection. Re-read only if the same route still needs that new row.
+            defer { if !Task.isCancelled { self.reading = nil } }
+            while self.openedID == id, !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile),
+                  let original = self.saved.first(where: { $0.id == id && $0.needsTranscript && !$0.isLocalContentConcealed }) {
+                let session = try? await read(id)
+                guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { return }
+                let row = await session?.listProjection()
+                guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile), self.openedID == id,
+                      let position = self.saved.firstIndex(where: { $0.id == id && $0.needsTranscript }) else { return }
+                guard self.saved[position] == original else { continue }
+                guard let session, self.canShow(session, for: original) else {
+                    self.unreadableID = id
+                    return
+                }
+                self.openedRow = row
+                self.saved[position] = session
+                self.unreadableID = nil
                 return
             }
-            let original = self.saved[index]
-            // A concurrent edit can return fresher data even at the same timestamp.
-            // Check the exact projection off the main actor once, not on the way back.
-            let work = Task.detached(priority: .userInitiated) { session.listed }
-            let projection = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile), self.openedID == id,
-                  let position = self.saved.firstIndex(where: { $0 == original }) else { return }
-            self.openedRow = projection
-            self.saved[position] = session
-            self.unreadableID = nil
         }
         self.reading = (id, task)
     }
@@ -192,7 +193,9 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         }
         var changed: [MeetingSessionID: MeetingSession] = [:]
         for listed in sessions {
-            guard let shown = kept(listed), shown.listed != listed else { continue }
+            guard let shown = kept(listed) else { continue }
+            let previous = self.openedRow.flatMap { $0.id == shown.id ? $0 : nil } ?? shown.listed
+            guard previous != listed else { continue }
             // On a failed read fall back to the new row. The old transcript no longer belongs to it.
             changed[listed.id] = listed
             if let session = try? await read(listed.id), self.canShow(session, for: listed) {
@@ -200,6 +203,18 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             }
         }
         return sessions.map { changed[$0.id] ?? kept($0) ?? $0 }
+    }
+
+    /// A confirmed deletion must not wait for the older pages. A new catalog
+    /// can still reveal a guest meeting that had been shadowed by the deleted one.
+    func didDelete(_ session: MeetingSession) {
+        guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        if self.refreshTask != nil { self.refreshRequested = true }
+        guard let index = self.saved.firstIndex(where: { $0.id == session.id }),
+              (session.profileOwnership ?? .guest).matchesPersistedOwner(self.saved[index].profileOwnership) else { return }
+        if self.openedID == session.id { self.open(nil) }
+        if self.openedRow?.id == session.id { self.openedRow = nil }
+        self.saved.remove(at: index)
     }
 
     /// The coordinator returns this value only after its store commit succeeds.
@@ -210,7 +225,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         let session = self.read == nil || self.keepsTranscript(of: session.id) ? session : session.listed
         guard self.keepsConcealed || !session.isLocalContentConcealed else {
             self.saved.removeAll { $0.id == session.id }
-            self.errorMessage = nil; self.hasLoaded = true
+            self.errorMessage = nil
+            if self.recent == nil { self.hasLoaded = true }
             if self.refreshTask != nil { self.refreshRequested = true }
             return
         }
@@ -222,7 +238,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         }
         if self.unreadableID == session.id { self.unreadableID = nil }
         self.errorMessage = nil
-        self.hasLoaded = true
+        if self.recent == nil { self.hasLoaded = true }
         // An older in-flight disk read cannot overwrite the committed local value.
         // Its existing owner performs the follow-up, without blocking this action.
         if self.refreshTask != nil { self.refreshRequested = true }
@@ -477,5 +493,13 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         await task?.value
         await read?.value
         refreshTask = nil; reading = nil; unreadableID = nil; saved = []; typedEdits = []; errorMessage = nil; hasLoaded = false
+    }
+}
+
+private extension MeetingSession {
+    /// Compose long transcripts away from the main actor, under the lifetime of the read.
+    nonisolated func listProjection() async -> MeetingSession {
+        let work = Task.detached(priority: .userInitiated) { self.listed }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 }

@@ -4,10 +4,32 @@ import SwiftUI
 /// applications and names are matched as the reader types. The words said are matched off
 /// the main actor, because a long history holds far more text than its titles.
 nonisolated enum MeetingListSearch {
+    struct Revision: Equatable, Sendable {
+        let id: UUID
+        let updatedAt: Date
+        let owner: MeetingProfileOwnership?
+        let concealed: Bool
+
+        init(_ session: MeetingSession) {
+            self.id = session.id
+            self.updatedAt = session.updatedAt
+            self.owner = session.profileOwnership
+            self.concealed = session.isLocalContentConcealed
+        }
+    }
+
     /// Meetings whose transcript or notes matched `query`.
     struct Found: Equatable, Sendable {
         var query = ""
         var sessionIDs: Set<UUID> = []
+        var revisions: [Revision] = []
+
+        /// Even for a stable query, a newly arrived page needs its own search.
+        func isSearching(_ text: String, in sessions: [MeetingSession]) -> Bool {
+            let text = MeetingListSearch.normalized(text)
+            return !text.isEmpty && (text != self.query || self.revisions.count != sessions.count
+                || !self.revisions.elementsEqual(sessions.lazy.map(Revision.init)))
+        }
     }
 
     static func normalized(_ query: String) -> String {
@@ -50,13 +72,8 @@ nonisolated enum MeetingListSearch {
 
 private struct MeetingTranscriptSearching: ViewModifier {
     private struct Key: Equatable {
-        struct Revision: Equatable {
-            let id: UUID
-            let updatedAt: Date
-        }
-
         let query: String
-        let revisions: [Revision]
+        let revisions: [MeetingListSearch.Revision]
     }
 
     let query: String
@@ -65,7 +82,7 @@ private struct MeetingTranscriptSearching: ViewModifier {
 
     func body(content: Content) -> some View {
         let query = MeetingListSearch.normalized(self.query)
-        let revisions = query.isEmpty ? [] : self.sessions.map { Key.Revision(id: $0.id, updatedAt: $0.updatedAt) }
+        let revisions = query.isEmpty ? [] : self.sessions.map(MeetingListSearch.Revision.init)
         content.task(id: Key(query: query, revisions: revisions)) {
             guard !query.isEmpty else { self.found = .init(); return }
             // Let a typing burst settle before reading every transcript.
@@ -76,7 +93,7 @@ private struct MeetingTranscriptSearching: ViewModifier {
             }
             let matches = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
             guard !Task.isCancelled else { return }
-            self.found = .init(query: query, sessionIDs: matches)
+            self.found = .init(query: query, sessionIDs: matches, revisions: revisions)
         }
     }
 }

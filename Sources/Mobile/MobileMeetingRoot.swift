@@ -391,7 +391,10 @@ struct MobileMeetingRoot: View {
             guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
             Task { await refreshMicrophones() }
         }
-        .onChange(of: historyPath) { _, _ in leavePage() }
+        .onChange(of: historyPath) { _, path in
+            if !path.isEmpty { privatePresentation.offeredRecovery = true }
+            leavePage()
+        }
         .task(id: historyPath.last) {
             // A fast return must still find the queue that owns an edit made on the way out.
             guard let words = transcriptWords, words.session.id != historyPath.last else { return }
@@ -796,8 +799,7 @@ struct MobileMeetingRoot: View {
             return MeetingListSearch.includes(session, query: search, found: transcriptSearch)
         }
         // Words said are still being looked up, so an empty list is not yet "no match".
-        let searching = !MeetingListSearch.normalized(search).isEmpty
-            && MeetingListSearch.normalized(search) != transcriptSearch.query
+        let searching = matches.isEmpty && transcriptSearch.isSearching(search, in: sessions)
         return List(matches) { session in
             Button { historyPath = [session.id] } label: {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
@@ -1456,6 +1458,7 @@ struct MobileMeetingRoot: View {
         playback.stop()
         try await MobileMeetingDeletionActions.delete(session, coordinator: coordinator, canDelete: { canPresent(session) })
         guard canPresent(session) else { return }
+        historySnapshot.didDelete(session)
         if historyPath.contains(session.id) { historyPath.removeAll() }
         await refreshHistory()
     }
@@ -1505,6 +1508,7 @@ struct MobileMeetingRoot: View {
         for _ in 0..<60 where !coordinator.isQuiescent {
             guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
         }
+        guard !privatePresentation.offeredRecovery else { return }
         privatePresentation.offeredRecovery = true
         // An Account page reopened across its own sign-in keeps priority over the restored offer.
         guard historyPath.isEmpty, settingsPath.last != .account, coordinator.isQuiescent, let session = coordinator.activeSession,
