@@ -279,6 +279,119 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(pair.map(\.path), [flatMic.path])
     }
 
+    private func resolve(
+        _ surface: Hierarchy.Surface, labels: [String], classes: (String) throws -> [String]
+    ) throws -> CommunicationModuleEvidence? {
+        let snapshot = CommunicationObservationSnapshot(
+            bundleIdentifier: "com.google.Chrome",
+            processID: 33,
+            windowID: 4,
+            documentURL: surface.document,
+            controls: labels.map { CommunicationControlSnapshot(role: "AXButton", labels: [$0]) }
+        )
+        return try MeetingCommunicationAXProbe.resolve(snapshot, on: surface, modules: MeetingCommunicationModuleHost.snapshot, classes: classes)
+    }
+
+    func testKonturRechecksTheCentralPairWhenTheBrowserReusesEveryNode() throws {
+        var tree = Tree(links: [
+            "window": ["frameCall"], "frameCall": ["center"], "center": ["exit", "device"],
+            "exit": ["mainLeave"], "mainLeave": ["buttonLeave"],
+            "device": ["mainMic"], "mainMic": ["buttonMic"]
+        ], urls: ["frameCall": "https://team.ktalk.ru/sample-room"])
+        var classes = [
+            "center": ["toolbar-buttons", "_center"], "exit": ["wrapper", "_negative"],
+            "device": ["wrapper", "_with-toggler", "_grayed"]
+        ]
+        let found = try XCTUnwrap(self.surface(&tree))
+        let leave = try XCTUnwrap(found.controls.first { $0.path.last == "buttonLeave" })
+        let mic = try XCTUnwrap(found.controls.first { $0.path.last == "buttonMic" })
+        let toolbar = try XCTUnwrap(KonturTalkCommunicationModule.registration?.toolbar)
+        let selected = Hierarchy.localMicrophone(near: [leave], among: [mic], toolbar: toolbar) { classes[$0] ?? [] }
+        let cached = found.keeping([leave] + selected)
+        XCTAssertEqual(cached.controls.count, 2)
+
+        let unmuted = ["Leave meeting", "Turn off microphone"]
+        var reads: [String] = []
+        func sample(_ labels: [String]) throws -> CommunicationMicrophoneState? {
+            reads.removeAll()
+            return try self.resolve(cached, labels: labels) { node in
+                reads.append(node)
+                return classes[node] ?? []
+            }?.microphoneState
+        }
+        XCTAssertEqual(try sample(["Leave meeting", "Turn on microphone"]), .muted)
+        XCTAssertTrue(reads.isEmpty)
+        classes["device"] = ["wrapper", "_with-toggler"]
+        XCTAssertEqual(try sample(unmuted), .unmuted)
+        XCTAssertEqual(Set(reads), ["center", "exit", "device", "mainLeave", "mainMic"])
+        XCTAssertThrowsError(try sample(Array(unmuted.reversed())))
+        XCTAssertEqual(try sample(["Leave meeting", "Turn off camera"]), .indeterminate)
+        for (node, replacement) in [
+            ("center", ["toolbar-buttons", "_right"]), ("center", ["_center"]),
+            ("exit", ["wrapper"]), ("device", ["participant"]),
+            ("device", ["wrapper", "_negative", "_with-toggler"])
+        ] {
+            let original = classes[node]
+            classes[node] = replacement
+            XCTAssertThrowsError(try sample(unmuted), node)
+            XCTAssertEqual(try sample(["Leave meeting", "Turn on microphone"]), .muted)
+            XCTAssertTrue(reads.isEmpty)
+            classes[node] = original
+        }
+        XCTAssertThrowsError(try sample(unmuted + ["Turn off camera"]))
+        XCTAssertThrowsError(try self.resolve(cached, labels: unmuted) { _ in throw CancellationError() }) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertEqual(try sample(unmuted), .unmuted)
+    }
+
+    func testFlattenedCachedPathsCannotGrantKonturUnmute() throws {
+        let leave = Hierarchy.Control(path: ["window", "frameCall", "stage", "buttonLeave"], ancestors: [])
+        let peer = Hierarchy.Control(path: ["window", "frameCall", "stage", "participant", "buttonMic"], ancestors: [])
+        let labels = ["Leave meeting", "Turn off microphone"]
+        let url = "https://team.ktalk.ru/sample-room"
+        let kontur = Hierarchy.Surface(document: url, urlFingerprint: url.hashValue, frames: ["frameCall"], controls: [leave, peer])
+        XCTAssertThrowsError(try self.resolve(kontur, labels: labels) { _ in [] })
+        XCTAssertThrowsError(try self.resolve(kontur.keeping([leave, leave]), labels: labels) { _ in
+            XCTFail("One AX element cannot own both actions")
+            return []
+        })
+    }
+
+    func testKonturRecheckStopsAtSevenAncestorsPerControl() throws {
+        let url = "https://team.ktalk.ru/sample-room"
+        func sample(depth: Int) throws -> CommunicationMicrophoneState? {
+            func control(_ marker: String) -> Hierarchy.Control {
+                let wrappers = (0..<(depth - 2)).map { marker + String($0) }
+                let path = ["window", "frameCall", "center", marker] + wrappers + [marker + "Button"]
+                return .init(path: path, ancestors: [])
+            }
+            let pair = [control("_negative"), control("_with-toggler")]
+            let surface = Hierarchy.Surface(document: url, urlFingerprint: url.hashValue, frames: ["frameCall"], controls: pair)
+            var reads = 0
+            defer { XCTAssertLessThanOrEqual(reads, 14) }
+            return try self.resolve(surface, labels: ["Leave meeting", "Turn off microphone"]) { node in
+                reads += 1
+                return node == "center" ? ["toolbar-buttons", "_center"] : [node]
+            }?.microphoneState
+        }
+        XCTAssertEqual(try sample(depth: 7), .unmuted)
+        XCTAssertThrowsError(try sample(depth: 8))
+    }
+
+    func testCachedUnmuteSkipsClassReadsWithoutARequiredSection() throws {
+        let leave = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonLeave"], ancestors: [])
+        let mic = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonMic"], ancestors: [])
+        for url in [self.room, "https://my.mts-link.ru/test-room"] {
+            let cached = Hierarchy.Surface(document: url, urlFingerprint: url.hashValue, frames: ["frameCall"], controls: [leave, mic])
+            let evidence = try self.resolve(cached, labels: ["Leave meeting", "Turn off microphone"]) { _ in
+                XCTFail("Only a mandatory toolbar requires another class read")
+                return []
+            }
+            XCTAssertEqual(evidence?.microphoneState, .unmuted)
+        }
+    }
+
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
         var tree = Tree(links: ["window": ["frameTop"], "frameTop": ["buttonOther", "group"], "group": ["frameCall"],
                                 "frameCall": ["buttonLeave", "buttonMic"]], urls: ["frameTop": self.room, "frameCall": self.room])

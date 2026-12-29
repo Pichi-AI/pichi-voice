@@ -303,6 +303,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
                     windowIdentifier: try reader.string(window, kAXIdentifierAttribute as String), windowTitle: descriptor.title, controls: controls)
+                let evidence = try Self.resolve(snapshot, on: current.surface, modules: modules) { try reader.classes($0) }
                 guard try current.surface.stillOwnsFrames(reader: &reader) else { self.cache[key] = nil; continue }
                 if let prior = retained.first(where: { $0.0 == window }) {
                     guard prior.1 == descriptor.windowID, prior.2 == current.surface.documentVersion,
@@ -310,7 +311,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                           try current.surface.controls.allSatisfy({ try reader.validate($0.path) })
                     else { return nil }
                 }
-                if let evidence = modules.resolve(snapshot) {
+                if let evidence {
                     results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
@@ -319,6 +320,41 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             }
             return results
         } catch { return nil }
+    }
+
+    private enum ReadFailure: Error { case unverifiedToolbar }
+
+    /// A page can reuse every AX node while changing the toolbar or the actions.
+    /// Recheck the paths for the current labels before an unmute, within the same read budget.
+    static func resolve<Element: Equatable>(
+        _ snapshot: CommunicationObservationSnapshot,
+        on surface: MeetingCommunicationAXHierarchy<Element>.Surface,
+        modules: MeetingCommunicationModuleSnapshot,
+        classes: (Element) throws -> [String]
+    ) throws -> CommunicationModuleEvidence? {
+        guard let evidence = modules.resolve(snapshot) else { return nil }
+        guard evidence.microphoneState == .unmuted,
+              let registration = modules.registration(id: evidence.moduleID),
+              let toolbar = registration.toolbar, toolbar.requiredSectionClass != nil else { return evidence }
+
+        let descriptor = registration.module.descriptor
+        func matching(_ rules: [CommunicationControlSelector]) -> [MeetingCommunicationAXHierarchy<Element>.Control] {
+            zip(surface.controls, snapshot.controls).compactMap { control, value in
+                rules.contains { $0.matches(value) } ? control : nil
+            }
+        }
+        let exits = matching(descriptor.callRules.connected)
+        let microphones = matching(descriptor.microphoneRules.unmuted)
+        guard surface.controls.count == snapshot.controls.count,
+              exits.count == 1, microphones.count == 1,
+              exits[0].path.last != microphones[0].path.last,
+              try !MeetingCommunicationAXHierarchy<Element>.localMicrophone(
+                  near: exits, among: microphones, toolbar: toolbar, classes: classes
+              ).isEmpty else {
+            // Dropping just this window could make a competing call look unique.
+            throw ReadFailure.unverifiedToolbar
+        }
+        return evidence
     }
 
     static func windowDescriptors(_ records: [[String: Any]], application: MeetingApplicationIdentity, processID: Int32,
