@@ -7,20 +7,36 @@ This product requirement was explicitly confirmed on November 11, 2026.
 
 ## Optional window video on macOS
 
-The recording setup and the source prompt offer a one-time, initially off choice
-for a file-backed call. A title is shown to the person choosing a window. No title,
-process identifier or reusable video consent belongs in the video files. Memory-only
-and encrypted recordings never create these files.
+On the Mac recording page, choose microphone, computer sound and video independently.
+A microphone recording runs through the existing session coordinator, including a
+room recording with video and no computer sound. The camera is not an input.
+Without a microphone, this page requires a video source. The local movie may be
+silent or include the selected computer sound. Both routes use the same screen
+source, bounded mailbox, writer and profile history. See [the recording file](recording-format.md#optional-window-video-on-macos).
 
-Audio may follow a call across windows and processes. For that reason video uses its
-own screen-only ScreenCaptureKit output with a fixed single-window filter, no child
-windows and no recovery to any other source. The worker checks the window, its title,
-the profile and screen access even while the picture is still. A change ends video.
-Stop closes video input before joining audio. The last accepted image can be repeated
-once a second. The stream has a queue depth of three, the encoder receives only the
-newest queued image and the rate is limited to five frames per second.
+Video starts off. Open the video picker explicitly to choose a display, a region
+in local display points, a window or an application's windows on one display.
+The short recording prompt retains its narrower call-window choice.
+The selected screen and window identity are transient. A refresh must never
+select the first item automatically. The video countdown defaults to three
+seconds, with five seconds or no delay available. Cancelling, leaving the page,
+losing admission or changing a source during countdown must not start capture.
 
-The optional `tracks/window.mov` is a fragmented HEVC movie without sound.
+Audio may follow a call across windows and processes. Video uses a fixed
+ScreenCaptureKit filter, with no child windows for a single-window capture and
+no recovery to another source. Verify the selected window ID, owner, process
+start and title even if either sound input is off. A change ends window video.
+A window ID and title cannot distinguish two browser tabs with the same title.
+Use a dedicated window when only one tab should be visible. When computer sound is off,
+call mute does not control the room microphone. Warn before recording it with video.
+Memory-only and encrypted recordings never create video files.
+
+Stop closes video input before joining audio. The last accepted image can be
+repeated once a second. The stream has a queue depth of three and the encoder
+receives only the newest queued image. Explicit screen sources use up to 10 fps
+at 720p or 15 fps at 1080p. The call-window prompt uses up to five fps.
+
+For a transcribed recording, `tracks/window.mov` is a fragmented HEVC movie without sound.
 `tracks/window.json` version 1 maps the first frame to `startSeconds` on the
 meeting's monotonic clock. `endSeconds` is the exclusive end. The first-frame
 marker has status `recording` and no end. If the app exits unexpectedly the local
