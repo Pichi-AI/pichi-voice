@@ -179,3 +179,26 @@ finalization after frames 25, 49, 100, 165, 229 and 295 decoded to 15, 45, 95,
 155, 225 and 285 frames with both the one-second and three-second keyframe settings.
 Both completed movies decoded to 300 frames. These samples measure one encoder
 and workload. They do not establish an upper bound on data loss after a crash.
+
+## Reading `video.mp4` on the meeting page
+
+A meeting can hold a silent `tracks/video.mp4` with its times in `tracks/video.json`. This section covers only how
+the Mac app plays, downloads and deletes these two files. When a meeting also has `tracks/window.mov`, that movie
+is used, because the person chose its source.
+
+- **Place on the timeline.** `origin / timescale` in `video.json` is the host time of the first picture, in seconds.
+  Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions already
+  take up their time inside `video.mp4`, so the file needs one offset and no cuts of its own.
+- **Pauses.** The player skips the pauses of the recording, for the picture as for the sound. Where only the video
+  was interrupted, the last picture stays and the sound goes on.
+- **Unfinished file.** After a crash the player shows the readable part. Reading never finishes or repairs the file.
+- **Damaged file.** The sound plays and the page shows a message. A meeting without video looks as before.
+- **Download.** The picture and the sound of the meeting go into one new file. The picture is encoded again, and
+  `video.mp4` stays as it is.
+- **Delete video.** Both files go inside `MeetingAudioReading.whileIdle`, which refuses while the meeting is being
+  played, exported or shared. The sound, the transcript and `window.mov` stay.
+- **Deleting the audio.** `MeetingSessionStore.deleteAudioFiles` keeps only `window.mov` and `window.json`, so Delete
+  Audio and audio retention remove `video.mp4` and `video.json` as well.
+
+The video storage limit and the manual video cleanup look only at `window.mov`. Saving to Pichi does not send
+`video.mp4`, and the iPhone and iPad app does not play it.
