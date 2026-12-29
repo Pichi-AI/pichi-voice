@@ -148,8 +148,9 @@ nonisolated enum MeetingVideoWindowFixture {
         return .init(window: window, layer: 96, frame: area, title: Self.frameTitle, isOnScreen: true)
     }
 
-    static func sharedRow(_ area: CGRect) -> MeetingVideoListedWindow {
-        .init(window: Self.shared, layer: 0, frame: area, title: nil, isOnScreen: true)
+    static func sharedRow(_ area: CGRect, bundle: String = shared.bundleIdentifier) -> MeetingVideoListedWindow {
+        let window = MeetingVideoWindow(windowID: Self.shared.windowID, processID: Self.shared.processID, bundleIdentifier: bundle)
+        return .init(window: window, layer: 0, frame: area, title: nil, isOnScreen: true)
     }
 
     static func modules(allowsVideo: Bool = true, sharingFrameTitle: String? = nil) throws -> MeetingCommunicationModuleSnapshot {

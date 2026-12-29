@@ -46,7 +46,6 @@ final class MeetingVideoCaptureTests: XCTestCase {
         let others = [
             MeetingVideoWindow(windowID: 8, processID: window.processID, bundleIdentifier: window.bundleIdentifier),
             MeetingVideoWindow(windowID: window.windowID, processID: 43, bundleIdentifier: window.bundleIdentifier),
-            MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: MeetingVideoWindowFixture.other),
         ]
         let missing = SystemCapture(windows: others)
         XCTAssertEqual(missing.events, ["failed -3815"])
@@ -56,6 +55,17 @@ final class MeetingVideoCaptureTests: XCTestCase {
         XCTAssertEqual(found.events, ["started"])
         XCTAssertEqual(found.system.opened, [window])
         XCTAssertEqual(found.system.starts, 1)
+    }
+
+    func testAWindowIsFoundWhateverItsBundleIdentifier() {
+        let window = MeetingVideoWindowFixture.window
+        for (listed, asked) in [("", window.bundleIdentifier), (window.bundleIdentifier, "")] {
+            let found = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: listed)
+            let wanted = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: asked)
+            let capture = SystemCapture(of: wanted, windows: [found])
+            XCTAssertEqual(capture.events, ["started"])
+            XCTAssertEqual(capture.system.opened, [found])
+        }
     }
 
     func testWholeWindowIsAskedForWithoutSoundAndCursor() throws {
@@ -220,6 +230,7 @@ private final class SystemCapture {
     var events: [String] { self.log.all }
 
     init(
+        of window: MeetingVideoWindow = MeetingVideoWindowFixture.window,
         windows: [MeetingVideoWindow] = [MeetingVideoWindowFixture.window],
         size: CGSize = .init(width: 1920, height: 1080),
         findError: (any Error)? = nil,
@@ -237,7 +248,7 @@ private final class SystemCapture {
         self.system = system
         self.log = log
         do {
-            self.stream = try MeetingVideoSystemCapture.open(among: system.find, longestStart: longestStart)(MeetingVideoWindowFixture.window, log.add)
+            self.stream = try MeetingVideoSystemCapture.open(among: system.find, longestStart: longestStart)(window, log.add)
         } catch {
             fatalError("Opening does not throw")
         }

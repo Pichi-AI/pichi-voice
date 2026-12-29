@@ -349,21 +349,34 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     }
 
     func testTheEndOfTheCallEndsWhatWasShared() async throws {
-        let ends: [(String, (VideoWindowTestWorld) -> Void)] = [
-            ("ended", { $0.show(["Rejoin"]) }), ("closed", { $0.windowExists = false; $0.show([]) }),
+        let ends: [(String, MeetingVideoWindowStatus, (VideoWindowTestWorld) -> Void)] = [
+            ("ended", .waiting, { $0.show(["Rejoin"]) }),
+            ("closed", .waiting, { $0.windowExists = false; $0.show([]) }),
+            ("access taken away", .accessibilityDenied, { $0.accessibilityTrusted = false }),
         ]
-        for (name, end) in ends {
+        for (name, status, end) in ends {
             let world = VideoWindowTestWorld(), service = self.service()
             let (observation, changes) = try await self.share(world, service)
             end(world)
             await self.run(service, from: 4, through: 10)
-            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), .waiting], name)
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), status], name)
             let asked = world.screenRequests
             await self.run(service, from: 12, through: 20)
             XCTAssertEqual(world.screenRequests, asked, name)
-            XCTAssertEqual(observation.status, .waiting, name)
+            XCTAssertEqual(observation.status, status, name)
             observation.stop()
         }
+    }
+
+    func testAnotherBundleIdentifierOfTheSharedWindowIsNoChange() async throws {
+        let world = VideoWindowTestWorld(), service = self.service(), area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        let (observation, changes) = try await self.share(world, service)
+        for (uptime, bundle) in [(4.0, Fixture.shared.bundleIdentifier), (6, ""), (8, "com.example.unknown")] {
+            world.windows = [Fixture.frame(area), Fixture.sharedRow(area, bundle: bundle)]
+            await self.run(service, from: uptime, through: uptime)
+        }
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), .source(.window(Fixture.shared))])
+        observation.stop()
     }
 
     func testSharingIsReportedBeforeASlowReadingOfTheButtons() async throws {
@@ -516,9 +529,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         get { self.lock.withLock { self.state.windowExists } }
         set { self.lock.withLock { self.state.windowExists = newValue } }
     }
-    /// How many times the window, the list of windows and the list of monitors were asked for.
     var screenRequests: [Int] { self.lock.withLock { [self.state.screenChecks, self.state.windowLists, self.state.monitorLists] } }
-    /// Takes effect in the sources that are made after it.
     var sharingFrameTitle: String? {
         get { self.lock.withLock { self.state.sharingFrameTitle } }
         set { self.lock.withLock { self.state.sharingFrameTitle = newValue } }

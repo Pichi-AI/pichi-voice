@@ -112,7 +112,9 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         for bundle in ["", "com.example.unknown"] {
             let call = self.own(8382, self.windowArea, title: "Call", bundle: bundle)
             XCTAssertEqual(self.source([self.frame(self.main.frame), call]), .window(self.callWindow), bundle)
-            XCTAssertEqual(self.source([self.frame(self.windowArea), self.foreign(moved, bundle: bundle)], current: shared), shared, bundle)
+            for area in [moved, self.windowArea] {
+                XCTAssertEqual(self.source([self.frame(self.windowArea), self.foreign(area, bundle: bundle)], current: shared), shared, bundle)
+            }
         }
     }
 

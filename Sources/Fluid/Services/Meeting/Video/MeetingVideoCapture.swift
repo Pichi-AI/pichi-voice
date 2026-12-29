@@ -102,7 +102,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
     static func open(among findWindows: @escaping MeetingVideoSystemWindow.Find, longestStart: Double = 10) -> MeetingVideoCapture.Open {
         { window, report in
             let capture = MeetingVideoSystemCapture(report: report)
-            findWindows { windows, error in capture.start(windows.first { $0.window == window }, error) }
+            findWindows { windows, error in capture.start(windows.first { $0.window.isSameWindow(as: window) }, error) }
             // The system leaves a request without any answer when its capture service is interrupted.
             capture.queue.asyncAfter(deadline: .now() + longestStart) { [weak capture] in capture?.giveUpStarting() }
             return capture
