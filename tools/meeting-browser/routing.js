@@ -77,6 +77,9 @@
             } else if (!pattern.test(verifiedRoom)) return null;
             code = verifiedRoom;
         }
+        return observation(message, service, code);
+    }
+    function observation(message, service, code) {
         if (!service || !message || typeof message !== 'object' || Array.isArray(message) ||
             Object.keys(message).length !== fields.length + (code ? 1 : 0) || message.provider !== service ||
             (code && (!Object.hasOwn(message, 'sampledAtMs') || !Number.isSafeInteger(message.sampledAtMs) ||
@@ -98,5 +101,5 @@
         // The exact room remains inside the extension. Only its session-specific tag crosses the bridge.
         return { event, code };
     }
-    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, stageSource });
+    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, stageSource, observation });
 })();

@@ -375,3 +375,8 @@ test('Kontur Talk never pairs Leave meeting with settings, a tile or a second to
     assert.deepEqual(talk(toolbar(group(leave, mic, action(button('Leave meeting'))))), unknown);
     assert.deepEqual(talk(bar(button('Leave meeting'), button('Turn off microphone'))), unknown);
 });
+
+test('a participant action in an older Kontur toolbar never identifies the local device', () => {
+    const page = doc(bar(button('Leave room'), wrap('participant-info', button('Turn off microphone'))));
+    assert.deepEqual(inspect(page, 'kontur-talk'), unknown);
+});
