@@ -72,6 +72,29 @@ final class MeetingCalendarAdmissionTests: XCTestCase {
         XCTAssertFalse(noName.title.isEmpty)
     }
 
+    @MainActor
+    func testDirectTitlePrivacySurvivesReloadAndKeepsPreviouslyTypedAndAppleTitles() throws {
+        let direct = try XCTUnwrap(self.invite([self.room], title: "Sensitive subject", calendar: "direct.41"))
+        let apple = try XCTUnwrap(self.invite([self.room], title: "Apple subject", calendar: "work"))
+        var session = PichiMeetingUIFixtures.session("Meeting", state: .completed, mode: .onlineCall)
+        session.defaultTitleBase = "Meeting"
+        session.linkCalendarEvent(direct, source: .automatic)
+        let stored = try JSONEncoder().encode(session)
+        session = try JSONDecoder().decode(MeetingSession.self, from: stored)
+        XCTAssertEqual(session.displayTitle, direct.title)
+        XCTAssertEqual(session.titleForProcessing(session.displayTitle), AppLocalization.text("Online call"))
+        session.unlinkCalendarEvent(declined: true)
+        XCTAssertEqual(session.title, "Meeting")
+        session.linkCalendarEvent(apple, source: .automatic)
+        XCTAssertEqual(session.titleForProcessing(session.title), apple.title)
+        session.unlinkCalendarEvent(declined: true)
+        session.defaultTitleBase = nil
+        session.title = direct.title
+        session.linkCalendarEvent(direct, source: .user)
+        XCTAssertNil(session.calendarLink?.replacedTitle)
+        XCTAssertEqual(session.titleForProcessing(session.title), direct.title)
+    }
+
     func testCalendarSelectionSeriesAndCrossCalendarCopiesDoNotConfuseRooms() throws {
         let first = try XCTUnwrap(self.invite([self.room], calendar: "personal"))
         let recurring = try XCTUnwrap(self.invite([self.room], calendar: "personal", offset: 86460))

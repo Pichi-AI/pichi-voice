@@ -28,7 +28,9 @@ In builds with direct connections, you can sign in to Google Calendar, Outlook o
 
 Pichi Voice asks the service for read access to the calendar list and events. It lists available calendars after sign-in and reads events only from calendars you select. The provider receives calendar identifiers and the requested time range. The app checks invitation fields, including times, locations, descriptions and conference links, on your Mac to find video meetings. It cannot edit events or send invitations.
 
-Only events with a link to a specific meeting room appear. When a recording matches a room, or you choose the event yourself, the app can keep its title, time, room reference and an opaque identifier with that recording. It does not copy the invitation body or guest list from a direct connection. Calendar information can appear in the recording title, so review the title before sharing.
+Only events with a link to a specific meeting room appear. When a recording matches a room, or you choose the event yourself, the app can keep its title, time, room reference and opaque identifiers with that recording. It does not attach the invitation body or guest list from a direct connection.
+
+An automatically imported subject from a direct calendar becomes a generic call label in summary requests and protected transcript exports, including copies prepared for Pichi. The original stays visible in local history. A title you type yourself can be sent. Check any ordinary local exports, file names, notes, speech and video before sharing, since those can still reveal the topic. This change does not rewrite earlier exports or queued copies.
 
 Connection credentials are stored in the Mac Keychain for the current profile. Disconnect in Pichi Meet to stop reads and remove the local credential. If removal fails, access stays paused while you retry. Use **Manage access** at the provider to revoke permission there. Existing recording titles and links remain in your local history until you change or remove them.
 

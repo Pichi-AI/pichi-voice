@@ -39,6 +39,44 @@ import XCTest
         await check(.init())
     }
 
+    func testProtectedCopyAndCloudDraftKeepDirectCalendarMetadataLocal() async throws {
+        let folder = try RecordingShare.Files()
+        let previous = PrivateProfileStorage.current
+        defer { folder.remove(); PrivateProfileStorage.select(previous) }
+        let profile = try accountProfile(folder)
+        PrivateProfileStorage.select(profile)
+        var session = PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.session("Meeting", state: .completed, mode: .onlineCall)
+        )
+        session.profileOwnership = .init(profile: profile)
+        session.piiRedactionEnabled = true
+        session.transcriptIsComplete = true
+        session.defaultTitleBase = "Meeting"
+        let event = MeetingCalendarEvent(
+            id: "opaque-event-71",
+            calendarID: "direct.opaque-source-71",
+            title: "Private invite 71",
+            start: session.startedAt,
+            end: try XCTUnwrap(session.endedAt),
+            callLinks: [.init(service: .googleMeet, room: "abc-defg-hij")],
+            attendees: []
+        )
+        session.linkCalendarEvent(event, source: .automatic)
+        let source = RecordingShareSource(session: session, directory: folder.directory)
+        let copy = try await source.prepare(.init(transcript: true), profile: profile)
+        let bytes = try XCTUnwrap(copy.transcript)
+        XCTAssertEqual(bytes, try PichiProtectedPublicationSource.prepare(for: session).transcriptBytes)
+        let sent = try XCTUnwrap(String(data: bytes, encoding: .utf8))
+        for value in [event.title, event.calendarID, event.id, "abc-defg-hij"] { XCTAssertFalse(sent.contains(value)) }
+        XCTAssertTrue(sent.contains("Hello there."))
+        XCTAssertEqual(session.displayTitle, event.title)
+        XCTAssertEqual(session.calendarLink?.event, event)
+        session.title = "Approved heading"
+        let renamed = try PichiProtectedPublicationSource.prepare(for: session)
+        let renamedText = try XCTUnwrap(String(data: renamed.transcriptBytes, encoding: .utf8))
+        XCTAssertTrue(renamedText.contains("Approved heading"))
+    }
+
     func testAudioUsesFreshMixAndProtectedTextUsesOnlyThePortableExport() async throws {
         let folder = try RecordingShare.Files()
         let previous = PrivateProfileStorage.current

@@ -213,6 +213,8 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         defer { host.close() }
         let buttonID = "meeting.calendar.connect.google"
         _ = await host.settle(timeout: 3) { AccessibilityTree.element(buttonID, under: host.view) != nil }
+        let disclosure = AppLocalization.text("Read-only account access. Pichi checks only the calendars you choose and shows meetings with a call link. The title, time and room are saved with the matching recording on your Mac.")
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(disclosure))
         XCTAssertTrue(browser.urls.isEmpty)
         AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(buttonID, under: host.view)))
         _ = await host.settle(timeout: 3) { AccessibilityTree.switches(under: host.view).count == 2 }

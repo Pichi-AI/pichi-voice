@@ -613,19 +613,19 @@
         }
       }
     },
-    "Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room.": {
+    "Read-only account access. Pichi checks only the calendars you choose and shows meetings with a call link. The title, time and room are saved with the matching recording on your Mac.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room."
+            "value": "Read-only account access. Pichi checks only the calendars you choose and shows meetings with a call link. The title, time and room are saved with the matching recording on your Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Доступ только для чтения. Выберите календари после входа. Pichi покажет встречи со ссылкой на звонок. При совпадении комнаты сохранит её код, название и время встречи вместе с записью."
+            "value": "Доступ к аккаунту только для чтения. Pichi проверяет выбранные вами календари и показывает встречи со ссылкой на звонок. Название, время и код комнаты сохраняются с записью на Mac."
           }
         }
       }

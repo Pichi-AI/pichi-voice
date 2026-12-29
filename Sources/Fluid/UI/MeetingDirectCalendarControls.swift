@@ -54,7 +54,7 @@ struct MeetingDirectCalendarControls: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Read only. Choose calendars after signing in. Only video meeting links qualify. A matching recording saves the title, time and room.")
+                Text("Read-only account access. Pichi checks only the calendars you choose and shows meetings with a call link. The title, time and room are saved with the matching recording on your Mac.")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

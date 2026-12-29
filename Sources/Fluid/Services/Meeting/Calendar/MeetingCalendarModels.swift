@@ -146,6 +146,15 @@ nonisolated struct MeetingCalendarLink: Codable, Equatable {
 }
 
 extension MeetingSession {
+    /// Reading a direct calendar authorizes the local match. Do not carry an
+    /// imported subject into a model request or a protected transcript.
+    /// Use the same provenance as unlinking, so a user's own title survives.
+    nonisolated func titleForProcessing(_ proposed: String) -> String {
+        guard let link = self.calendarLink, link.event.isDirectInvitation,
+              link.replacedTitle != nil, self.title == link.event.title else { return proposed }
+        return AppLocalization.text("Online call")
+    }
+
     /// A title the user typed is never replaced. An automatic or generated one is.
     nonisolated mutating func linkCalendarEvent(_ event: MeetingCalendarEvent, source: MeetingCalendarLink.Source) {
         self.unlinkCalendarEvent(declined: false)
