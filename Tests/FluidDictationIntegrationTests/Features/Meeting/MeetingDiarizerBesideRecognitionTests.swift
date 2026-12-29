@@ -290,6 +290,10 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, failFlush: true)
     }
 
+    func testFailedEarlyAppendPreservesCheckpointsAndReportsTheFailureAtJoin() async throws {
+        try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, failAppend: true)
+    }
+
     func testSharedInferenceMultipleJobsFullWindowAndLongTailKeepNormalOrder() async throws {
         try await self.stopDuringFirstPass(windows: [16_000, 17_600], chunk: 40_000, shared: true)
         try await self.stopDuringFirstPass(windows: [16_000, 20_000, 8_000], chunk: 20_000)
@@ -297,7 +301,10 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [16_000, 32_001], chunk: 40_000)
     }
 
-    private func stopDuringFirstPass(windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false) async throws {
+    private func stopDuringFirstPass(
+        windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false
+    ) async throws {
+        let expectsFailure = failAppend || failFlush
         let first = windows[0], total = windows.reduce(0, +)
         let speech: [Float] = (0..<total).map { 0.1 * sin(Float($0) * 0.031) }
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
@@ -317,7 +324,9 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         let flushed = expectation(description: "Native finish during first ASR pass")
         flushed.isInverted = !expectEarly
         let (release, resume) = AsyncStream.makeStream(of: Void.self)
-        let probe = PauseStopProbe(entered: entered, release: release, flushed: flushed, failFlush: failFlush)
+        let probe = PauseStopProbe(
+            entered: entered, release: release, flushed: flushed, failFlush: failFlush, failAt: failAppend ? first : nil
+        )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let runtime = MeetingParakeetNemotronRuntime(
@@ -367,7 +376,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
                 return nil
             },
             failure: { error in
-                XCTAssertTrue(failFlush && error is PauseStopProbe.FlushFailure, "Unexpected processing failure \(error)")
+                XCTAssertTrue(expectsFailure && error is PauseStopProbe.FlushFailure, "Unexpected processing failure \(error)")
             }
         )
         for packet in prefix { XCTAssertTrue(consumer.enqueue(packet)) }
@@ -380,7 +389,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         resume.finish()
         do {
             try await stop.value
-            XCTAssertFalse(failFlush)
+            XCTAssertFalse(expectsFailure)
             try session.requireFinished()
             if expectEarly {
                 let clips = try XCTUnwrap(session.ownerEvidence()?.samples.first?.clips)
@@ -388,7 +397,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
                 XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<82_560]) == true)
                 XCTAssertTrue(clips.last?.elementsEqual(speech[(total - 82_560)..<(total - 2_560)]) == true)
             }
-        } catch is PauseStopProbe.FlushFailure where failFlush {
+        } catch is PauseStopProbe.FlushFailure where expectsFailure {
             XCTAssertThrowsError(try session.requireFinished())
         } catch {
             await session.cleanup()
@@ -554,6 +563,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
 private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemotronDiarizerSession {
     struct FlushFailure: Error {}
     private let failFlush: Bool
+    private let failAt: Int?
     private let entered: XCTestExpectation
     private let release: AsyncStream<Void>
     private let flushed: XCTestExpectation
@@ -564,7 +574,8 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private var saved: [String] = []
     private var blocked = true
 
-    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool) {
+    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool, failAt: Int?) {
+        self.failAt = failAt
         self.entered = entered
         self.release = release
         self.flushed = flushed
@@ -587,6 +598,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
         XCTAssertEqual(sourceStartSample, self.scored.count)
         self.scored.append(contentsOf: samples)
+        if self.failAt == sourceStartSample {
+            if self.blocked { self.flushed.fulfill() }
+            throw FlushFailure()
+        }
         return self.update(final: false)
     }
 
@@ -624,12 +639,12 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
         XCTAssertEqual(self.accepted.last, first)
         XCTAssertTrue(self.accepted.allSatisfy { $0 <= first })
         XCTAssertTrue(self.saved.isEmpty)
-        XCTAssertEqual(self.terminals, expectEarly ? [total] : [])
+        XCTAssertEqual(self.terminals, expectEarly && self.failAt == nil ? [total] : [])
         if expectEarly { XCTAssertEqual(self.scored.count, total) }
     }
 
     func checkCompleted(speech: [Float], windows: [Int]) {
-        XCTAssertEqual(self.terminals, [speech.count])
+        XCTAssertEqual(self.terminals, self.failAt == nil ? [speech.count] : [])
         XCTAssertEqual(self.recognized.map(\.count), windows)
         XCTAssertTrue(self.recognized.joined().elementsEqual(speech))
         XCTAssertTrue(self.scored.elementsEqual(speech))
