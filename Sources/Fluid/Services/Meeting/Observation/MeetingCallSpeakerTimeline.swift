@@ -8,13 +8,16 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         let name: String
         let start: TimeInterval
         var end: TimeInterval
+        /// The only other person in a confirmed two-person call. This is
+        /// supporting context, never a statement that the person was speaking.
+        var pairContext = false
     }
 
     static let maximumTurns = 20_000
     static let maximumSampleGap = 1.5
     private(set) var turns: [Turn] = []
     private(set) var excluded = Set<String>()
-    private var previous: (name: String, time: TimeInterval)?
+    private var previous: (name: String, time: TimeInterval, pairContext: Bool)?
     private var exhausted = false
 
     static func key(_ name: String) -> String {
@@ -26,7 +29,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
     }
 
-    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval) {
+    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval, confirmedPair: Bool = false) {
         let last = self.previous
         self.previous = nil
         guard !self.exhausted, time.isFinite, tiles.count <= 64 else { return }
@@ -40,16 +43,27 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             return
         }
         let speaking = tiles.filter(\.isSpeaking)
-        guard speaking.count == 1, !speaking[0].ambiguousSelf,
-              let name = speaking[0].name, Self.validName(name),
+        let pair = speaking.isEmpty && confirmedPair
+        let candidate: MeetingCallSpeakerTile
+        if pair {
+            guard tiles.count == 2, tiles[0].isOwn != tiles[1].isOwn,
+                  !tiles.contains(where: \.ambiguousSelf), names.count == 2,
+                  names.allSatisfy(Self.validName), duplicates.isEmpty else { return }
+            candidate = tiles[0].isOwn ? tiles[1] : tiles[0]
+        } else {
+            guard speaking.count == 1, let speaker = speaking.first else { return }
+            candidate = speaker
+        }
+        guard !candidate.ambiguousSelf, !candidate.isOwn, let name = candidate.name, Self.validName(name),
               !self.excluded.contains(Self.key(name)) else { return }
-        self.previous = (name, time)
-        guard let last, last.name == name, time > last.time, time - last.time <= Self.maximumSampleGap,
+        self.previous = (name, time, pair)
+        guard let last, last.name == name, last.pairContext == pair, time > last.time, time - last.time <= Self.maximumSampleGap,
               last.time >= self.turns.last?.end ?? 0 else { return }
-        if let index = self.turns.indices.last, self.turns[index].name == name, self.turns[index].end == last.time {
+        if let index = self.turns.indices.last, self.turns[index].name == name,
+           self.turns[index].pairContext == pair, self.turns[index].end == last.time {
             self.turns[index].end = time
         } else if self.turns.count < Self.maximumTurns {
-            self.turns.append(Turn(name: name, start: last.time, end: time))
+            self.turns.append(Turn(name: name, start: last.time, end: time, pairContext: pair))
         } else {
             self.exhausted = true
             self.turns.removeAll()

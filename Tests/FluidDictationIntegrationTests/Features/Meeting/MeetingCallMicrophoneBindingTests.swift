@@ -99,6 +99,15 @@ nonisolated struct BrowserMuteFixture {
         """.utf8)
     }
 
+    func roster(_ sequence: Int, pinned: Bool, count: Int, active: Int, sharing: String) throws -> Data {
+        let packet = self.event(sequence, "muted", pinned: pinned)
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: packet) as? [String: Any])
+        row["participants"] = count
+        row["activeSpeakers"] = active
+        row["sharing"] = sharing
+        return try JSONSerialization.data(withJSONObject: row)
+    }
+
     final class Keys: MeetingCallKeyListening {
         func start() -> Bool { true }
         func stop() {}
@@ -443,6 +452,66 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         await observation.stop()
         XCTAssertEqual(states.states, [.unmuted, .muted])
         await service.shutdown()
+    }
+
+    @MainActor
+    func testOnlyAFreshPinnedCountFromTheSameConfirmedRoomCanSupportPairContext() async throws {
+        for variant in ["meet", "telemost", "three", "presenting", "unknown", "unselected", "stale", "active"] {
+            let clock = TileBindingClock()
+            let origin = mach_absolute_time()
+            let host: @Sendable () -> UInt64 = {
+                origin + MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(clock.now * 1_000_000_000))
+            }
+            let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
+            let google = variant != "telemost"
+            let page = BrowserMuteFixture(google ? "google-meet" : "yandex-telemost")
+            let probe = BindingProbe(
+                bundle: BrowserMuteFixture.chrome,
+                url: google ? "https://meet.google.com/abc-defg-hij" : "https://telemost.yandex.ru/j/12345678901234",
+                leave: google ? "Leave call" : "Выйти из встречи",
+                hostTime: host
+            )
+            probe.configure([42: (google ? "Turn on microphone" : "Включить микрофон", 2)])
+            let reads = (0...2).map { self.expectation(description: "Read \(variant) \($0)") }
+            let names = MeetingCallSpeakerMonitor(sessionID: UUID(), clock: { clock.now }, readPage: { _, _, _ in
+                let i = clock.recordRead() - 1
+                if reads.indices.contains(i) { reads[i].fulfill() }
+                return [.init(name: "Local", isOwn: true), .init(name: "Remote")]
+            })
+            let application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+            let observer = MeetingModuleMicrophoneObserver(
+                application: application,
+                snapshot: MeetingCommunicationModuleHost.snapshot,
+                probe: probe,
+                speakers: names,
+                hostTime: host,
+                handler: { _ in }
+            )
+            let id = UUID()
+            source.start {}
+            let roster = try page.roster(
+                1,
+                pinned: variant != "unselected",
+                count: variant == "three" ? 3 : 2,
+                active: variant == "active" ? 1 : 0,
+                sharing: variant == "presenting" ? "active" : variant == "unknown" ? "unknown" : "inactive"
+            )
+            source.receive(42, data: roster)
+            let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
+            observer.start(browser: try XCTUnwrap(initial))
+            for index in reads.indices {
+                clock.set(Double(index) + (variant == "stale" ? 5 : 0.1))
+                observer.requestPoll()
+                await fulfillment(of: [reads[index]], timeout: 2)
+                await names.joinCurrentRead()
+            }
+            await observer.stop()
+            await names.stop()
+            let timeline = names.takeTimeline()
+            XCTAssertEqual(timeline?.turns.first?.pairContext == true, ["meet", "telemost"].contains(variant), variant)
+            source.removeMicrophone(id: id)
+            source.stop()
+        }
     }
 
     @MainActor

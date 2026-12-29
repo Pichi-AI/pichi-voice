@@ -33,29 +33,29 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
             && configuration.maskSavedVoices != true
     }
 
-    func request(_ page: MeetingCallSpeakerPageProfile, document: String, version: MeetingAXDocumentVersion) {
-        self.request { [readPage] in readPage(page, document, version) }
+    func request(_ page: MeetingCallSpeakerPageProfile, document: String, version: MeetingAXDocumentVersion, confirmedPair: Bool = false) {
+        self.request(confirmedPair: confirmedPair) { [readPage] in readPage(page, document, version) }
     }
 
-    func request(_ read: @escaping @Sendable () async -> [MeetingCallSpeakerTile]) {
+    func request(confirmedPair: Bool = false, _ read: @escaping @Sendable () async -> [MeetingCallSpeakerTile]) {
         self.lock.withLock {
             let began = self.clock()
             guard !self.stopped, !self.paused, self.pending == nil, began >= self.nextRequest else { return }
             self.nextRequest = began + 0.5
             self.pending = Task.detached(priority: .utility) { [weak self] in
                 let tiles = Task.isCancelled ? [] : await read()
-                self?.accept(tiles, began: began)
+                self?.accept(tiles, began: began, confirmedPair: confirmedPair)
             }
         }
     }
 
-    private func accept(_ tiles: [MeetingCallSpeakerTile], began: TimeInterval) {
+    private func accept(_ tiles: [MeetingCallSpeakerTile], began: TimeInterval, confirmedPair: Bool) {
         self.lock.withLock {
             self.pending = nil
             guard !self.stopped, !self.paused, !Task.isCancelled else { return }
             let elapsed = self.clock() - began
             self.nextRequest = began + min(1.5, max(0.5, elapsed * 3))
-            self.timeline.add((0...0.65).contains(elapsed) ? tiles : [], at: began)
+            self.timeline.add((0...0.65).contains(elapsed) ? tiles : [], at: began, confirmedPair: confirmedPair)
         }
     }
 

@@ -30,6 +30,64 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         }
     }
 
+    func testPairContextSupportsTheSameVoiceAfterAThirdPersonJoinsOnlyWithIndependentMarkers() {
+        let local = MeetingCallSpeakerTile(name: "Local", isOwn: true)
+        let remote = MeetingCallSpeakerTile(name: "Remote")
+        let third = MeetingCallSpeakerTile(name: "Third")
+        for variant in ["pair", "noCount", "noOwner", "twoOwners", "ambiguous", "partial", "mixed", "noMarkers", "tooShort", "different", "differentVoice", "duplicate"] {
+            var session = self.session([(self.first, 0, 10), (variant == "differentVoice" ? self.second : self.first, 10, 15)])
+            if variant != "mixed" {
+                session.applicationAudioScope = .selectedApplication
+                session.capturedApplication = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome")
+            }
+            var timeline = MeetingCallSpeakerTimeline()
+            var pair = [local, remote]
+            switch variant {
+            case "noOwner": pair[0].isOwn = false
+            case "twoOwners": pair[1].isOwn = true
+            case "ambiguous": pair[1].ambiguousSelf = true
+            case "partial": pair.append(third)
+            case "duplicate": pair[0].name = "Remote"
+            default: break
+            }
+            for second in 0...9 {
+                timeline.add(pair, at: Double(100 + second), confirmedPair: variant != "noCount")
+            }
+            for second in 10...15 {
+                let marked = variant != "noMarkers" && (variant != "tooShort" || second >= 13)
+                var tiles = [local, remote, third]
+                tiles[variant == "different" ? 2 : 1].isSpeaking = marked
+                timeline.add(tiles, at: Double(100 + second))
+            }
+            let count = MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline)
+            XCTAssertEqual(count, ["pair", "differentVoice"].contains(variant) ? 1 : 0, variant)
+            XCTAssertEqual(session.speakers[1].displayName, variant == "pair" ? "Remote" : "Speaker 2", variant)
+            if variant == "differentVoice" { XCTAssertEqual(session.speakers[2].displayName, "Remote") }
+        }
+    }
+
+    func testPairCannotBridgePauseOrAmbiguousSpeakerAndNeverSpendsTheMarkerMinimum() {
+        let pair = [MeetingCallSpeakerTile(name: "Local", isOwn: true), MeetingCallSpeakerTile(name: "Remote")]
+        var timeline = MeetingCallSpeakerTimeline()
+        timeline.add(pair, at: 100, confirmedPair: true)
+        timeline.add(pair, at: 101, confirmedPair: true)
+        timeline.add([], at: 101.1)
+        timeline.add(pair, at: 102, confirmedPair: true)
+        timeline.add(pair, at: 103, confirmedPair: true)
+        var both = pair
+        both[0].isSpeaking = true
+        both[1].isSpeaking = true
+        timeline.add(both, at: 103.2, confirmedPair: true)
+        timeline.add(pair, at: 104, confirmedPair: true)
+        timeline.add(pair, at: 105, confirmedPair: true)
+        XCTAssertEqual(timeline.turns.map(\.start), [100, 102, 104])
+        XCTAssertTrue(timeline.turns.allSatisfy { $0.pairContext && $0.end - $0.start == 1 })
+        var saved = self.session([(self.first, 0, 5)])
+        saved.applicationAudioScope = .selectedApplication
+        saved.capturedApplication = .init(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome")
+        XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &saved, timeline: timeline), 0)
+    }
+
     func testShortMatchDoesNotNameALongVoice() {
         var session = self.session([(self.first, 5, 45)])
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 10)], own: "Имя А"), 0)

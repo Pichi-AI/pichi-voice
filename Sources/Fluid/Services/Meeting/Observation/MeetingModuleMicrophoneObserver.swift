@@ -268,7 +268,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if observation.evidence.callState == .inCall, let speakers = self.speakers,
            let page = self.modules.registration(id: observation.evidence.moduleID)?.speakerPage,
            let version = self.documentVersion, let document = self.document {
-            speakers.request(page, document: document, version: version)
+            speakers.request(page, document: document, version: version, confirmedPair: self.hasConfirmedPair(at: observation.acquiredAtHostTime))
         }
         self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?
@@ -302,6 +302,18 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             if state == .unmuted { self.pageMuted = false }
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
+    }
+
+    /// Two visible tiles alone cannot tell a pair from a cropped group.
+    /// A pinned browser page must supply an independent count for the same
+    /// verified room within one heartbeat. Never infer speech from this count.
+    private func hasConfirmedPair(at time: UInt64) -> Bool {
+        guard let page = self.boundPage, page.unique, page.pinned, self.pageConfirmedByWindow,
+              page.signal.phase == .connected, page.signal.participants == 2,
+              page.signal.activeSpeakers == 0, page.signal.sharing == .inactive,
+              time >= page.sampledAt, (self.lastCompetingPage ?? 0) < page.sampledAt,
+              MeetingMicrophoneMuteMonitor.elapsed(since: page.sampledAt, until: time) <= 4.5 else { return false }
+        return page.matches(self.application, moduleID: self.moduleID, document: self.document)
     }
 
     private func pageEvidenceExpired(at time: UInt64, after receipt: UInt64) -> Bool {

@@ -24,6 +24,8 @@ nonisolated enum MeetingCallSpeakerNamer {
               session.audioStorageMode != .memoryOnly, session.piiRedactionEnabled != true,
               session.maskSavedVoices != true, session.speakerLabelsEnabled != false else { return 0 }
         let remote = Set(session.audioTracks.filter { $0.kind == .applicationAudio }.map(\.id))
+        let pairAllowed = session.effectiveApplicationAudioScope == .selectedApplication &&
+            session.capturedApplication?.capturesAllInstances != true && (session.capturedApplication?.processID ?? 0) > 1
         let spoken = Dictionary(grouping: session.transcriptSegments.lazy.filter {
             !$0.isEcho && $0.hasReadableContent && $0.speakerID != nil
         }, by: \.speakerID)
@@ -34,7 +36,7 @@ nonisolated enum MeetingCallSpeakerNamer {
             let speaker = session.speakers[index]
             guard speaker.mergedIntoSpeakerID == nil, let segments = spoken[speaker.id],
                   segments.allSatisfy({ remote.contains($0.sourceTrackID) }),
-                  let name = self.match(for: segments, origin: origin, in: timeline) else { continue }
+                  let name = self.match(for: segments, origin: origin, in: timeline, pairAllowed: pairAllowed) else { continue }
             let key = MeetingCallSpeakerTimeline.key(name)
             if !claimed.insert(key).inserted { used.insert(key) }
             // A lone invitee is a suggestion. Preserve it when it agrees with
@@ -58,8 +60,10 @@ nonisolated enum MeetingCallSpeakerNamer {
     }
 
     private static func match(for segments: [MeetingTranscriptSegment], origin: TimeInterval,
-                              in timeline: MeetingCallSpeakerTimeline) -> String? {
-        var totals: [String: TimeInterval] = [:]
+                              in timeline: MeetingCallSpeakerTimeline, pairAllowed: Bool) -> String? {
+        var candidate: String?
+        var marked = 0.0
+        var coverage = 0.0
         var duration = 0.0
         var through = origin
         for segment in segments.sorted(by: { $0.start < $1.start }) {
@@ -72,13 +76,23 @@ nonisolated enum MeetingCallSpeakerNamer {
             guard end > start else { continue }
             through = end
             duration += end - start
-            totals.merge(self.overlaps((start, end), in: timeline), uniquingKeysWith: +)
-            if totals.count > 1 { return nil }
+            var index = self.firstTurn(endingAfter: start, in: timeline)
+            while index < timeline.turns.count, timeline.turns[index].start < end {
+                let turn = timeline.turns[index]
+                index += 1
+                if turn.pairContext && !pairAllowed { continue }
+                guard candidate == nil || candidate == turn.name else { return nil }
+                candidate = turn.name
+                let seconds = max(0, min(end, turn.end) - max(start, turn.start))
+                if !turn.pairContext { marked += seconds }
+                coverage += seconds
+            }
         }
-        guard let match = totals.first, match.value >= self.minimumSeconds,
-              match.value >= self.minimumCoverage * duration,
-              !timeline.excluded.contains(MeetingCallSpeakerTimeline.key(match.key)) else { return nil }
-        return match.key
+        // Context from a pair can support the same voice after the call grows,
+        // but cannot replace the minimum duration of explicit speech markers.
+        guard let candidate, marked >= self.minimumSeconds, coverage >= self.minimumCoverage * duration,
+              !timeline.excluded.contains(MeetingCallSpeakerTimeline.key(candidate)) else { return nil }
+        return candidate
     }
 
     private static func origin(of session: MeetingSession) -> TimeInterval? {
@@ -96,20 +110,6 @@ nonisolated enum MeetingCallSpeakerNamer {
             if timeline.turns[middle].end <= time { low = middle + 1 } else { high = middle }
         }
         return low
-    }
-
-    private static func overlaps(
-        _ part: (start: TimeInterval, end: TimeInterval),
-        in timeline: MeetingCallSpeakerTimeline
-    ) -> [String: TimeInterval] {
-        var totals: [String: TimeInterval] = [:]
-        var index = self.firstTurn(endingAfter: part.start, in: timeline)
-        while index < timeline.turns.count, timeline.turns[index].start < part.end {
-            let turn = timeline.turns[index]
-            totals[turn.name, default: 0] += max(0, min(part.end, turn.end) - max(part.start, turn.start))
-            index += 1
-        }
-        return totals
     }
 
     private static func assign(_ name: String, source: String, to index: Int, in session: inout MeetingSession) {
