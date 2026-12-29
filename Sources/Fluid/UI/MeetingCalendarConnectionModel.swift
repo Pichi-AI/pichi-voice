@@ -16,7 +16,7 @@ final class MeetingCalendarConnection: ObservableObject {
     @Published private(set) var accounts: [DirectCalendarAccount] = []
     @Published private(set) var directSources: [UUID: [MeetingCalendarSource]] = [:]
     @Published private(set) var unavailable: Set<UUID> = []
-    @Published private(set) var revision = 0
+    @Published private(set) var revision = 0 { didSet { self.cancelReads() } }
     @Published private(set) var connecting: DirectCalendarProvider?
     @Published private(set) var directError: String?
 
@@ -171,8 +171,10 @@ final class MeetingCalendarConnection: ObservableObject {
         self.directSources[account.id] = nil
         self.unavailable.remove(account.id)
         let oldGeneration = self.profileGeneration
+        let retiring = self.reads.values
         do {
             try await reader.stop(removing: true)
+            for read in retiring { await read.worker.value }
             guard !self.suspended, oldGeneration == self.profileGeneration else { return }
             try self.save(self.accounts.filter { $0.id != account.id })
             self.settings.meetingCalendarPromptDismissed = false
@@ -240,10 +242,12 @@ final class MeetingCalendarConnection: ObservableObject {
         self.unavailable = []
         self.calendars = []
         self.hasLoaded = false
+        let retiring = self.reads.values
         let old = self.readers
         self.readers = [:]
         await self.pending?.value
         for reader in old.values { try? await reader.stop(removing: false) }
+        for read in retiring { await read.worker.value }
         self.directError = nil
     }
 
@@ -259,54 +263,91 @@ final class MeetingCalendarConnection: ObservableObject {
         return MeetingInviteSummary.nextConference(in: events, excluding: self.settings.meetingCalendarDisabledIDs, after: now)
     }
 
-    /// Both the home page and the call prompt use this path. A failed or slow account
-    /// must not erase good results. Selection changes invalidate a read already in flight.
+    private nonisolated enum ReadUpdate: Sendable {
+        case calendar(DirectCalendarReader.Result)
+        case completed(UUID, Bool)
+    }
+
+    /// The UI deadline and the lifetime of the actual work are separate. A synchronous
+    /// EventKit call or transport may take time to acknowledge cancellation. Keep it
+    /// owned until it returns and join outstanding work when retiring the profile.
+    private nonisolated struct Read: Sendable {
+        let output: AsyncStream<ReadUpdate>.Continuation
+        let worker: Task<Void, Never>
+
+        func cancel() {
+            self.output.finish()
+            self.worker.cancel()
+        }
+    }
+
+    private var reads = [UUID: Read]()
+
+    private func cancelReads() {
+        for read in self.reads.values { read.cancel() }
+    }
+
     func invitations(from start: Date, to end: Date, forPrompt: Bool = false) async -> [MeetingCalendarEvent] {
-        guard !self.suspended, start < end else { return [] }
+        guard !self.suspended, !Task.isCancelled, start < end else { return [] }
+        let deadline = ContinuousClock.now.advanced(by: forPrompt ? .seconds(3) : .seconds(15))
         let excluded = self.settings.meetingCalendarDisabledIDs
         let apple = self.appleConnected
         let generation = self.revision
         let provider = self.provider
+        let sources = self.accounts.filter { !$0.selection.isEmpty && !$0.removalPending }
+        guard apple || !sources.isEmpty else { return [] }
+        let readers = self.readers
+        let id = UUID()
+        let (stream, output) = AsyncStream<ReadUpdate>.makeStream()
+        let worker = Task { [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                if apple {
+                    group.addTask(priority: .utility) {
+                        guard !Task.isCancelled else { return }
+                        let events = provider.events(from: start, to: end, excludingCalendarIDs: excluded, forPrompt: true)
+                        if !Task.isCancelled, ContinuousClock.now < deadline {
+                            output.yield(.calendar(.init(events: events)))
+                        }
+                    }
+                }
+                for account in sources {
+                    guard let reader = readers[account.id] else { continue }
+                    group.addTask {
+                        let complete = await reader.events(selected: account.selection, from: start, to: end) { batch in
+                            if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.calendar(batch)) }
+                        }
+                        if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.completed(account.id, complete)) }
+                    }
+                }
+            }
+            output.finish()
+            self?.reads[id] = nil
+        }
+        let read = Read(output: output, worker: worker)
+        self.reads[id] = read
+        let timer = Task.detached {
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            read.cancel()
+        }
         var events = [MeetingCalendarEvent]()
         var superseded = Set<String>()
-        await withTaskGroup(of: (UUID?, DirectCalendarReader.Result)?.self) { group in
-            var waiting = Set<UUID>()
-            if apple {
-                group.addTask(priority: .utility) {
-                    let results = provider.events(from: start, to: end, excludingCalendarIDs: excluded, forPrompt: true)
-                    return (nil, .init(events: results))
-                }
-            }
-            for account in self.accounts where !account.selection.isEmpty && !account.removalPending {
-                guard let reader = self.readers[account.id] else { continue }
-                waiting.insert(account.id)
-                group.addTask { (account.id, await reader.events(selected: account.selection, from: start, to: end)) }
-            }
-            var remaining = waiting.count + (apple ? 1 : 0)
-            guard remaining > 0 else { return }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(forPrompt ? 3 : 15))
-                return nil
-            }
-            defer { group.cancelAll() }
-            for await item in group {
-                guard !Task.isCancelled, generation == self.revision, !self.suspended else { group.cancelAll(); break }
-                guard let (id, batch) = item else {
-                    for account in waiting { self.setUnavailable(account, true) }
-                    break
-                }
-                if let id {
-                    waiting.remove(id)
-                    self.setUnavailable(id, batch.failed)
-                }
+        var unavailable = Set(sources.map(\.id))
+        for await update in stream {
+            guard !Task.isCancelled, generation == self.revision, !self.suspended else { break }
+            switch update {
+            case let .calendar(batch):
                 events.append(contentsOf: batch.events)
                 superseded.formUnion(batch.superseded)
-                remaining -= 1
-                if remaining == 0 { break }
+            case let .completed(account, complete):
+                if complete { unavailable.remove(account) }
             }
         }
+        timer.cancel()
+        read.cancel()
+        await timer.value
         guard !Task.isCancelled, self.revision == generation, self.appleConnected == apple,
               excluded == self.settings.meetingCalendarDisabledIDs else { return [] }
+        for account in sources { self.setUnavailable(account.id, unavailable.contains(account.id)) }
         return MeetingCalendarSnapshot.merge(events, excluding: excluded, order: self.settings.meetingCalendarOrder, superseded: superseded)
     }
 }
