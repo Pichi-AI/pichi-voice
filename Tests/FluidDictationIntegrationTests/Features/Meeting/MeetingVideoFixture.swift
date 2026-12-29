@@ -2,19 +2,15 @@
 @testable import FluidVoice_Debug
 import XCTest
 
-/// Call videos as the recorder leaves them: `tracks/video.mp4` with its times in `tracks/video.json`.
-/// Every picture has a brightness of its own, so a decoded one tells which it was.
 @MainActor
 enum MeetingVideoFixture {
     private typealias Container = MeetingRecordingContainer
     private static let timescale: Int32 = 90_000
     private static let width = 320, height = 192
 
-    /// The brightness of the picture with this number, up to 6.
     static func brightness(_ picture: Int) -> Int { 40 + 30 * picture }
 
-    /// `pictures`, `pausedAt` and `length` count from the first picture, which must be at 0. `hostSeconds` is when it was taken.
-    /// A video that is not closed has the layout of an interrupted recording: fragments without an index, times without an end.
+    /// `pictures`, `pausedAt` and `length` count from the first picture, which must be at 0.
     static func write(
         in directory: URL,
         hostSeconds: Double,
@@ -42,7 +38,6 @@ enum MeetingVideoFixture {
         try Data(text.utf8).write(to: MeetingVideoPlaybackSource.callTimeline(in: directory))
     }
 
-    /// What is shown at this second of a file or a composition. Compare with `brightness(_:)`, accuracy 10.
     static func brightness(of asset: AVAsset, at second: Double) async throws -> Int {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
@@ -64,7 +59,6 @@ enum MeetingVideoFixture {
 
     private static func ticks(_ seconds: Double) -> Int64 { Int64((seconds * Double(self.timescale)).rounded()) }
 
-    /// The recorder closes a fragment after two seconds and at a pause.
     private static func fragments(of pictures: [Double], pausedAt: Double?) -> [Range<Int>] {
         pictures.indices.reduce(into: []) { fragments, index in
             guard let last = fragments.last else { return fragments.append(index..<(index + 1)) }
@@ -110,7 +104,6 @@ enum MeetingVideoFixture {
         return pixels
     }
 
-    /// Puts the same compressed pictures into the fragments that the recorder writes before it closes the file.
     private static func reopen(_ url: URL, _ pictures: [Double], _ fragments: [Range<Int>], pausedAt: Double?, length: Double) async throws {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .video)

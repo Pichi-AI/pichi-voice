@@ -6,7 +6,8 @@ import Foundation
 nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
     enum Found: Equatable, Sendable {
         case absent
-        /// There is a call video, but its place in the meeting cannot be read.
+        /// There is a call video, but its place in the meeting cannot be read. Or there is none, and the window video
+        /// left its times without a movie.
         case damaged
         case video(MeetingVideoPlaybackSource)
     }
@@ -38,12 +39,12 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
     static func callVideo(in directory: URL) -> URL { directory.appendingPathComponent("tracks/video.mp4") }
     static func callTimeline(in directory: URL) -> URL { directory.appendingPathComponent("tracks/video.json") }
 
-    // MARK: - Finding
-
     @concurrent
     static func find(in session: MeetingSession, directory: URL) async -> Found {
         if let window = self.window(in: directory) { return .video(window) }
-        guard self.hasCallVideo(in: directory) else { return .absent }
+        guard self.hasCallVideo(in: directory) else {
+            return MeetingWindowMovie.read(in: directory) == nil ? .absent : .damaged
+        }
         let url = self.callVideo(in: directory), timeline = self.callTimeline(in: directory)
         guard MeetingWindowMovie.isRegular(url),
               MeetingWindowMovie.isRegular(timeline, maximumSize: self.maximumTimelineBytes),
@@ -54,7 +55,8 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
         return .video(source)
     }
 
-    /// Whether `find` has something to say about this meeting, without reading the times of the call video.
+    /// Whether there is a window movie with its times or any call video, even a damaged one. Times of a window video
+    /// without its movie do not count, although `find` calls them damaged.
     static func exists(in directory: URL) -> Bool {
         self.window(in: directory) != nil || self.hasCallVideo(in: directory)
     }
@@ -90,8 +92,6 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
         guard length > 0, length <= self.maximumSeconds else { return nil }
         return Self(url: url, startSeconds: start, endSeconds: start + length, status: .completed)
     }
-
-    // MARK: - Deleting
 
     /// Removes the call video and its times and nothing else. While the meeting is played, exported or its video is
     /// still being written, this throws and leaves both files. Repeating it is safe.
