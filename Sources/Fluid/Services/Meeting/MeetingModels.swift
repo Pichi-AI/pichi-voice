@@ -356,7 +356,7 @@ nonisolated struct MeetingVideoWindow: Equatable, Sendable {
     nonisolated enum ScreenSelection: Equatable, Sendable {
         case display(Display)
         case region(Display, Bounds)
-        case window(startedMicros: UInt64, bindTitle: Bool = false)
+        case window(startedMicros: UInt64)
         case application(Display, startedMicros: UInt64)
     }
 

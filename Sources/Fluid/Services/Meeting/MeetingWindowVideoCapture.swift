@@ -76,7 +76,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             processID: owner.processID,
             bundleID: owner.bundleIdentifier,
             application: owner.applicationName,
-            title: title.isEmpty ? owner.applicationName : title,
+            title: title,
             generation: generation
         )
     }
@@ -167,6 +167,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             }
         }
         for (var window, _, started) in eligible {
+            guard !window.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             window.screenSelection = .window(startedMicros: started)
             result.append(window)
         }
@@ -179,7 +180,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         let started = window.screenSelection != nil && window.processID > 0 ? Self.processStart(window.processID) : nil
         guard window.matchesSource(currentDisplay: display, startedMicros: started) else { throw Status.windowChanged }
         guard window.screenTarget == nil || window.screenTarget == .window else { return }
-        // A meeting binds the title too. Only the explicit screen picker can follow a title change.
+        // Never follow a title change, even when recording a silent browser window.
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
               rows.count == 1, let row = rows.first,
               let id = row[kCGWindowNumber as String] as? UInt32,

@@ -102,7 +102,7 @@ struct MeetingVideoDownload: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = AppLocalization.text("Download")
+        panel.prompt = AppLocalization.text("Save")
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         guard panel.runModal() == .OK, let folder = panel.url, PrivateProfileStorage.isReadable(profile) else { return }
         self.saving = true

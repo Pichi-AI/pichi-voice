@@ -506,6 +506,60 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
     }
 
+    func testRoomVideoWarnsThatCallMuteDoesNotControlTheMicrophone() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Synthetic")
+        var draft = MeetingTranscriptionSetupDraft(settings: settings)
+        draft.mode = .inRoom
+        draft.chooseMicrophone(mic)
+        let video = MeetingVideoWindow(
+            id: 55,
+            processID: 42,
+            bundleID: "synthetic.browser",
+            application: "Browser",
+            title: "Call",
+            generation: PrivateProfileStorage.current.generation,
+            screenSelection: .window(startedMicros: 33)
+        )
+        let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+        let canvas = MeetingTranscriptionCanvas(
+            setupDraft: .constant(draft),
+            windowVideo: .constant(video),
+            state: .setup(isStarting: false, recentSession: nil),
+            applications: [],
+            microphones: [.init(identity: mic)],
+            readiness: .checking,
+            errorMessage: nil,
+            notes: notes,
+            onStart: { XCTFail("No automatic start") },
+            onStop: {},
+            onRetrySession: { _ in },
+            onRevealAudio: { _ in },
+            onRecordAgain: { _ in },
+            onCopyTranscript: { _, _ in true },
+            onExportTranscript: { _, _, _ in },
+            onReassignSegments: { _, _, _ in },
+            onNameUnknownSegment: { _, _, _ in },
+            onUndoCorrection: { _ in false },
+            onRenameSession: { _, _ in },
+            onAssignSpeakers: { _, _ in nil },
+            canUndoCorrection: { _ in false },
+            isQuiescent: true,
+            onRepairSetup: {},
+            isRetrying: false,
+            onCloseSelection: nil
+        )
+        let host = PichiMeetingUIHost(canvas, size: NSSize(width: 550, height: 840))
+        defer { host.close() }
+        let warned = await host.settle(timeout: 3) {
+            AccessibilityTree.element("meeting.setup.independentMicrophone", under: host.view) != nil
+        }
+        XCTAssertTrue(warned, host.dump())
+    }
+
     func testLastMeetingKeepsTwoHourDurationVisible() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
