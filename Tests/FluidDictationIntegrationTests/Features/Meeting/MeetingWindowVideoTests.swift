@@ -447,7 +447,12 @@ final class MeetingWindowVideoTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
         XCTAssertNil(MeetingWindowMovie.read(in: folder))
         let composition = AVMutableComposition()
-        let status = await MeetingWindowMovie.attach(in: folder, to: composition, stretches: [])
+        let status = await MeetingWindowMovie.attach(
+            in: PichiMeetingUIFixtures.session("Synthetic", state: .completed),
+            directory: folder,
+            to: composition,
+            stretches: []
+        )
         XCTAssertNil(status)
         XCTAssertTrue(composition.tracks.isEmpty)
     }
