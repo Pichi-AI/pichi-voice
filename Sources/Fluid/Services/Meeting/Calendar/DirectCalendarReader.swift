@@ -1,6 +1,31 @@
 #if os(macOS)
 import Foundation
 
+/// A catalog load or token rotation can serve the home card and a call prompt at
+/// the same time. Cancelling one consumer must not cancel the other's request.
+/// The actor retains the flight until its task has actually finished.
+private nonisolated final class CalendarFlight<Value: Sendable>: @unchecked Sendable {
+    let task: Task<Value, Error>
+    private let lock = NSLock()
+    private var consumers = Set<UUID>()
+
+    init(_ task: Task<Value, Error>) { self.task = task }
+
+    func value() async throws -> Value {
+        let id = UUID()
+        _ = self.lock.withLock { self.consumers.insert(id) }
+        defer { _ = self.lock.withLock { self.consumers.remove(id) } }
+        return try await withTaskCancellationHandler {
+            let result = try await self.task.value
+            try Task.checkCancellation()
+            return result
+        } onCancel: {
+            let last = self.lock.withLock { self.consumers.remove(id) != nil && self.consumers.isEmpty }
+            if last { self.task.cancel() }
+        }
+    }
+}
+
 /// One owner per connection. Only calendar names and opaque selection IDs go to the view.
 /// All authenticated work shares the same session and refresh operation until retirement.
 actor DirectCalendarReader {
@@ -10,8 +35,8 @@ actor DirectCalendarReader {
     private var catalog = [DirectCalendarEntry]()
     private var loaded = false
     private var attemptedSave = false
-    private var catalogTask: Task<[MeetingCalendarSource], Error>?
-    private var refreshTask: Task<DirectCalendarGrant, Error>?
+    private var catalogTask: CalendarFlight<[MeetingCalendarSource]>?
+    private var refreshTask: CalendarFlight<DirectCalendarGrant>?
     private var stopped = false
 
     init(account: DirectCalendarAccount, client: DirectCalendarClient?, credentials: any DirectCalendarCredentials, http: any AccountHTTPRequesting) {
@@ -43,28 +68,28 @@ actor DirectCalendarReader {
     private func token() async throws -> String {
         try self.checkActive()
         guard let client else { throw AccountError.unconfigured }
-        if let refreshTask { return try await refreshTask.value.access }
+        if let refreshTask { return try await refreshTask.value().access }
         let grant = try self.credentials.read()
         guard grant.clientID == client.clientID else { throw AccountError.reauthenticationRequired }
         if grant.expires.timeIntervalSinceNow > 60 { return grant.access }
-        let task = Task {
+        let task = CalendarFlight(Task {
             let fresh = try await client.refresh(grant, http: self.api.http)
             try self.checkActive()
             try self.credentials.write(fresh)
             return fresh
-        }
+        })
         self.refreshTask = task
         defer { self.refreshTask = nil }
-        return try await task.value.access
+        return try await task.value().access
     }
 
     func calendars() async throws -> [MeetingCalendarSource] {
         try self.checkActive()
-        if let catalogTask { return try await catalogTask.value }
-        let task = Task { try await self.loadCatalog() }
+        if let catalogTask { return try await catalogTask.value() }
+        let task = CalendarFlight(Task { try await self.loadCatalog() })
         self.catalogTask = task
         defer { self.catalogTask = nil }
-        return try await task.value
+        return try await task.value()
     }
 
     private func loadCatalog() async throws -> [MeetingCalendarSource] {
@@ -83,32 +108,45 @@ actor DirectCalendarReader {
         var failed = false
     }
 
-    func events(selected: Set<String>, from start: Date, to end: Date) async -> Result {
-        guard !selected.isEmpty, start < end else { return Result() }
-        var result = Result()
+    /// Publish each completed calendar as soon as its pages are validated. Limit
+    /// fan-out even if the account has hundreds of selected calendars.
+    func events(
+        selected: Set<String>, from start: Date, to end: Date,
+        publish: @Sendable @escaping (Result) -> Void
+    ) async -> Bool {
+        guard !selected.isEmpty, start < end else { return true }
         do {
+            try self.checkActive()
             if !self.loaded { _ = try await self.calendars() }
+            try self.checkActive()
             let calendars = self.catalog.filter { selected.contains($0.source.id) }
-            result.failed = calendars.count != selected.count
-            guard !calendars.isEmpty else { return result }
+            guard !calendars.isEmpty else { return false }
             let token = try await self.token()
-            for entry in calendars {
-                try self.checkActive()
-                if self.api.account.provider == .yandex { try await Task.sleep(for: .milliseconds(220)) }
-                do {
-                    let batch = try await self.api.events(calendar: entry, from: start, to: end, token: token)
-                    try self.checkActive()
-                    result.events.append(contentsOf: batch.events)
-                    result.superseded.formUnion(batch.superseded)
-                } catch {
-                    try self.checkActive()
-                    result.failed = true
+            try self.checkActive()
+            let api = self.api
+            return await withTaskGroup(of: Result.self) { group in
+                var complete = calendars.count == selected.count
+                var entries = calendars.makeIterator()
+                func enqueue(_ entry: DirectCalendarEntry) {
+                    group.addTask {
+                        do {
+                            try Task.checkCancellation()
+                            return try await api.events(calendar: entry, from: start, to: end, token: token)
+                        } catch { return Result(failed: true) }
+                    }
                 }
+                for _ in 0..<4 {
+                    if let entry = entries.next() { enqueue(entry) }
+                }
+                for await batch in group {
+                    guard !self.stopped, !Task.isCancelled else { group.cancelAll(); return false }
+                    if batch.failed { complete = false }
+                    publish(batch)
+                    if let entry = entries.next() { enqueue(entry) }
+                }
+                return complete
             }
-        } catch {
-            return Result(failed: true)
-        }
-        return result
+        } catch { return false }
     }
 
     func abandonEnrollment() async throws {
@@ -119,11 +157,11 @@ actor DirectCalendarReader {
         self.stopped = true
         self.catalog = []
         self.loaded = false
-        self.catalogTask?.cancel()
-        self.refreshTask?.cancel()
+        self.catalogTask?.task.cancel()
+        self.refreshTask?.task.cancel()
         await self.api.http.shutdown()
-        _ = await self.catalogTask?.result
-        _ = await self.refreshTask?.result
+        _ = await self.catalogTask?.task.result
+        _ = await self.refreshTask?.task.result
         if removing { try self.credentials.remove() }
     }
 }

@@ -74,6 +74,90 @@ actor CalendarTestHTTP: AccountHTTPRequesting {
     func shutdown() { self.stopped = true }
 }
 
+/// Simulates both cooperative URLSession requests and a late, non-cancellable reply.
+private actor CalendarDelayedHTTP: AccountHTTPRequesting {
+    enum Delay { case catalog, refresh, first, second, neither }
+    private let delay: Delay
+    private let duration: Duration
+    private let cooperative: Bool
+    private let token: String
+    private let catalog: String
+    private let events: String
+    private(set) var inflight = 0
+    private(set) var cancelled = 0
+    private(set) var starts = [String]()
+
+    @MainActor
+    init(_ delay: Delay, duration: Duration = .seconds(4), cooperative: Bool = false) {
+        self.delay = delay
+        self.duration = duration
+        self.cooperative = cooperative
+        self.token = DirectCalendarFixtures.token
+        self.catalog = DirectCalendarFixtures.lists
+        self.events = DirectCalendarFixtures.google
+    }
+
+    func request(_ request: URLRequest) async throws -> Data {
+        let path = request.url?.path ?? ""
+        let kind: Delay
+        let response: String
+        if path.hasSuffix("/calendarList") {
+            kind = .catalog
+            response = self.catalog
+        } else if path.hasSuffix("/token") {
+            kind = .refresh
+            response = self.token
+        } else {
+            kind = path.contains("second") ? .second : .first
+            response = self.events
+        }
+        self.starts.append(path)
+        self.inflight += 1
+        defer {
+            self.inflight -= 1
+            if Task.isCancelled { self.cancelled += 1 }
+        }
+        if kind == self.delay {
+            if self.cooperative {
+                try await Task.sleep(for: self.duration)
+            } else {
+                let delay = self.duration
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18) {
+                        continuation.resume()
+                    }
+                }
+            }
+        }
+        return Data(response.utf8)
+    }
+
+    func shutdown() {}
+}
+
+private actor CalendarRequestMeter: AccountHTTPRequesting {
+    private(set) var peak = 0
+    private(set) var active = 0
+    private(set) var starts = [ContinuousClock.Instant]()
+    func request(_ request: URLRequest) async throws -> Data {
+        self.active += 1
+        defer { self.active -= 1 }
+        self.peak = max(self.peak, self.active)
+        self.starts.append(.now)
+        let url = try XCTUnwrap(request.url)
+        if url.host == "graph.microsoft.com" {
+            try await Task.sleep(for: .milliseconds(75))
+            return Data(#"{"value":[]}"#.utf8)
+        }
+        if url.path.hasSuffix("/events"), !url.absoluteString.contains("iteration_key=") {
+            return Data(#"{"items":[],"iteration_key":"second"}"#.utf8)
+        }
+        return Data(#"{"items":[]}"#.utf8)
+    }
+
+    func shutdown() {}
+}
+
 final class CalendarTestApple: MeetingCalendarProviding, @unchecked Sendable {
     var permission: MeetingCalendarAccess = .denied
     var requests = 0
@@ -120,10 +204,13 @@ enum DirectCalendarFixtures {
     """#
     static let outlook = #"""
     {"value":[
-    {"id":"exception","subject":"Moved","type":"exception","originalStart":"2026-03-08T06:00:00Z","start":{"dateTime":"2026-03-08T10:30:00.0000000","timeZone":"UTC"},
+    {"id":"exception","subject":"Moved","type":"exception","isCancelled":false,"isAllDay":false,"responseStatus":{"response":"accepted"},
+     "originalStart":"2026-03-08T06:00:00Z","start":{"dateTime":"2026-03-08T10:30:00.0000000","timeZone":"UTC"},
      "end":{"dateTime":"2026-03-08T11:00:00.0000000","timeZone":"UTC"},"onlineMeeting":{"joinUrl":"https://teams.microsoft.com/meet/1234567890?p=discard"}},
-    {"id":"declined","responseStatus":{"response":"declined"},"start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"body":{"content":"https://meet.google.com/abc-defg-hij"}},
-    {"id":"cancelled","isCancelled":true,"start":{"dateTime":"2026-03-08T10:00:00Z"},"end":{"dateTime":"2026-03-08T10:30:00Z"},"location":{"displayName":"https://meet.google.com/abc-defg-hij"}}
+    {"id":"declined","type":"singleInstance","isCancelled":false,"isAllDay":false,
+     "responseStatus":{"response":"declined"},"start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"body":{"content":"https://meet.google.com/abc-defg-hij"}},
+    {"id":"cancelled","isCancelled":true,"isAllDay":false,"type":"singleInstance","responseStatus":{"response":"accepted"},
+     "start":{"dateTime":"2026-03-08T10:00:00Z"},"end":{"dateTime":"2026-03-08T10:30:00Z"},"location":{"displayName":"https://meet.google.com/abc-defg-hij"}}
     ]}
     """#
     static let yandex = #"""
@@ -139,7 +226,7 @@ enum DirectCalendarFixtures {
         SettingsStore(defaults: CalendarMemoryDefaults(), initializeDesktop: false)
     }
 
-    static func connection(http: CalendarTestHTTP, apple: CalendarTestApple, browser: CalendarTestBrowser, vault: CalendarTestCredentials, settings: SettingsStore) -> MeetingCalendarConnection {
+    static func connection(http: any AccountHTTPRequesting, apple: CalendarTestApple, browser: CalendarTestBrowser, vault: CalendarTestCredentials, settings: SettingsStore) -> MeetingCalendarConnection {
         MeetingCalendarConnection(provider: apple, settings: settings, clients: self.clients, browser: browser) { account, client in
             DirectCalendarReader(account: account, client: client, credentials: vault, http: http)
         }
@@ -207,7 +294,7 @@ final class DirectCalendarTests: XCTestCase {
         XCTAssertEqual(next?.title, "Synthetic")
         let sent = await http.requests
         XCTAssertEqual(sent.count, 5)
-        XCTAssertTrue(sent[2].url?.absoluteString.contains("first%40example.invalid") == true)
+        XCTAssertTrue(sent[2...3].contains { $0.url?.absoluteString.contains("first%40example.invalid") == true })
         XCTAssertTrue(sent[2].url?.absoluteString.contains("singleEvents=true") == true)
         XCTAssertEqual(sent[2].value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
         XCTAssertEqual(apple.requests, 0)
@@ -270,7 +357,7 @@ final class DirectCalendarTests: XCTestCase {
             await connection.connectDirect(.google)
             connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
             let read = Task { await connection.next(from: self.start, until: self.end) }
-            for _ in 0..<100 {
+            for _ in 0..<500 {
                 if await http.requests.count == 3 { break }
                 try await Task.sleep(for: .milliseconds(1))
             }
@@ -528,6 +615,271 @@ final class DirectCalendarTests: XCTestCase {
             let requests = await http.requests
             XCTAssertEqual(requests.count, replies.count)
         }
+    }
+
+    func testPromptRetainsFastCalendarWhenSecondCalendarDoesNotCooperate() async throws {
+        let http = CalendarDelayedHTTP(.second)
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        for source in connection.sources { connection.setEnabled(true, for: source.id) }
+        let clock = ContinuousClock()
+        let began = clock.now
+        let result = await connection.invitations(from: self.start, to: self.end, forPrompt: true)
+        let elapsed = began.duration(to: clock.now)
+        XCTAssertLessThan(elapsed, .milliseconds(3_600))
+        XCTAssertEqual(result.map(\.title), ["Synthetic"])
+        XCTAssertEqual(result.first?.calendarID, connection.sources.first?.id)
+        XCTAssertEqual(connection.unavailable.count, 1)
+        await connection.prepareForProfileChange()
+        let pending = await http.inflight
+        XCTAssertEqual(pending, 0)
+    }
+
+    func testPromptDeadlineAlsoAppliesToColdCatalog() async throws {
+        let initial = CalendarTestHTTP([Fixture.token, Fixture.lists])
+        let settings = Fixture.settings()
+        let vault = CalendarTestCredentials()
+        let first = Fixture.connection(http: initial, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: vault, settings: settings)
+        await first.connectDirect(.google)
+        first.setEnabled(true, for: try XCTUnwrap(first.sources.first).id)
+        await first.prepareForProfileChange()
+        let http = CalendarDelayedHTTP(.catalog, cooperative: true)
+        let restored = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: vault, settings: settings)
+        let clock = ContinuousClock()
+        let began = clock.now
+        let result = await restored.invitations(from: self.start, to: self.end, forPrompt: true)
+        let elapsed = began.duration(to: clock.now)
+        XCTAssertLessThan(elapsed, .milliseconds(3_600))
+        XCTAssertTrue(result.isEmpty)
+        await restored.prepareForProfileChange()
+        let cancelled = await http.cancelled
+        XCTAssertEqual(cancelled, 1)
+    }
+
+    func testNormalDeadlineRetainsSecondCalendarEvenWhenFirstIsSlow() async throws {
+        let http = CalendarDelayedHTTP(.first, duration: .seconds(19), cooperative: true)
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        for source in connection.sources { connection.setEnabled(true, for: source.id) }
+        let clock = ContinuousClock()
+        let began = clock.now
+        let result = await connection.invitations(from: self.start, to: self.end)
+        let elapsed = began.duration(to: clock.now)
+        XCTAssertLessThan(elapsed, .seconds(16))
+        XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(14_800))
+        XCTAssertEqual(result.map(\.title), ["Synthetic"])
+        XCTAssertEqual(result.first?.calendarID, connection.sources.last?.id)
+        XCTAssertEqual(connection.unavailable.count, 1)
+        await connection.prepareForProfileChange()
+        let pending = await http.inflight
+        let cancelled = await http.cancelled
+        XCTAssertEqual(pending, 0)
+        XCTAssertEqual(cancelled, 1)
+    }
+
+    func testRefreshDeadlineCancelsSoleConsumerButNotAnotherReader() async throws {
+        for shared in [false, true] {
+            let initial = CalendarTestHTTP([Fixture.token, Fixture.lists])
+            let settings = Fixture.settings()
+            let vault = CalendarTestCredentials()
+            let first = Fixture.connection(http: initial, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: vault, settings: settings)
+            await first.connectDirect(.google)
+            first.setEnabled(true, for: try XCTUnwrap(first.sources.first).id)
+            await first.prepareForProfileChange()
+            let grant = try XCTUnwrap(vault.stored)
+            vault.stored = DirectCalendarGrant(clientID: grant.clientID, access: grant.access, refresh: grant.refresh, expires: .distantPast)
+            let http = CalendarDelayedHTTP(.refresh, duration: .seconds(4), cooperative: true)
+            let restored = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: vault, settings: settings)
+            let clock = ContinuousClock()
+            let began = clock.now
+            let prompt = Task { await restored.invitations(from: self.start, to: self.end, forPrompt: true) }
+            await Task.yield()
+            let concurrent = shared ? Task { await restored.next(from: self.start, until: self.end) } : nil
+            let result = await prompt.value
+            let elapsed = began.duration(to: clock.now)
+            XCTAssertLessThan(elapsed, .milliseconds(3_600))
+            XCTAssertTrue(result.isEmpty)
+            let card = await concurrent?.value
+            XCTAssertEqual(card?.title, shared ? "Synthetic" : nil)
+            await restored.prepareForProfileChange()
+            let cancelled = await http.cancelled
+            let pending = await http.inflight
+            let requests = await http.starts
+            XCTAssertEqual(requests.filter { $0.hasSuffix("/token") }.count, 1)
+            XCTAssertEqual(pending, 0)
+            XCTAssertEqual(cancelled, shared ? 0 : 1)
+            if !shared { XCTAssertEqual(vault.stored?.expires, .distantPast) }
+        }
+    }
+
+    func testCancellingReadDoesNotWaitForLateCallbackOrPublishAnything() async throws {
+        let http = CalendarDelayedHTTP(.first, duration: .milliseconds(800))
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+        let read = Task { await connection.invitations(from: self.start, to: self.end) }
+        for _ in 0..<200 {
+            if await http.inflight == 1 { break }
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        let clock = ContinuousClock()
+        let began = clock.now
+        read.cancel()
+        let result = await read.value
+        XCTAssertLessThan(began.duration(to: clock.now), .milliseconds(400))
+        XCTAssertTrue(result.isEmpty)
+        XCTAssertTrue(connection.unavailable.isEmpty)
+        await connection.disconnectDirect(try XCTUnwrap(connection.accounts.first))
+        let active = await http.inflight
+        XCTAssertEqual(active, 0)
+    }
+
+    func testMovedWithoutRoomAndExplicitCancellationRemoveOnlyStaleAppleOccurrenceButDeclineDoesNot() async throws {
+        let moved = #"""
+        {"items":[{"id":"new","iCalUID":"same","status":"confirmed","originalStartTime":{"dateTime":"2026-03-08T09:00:00Z"},
+        "start":{"dateTime":"2026-03-08T11:00:00Z"},"end":{"dateTime":"2026-03-08T11:30:00Z"},"summary":"In person"}]}
+        """#
+        let cancelled = #"""
+        {"value":[{"id":"exception","iCalUId":"same","isCancelled":true,"originalStart":"2026-03-08T09:00:00Z"}]}
+        """#
+        let declinedGoogle = moved.replacingOccurrences(of: #""status":"confirmed""#, with: #""attendees":[{"self":true,"responseStatus":"declined"}]"#)
+        let declinedGraph = #"""
+        {"value":[{"id":"declined","iCalUId":"same","isCancelled":false,"isAllDay":false,"type":"exception",
+        "originalStart":"2026-03-08T09:00:00Z","responseStatus":{"response":"declined"},
+        "start":{"dateTime":"2026-03-08T11:00:00Z"},"end":{"dateTime":"2026-03-08T11:30:00Z"},
+        "onlineMeeting":{"joinUrl":"https://meet.google.com/abc-defg-hij"}}]}
+        """#
+        let instances = [self.start.addingTimeInterval(32_400), self.start.addingTimeInterval(118_800)]
+        for (provider, page, suppress) in [(DirectCalendarProvider.google, moved, true), (.outlook, cancelled, true), (.google, declinedGoogle, false), (.outlook, declinedGraph, false)] {
+            let apple = CalendarTestApple()
+            apple.permission = .granted
+            let settings = Fixture.settings()
+            settings.meetingCalendarEnabled = true
+            apple.invites = try instances.map { date in
+                let summary = MeetingInviteSummary(id: "same", title: "Synced", start: date, end: date.addingTimeInterval(1_800))
+                return try XCTUnwrap(EventKitMeetingCalendarProvider.invitation(
+                    summary,
+                    calendarID: "apple",
+                    allDay: false,
+                    cancelled: false,
+                    declined: false,
+                    fields: ["https://meet.google.com/abc-defg-hij"]
+                ))
+            }
+            let list = provider == .google ? Fixture.lists : #"{"value":[{"id":"one","name":"Test"}]}"#
+            let http = CalendarTestHTTP([Fixture.token, list, page])
+            let connection = Fixture.connection(http: http, apple: apple, browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: settings)
+            await connection.connectDirect(provider)
+            connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+            let events = await connection.invitations(from: self.start, to: self.end)
+            XCTAssertEqual(events.map(\.start), suppress ? [instances[1]] : instances)
+            XCTAssertTrue(events.allSatisfy { $0.calendarID == "apple" })
+        }
+    }
+
+    func testGoogleSparseDeletionAcrossPagesNeverDeletesTheWholeSeries() async throws {
+        let first = #"""
+        {"items":[
+        {"id":"old","iCalUID":"series","start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"},
+        {"id":"next","iCalUID":"series","start":{"dateTime":"2026-03-09T09:00:00Z"},"end":{"dateTime":"2026-03-09T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"}
+        ],"nextPageToken":"more"}
+        """#
+        let http = CalendarTestHTTP([Fixture.token, Fixture.lists, first, #"{"items":[{"id":"old","status":"cancelled"}]}"#])
+        let connection = Fixture.connection(http: http, apple: CalendarTestApple(), browser: CalendarTestBrowser(), vault: CalendarTestCredentials(), settings: Fixture.settings())
+        await connection.connectDirect(.google)
+        connection.setEnabled(true, for: try XCTUnwrap(connection.sources.first).id)
+        let events = await connection.invitations(from: self.start, to: self.end)
+        XCTAssertEqual(events.map { $0.start.ISO8601Format() }, ["2026-03-09T09:00:00Z"])
+        let requests = await http.requests
+        XCTAssertTrue(requests.last?.url?.absoluteString.contains("showDeleted=true") == true)
+    }
+
+    func testIncompleteOrMalformedProviderRowsCannotNameACall() async throws {
+        let google = #"""
+        {"items":[
+        {"id":"self","attendees":[{"self":true}],"start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"},
+        {"id":"omit","attendeesOmitted":true,"start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"},
+        {"id":"status","status":"unrecognized","start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"},
+        {"id":"floating","start":{"dateTime":"2026-03-08T09:00:00"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"hangoutLink":"https://meet.google.com/abc-defg-hij"}
+        ]}
+        """#
+        let graph = #"""
+        {"value":[
+        {"id":"missing","start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"onlineMeeting":{"joinUrl":"https://meet.google.com/abc-defg-hij"}},
+        {"id":"malformed","isCancelled":0,"isAllDay":false,"type":"singleInstance","responseStatus":{"response":"accepted"},
+        "start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"onlineMeeting":{"joinUrl":"https://meet.google.com/abc-defg-hij"}},
+        {"id":"no-response","isCancelled":false,"isAllDay":false,"type":"singleInstance",
+        "start":{"dateTime":"2026-03-08T09:00:00Z"},"end":{"dateTime":"2026-03-08T10:00:00Z"},"onlineMeeting":{"joinUrl":"https://meet.google.com/abc-defg-hij"}}
+        ]}
+        """#
+        let yandex = Fixture.yandex.replacingOccurrences(of: "layer", with: "not-selected")
+        for (provider, data) in [(DirectCalendarProvider.google, google), (.outlook, graph), (.yandex, yandex)] {
+            let account = DirectCalendarAccount(id: UUID(), provider: provider, number: 1)
+            let http = CalendarTestHTTP([data])
+            let api = DirectCalendarAPI(account: account, http: http)
+            let calendar = DirectCalendarEntry(source: .init(id: account.sourceID("layer"), title: "Test", accountTitle: "Test"), remoteID: "layer")
+            let batch = try await api.events(calendar: calendar, from: self.start, to: self.end, token: "fixture")
+            XCTAssertTrue(batch.events.isEmpty)
+            XCTAssertTrue(batch.superseded.isEmpty)
+        }
+    }
+
+    func testLimitIncludesConcurrentReadersDiscoveryAndEveryYandexPage() async throws {
+        for provider in [DirectCalendarProvider.outlook, .yandex] {
+            let account = DirectCalendarAccount(id: UUID(), provider: provider, number: 1)
+            let meter = CalendarRequestMeter()
+            let api = DirectCalendarAPI(account: account, http: meter)
+            let start = self.start
+            let end = self.end
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { _ = try await api.calendars(token: "fixture") }
+                for index in 0..<(provider == .outlook ? 9 : 2) {
+                    let id = "layer-\(index)"
+                    let calendar = DirectCalendarEntry(source: .init(id: account.sourceID(id), title: "Test", accountTitle: "Test"), remoteID: id)
+                    group.addTask { _ = try await api.events(calendar: calendar, from: start, to: end, token: "fixture") }
+                }
+                try await group.waitForAll()
+            }
+            let peak = await meter.peak
+            let active = await meter.active
+            let starts = await meter.starts
+            XCTAssertEqual(active, 0)
+            if provider == .outlook {
+                XCTAssertEqual(starts.count, 10)
+                XCTAssertLessThanOrEqual(peak, 4)
+                XCTAssertGreaterThan(peak, 1)
+            } else {
+                XCTAssertEqual(starts.count, 5)
+                for (earlier, later) in zip(starts, starts.dropFirst()) {
+                    XCTAssertGreaterThanOrEqual(earlier.duration(to: later), .milliseconds(200))
+                }
+            }
+        }
+    }
+
+    func testSameUIDAndRoomMergeAcrossDifferentEndTimesButAdjacentOccurrenceOrAnotherRoomSurvives() throws {
+        let room = MeetingCallLink(service: .googleMeet, room: "abc-defg-hij")
+        let second = MeetingCallLink(service: .googleMeet, room: "jkl-mnop-qrs")
+        func make(_ calendar: String, uid: String, links: [MeetingCallLink], offset: Double, length: Double) -> MeetingCalendarEvent {
+            let date = self.start.addingTimeInterval(offset)
+            return MeetingCalendarEvent(
+                id: uid + "|" + String(date.timeIntervalSince1970),
+                calendarID: calendar,
+                title: calendar,
+                start: date,
+                end: date.addingTimeInterval(length),
+                callLinks: links,
+                attendees: []
+            )
+        }
+        let uid = DirectCalendarAPI.digest("series")
+        let direct = make("direct.google", uid: uid, links: [room], offset: 0, length: 1_800)
+        let apple = make("apple", uid: "series", links: [room], offset: 0, length: 2_000)
+        let other = make("direct.graph", uid: DirectCalendarAPI.digest("another"), links: [second], offset: 0, length: 1_800)
+        let recurrence = make("direct.google", uid: uid, links: [room], offset: 86_400, length: 1_800)
+        let result = MeetingCalendarSnapshot.merge([apple, recurrence, other, direct], excluding: [], order: ["direct.google"])
+        XCTAssertEqual(Set(result.map(\.id)), [direct.id, other.id, recurrence.id])
+        XCTAssertEqual(result.count, 3)
     }
 }
 #endif
