@@ -51,6 +51,15 @@ final class MobileMeetingOperations: ObservableObject {
     enum Kind { case window, recognition }
     @Published private(set) var isBusy = false
 
+    // Multiple active iPad windows can see the same Stop. VoiceOver speaks
+    // for the whole app, so only one window should announce each recording.
+    private static var lastAnnouncedStop: MeetingSessionID?
+    static func claimStopAnnouncement(for id: MeetingSessionID, in phase: ScenePhase) -> Bool {
+        guard phase == .active, lastAnnouncedStop != id else { return false }
+        lastAnnouncedStop = id
+        return true
+    }
+
     @discardableResult
     func start(_ kind: Kind = .window, _ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
         guard !isBusy else { return nil }
@@ -86,6 +95,7 @@ struct MobileMeetingRoot: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// The private profile root keeps this tree disabled until the account and its storage are
     /// restored. History can only be read after that, so the first read follows this value.
     @Environment(\.isEnabled) private var isEnabled
@@ -357,7 +367,8 @@ struct MobileMeetingRoot: View {
         .onChange(of: coordinator.state) { previous, state in
             if coordinator.isRecording { leavePage() }
             if case let .stopping(id) = state, previous != state, !answersLink, isEnabled,
-               let session = capturingSession, session.id == id, canPresent(session) {
+               let session = capturingSession, session.id == id, canPresent(session),
+               MobileMeetingOperations.claimStopAnnouncement(for: id, in: scenePhase) {
                 AccessibilityNotification.Announcement(AppLocalization.text("Finishing recording…")).post()
             }
             // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.

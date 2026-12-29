@@ -166,6 +166,7 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     var owesModelCheck = false
     var requiredPreparationTask: Task<Void, Never>?
     var isUIReady = false
+    var isTerminating = false
     var hasRestoredInitialState = false
     var hasRestoredAccount = false
     var accountRestorationAllowed = true

@@ -136,12 +136,57 @@
         check(replaced.recordingActivity?.resumes == 0 && replaced.cloudPublicationActivation?.activations == 0,
               "A held old-profile restoration shows no recording and starts no publication under B")
 
+        // The UI has started, but recovery for A yielded to the server's rejection.
+        // B may finish launch only after its own local key and profile are readable.
+        replaced.meetingSessionCoordinator.gate = nil
+        replaced.hasRestoredInitialState = false
+        let blocked = Gate()
+        replaced.cloudPublicationActivation?.gate = blocked
+        let restart = Task { await replaced.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(blocked)
+        check(replaced.startupProfiles == [b], "The newly admitted profile resumes unfinished startup before the server answers")
+        blocked.open()
+        await restart.value
+        replaced.cloudPublicationActivation?.gate = nil
+        await replaced.restorePrivateSourcesAfterCommit()
+        check(replaced.startupProfiles == [b], "Reopening a profile never replays completed startup work")
+        await simultaneousUnlock()
+
         PrivateProfileStorage.select(a)
         let locked = MobileRestorationProbe()
         locked.cloudPublication?.opens = false
         await locked.restorePrivateSourcesAfterCommit()
         check(locked.meetingSessionCoordinator.restores == 0 && locked.recordingActivity?.resumes == 0 && locked.idleUpdates == 0,
               "A missing recording key keeps mobile private sources closed")
+    }
+
+    @MainActor static func simultaneousUnlock() async {
+        let host = MobileRestorationProbe(), first = Gate()
+        host.hasRestoredInitialState = false
+        host.hasRestoredAccount = false
+        host.accountRestorationTask = Task { await first.hold() }
+        await awaitEntry(first)
+        var entered = 0
+        let notices = (0..<2).map { _ in
+            Task { @MainActor in
+                entered += 1
+                await host.protectedDataDidBecomeAvailable()
+            }
+        }
+        for _ in 0..<10_000 where entered < 2 { await Task.yield() }
+        check(entered == 2, "Both windows joined the earlier restore")
+        first.open()
+        await awaitEntry(host.unlock)
+        check(host.unlocks == 1, "Two windows waiting on a failed restoration share a single retry")
+        host.unlock.open()
+        for notice in notices { await notice.value }
+        check(host.unlocks == 1 && host.startupProfiles.count == 1, "Both windows reopen the same admitted profile")
+        let closing = MobileRestorationProbe()
+        closing.hasRestoredAccount = false
+        closing.hasRestoredInitialState = false
+        closing.isTerminating = true
+        await closing.protectedDataDidBecomeAvailable()
+        check(closing.unlocks == 0 && closing.startupProfiles.isEmpty, "Unlock cannot start restoration after shutdown begins")
     }
 
     @MainActor static func allActions(_ controller: SummaryAdmissionProbe) {

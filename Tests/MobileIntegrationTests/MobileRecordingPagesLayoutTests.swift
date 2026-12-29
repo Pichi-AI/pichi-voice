@@ -31,6 +31,15 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         #endif
     }
 
+    func testTwoWindowsCanAnnounceTheSameStopOnlyOnce() {
+        let session = UUID()
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .background))
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .inactive))
+        XCTAssertTrue(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .active))
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .active))
+        XCTAssertTrue(MobileMeetingOperations.claimStopAnnouncement(for: UUID(), in: .active))
+    }
+
     func testOnlyOneExplanationShowsAboveStop() {
         func notice(
             paused: Bool = false,

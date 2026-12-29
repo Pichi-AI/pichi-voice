@@ -32,6 +32,7 @@ final class AppServices: ObservableObject {
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
+    private var isTerminating = false
     private var accountValidationTask: Task<Void, Never>?
     private static var didCleanExportStaging = false
     private let settings: SettingsStore
@@ -323,12 +324,12 @@ final class AppServices: ObservableObject {
     }
 
     private func restoreInitialLocalStateIfReady() async {
-        guard !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
+        guard !isTerminating, !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
         let profile = PrivateProfileStorage.current
         await meetingSessionCoordinator.ensureRestored()
         // The launch and a protected-data notification can both join the same
         // recovery scan. Only the first to resume owns the remaining startup work.
-        guard !hasRestoredInitialState, PrivateProfileStorage.acceptsNewWork,
+        guard !isTerminating, !hasRestoredInitialState, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
         hasRestoredInitialState = true
         privacyActivation.restore()
@@ -374,6 +375,7 @@ final class AppServices: ObservableObject {
     }
 
     func restoreAccountBeforePrivateUI() async {
+        guard !isTerminating else { return }
         if accountRestorationTask == nil {
             accountRestorationTask = Task { @MainActor in
                 if let publication = cloudPublicationActivation {
@@ -419,6 +421,13 @@ final class AppServices: ObservableObject {
         await recordingActivity?.resumeAfterProfileCommit()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
+        // The server may have replaced a saved account while startup was
+        // waiting for its recovery scan. Only the committed profile can resume it.
+        if isUIReady, !hasRestoredInitialState {
+            await restoreInitialLocalStateIfReady()
+            guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
+                  PrivateProfileStorage.isReadable(profile) else { return }
+        }
         await cloudPublicationActivation?.activateAfterAccountCommand()
         guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile) else { return }
@@ -433,16 +442,20 @@ final class AppServices: ObservableObject {
     }
 
     func protectedDataDidBecomeAvailable() async {
+        guard !isTerminating else { return }
         if !hasRestoredAccount {
-            await accountRestorationTask?.value
-            // The launch may have admitted this profile while we were waiting.
+            let observed = accountRestorationTask
+            await observed?.value
+            guard !isTerminating, !Task.isCancelled else { return }
             if !hasRestoredAccount {
-                accountRestorationTask = nil
+                // Another window may already be retrying after the same failed attempt.
+                if accountRestorationTask == observed { accountRestorationTask = nil }
                 await restoreAccountBeforePrivateUI()
             }
+            guard !isTerminating, !Task.isCancelled else { return }
             await restoreInitialLocalStateIfReady()
         }
-        await cloudPublication?.notifyServerAvailabilityChanged()
+        if !isTerminating { await cloudPublication?.notifyServerAvailabilityChanged() }
     }
 
     func didReceiveMemoryWarning() async {
@@ -460,6 +473,7 @@ final class AppServices: ObservableObject {
     }
 
     func shutdownForTermination() async {
+        isTerminating = true
         await recordingActivity?.shutdown()
         accountRestorationTask?.cancel(); await accountRestorationTask?.value
         accountRestorationTask = nil

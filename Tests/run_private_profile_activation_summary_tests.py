@@ -62,7 +62,9 @@ def main():
         adopted = commit.index("self?.openedHotkeyManager?.adoptProfile(SettingsStore.shared)")
         assert adopted < commit.index("guard PrivateProfileStorage.acceptsNewWork")
         assert "self.openedHotkeyManager = manager" in declaration(app, "    lazy var hotkeyManager: GlobalHotkeyManager =")
-    mobile_restoration = declaration(source("Sources/Mobile/MobileApp.swift"), "    func restorePrivateSourcesAfterCommit()")
+    mobile = source("Sources/Mobile/MobileApp.swift")
+    mobile_restoration = declaration(mobile, "    func restorePrivateSourcesAfterCommit()")
+    mobile_unlock = declaration(mobile, "    func protectedDataDidBecomeAvailable()")
     profile = next(line for line in summary.splitlines() if line.strip() == "private let privateProfile = PrivateProfileStorage.current") + "\n"
     # Preserve each actual method signature and its admission statements unchanged.
     # The heavy effect is recorded only once the production admission has passed.
@@ -141,6 +143,7 @@ def main():
 @MainActor final class LocalKeyDouble {
     var opens = true
     func openEncryptedLocalStorage() async -> Bool { opens }
+    func notifyServerAvailabilityChanged() async {}
 }
 @MainActor final class MobileRestorationProbe {
     let meetingSessionCoordinator = CoordinatorDouble()
@@ -149,7 +152,31 @@ def main():
     var recordingActivity: RecordingActivityDouble? = RecordingActivityDouble()
     private(set) var idleUpdates = 0
     func updateIdlePreparation() async { idleUpdates += 1 }
-''' + mobile_restoration + r'''
+    var isUIReady = true
+    var isTerminating = false
+    var hasRestoredAccount = true
+    var hasRestoredInitialState = true
+    var accountRestorationTask: Task<Void, Never>?
+    var unlocks = 0
+    var startupProfiles: [PrivateProfileSnapshot] = []
+    let unlock = Gate()
+    func restoreAccountBeforePrivateUI() async {
+        if accountRestorationTask == nil {
+            unlocks += 1
+            let first = unlocks == 1
+            accountRestorationTask = Task { @MainActor in
+                if first { await self.unlock.hold() }
+                self.hasRestoredAccount = true
+            }
+        }
+        await accountRestorationTask?.value
+    }
+    func restoreInitialLocalStateIfReady() async {
+        guard hasRestoredAccount, !hasRestoredInitialState else { return }
+        hasRestoredInitialState = true
+        startupProfiles.append(PrivateProfileStorage.current)
+    }
+''' + mobile_restoration + "\n" + mobile_unlock + r'''
 }
 struct MeetingSession {}
 enum MeetingSummaryKind { case executive }
