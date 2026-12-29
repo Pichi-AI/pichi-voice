@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+  <title>Pichi Voice</title>
+</head>
+<body>
+  <header>
+    <img src="icons/48.png" width="38" height="38" alt="">
+    <h1>Pichi Voice</h1>
+    <span id="version"></span>
+  </header>
+  <main>
+    <section id="status" aria-live="polite" aria-atomic="true">
+      <div class="state-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path id="glyph" d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/>
+        </svg>
+      </div>
+      <div>
+        <p id="service" hidden></p>
+        <h2 id="headline" data-text="checking"></h2>
+      </div>
+    </section>
+    <dl id="metrics" hidden>
+      <div id="roster" hidden><dt data-text="participants"></dt><dd id="people"></dd></div>
+      <div id="activity" hidden><dt data-text="speakers"></dt><dd id="speaking"></dd></div>
+      <div id="presenting" hidden><dt data-text="sharing"></dt><dd aria-hidden="true">✓</dd></div>
+      <div><dt data-text="desktop"></dt><dd id="connection" role="status"></dd></div>
+    </dl>
+    <p id="hint"></p>
+    <button type="button" id="action" data-text="check" disabled></button>
+  </main>
+  <footer>
+    <details>
+      <summary data-text="privacyTitle"></summary>
+      <p data-text="privacyText"></p>
+      <p data-text="privacyApp"></p>
+    </details>
+    <a href="https://pichi.ai/voice/support/" rel="noopener noreferrer" target="_blank" data-text="help"></a>
+  </footer>
+</body>
+</html>

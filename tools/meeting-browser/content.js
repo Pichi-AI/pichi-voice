@@ -1,0 +1,281 @@
+(() => {
+    'use strict';
+    if (window !== window.top || chrome.extension.inIncognitoContext) return;
+    let session, route, provider, last, tick, heartbeat, sequence = 0, opened = false;
+    let stage = null, frame = null, frameListeners, confirmedFrame, awaitingLoad = false;
+    let hadCall = false, timed = false;
+    const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
+    const initialPath = location.pathname;
+    function emit(snapshot, sampledAtMs = Date.now()) {
+        try {
+            const message = { provider, session, sequence: ++sequence, ...snapshot };
+            if (timed) message.sampledAtMs = sampledAtMs;
+            const navigated = timed && route !== initialPath;
+            chrome.runtime.sendMessage(navigated ? { navigated: message } : message).catch(() => {});
+        } catch {
+            // Extension was removed or reloaded.
+            close();
+        }
+    }
+    function retire(suspended = false) {
+        clearTimeout(heartbeat);
+        if (last?.phase === 'connected') {
+            last = null;
+            emit(empty);
+        }
+        last = null;
+        if (!suspended) {
+            session = null;
+            confirmedFrame = null;
+            hadCall = false;
+        }
+        watchStage(null, null);
+    }
+    function watchStage(nextFrame, nextStage) {
+        if (frame === nextFrame && stage === nextStage) return;
+        if ((frame || nextFrame) && stage && last?.phase === 'connected') {
+            // A new child document may show identical controls. Retire the old
+            // evidence before sampling any replacement, even in the same room.
+            clearTimeout(heartbeat);
+            last = empty;
+            emit(empty);
+        }
+        // URL equality does not imply the child document survived. A genuinely
+        // replaced meeting document must never inherit an earlier selection.
+        if (confirmedFrame && nextStage && confirmedFrame.deref() !== nextStage) {
+            confirmedFrame = null;
+            session = crypto.randomUUID();
+            sequence = 0;
+            hadCall = false;
+            last = null;
+        }
+        frameListeners?.abort();
+        frameListeners = null;
+        if (nextFrame !== frame) awaitingLoad = false;
+        frame = nextFrame;
+        stage = nextStage;
+        observer.disconnect();
+        if (!opened) return;
+        observer.observe(document, options);
+        if (stage) observer.observe(stage, options);
+        if (!frame) return;
+        observer.observe(frame, { attributes: true, attributeFilter: ['src', 'srcdoc', 'sandbox'] });
+        frameListeners = new AbortController();
+        const { signal } = frameListeners;
+        frame.addEventListener('load', () => {
+            awaitingLoad = false;
+            refresh();
+        }, { signal });
+        if (stage) {
+            const view = stage.defaultView;
+            view.addEventListener('pagehide', () => {
+                awaitingLoad = true;
+                watchStage(frame, null);
+            }, { signal });
+            view.navigation?.addEventListener('currententrychange', () => refresh(), { signal });
+        }
+    }
+    function telemostDocument(candidate) {
+        // Inspect only the ordinary same-origin document of this direct child.
+        // Neither an iframe src nor the outer call widget proves which room loaded.
+        try {
+            const code = PichiMeetingRoutes.room(location.href);
+            const containers = document.querySelectorAll('.yamb-windowed-meeting');
+            if (containers.length !== 1 || candidate.closest('.yamb-windowed-meeting') !== containers[0]) return null;
+            if (!code || !candidate.isConnected || candidate.ownerDocument !== document ||
+                candidate.hasAttribute('srcdoc') || (frame === candidate && awaitingLoad)) return null;
+            const matches = raw => {
+                const url = new URL(raw);
+                return !url.username && !url.password && url.origin === location.origin &&
+                    url.pathname === '/private-join/' + code;
+            };
+            if (!matches(candidate.src)) return null;
+            const child = candidate.contentDocument;
+            if (!child || child.readyState === 'loading') return null;
+            const view = child.defaultView;
+            if (!view || view.parent !== window || view.top !== window || view.frameElement !== candidate ||
+                candidate.contentWindow !== view || view.document !== child ||
+                !matches(child.URL) || !matches(view.location.href)) return null;
+            return child;
+        } catch {
+            // A cross-origin redirect or a detached document is unavailable.
+            return null;
+        }
+    }
+    function meetingRoot() {
+        if (provider !== 'yandex-telemost') return document;
+        const hosts = document.querySelectorAll('.yamb-windowed-meeting > div > div > div');
+        const frames = document.querySelectorAll('.yamb-windowed-meeting iframe');
+        const roots = [];
+        if (hosts.length <= 32) {
+            for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
+        }
+        if (hosts.length > 32 || roots.length + frames.length > 1) {
+            watchStage(null, null);
+            return null;
+        }
+        if (frames.length) {
+            const child = telemostDocument(frames[0]);
+            watchStage(frames[0], child);
+            return child;
+        }
+        watchStage(null, roots[0] || null);
+        return stage || (confirmedFrame ? null : document);
+    }
+    function refresh(renew = false) {
+        if (!opened) return;
+        clearTimeout(tick);
+        tick = null;
+        // The path stays in the isolated world, including during SPA navigation.
+        const current = location.pathname;
+        if (current !== route || !session) {
+            retire();
+            route = current;
+            provider = PichiMeetingRoutes.provider(location.href);
+            if (!provider) {
+                // On Chrome, a navigation event will wake us when entering a
+                // call from home, chat or settings. Do not track DOM churn there.
+                if (window.navigation) observer.disconnect();
+                return;
+            }
+            observer.observe(document, options);
+            timed = PichiMeetingRoutes.room(location.href) !== null;
+            session = crypto.randomUUID();
+            sequence = 0;
+        }
+        const root = meetingRoot();
+        const sampledAtMs = Date.now();
+        const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
+        const connected = snapshot.phase === 'connected';
+        if (connected && frame && stage && !confirmedFrame) confirmedFrame = new WeakRef(stage);
+        hadCall ||= connected;
+        const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
+        if ((changed && (connected || last?.phase === 'connected' || (hadCall && snapshot.phase === 'ended'))) || (renew && connected)) {
+            emit(snapshot, sampledAtMs);
+            clearTimeout(heartbeat);
+            if (connected && session) heartbeat = setTimeout(() => refresh(true), 4000);
+        }
+        last = snapshot;
+        if (snapshot.phase === 'ended') retire();
+    }
+    function schedule() {
+        // One leading deadline for a burst. Continuous animation must not postpone the sample.
+        if (opened && tick == null) tick = setTimeout(() => refresh(), 90);
+    }
+    // A candidate only bypasses batching. The sensor still verifies visibility,
+    // conflicting controls and ownership of the local toolbar on every transition.
+    const unrelated = 'aside,[role=row],[role=listitem],[role=log],.oZRSLe';
+    const micGroup = '[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]';
+    function candidate(target) {
+        if (!target?.matches?.('button,[role=button],[role=switch]') || target.closest(unrelated)) return false;
+        if (provider === 'yandex-telemost') {
+            return target.getRootNode() === (stage || document) && !!target.closest(micGroup);
+        }
+        if (provider !== 'google-meet') return false;
+        const label = target.getAttribute('aria-label') || target.getAttribute('title') || '';
+        return label.length <= 128 &&
+            /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
+    }
+    function microphoneChange({ type, attributeName, target, addedNodes }) {
+        if (type === 'attributes') {
+            return ['aria-label', 'title', 'data-is-muted'].includes(attributeName) && candidate(target);
+        }
+        if (type !== 'childList' || !target?.closest || target.closest(unrelated)) return false;
+        // A call can replace the button rather than changing its label. In
+        // a background tab the next timer may be later than a whole mute.
+        if (provider === 'yandex-telemost' && target.getRootNode() === (stage || document) &&
+            target.closest(micGroup)) return true;
+        if (!addedNodes) return false;
+        for (let i = 0; i < Math.min(addedNodes.length, 16); i++) {
+            const node = addedNodes[i];
+            if (candidate(node) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
+                node.getRootNode() === (stage || document))) return true;
+        }
+        return false;
+    }
+    const observer = new MutationObserver(changes => {
+        if (frame && (!frame.isConnected || changes.some(change => change.target === frame &&
+            ['src', 'srcdoc', 'sandbox'].includes(change.attributeName)))) {
+            refresh();
+            return;
+        }
+        if ((provider === 'google-meet' || provider === 'yandex-telemost') && changes.some(microphoneChange)) {
+            refresh();
+            return;
+        }
+        if (tick != null) return;
+        for (const change of changes) {
+            if (change.type === 'attributes' && ['style', 'class'].includes(change.attributeName) &&
+                !(frame && change.target.ownerDocument === document && change.target.contains(frame)) &&
+                !change.target.matches('button,[role=button],[role=switch],.oZRSLe,[class*="rootTeleMessenger"]') &&
+                !change.target.closest('[role=toolbar],footer,.oZRSLe,[class*="toolbar"],[data-tid=calling-bar],#horizontalMiddleEnd') &&
+                !change.target.querySelector?.('button,[role=button],[role=switch]')) continue;
+            schedule();
+            return;
+        }
+    });
+    const options = { childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ['aria-label', 'title', 'disabled', 'aria-disabled', 'aria-hidden', 'hidden',
+            'inert', 'class', 'style', 'role', 'id', 'data-tid', 'data-is-muted', 'aria-expanded'] };
+    function open() {
+        if (opened) return;
+        opened = true;
+        observer.observe(document, options);
+        refresh();
+    }
+    function close(event) {
+        opened = false;
+        observer.disconnect();
+        clearTimeout(tick);
+        tick = null;
+        retire(event?.type === 'freeze' || event?.persisted === true);
+    }
+    chrome.runtime.onMessage.addListener((request, sender, reply) => {
+        if (sender.id !== chrome.runtime.id || sender.tab || !opened ||
+            !request || Object.keys(request).length !== 1) return;
+        if (request.panel === 'refresh' || request.panel === 'read') {
+            // The popup never receives a URL, title or participant identity.
+            // An explicit refresh can also wake an unloaded home-page sensor.
+            if (request.panel === 'refresh' || route !== location.pathname) refresh(true);
+            if (!provider || !session || !last) return;
+            reply({ provider, session, sequence, ...last });
+            return;
+        }
+        if (request.confirmStage === session && session && timed) {
+            // Only the selected top document can attest to its own current,
+            // connected, same-origin child. No URL leaves the isolated world.
+            if (location.pathname !== route || last?.phase !== 'connected') return;
+            if (provider === 'google-meet' || (provider === 'yandex-telemost' && stage && frame &&
+                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage)) {
+                reply(PichiMeetingRoutes.room(location.href));
+            }
+            return;
+        }
+        if (request.canSelect === session && session && timed) {
+            reply(location.pathname === route && last?.phase === 'connected');
+            return;
+        }
+        // Only the extension worker may ask for a fresh observation of this exact
+        // session. The page cannot request a pin or issue a command.
+        if (!timed || request.resample !== session ||
+            !session || location.pathname !== route || last?.phase !== 'connected') return;
+        refresh(true);
+        reply(last?.phase === 'connected' && session === request.resample);
+    });
+    addEventListener('pagehide', close);
+    addEventListener('pageshow', event => { if (event.persisted) open(); });
+    addEventListener('popstate', schedule);
+    // Creating a Telemost room mounts its iframe in the existing home
+    // document. A captured load also wakes the sensor if History events were
+    // missed. Never attach an idle mutation observer to the chat page.
+    addEventListener('load', event => {
+        if (opened && !provider && route !== location.pathname &&
+            event.target?.matches?.('.yamb-windowed-meeting iframe') &&
+            PichiMeetingRoutes.provider(location.href) === 'yandex-telemost') schedule();
+    }, true);
+    window.navigation?.addEventListener('currententrychange', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    document.addEventListener('freeze', close);
+    document.addEventListener('resume', open);
+    open();
+})();
