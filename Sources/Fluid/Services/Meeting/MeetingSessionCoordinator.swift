@@ -374,6 +374,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// A title set while Stop or a retry owns the meeting's working copy. Each of their writes
     /// carries it; one that none of them wrote is saved once they release the meeting.
     private var pipelineTitleEdit: (sessionID: MeetingSessionID, title: String, isSaved: Bool)?
+    /// A refused title is still visible on the just-finished recording. Keep its identity
+    /// only. A later sweep may retry that edit, never replace newer content with the slot.
+    private var refusedPipelineTitleID: MeetingSessionID?
     /// The meeting each pipeline writes, from admission until its handback returns.
     private var stopSessionID: MeetingSessionID?
     private var retrySessionID: MeetingSessionID?
@@ -2059,6 +2062,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // current recording state. Reuse the existing retention refresh signal.
         self.retentionSweepRevision &+= 1
         self.correctionUndoStacks[id] = nil
+        if self.refusedPipelineTitleID == id { self.refusedPipelineTitleID = nil }
         self.addressBackfill?.remove(id)
         self.waitingProcessing.remove(id)
         if self.activeSession?.id == id {
@@ -2609,6 +2613,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         target.updatedAt = Date()
         try await self.store.save(target)
+        if self.refusedPipelineTitleID == sessionID { self.refusedPipelineTitleID = nil }
 
         self.refreshSlots(with: target)
         return target
@@ -2792,6 +2797,16 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) async throws -> MeetingSession {
         var target = inputTarget
         guard target.retention.audioDeletedAt == nil else { return target }
+        if sweepProfile != nil, self.refusedPipelineTitleID == target.id,
+           let shown = self.latestCompletedSession, shown.id == target.id, shown.state == .completed,
+           target.state == .completed, shown.processingAttempts.last?.id == target.processingAttempts.last?.id,
+           Self.correctionOwnership(shown) == Self.correctionOwnership(target), shown.updatedAt >= target.updatedAt,
+           shown.defaultTitleBase == nil, shown.automaticTitle == nil, shown.generatedTitle == nil {
+            target.title = shown.title
+            target.defaultTitleBase = nil
+            target.automaticTitle = nil
+            target.generatedTitle = nil
+        }
         for index in target.audioTracks.indices {
             target.audioTracks[index].chunks = []
         }
@@ -2812,6 +2827,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             try self.requireExpiredAudio(current, owner: expectedOwnership, profile: sweepProfile)
         }
         try await self.store.save(target)
+        if self.refusedPipelineTitleID == target.id { self.refusedPipelineTitleID = nil }
         do {
             if let owner = expectedOwnership ?? target.profileOwnership {
                 try await self.store.deleteAudioFiles(for: target.id, expectedOwnership: owner)
@@ -3281,6 +3297,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.restoreTask?.value
         await self.flushQueuedPersistence()
         guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        self.refusedPipelineTitleID = nil
         self.restoreTask = nil; self.activeSession = nil; self.latestCompletedSession = nil
         self.trackHealth = [:]; self.liveTranscript = .empty; self.pendingSpeech = .empty
         self.correctionUndoStacks.removeAll(); self.lastLiveSpeechAt = nil; self.captureStopHandoff = nil
@@ -5457,6 +5474,7 @@ extension MeetingSessionCoordinator {
             return try await self.renameSavedSession(sessionID: edit.sessionID, to: edit.title,
                                                      expectedOwnership: nil, releasingPipelineEdit: true)
         } catch {
+            self.refusedPipelineTitleID = edit.sessionID
             self.logFailure(.save, error, " context=title_after_processing session=\(edit.sessionID)")
             return nil
         }

@@ -444,8 +444,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             throw CocoaError(.fileWriteNoPermission)
         }
         var kept = session
-        if session.state == .failed || session.state == .interrupted,
-           fields.recoveryResolvedAt != session.recoveryResolvedAt {
+        if session.state == .failed || session.state == .interrupted {
             // Retry appends an attempt. An edit from before it cannot dismiss or reopen the new offer.
             let previous = fields.processingAttempts.last?.id
             if previous == session.processingAttempts.last?.id {
