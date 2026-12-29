@@ -67,7 +67,15 @@ final class MeetingCalendarConnection: ObservableObject {
     }
 
     private var activeAccounts: [DirectCalendarAccount] {
-        self.accounts.filter { !$0.removalPending && !self.needsSignIn.contains($0.id) }
+        self.accounts.compactMap { account in
+            guard !account.removalPending, !self.needsSignIn.contains(account.id) else { return nil }
+            // Keep the saved preference across a cold start or a failed refresh.
+            // A successful catalog, including an empty one, limits what can be read or linked.
+            guard !account.selection.isEmpty, let sources = self.directSources[account.id] else { return account }
+            var available = account
+            available.selection.formIntersection(sources.lazy.map(\.id))
+            return available
+        }
     }
 
     var selected: Set<String> { Set(self.activeAccounts.flatMap(\.selection)) }
@@ -332,6 +340,7 @@ final class MeetingCalendarConnection: ObservableObject {
 
     private nonisolated enum ReadUpdate: Sendable {
         case calendar(UUID?, DirectCalendarReader.Result)
+        case catalog(UUID, [MeetingCalendarSource])
         case completed(UUID, Bool)
     }
 
@@ -382,7 +391,9 @@ final class MeetingCalendarConnection: ObservableObject {
                 for account in sources {
                     guard let reader = readers[account.id] else { continue }
                     group.addTask { [weak self] in
-                        let complete = await reader.events(selected: account.selection, from: start, to: end) { batch in
+                        let complete = await reader.events(selected: account.selection, from: start, to: end, catalogChanged: { sources in
+                            if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.catalog(account.id, sources)) }
+                        }) { batch in
                             if !Task.isCancelled, ContinuousClock.now < deadline { output.yield(.calendar(account.id, batch)) }
                         }
                         if await reader.needsSignIn { await self?.pause(account.id, reader: reader) }
@@ -406,6 +417,12 @@ final class MeetingCalendarConnection: ObservableObject {
             switch update {
             case let .calendar(account, batch):
                 batches.append((account, batch))
+            case let .catalog(account, catalog):
+                // A connection check can discover a removed calendar before the
+                // settings page refreshes. Preserve results from other providers.
+                guard !self.needsSignIn.contains(account), self.directSources[account] != catalog else { continue }
+                self.directSources[account] = catalog
+                self.revision &+= 1
             case let .completed(account, complete):
                 if complete { unavailable.remove(account) }
             }
@@ -420,9 +437,10 @@ final class MeetingCalendarConnection: ObservableObject {
         }
         var events = [MeetingCalendarEvent]()
         var superseded = Set<String>()
+        let selected = self.selected
         for (account, batch) in batches {
             if let account, self.needsSignIn.contains(account) { continue }
-            events.append(contentsOf: batch.events)
+            events.append(contentsOf: batch.events.filter { account == nil || selected.contains($0.calendarID) })
             superseded.formUnion(batch.superseded)
         }
         return MeetingCalendarSnapshot.merge(events, excluding: excluded, order: self.settings.meetingCalendarOrder, superseded: superseded)

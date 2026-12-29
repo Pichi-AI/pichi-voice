@@ -129,12 +129,17 @@ actor DirectCalendarReader {
     /// fan-out even if the account has hundreds of selected calendars.
     func events(
         selected: Set<String>, from start: Date, to end: Date,
+        catalogChanged: @Sendable @escaping ([MeetingCalendarSource]) -> Void = { _ in },
         publish: @Sendable @escaping (Result) -> Void
     ) async -> Bool {
         guard !selected.isEmpty, start < end else { return true }
         do {
             try self.checkActive()
-            if !self.loaded { _ = try await self.calendars() }
+            if !self.loaded {
+                let sources = try await self.calendars()
+                try self.checkActive()
+                catalogChanged(sources)
+            }
             try self.checkActive()
             let calendars = self.catalog.filter { selected.contains($0.source.id) }
             guard !calendars.isEmpty else { return false }
@@ -167,7 +172,7 @@ actor DirectCalendarReader {
                         // catalog check must not hold up results from another calendar.
                         checkedAccount = true
                         group.addTask {
-                            _ = try? await self.calendars()
+                            if let sources = try? await self.calendars(), !Task.isCancelled { catalogChanged(sources) }
                             return nil
                         }
                     }

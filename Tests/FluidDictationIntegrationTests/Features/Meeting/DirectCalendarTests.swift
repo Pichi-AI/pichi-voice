@@ -676,6 +676,72 @@ final class DirectCalendarTests: XCTestCase {
         XCTAssertEqual(next?.title, "Synthetic")
     }
 
+    func testRemovedCalendarCannotBeLinkedFromEarlierChoicesButNetworkFailurePreservesSelection() async throws {
+        let onlyB = #"{"items":[{"id":"second","summary":"Calendar B"}]}"#
+        let http = CalendarTestHTTP(
+            [Fixture.token, Fixture.lists, Fixture.google, onlyB, Fixture.google, #"{"items":[]}"#],
+            failures: [4: .networkUnavailable]
+        )
+        let connection = Fixture.connection(
+            http: http,
+            apple: CalendarTestApple(),
+            browser: CalendarTestBrowser(),
+            vault: CalendarTestCredentials(),
+            settings: Fixture.settings()
+        )
+        await connection.connectDirect(.google)
+        let first = try XCTUnwrap(connection.sources.first)
+        let second = try XCTUnwrap(connection.sources.last)
+        connection.setEnabled(true, for: first.id)
+        let previous = await connection.invitations(from: self.start, to: self.end)
+        let event = try XCTUnwrap(previous.first)
+        XCTAssertEqual(event.calendarID, first.id)
+        connection.setEnabled(true, for: second.id)
+        await connection.refresh()
+        XCTAssertTrue(connection.acceptsRecordingEvent(event))
+        XCTAssertEqual(connection.selected, [first.id, second.id])
+        await connection.refresh()
+        XCTAssertFalse(connection.acceptsRecordingEvent(event))
+        XCTAssertEqual(connection.selected, [second.id])
+        let remaining = await connection.invitations(from: self.start, to: self.end)
+        XCTAssertEqual(remaining.map(\.calendarID), [second.id])
+        XCTAssertTrue(connection.needsSignIn.isEmpty)
+        await connection.refresh()
+        XCTAssertFalse(connection.recordingCalendarEnabled)
+        XCTAssertTrue(connection.selected.isEmpty)
+        XCTAssertFalse(connection.acceptsRecordingEvent(try XCTUnwrap(remaining.first)))
+        let calls = await http.requests
+        XCTAssertEqual(calls.count, 7)
+    }
+
+    func testAccountRecheckCannotLeaveARevokedCalendarAvailableToTheRecorder() async throws {
+        let onlyB = #"{"items":[{"id":"second","summary":"Calendar B"}]}"#
+        let http = CalendarTestHTTP([Fixture.token, Fixture.lists, Fixture.google, onlyB], failures: [4: .reauthenticationRequired])
+        let connection = Fixture.connection(
+            http: http,
+            apple: CalendarTestApple(),
+            browser: CalendarTestBrowser(),
+            vault: CalendarTestCredentials(),
+            settings: Fixture.settings()
+        )
+        await connection.connectDirect(.google)
+        let first = try XCTUnwrap(connection.sources.first)
+        connection.setEnabled(true, for: first.id)
+        let offered = await connection.invitations(from: self.start, to: self.end)
+        let event = try XCTUnwrap(offered.first)
+        let result = await connection.invitations(from: self.start, to: self.end)
+        XCTAssertTrue(result.isEmpty)
+        XCTAssertTrue(connection.isConnected)
+        XCTAssertTrue(connection.needsSignIn.isEmpty)
+        XCTAssertEqual(connection.sources.map(\.title), ["Calendar B"])
+        XCTAssertFalse(connection.acceptsRecordingEvent(event))
+        XCTAssertTrue(connection.selected.isEmpty)
+        let later = await connection.invitations(from: self.start, to: self.end)
+        XCTAssertTrue(later.isEmpty)
+        let calls = await http.requests
+        XCTAssertEqual(calls.count, 5)
+    }
+
     func testOneInvalidEventQueryAndTransientFailuresPreserveAccessAndSelection() async throws {
         let vault = CalendarTestCredentials()
         let http = CalendarTestHTTP(
