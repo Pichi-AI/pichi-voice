@@ -320,7 +320,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             }?.microphoneState
         }
         XCTAssertEqual(try sample(["Leave meeting", "Turn on microphone"]), .muted)
-        XCTAssertTrue(reads.isEmpty)
+        XCTAssertTrue(reads.contains("center"))
         classes["device"] = ["wrapper", "_with-toggler"]
         XCTAssertEqual(try sample(unmuted), .unmuted)
         XCTAssertEqual(Set(reads), ["center", "exit", "device", "mainLeave", "mainMic"])
@@ -334,8 +334,8 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             let original = classes[node]
             classes[node] = replacement
             XCTAssertThrowsError(try sample(unmuted), node)
-            XCTAssertEqual(try sample(["Leave meeting", "Turn on microphone"]), .muted)
-            XCTAssertTrue(reads.isEmpty)
+            XCTAssertThrowsError(try sample(["Leave meeting", "Turn on microphone"]), node)
+            XCTAssertFalse(reads.isEmpty)
             classes[node] = original
         }
         XCTAssertThrowsError(try sample(unmuted + ["Turn off camera"]))

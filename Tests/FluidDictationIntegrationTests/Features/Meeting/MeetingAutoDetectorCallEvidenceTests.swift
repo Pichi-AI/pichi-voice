@@ -957,7 +957,9 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         let offer = try XCTUnwrap(h.prompts.first)
         XCTAssertTrue(h.detector.canStart(episodeID: offer.episodeID))
 
+        XCTAssertEqual(h.detector.automaticTarget?.pid, 8)
         source.receive(8, data: BrowserMuteFixture().event(1, "unmuted"))
+        XCTAssertNil(h.detector.automaticTarget, "The menu cannot keep the previous shortcut until the next poll")
         await h.detector.pollTick()
         XCTAssertNil(h.detector.automaticTarget)
         XCTAssertFalse(h.detector.canStart(episodeID: offer.episodeID))

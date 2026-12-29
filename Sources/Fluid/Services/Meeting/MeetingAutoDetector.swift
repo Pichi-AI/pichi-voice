@@ -327,6 +327,11 @@ final class MeetingAutoDetector {
                     guard let self, generation == self.runGeneration, self.inputListening,
                           self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
                     self.inputRevision &+= 1
+                    // The menu uses the published target before the async poll
+                    // can finish. Withdraw it immediately on new page evidence.
+                    if self.automaticTarget?.bundleIdentifier == "com.google.Chrome" {
+                        self.publishAutomaticTarget()
+                    }
                     self.wakeForInput()
                 }
             }

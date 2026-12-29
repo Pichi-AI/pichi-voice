@@ -75,6 +75,8 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
     let evidence: CommunicationModuleEvidence
     let acquiredAtHostTime: UInt64
     var documentVersion: MeetingAXDocumentVersion? = nil
+    /// An already bound window may veto capture even if it cannot establish a new pairing.
+    var muteOnly = false
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
@@ -303,7 +305,16 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
                     windowIdentifier: try reader.string(window, kAXIdentifierAttribute as String), windowTitle: descriptor.title, controls: controls)
-                let evidence = try Self.resolve(snapshot, on: current.surface, modules: modules) { try reader.classes($0) }
+                let evidence: CommunicationModuleEvidence?
+                var muteOnly = false
+                do {
+                    evidence = try Self.resolve(snapshot, on: current.surface, modules: modules) { try reader.classes($0) }
+                } catch ReadFailure.unverifiedMute {
+                    // A stale toolbar cannot verify a window, select a page or permit later recovery.
+                    guard boundWindowID == descriptor.windowID, boundDocument == document, document != nil else { return nil }
+                    evidence = modules.resolve(snapshot)
+                    muteOnly = true
+                }
                 guard try current.surface.stillOwnsFrames(reader: &reader) else { self.cache[key] = nil; continue }
                 if let prior = retained.first(where: { $0.0 == window }) {
                     guard prior.1 == descriptor.windowID, prior.2 == current.surface.documentVersion,
@@ -312,7 +323,13 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     else { return nil }
                 }
                 if let evidence {
-                    results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
+                    results.append(.init(
+                        snapshot: snapshot,
+                        evidence: evidence,
+                        acquiredAtHostTime: began,
+                        documentVersion: current.surface.documentVersion,
+                        muteOnly: muteOnly
+                    ))
                 }
             }
             if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty && boundWindowID == nil), let window = initial.first {
@@ -322,10 +339,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         } catch { return nil }
     }
 
-    private enum ReadFailure: Error { case unverifiedToolbar }
+    private enum ReadFailure: Error { case unverifiedToolbar, unverifiedMute }
 
     /// A page can reuse every AX node while changing the toolbar or the actions.
-    /// Recheck the paths for the current labels before an unmute, within the same read budget.
+    /// Recheck both actions before using them to establish window or page ownership.
     static func resolve<Element: Equatable>(
         _ snapshot: CommunicationObservationSnapshot,
         on surface: MeetingCommunicationAXHierarchy<Element>.Surface,
@@ -333,7 +350,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         classes: (Element) throws -> [String]
     ) throws -> CommunicationModuleEvidence? {
         guard let evidence = modules.resolve(snapshot) else { return nil }
-        guard evidence.microphoneState == .unmuted,
+        guard evidence.microphoneState != .indeterminate,
               let registration = modules.registration(id: evidence.moduleID),
               let toolbar = registration.toolbar, toolbar.requiredSectionClass != nil else { return evidence }
 
@@ -344,7 +361,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             }
         }
         let exits = matching(descriptor.callRules.connected)
-        let microphones = matching(descriptor.microphoneRules.unmuted)
+        let microphones = matching(evidence.microphoneState == .muted
+            ? descriptor.microphoneRules.muted : descriptor.microphoneRules.unmuted)
         guard surface.controls.count == snapshot.controls.count,
               exits.count == 1, microphones.count == 1,
               exits[0].path.last != microphones[0].path.last,
@@ -352,7 +370,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                   near: exits, among: microphones, toolbar: toolbar, classes: classes
               ).isEmpty else {
             // Dropping just this window could make a competing call look unique.
-            throw ReadFailure.unverifiedToolbar
+            throw evidence.microphoneState == .muted ? ReadFailure.unverifiedMute : ReadFailure.unverifiedToolbar
         }
         return evidence
     }

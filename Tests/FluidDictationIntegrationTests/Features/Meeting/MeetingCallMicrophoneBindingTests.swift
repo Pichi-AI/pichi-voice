@@ -12,6 +12,7 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
     private let lock = NSLock()
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
+    private var muteOnly = false
     private let hostTime: @Sendable () -> UInt64
     var requiresFocusedWindow = false
     var simulateOwnedFocus = false
@@ -30,7 +31,12 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
         self.hostTime = hostTime
     }
 
-    func configure(_ values: [Int32: (String, Int)]) { self.lock.withLock { self.states = values } }
+    func configure(_ values: [Int32: (String, Int)], muteOnly: Bool = false) {
+        self.lock.withLock {
+            self.states = values
+            self.muteOnly = muteOnly
+        }
+    }
     var visited: [Int32] { self.lock.withLock { self.requests } }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
@@ -45,7 +51,13 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
                 // Stand-in AX identities distinguish two documents with exactly the same URL.
                 let frame = AXUIElementCreateApplication(pid_t(frameID))
                 let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
-                completion([.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: self.hostTime(), documentVersion: version)])
+                completion([.init(
+                    snapshot: snapshot,
+                    evidence: evidence,
+                    acquiredAtHostTime: self.hostTime(),
+                    documentVersion: version,
+                    muteOnly: self.lock.withLock { self.muteOnly }
+                )])
             } else { completion([]) }
         } else { completion([]) }
         self.onRead?(pid)
@@ -154,9 +166,41 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         XCTAssertFalse(exact.canUnmute(at: now))
     }
 
+    func testAReusedKonturButtonCanVetoOnlyAnAlreadyBoundWindow() async {
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://team.ktalk.ru/sample-room", leave: "Leave meeting")
+        let states = BindingStates([])
+        let observer = MeetingModuleMicrophoneObserver(
+            application: .init(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome"),
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            handler: { states.append($0) }
+        )
+        observer.start()
+        func poll(_ label: String, only: Bool, frame: Int = 1) async {
+            probe.configure([42: (label, frame)], muteOnly: only)
+            for _ in 0..<2 {
+                let read = expectation(description: "Observe the local toolbar")
+                probe.onRead = { _ in read.fulfill() }
+                observer.requestPoll()
+                await fulfillment(of: [read], timeout: 2)
+                probe.onRead = nil
+            }
+        }
+        await poll("Turn on microphone", only: true, frame: 2)
+        XCTAssertEqual(states.states, [.unmuted])
+        await poll("Turn off microphone", only: false)
+        await poll("Turn on microphone", only: true)
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+        await poll("Turn off microphone", only: true)
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+        await poll("Turn off microphone", only: false)
+        await observer.stop()
+        XCTAssertEqual(states.states, [.unmuted, .muted, .unmuted])
+    }
+
     @MainActor
     func testDeferredKonturUnmuteRequiresUninterruptedUniquenessUntilWindowConfirmation() async {
-        for scenario in ["live", "brief", "legacy", "expired", "newMute"] {
+        for scenario in ["live", "brief", "legacy", "expired", "newMute", "sameRoomMute"] {
             let clock = TileBindingClock()
             let origin = mach_absolute_time()
             let host: @Sendable () -> UInt64 = {
@@ -164,7 +208,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             }
             let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { clock.now })
             let page = BrowserMuteFixture(konturRoom: "team/sample-room")
-            let other = BrowserMuteFixture()
+            let other = scenario == "sameRoomMute" ? BrowserMuteFixture(konturRoom: page.room) : BrowserMuteFixture()
             let probe = BindingProbe(
                 bundle: BrowserMuteFixture.chrome,
                 url: "https://team.ktalk.ru/sample-room",
@@ -186,9 +230,9 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
                 hostTime: host,
                 handler: control.observe
             )
-            func poll(confirm: Bool = false) async {
+            func poll(confirm: Bool = false, muted: Bool = false) async {
                 let read = expectation(description: "Read \(scenario)")
-                probe.configure(confirm ? [42: ("Turn off microphone", 1)] : [:])
+                probe.configure(confirm ? [42: (muted ? "Turn on microphone" : "Turn off microphone", 1)] : [:])
                 probe.onRead = { _ in read.fulfill() }
                 observer.requestPoll()
                 await fulfillment(of: [read], timeout: 2)
@@ -202,10 +246,11 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             let closed: [MeetingMicrophoneMuteState] = [.unmuted, .muted]
             XCTAssertEqual(states.states, closed, scenario)
             clock.set(0.1)
-            source.receive(42, data: page.event(2, "unmuted"))
+            if scenario != "sameRoomMute" { source.receive(42, data: page.event(2, "unmuted")) }
             await poll() // The observer has queued A, but has not seen any window yet.
             clock.set(0.2)
             switch scenario {
+            case "sameRoomMute": source.receive(42, data: other.event(1, "muted"))
             case "live", "brief":
                 source.receive(42, data: other.event(1, "unmuted"))
                 if scenario == "brief" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
@@ -221,10 +266,10 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             case "newMute": source.receive(42, data: page.event(3, "muted"))
             default: XCTFail(scenario)
             }
-            await poll(confirm: true)
+            await poll(confirm: true, muted: scenario == "sameRoomMute")
             await poll()
             XCTAssertEqual(states.states, closed, scenario)
-            if scenario == "live" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
+            if scenario == "live" || scenario == "sameRoomMute" { source.receive(42, data: other.event(2, "unknown", phase: "ended")) }
             if scenario == "expired" { clock.set(11) }
             await poll(confirm: true)
             await poll()

@@ -133,8 +133,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                      ($0.evidence.microphoneState == .unmuted && signal.mute == .unmuted))
             } ?? false
             let userPicked = selectedChrome && sample.pinned
-            guard verified || userPicked else {
-                self.pendingPage = sample
+            // A mute can still close the gate, but an old sample cannot bind to
+            // a different tab that opened the same room while AX was reading.
+            let current = sample.activity == nil || sample.currentPairRevision != nil
+            guard current && (verified || userPicked) else {
+                self.pendingPage = current ? sample : nil
                 // A lone muted Chrome room can veto initial intake for Chrome.
                 // It cannot supply a positive grant until its identity is bound.
                 if selectedChrome, signal.mute == .muted, confirmation == nil {
@@ -240,6 +243,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             guard self.moduleID == observation.evidence.moduleID, self.windowID == observation.snapshot.windowID,
                   self.document == observation.snapshot.documentURL, self.documentVersion == observation.documentVersion else { return }
         } else if observation.evidence.callState == .inCall || observation.evidence.callState == .onHold {
+            guard !observation.muteOnly else { return }
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
@@ -262,6 +266,14 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 return
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
+        }
+        if observation.muteOnly {
+            self.pendingPage = nil
+            self.pageConfirmedByWindow = false
+            if self.transition.observe(.muted, at: observation.acquiredAtHostTime) {
+                self.publish(.muted, at: observation.acquiredAtHostTime)
+            }
+            return
         }
         if let pendingPage {
             self.pendingPage = nil
