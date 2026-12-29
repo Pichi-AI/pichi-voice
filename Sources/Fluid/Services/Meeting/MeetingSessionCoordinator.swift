@@ -374,6 +374,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// A title set while Stop or a retry owns the meeting's working copy. Each of their writes
     /// carries it; one that none of them wrote is saved once they release the meeting.
     private var pipelineTitleEdit: (sessionID: MeetingSessionID, title: String, isSaved: Bool)?
+    /// A refused title is still visible on the just-finished recording. Keep its identity
+    /// only. A later sweep may retry that edit, never replace newer content with the slot.
+    private var refusedPipelineTitleID: MeetingSessionID?
     /// The meeting each pipeline writes, from admission until its handback returns.
     private var stopSessionID: MeetingSessionID?
     private var retrySessionID: MeetingSessionID?
@@ -2059,6 +2062,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         // current recording state. Reuse the existing retention refresh signal.
         self.retentionSweepRevision &+= 1
         self.correctionUndoStacks[id] = nil
+        if self.refusedPipelineTitleID == id { self.refusedPipelineTitleID = nil }
         self.addressBackfill?.remove(id)
         self.waitingProcessing.remove(id)
         if self.activeSession?.id == id {
@@ -2609,6 +2613,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         target.updatedAt = Date()
         try await self.store.save(target)
+        if self.refusedPipelineTitleID == sessionID { self.refusedPipelineTitleID = nil }
 
         self.refreshSlots(with: target)
         return target
@@ -2783,11 +2788,25 @@ final class MeetingSessionCoordinator: ObservableObject {
         return target
     }
 
-    /// Shared by deleteAudio and the sweep — the sweep already holds the gate, so it must not
-    /// call the public guard-throwing API.
-    private func applyAudioDeletion(to inputTarget: MeetingSession, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+    /// Both paths hold the mutation gate. Manual deletion is explicit; only automatic
+    /// deletion must still be authorized by the current retention policy at handoff.
+    private func applyAudioDeletion(
+        to inputTarget: MeetingSession,
+        expectedOwnership: MeetingProfileOwnership? = nil,
+        sweepProfile: PrivateProfileSnapshot? = nil
+    ) async throws -> MeetingSession {
         var target = inputTarget
         guard target.retention.audioDeletedAt == nil else { return target }
+        if sweepProfile != nil, self.refusedPipelineTitleID == target.id,
+           let shown = self.latestCompletedSession, shown.id == target.id, shown.state == .completed,
+           target.state == .completed, shown.processingAttempts.last?.id == target.processingAttempts.last?.id,
+           Self.correctionOwnership(shown) == Self.correctionOwnership(target), shown.updatedAt >= target.updatedAt,
+           shown.defaultTitleBase == nil, shown.automaticTitle == nil, shown.generatedTitle == nil {
+            target.title = shown.title
+            target.defaultTitleBase = nil
+            target.automaticTitle = nil
+            target.generatedTitle = nil
+        }
         for index in target.audioTracks.indices {
             target.audioTracks[index].chunks = []
         }
@@ -2797,7 +2816,18 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard let redactor = try self.redactorProvider() else { throw MeetingPrivacyPublicationError.redactorUnavailable }
             target = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: target, using: redactor, preservingPublicationArtifacts: true)
         }
+        if let sweepProfile {
+            // Compaction and privacy work can suspend without blocking a change to Settings.
+            // Read the persisted version without opening audio. Even edits that leave the
+            // timestamp alone (location or compact audio) must survive an older sweep.
+            guard let current = try await self.store.loadTranscript(id: inputTarget.id),
+                  current == inputTarget else {
+                throw SweepDeferred(until: Date().addingTimeInterval(60))
+            }
+            try self.requireExpiredAudio(current, owner: expectedOwnership, profile: sweepProfile)
+        }
         try await self.store.save(target)
+        if self.refusedPipelineTitleID == target.id { self.refusedPipelineTitleID = nil }
         do {
             if let owner = expectedOwnership ?? target.profileOwnership {
                 try await self.store.deleteAudioFiles(for: target.id, expectedOwnership: owner)
@@ -2811,6 +2841,27 @@ final class MeetingSessionCoordinator: ObservableObject {
             )
         }
         return target
+    }
+
+    private struct SweepDeferred: Error {
+        let until: Date?
+    }
+
+    /// No suspension between the last check and handing the cleared manifest to the store.
+    private func requireExpiredAudio(
+        _ session: MeetingSession, owner: MeetingProfileOwnership?, profile: PrivateProfileSnapshot
+    ) throws {
+        guard !Task.isCancelled, self.terminationTask == nil,
+              PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile),
+              (owner ?? .guest).matchesPersistedOwner(session.profileOwnership) else { throw SweepDeferred(until: nil) }
+        let policy = self.settings.meetingAudioRetentionPolicy
+        guard session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: policy),
+              let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
+        else { throw SweepDeferred(until: nil) }
+        guard deadline <= Date() else { throw SweepDeferred(until: deadline) }
+        guard self.isSafeToSweep(sessionID: session.id), !self.defersSweepForRecording else {
+            throw SweepDeferred(until: Date().addingTimeInterval(60))
+        }
     }
 
     private func releaseMutationGate() {
@@ -2857,6 +2908,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.sweepPending = true
             return
         }
+        let sweepProfile = PrivateProfileStorage.current
         self.isReadingRetentionSessions = true
         // Every way out of the sweep must let go of a profile change that waits for it.
         defer {
@@ -2943,31 +2995,27 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var deletedAudio = false
         for id in expiredIDs where self.terminationTask == nil {
+            guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(sweepProfile) else { break }
             guard self.isSafeToSweep(sessionID: id) else {
                 // Contended, not expired: retry soon.
                 nextDeadline = min(nextDeadline ?? .distantFuture, Date().addingTimeInterval(60))
                 continue
             }
-            // The decoded snapshot predates the gate. Delete only what is still expired now.
-            let currentPolicy = self.settings.meetingAudioRetentionPolicy
-            guard let session = try? await self.resolveSession(id),
-                  maintenanceOwners[id].map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
-                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: currentPolicy),
-                  let deadline = currentPolicy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
-            else { continue }
-            guard deadline.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate else {
-                if nextDeadline.map({ deadline < $0 }) ?? true { nextDeadline = deadline }
-                continue
-            }
-
             do {
+                // A cached visible slot can predate a manifest edit. Begin and end this
+                // operation against the same source, retaining the catalog's owner pin.
+                guard let session = try await self.store.loadTranscript(id: id), session.id == id else { continue }
+                let owner = maintenanceOwners[id]
+                try self.requireExpiredAudio(session, owner: owner, profile: sweepProfile)
                 await self.audioCompaction?.remove(id)
-                let target = try await self.applyAudioDeletion(to: session, expectedOwnership: maintenanceOwners[id])
+                let target = try await self.applyAudioDeletion(to: session, expectedOwnership: owner, sweepProfile: sweepProfile)
                 self.refreshSlots(with: target)
                 deletedAudio = true
+            } catch let deferred as SweepDeferred {
+                if let date = deferred.until { nextDeadline = min(nextDeadline ?? .distantFuture, date) }
             } catch {
                 DebugLogger.shared.warning(
-                    "Retention sweep failed for \(session.id): \(error)",
+                    "Retention sweep failed for \(id): \(error)",
                     source: "MeetingSessionCoordinator"
                 )
             }
@@ -3014,9 +3062,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     /// A quiescent active slot (resolved offer, parked completed session) is safe to sweep.
-    /// A meeting waiting for its transcription still needs its audio, whatever its age.
+    /// A queued meeting or an admitted retry still needs its audio, even before it has an active slot.
     private func isSafeToSweep(sessionID: MeetingSessionID) -> Bool {
-        guard !self.waitingProcessing.contains(sessionID) else { return false }
+        guard !self.isPipelineSession(sessionID), !self.waitingProcessing.contains(sessionID) else { return false }
         guard self.activeSession?.id == sessionID else { return true }
         return !self.hasBlockingActivityTask && !self.isProcessing && !self.isRecording && !self.isDeleting
     }
@@ -3027,7 +3075,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // Delete-after-transcription must not cost the audio of a transcript that is known to be
             // incomplete: the saved audio is the only way to retry the missing interval. Dated
             // policies still expire it at their deadline.
-            if policy == .afterTranscription, session.transcriptIsComplete == false { return false }
+            if policy == .afterTranscription, session.hasIncompleteTranscriptCoverage { return false }
             return true
         case .failed, .interrupted:
             // Dismissed wrecks don't keep audio forever; unresolved ones are never swept.
@@ -3249,6 +3297,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.restoreTask?.value
         await self.flushQueuedPersistence()
         guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        self.refusedPipelineTitleID = nil
         self.restoreTask = nil; self.activeSession = nil; self.latestCompletedSession = nil
         self.trackHealth = [:]; self.liveTranscript = .empty; self.pendingSpeech = .empty
         self.correctionUndoStacks.removeAll(); self.lastLiveSpeechAt = nil; self.captureStopHandoff = nil
@@ -4061,6 +4110,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
         #endif
         var session = inputSession
+        var savedResultAttemptID: UUID?
         do {
             if deferFailedLiveTranscription {
                 // The Stop receipt can arrive before the live failure callback. Join the old PCM
@@ -4236,7 +4286,19 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
-                try await self.savePipelineCopy(&session)
+                let resultID = completedAttempt.id
+                try await self.savePipelineCopy(&session) {
+                    savedResultAttemptID = resultID
+                    // Termination joins this write after invalidating the generation. Give its
+                    // active copy only the replacement ID, never the unaccepted transcript.
+                    guard var active = self.activeSession, active.id == inputSession.id,
+                          active.profileOwnership == inputSession.profileOwnership,
+                          let index = active.processingAttempts.indices.last,
+                          active.processingAttempts[index].id == inputSession.processingAttempts.last?.id,
+                          active.processingAttempts[index].id != resultID else { return }
+                    active.processingAttempts[index].id = resultID
+                    self.activeSession = active
+                }
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -4276,11 +4338,15 @@ final class MeetingSessionCoordinator: ObservableObject {
                 diagnosticOutcome = .superseded
                 throw error
             }
+            // Roll back the rejected transcript and its success together. Live inference can
+            // replace the pending ID. Once its first write lands, cancellation or a refused
+            // follow-up note must still address the ID on disk.
+            self.restoreStoredTranscript(&session, from: inputSession)
+            session.processingAttempts = inputSession.processingAttempts
+            if let savedResultAttemptID, let lastIndex = session.processingAttempts.indices.last {
+                session.processingAttempts[lastIndex].id = savedResultAttemptID
+            }
             if error is CancellationError {
-                self.restoreStoredTranscript(&session, from: inputSession)
-                // A cancel noticed while the result was being saved drops that result, so its completed
-                // attempt goes too: a restart would show the old text as the finished transcript.
-                session.processingAttempts = inputSession.processingAttempts
                 if requestedLanguageCode != nil, let lastIndex = session.processingAttempts.indices.last {
                     session.processingAttempts[lastIndex].errorCode = "cancelled"
                     session.processingAttempts[lastIndex].completedAt = Date()
@@ -4288,10 +4354,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 self.restoreRetainedLanguage(&session, retainedLanguage: retainedLanguage)
                 session.state = hadVisibleTranscript ? .completed : .interrupted
                 session.updatedAt = Date()
-                await self.flushQueuedPersistence()
-                await self.savePipelineCopy(&session, logging: "processing_cancelled")
-                self.publishRetryOutcome(session, failure: nil)
-                await self.releaseActivityLease()
+                _ = await self.finishProcessingRollback(session, generation: generation, failure: nil, logging: "processing_cancelled")
                 throw error
             }
             let failure = Self.failure(from: error, domain: .processing,
@@ -4299,10 +4362,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             diagnosticFailure = failure
             self.failureReporter(.processing, error)
             self.processingFailuresReported &+= 1
-            // A failed completed-session save must not durably publish a sidecar or overwrite the
-            // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
-            // for retry/journal reconciliation.
-            self.restoreStoredTranscript(&session, from: inputSession)
+            // A verified but unpublished sidecar stays unreferenced for retry.
             if let lastIndex = session.processingAttempts.indices.last {
                 session.processingAttempts[lastIndex].errorCode = failure.code
                 session.processingAttempts[lastIndex].completedAt = Date()
@@ -4317,13 +4377,31 @@ final class MeetingSessionCoordinator: ObservableObject {
                 session.state = .interrupted
             }
             session.updatedAt = Date()
-            await self.flushQueuedPersistence()
-            await self.savePipelineCopy(&session, logging: "processing_failed")
-            self.publishRetryOutcome(session, failure: hadVisibleTranscript || keepPartial ? nil : failure)
-            await self.releaseActivityLease()
+            session = await self.finishProcessingRollback(
+                session,
+                generation: generation,
+                failure: hadVisibleTranscript || keepPartial ? nil : failure,
+                logging: "processing_failed"
+            )
             if keepPartial { diagnosticOutcome = .partial; return session }
             throw error
         }
+    }
+
+    /// A reopened recording has no capture admission. Its store checks cancellation while
+    /// resolving the owner, so join a fresh task for the rollback, including any later edits.
+    private func finishProcessingRollback(
+        _ input: MeetingSession, generation: UUID, failure: MeetingSessionFailure?, logging context: String
+    ) async -> MeetingSession {
+        await Task { @MainActor in
+            var session = input
+            guard self.operationGeneration == generation else { return session }
+            await self.savePipelineCopy(&session, logging: context)
+            guard self.operationGeneration == generation else { return session }
+            self.publishRetryOutcome(session, failure: failure)
+            await self.releaseActivityLease()
+            return session
+        }.value
     }
 
     private func updateProcessingStage(_ stage: MeetingProcessingStage, generation: UUID) {
@@ -5378,13 +5456,24 @@ extension MeetingSessionCoordinator {
     /// Writes the pipeline's own copy. A title set during the write is written right after it,
     /// so neither the rename nor this copy's newer transcript can be lost.
     /// It also carries notes typed meanwhile on the active slot, like `saveCarryingLiveNotes`.
-    private func savePipelineCopy(_ session: inout MeetingSession) async throws {
+    private func savePipelineCopy(_ session: inout MeetingSession, onFirstSave: (() -> Void)? = nil) async throws {
         self.isWritingPipelineCopy = true
         defer { self.isWritingPipelineCopy = false }
         await self.flushQueuedPersistence()
         self.applyPipelineTitleEdit(to: &session)
         self.carryLiveNotes(into: &session)
-        try await self.store.save(session)
+        do {
+            try await self.store.save(session)
+        } catch {
+            // An attributes or index error can follow the atomic manifest replacement.
+            // Keep the error, but address the rollback to the exact result that landed.
+            if let onFirstSave, session.processingAttempts.last?.id != self.activeSession?.processingAttempts.last?.id,
+               await self.resultWasWritten(session) {
+                onFirstSave()
+            }
+            throw error
+        }
+        onFirstSave?()
         self.markPipelineTitleSaved(in: session)
         while true {
             let hasNewerNotes = self.hasNewerLiveNotes(than: session)
@@ -5401,6 +5490,14 @@ extension MeetingSessionCoordinator {
             }
             self.markPipelineTitleSaved(in: session)
         }
+    }
+
+    private func resultWasWritten(_ result: MeetingSession) async -> Bool {
+        // A cancelled pipeline still needs this owner-checked manifest read. Never reopen audio.
+        let saved = await Task { try? await self.store.loadTranscript(id: result.id) }.value
+        guard let saved, saved.id == result.id, saved.state == .completed, saved.updatedAt == result.updatedAt,
+              (result.profileOwnership ?? .guest).matchesPersistedOwner(saved.profileOwnership) else { return false }
+        return saved.processingAttempts == result.processingAttempts && saved.resultSidecarReference == result.resultSidecarReference
     }
 
     private func markPipelineTitleSaved(in session: MeetingSession) {
@@ -5425,6 +5522,7 @@ extension MeetingSessionCoordinator {
             return try await self.renameSavedSession(sessionID: edit.sessionID, to: edit.title,
                                                      expectedOwnership: nil, releasingPipelineEdit: true)
         } catch {
+            self.refusedPipelineTitleID = edit.sessionID
             self.logFailure(.save, error, " context=title_after_processing session=\(edit.sessionID)")
             return nil
         }

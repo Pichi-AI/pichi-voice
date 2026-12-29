@@ -253,8 +253,8 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertNil(host.player)
 
         host.click(try host.point(of: "books", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause recording") }
-        XCTAssertTrue(host.playerSays("Pause recording"), "The recording plays\n\(host.dump())")
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+        XCTAssertTrue(host.playerSays("Pause playback"), "The recording plays\n\(host.dump())")
         XCTAssertTrue((3...7).contains(try XCTUnwrap(host.playerSecond)), "\(String(describing: host.playerSecond))")
         XCTAssertFalse(host.playerSays("Approximate place"))
         XCTAssertEqual(host.frameInWindow(text), place, "The player moves no word")
@@ -284,7 +284,7 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertTrue(host.window.makeFirstResponder(final))
         final.setSelectedRange((final.string as NSString).range(of: "today"))
         host.press(49, " ")
-        await host.settle(timeout: 10) { host.playerSays("Pause recording") }
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 4)
         try await host.closePlayer()
 
@@ -308,7 +308,7 @@ final class PichiHistoryPageTests: XCTestCase {
         await host.settle(timeout: 5) { host.player == nil && words(spoken)?.sound != nil }
         XCTAssertNil(host.player, host.dump())
         host.click(try host.point(of: "please", in: try XCTUnwrap(words(spoken), host.dump())), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause recording") }
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
         XCTAssertTrue(host.playerSays("Approximate place"), host.dump())
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond), 4)
 
@@ -347,8 +347,8 @@ final class PichiHistoryPageTests: XCTestCase {
         await host.settle(timeout: 5) { words()?.sound != nil }
         let text = try XCTUnwrap(words(), host.dump()), asr = AppServices.shared.asr
         host.click(try host.point(of: "books", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause recording") }
-        XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+        XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
 
         asr.configureDictationModeSwitchForTesting(ownedLease: nil, starting: true)
         defer { asr.configureDictationModeSwitchForTesting(ownedLease: nil) }
@@ -366,8 +366,8 @@ final class PichiHistoryPageTests: XCTestCase {
 
         // The button is pressed on purpose.
         AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Audio"), under: host.view), host.dump()))
-        await host.settle(timeout: 10) { host.playerSays("Pause recording") }
-        XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+        XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
 
         asr.configureDictationModeSwitchForTesting(ownedLease: nil)
         host.click(try host.point(of: "please", in: text), throughApplication: true)

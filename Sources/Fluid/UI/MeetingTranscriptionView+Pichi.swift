@@ -1,4 +1,71 @@
+import AVFoundation
 import Foundation
+
+extension MeetingSetupReadiness {
+    /// The first unavailable source owns both the instruction and its action.
+    enum SourceIssue: Equatable {
+        case requestMicrophone, microphoneSettings, restricted, unavailable
+        case connectMicrophone, chooseMicrophone, screenSettings
+
+        static func first(microphone: AVAuthorizationStatus, hasMicrophone: Bool, selected: Bool,
+                          needsScreenAccess: Bool) -> Self? {
+            switch microphone {
+            case .notDetermined: return .requestMicrophone
+            case .denied: return .microphoneSettings
+            case .restricted: return .restricted
+            case .authorized: break
+            @unknown default: return .unavailable
+            }
+            if !hasMicrophone { return .connectMicrophone }
+            if !selected { return .chooseMicrophone }
+            return needsScreenAccess ? .screenSettings : nil
+        }
+
+        var message: String {
+            switch self {
+            case .requestMicrophone, .microphoneSettings: AppLocalization.text("Allow microphone access, then refresh sources.")
+            case .restricted: AppLocalization.text("Microphone access is restricted by system policy.")
+            case .unavailable: AppLocalization.text("Access unavailable")
+            case .connectMicrophone: AppLocalization.text("Connect a microphone, then refresh sources.")
+            case .chooseMicrophone: AppLocalization.text("Choose a microphone in Settings to continue.")
+            case .screenSettings: AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
+            }
+        }
+
+        var buttonTitle: String? {
+            switch self {
+            case .requestMicrophone, .microphoneSettings: AppLocalization.text("Allow microphone access")
+            case .connectMicrophone, .chooseMicrophone: AppLocalization.text("Set up microphone…")
+            case .screenSettings: AppLocalization.text("Allow meeting audio access")
+            case .restricted, .unavailable: nil
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .requestMicrophone: "mic.fill"
+            case .microphoneSettings, .screenSettings: "arrow.up.right"
+            case .connectMicrophone, .chooseMicrophone, .restricted, .unavailable: "gearshape"
+            }
+        }
+
+        func repair(requestMicrophone: () -> Void, microphoneSettings: () -> Void,
+                    screenSettings: () -> Void, recordingSettings: () -> Void) {
+            switch self {
+            case .requestMicrophone: requestMicrophone()
+            case .microphoneSettings: microphoneSettings()
+            case .screenSettings: screenSettings()
+            case .connectMicrophone, .chooseMicrophone: recordingSettings()
+            case .restricted, .unavailable: break
+            }
+        }
+    }
+
+    var repairIssue: SourceIssue? {
+        guard !self.isCheckingSources, self.activityReady else { return nil }
+        return self.sourceIssue
+    }
+}
 
 extension AppNavigationDestination {
     /// What the meeting page is asked to show for this destination. Nil leaves the page where it is.

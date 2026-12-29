@@ -81,6 +81,25 @@ final class PichiRussianPagesTests: XCTestCase {
         }
     }
 
+    func testRestrictedMicrophoneExplainsPolicyWithoutOfferingSettings() async throws {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiRussianPagesTests")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = try PichiMeetingUICoordinators.make(store: MeetingSessionStore(rootDirectory: directory))
+        let service = AppServices.shared.asr
+        let original = service.micStatus
+        defer { service.micStatus = original }
+        service.micStatus = .restricted
+        let expected = AppLocalization.text("Microphone access is restricted by system policy.", language: .russian, bundle: .main)
+        let values = try await self.texts(of: "Restricted microphone", width: Self.settingsWidth, until: expected) {
+            self.settings(.dictation, coordinator: coordinator)
+        }
+        XCTAssertTrue(values.contains { $0.contains(expected) })
+        for label in ["Open Settings", "Grant Access", "To turn it on:"] {
+            let translated = AppLocalization.text(label, language: .russian, bundle: .main)
+            XCTAssertFalse(values.contains(translated), label)
+        }
+    }
+
     func testOtherPagesHaveNoEnglishText() async throws {
         try await self.withDictations {
             try await self.checkPage("History", contains: "Отчёт отправлю") { TranscriptionHistoryView() }

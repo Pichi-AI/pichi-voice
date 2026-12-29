@@ -10,7 +10,6 @@ struct StatsView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.theme) private var theme
 
-    @State private var showResetConfirmation: Bool = false
     @State private var showShareSheet = false
     @State private var showWPMEditor: Bool = false
     @State private var editingWPM: String = ""
@@ -289,23 +288,11 @@ struct StatsView: View {
         HStack {
             Spacer()
 
-            Button("Reset All Stats") {
-                self.showResetConfirmation = true
-            }
-            .fluidAction(.destructive, quiet: true)
-            .disabled(self.historyStore.entries.isEmpty)
+            HistoryClearButton(label: Text("Clear History and Reset Stats…"), history: self.historyStore)
 
             Spacer()
         }
         .padding(.top, self.theme.metrics.spacing.sm)
-        .alert("Reset All Stats", isPresented: self.$showResetConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset Everything", role: .destructive) {
-                self.historyStore.clearAllHistory()
-            }
-        } message: {
-            Text("This will permanently delete all \(self.historyStore.entries.count) transcriptions and reset all statistics. This action cannot be undone.")
-        }
     }
 
     // MARK: - Helpers
