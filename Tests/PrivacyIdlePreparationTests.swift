@@ -111,11 +111,11 @@ struct IdleSceneSettingsProbe {
     let meetingTranscriptionBackendID = Value(rawValue: "synthetic-backend")
     let meetingRecordingDefaults = RecordingDefaults()
     let meetingPIIRedactionEnabled = true
-    var meetingSpeakerLabelsEnabled = false
+    var meetingSpeakerLabelsEnabled = true
     let meetingSaveAudio = false
-    enum SpeakerMode: String { case off, streaming }
+    enum SpeakerMode: String { case streaming }
     enum Mode { case inRoom }
-    func meetingSpeakerProcessingMode(for _: Mode) -> SpeakerMode { meetingSpeakerLabelsEnabled ? .streaming : .off }
+    func meetingSpeakerProcessingMode(for _: Mode) -> SpeakerMode { .streaming }
 }
 @MainActor final class IdleSceneASRProbe {
     enum Activity { case meeting, other }
@@ -228,7 +228,6 @@ struct PrivacyIdlePreparationTests {
         // Execute the extracted mobile decisions, including the optional speaker owner.
         do {
             let host = IdleSceneHostProbe()
-            host.settings.meetingSpeakerLabelsEnabled = true
             await host.setSceneActive(true)
             check(host.speakerPreparation?.keepFile == [], "The active scene keeps its speaker work")
             host.meetingSessionCoordinator.isRecording = true
