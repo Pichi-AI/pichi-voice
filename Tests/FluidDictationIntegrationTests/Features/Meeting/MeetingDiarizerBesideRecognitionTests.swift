@@ -633,7 +633,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
             self.blocked = false
         }
         let text = "word\(self.recognized.count)"
-        return (.init(text: text), [.init(text: text, start: 0.05, end: 0.125)])
+        // Leave room before this word for the production attribution lookback.
+        // A first word at 50 ms would always acknowledge a zero discard.
+        let start = self.failAt != nil && self.recognized.count == 1 ? 6.0 : 0.05
+        return (.init(text: text), [.init(text: text, start: start, end: start + 0.075)])
     }
 
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
