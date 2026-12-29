@@ -3010,6 +3010,12 @@ extension GlobalHotkeyManager {
 
 extension GlobalHotkeyManager {
     private func initializeWithDelay(initialDelay: Duration = .milliseconds(1500)) {
+        // Hosted tests drive handleKeyEvent directly. They must never install
+        // another keyboard or mouse filter in the user's login session.
+        guard NSClassFromString("XCTestCase") == nil else {
+            self.listenerStatus = .unavailable
+            return
+        }
         guard self.initializationTask == nil else { return }
         self.listenerStatus = .starting
         self.initializationTask = Task { @MainActor [weak self] in

@@ -16,6 +16,23 @@ final class HotkeyProfileSwitchTests: XCTestCase {
         UserDefaults.standard.removePersistentDomain(forName: self.suite)
     }
 
+    func testHostedManagersNeverInstallSessionWideKeyboardListeners() async throws {
+        let manager = GlobalHotkeyManager(
+            asrService: ASRService(), primaryShortcuts: [self.previous],
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []), commandModeShortcut: nil,
+            rewriteModeShortcut: self.previousEdit, promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false, rewriteModeShortcutEnabled: false
+        )
+        XCTAssertEqual(manager.listenerStatus, .unavailable)
+        manager.reinitialize()
+        await self.settle()
+        XCTAssertEqual(manager.listenerStatus, .unavailable)
+        XCTAssertFalse(manager.isEventTapEnabled())
+        let listener = MeetingMutePTTListener { _ in XCTFail("The test host received a global key") }
+        defer { listener.stop() }
+        XCTAssertFalse(listener.start())
+    }
+
     func testTheListenerWorksWithTheShortcutsOfTheProfileThatOpened() async throws {
         let asr = ASRService()
         defer { asr.isRunning = false }
