@@ -30,43 +30,28 @@ struct MeetingScreenPlan {
 
     var kind = Kind.display
     var targets: [MeetingVideoWindow] = []
-    var index = 0
+    var index: Int?
     var region: CGRect?
-    var microphones: [MeetingMicrophoneIdentity] = []
-    var microphoneIndex: Int = -1
-    var applications: [MeetingApplicationIdentity] = []
-    var soundIndex: Int = -1
-    var quality = MeetingVideoQuality.p1080
 
     var choices: [MeetingVideoWindow] { self.targets.filter { $0.screenTarget == self.kind.target } }
     var selection: MeetingVideoWindow? {
         let list = self.choices
-        guard list.indices.contains(self.index) else { return nil }
-        return list[self.index]
+        guard let index, list.indices.contains(index) else { return nil }
+        return list[index]
     }
 
-    var request: MeetingScreenRecorder.Request? {
-        guard var target = self.selection else { return nil }
+    var video: MeetingVideoWindow? {
+        guard let target = self.selection else { return nil }
         if self.kind == .region {
-            guard let region, let cropped = target.cropping(to: region) else { return nil }
-            target = cropped
+            guard let region else { return nil }
+            return target.cropping(to: region)
         }
-        let sound: MeetingApplicationAudioSource?
-        switch self.soundIndex {
-        case -1: sound = nil
-        case -2: sound = .systemAudio
-        default:
-            guard self.applications.indices.contains(self.soundIndex) else { return nil }
-            sound = .application(self.applications[self.soundIndex])
-        }
-        guard self.microphoneIndex == -1 || self.microphones.indices.contains(self.microphoneIndex) else { return nil }
-        return .init(video: target, sound: sound, microphone: self.microphoneIndex == -1 ? nil : self.microphones[self.microphoneIndex],
-                     quality: self.quality)
+        return target
     }
 
     mutating func change(_ kind: Kind) {
         self.kind = kind
-        self.index = 0
+        self.index = nil
         self.region = nil
     }
 
@@ -131,11 +116,11 @@ struct MeetingScreenResult: View {
     }
 }
 
+/// Only this explicit picker can enumerate screen sources. Cancelling never
+/// substitutes the first display or grants consent for a different window.
 struct MeetingScreenPanel: View {
-    @ObservedObject var recorder: MeetingScreenRecorder
-    let onStarted: () -> Void
-    @State private var importing = false
-    @State private var importFailure = false
+    @Binding var selected: MeetingVideoWindow?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var plan = MeetingScreenPlan()
     @State private var loading = true
@@ -147,7 +132,7 @@ struct MeetingScreenPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             HStack {
-                Label("Record screen", systemImage: "rectangle.dashed.badge.record")
+                Label("Video source", systemImage: "rectangle.dashed.badge.record")
                     .fluidText(.groupTitle)
                 Spacer()
                 Button { self.refresh += 1 } label: { Image(systemName: "arrow.clockwise") }
@@ -176,97 +161,79 @@ struct MeetingScreenPanel: View {
             } else {
                 self.sources
             }
-            Text("Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.")
-                .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Import a screen recording…") { self.importMovies() }
-                    .buttonStyle(.link)
-                    .disabled(self.importing || self.choosing || !MeetingScreenRecorder.allowed)
-                    .accessibilityIdentifier("meeting.screen.import")
-                if self.importing { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Start recording") {
-                    guard let request = self.plan.request else { return }
-                    self.recorder.start(request)
-                    if self.recorder.phase.busy { self.onStarted() } else { self.failure = self.recorder.failure }
+                if self.selected != nil {
+                    Button("Turn off video") {
+                        self.selected = nil
+                        self.dismiss()
+                    }.buttonStyle(.link)
                 }
-                .keyboardShortcut(.defaultAction)
-                .fluidAction(.primary)
-                .disabled(self.loading || self.choosing || self.importing || self.failure != nil || self.plan.request == nil || self.recorder.phase.busy)
-                .accessibilityIdentifier("meeting.screen.begin")
+                Spacer()
+                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
-        .alert("Could not import the recording. Your original file is unchanged.", isPresented: self.$importFailure) {
-            Button("OK", role: .cancel) {}
-        }
-        .frame(maxWidth: 650, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(22)
+        .frame(width: 540)
         .task(id: self.refresh) { await self.load() }
         .onDisappear { self.selectionTask?.cancel() }
     }
 
-    private var sources: some View {
-        Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 16) {
-            GridRow {
-                Text("Video source").fluidText(.rowTitle)
-                if self.plan.choices.isEmpty {
-                    Text("No source available.").foregroundStyle(.secondary)
-                } else {
-                    Picker("Video source", selection: Binding(get: { self.plan.index }, set: { self.plan.choose($0) })) {
-                        ForEach(Array(self.plan.choices.enumerated()), id: \.offset) { i, target in
-                            Text(verbatim: self.label(target, index: i)).tag(i)
+    @ViewBuilder private var sources: some View {
+        if self.plan.choices.isEmpty {
+            Text("No source available.").foregroundStyle(self.theme.look.secondaryText)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    ForEach(Array(self.plan.choices.enumerated()), id: \.offset) { index, target in
+                        Button {
+                            self.plan.choose(index)
+                            if self.plan.kind == .region { self.selectArea() } else { self.confirm() }
+                        } label: {
+                            HStack(spacing: self.theme.metrics.spacing.md) {
+                                Image(systemName: self.symbol)
+                                    .foregroundStyle(self.theme.look.secondaryText)
+                                Text(verbatim: self.label(target, index: index))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                if target == self.selected { Image(systemName: "checkmark") }
+                            }
+                            .padding(self.theme.metrics.spacing.md)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .meetingHoverFeedback()
+                        .disabled(self.choosing)
+                        .accessibilityIdentifier("meeting.screen.source.\(index)")
                     }
-                    .labelsHidden().accessibilityIdentifier("meeting.screen.source")
                 }
             }
+            .frame(height: min(280, CGFloat(self.plan.choices.count) * 56 + 12))
             if self.plan.kind == .region {
-                GridRow {
-                    Text("Selected area").fluidText(.rowTitle)
-                    HStack {
-                        Button("Select area…") { self.selectArea() }.fluidAction()
-                            .disabled(self.choosing || self.plan.selection == nil)
-                            .accessibilityIdentifier("meeting.screen.area")
-                        if let region = self.plan.region {
-                            Text(verbatim: "\(Int(region.width)) × \(Int(region.height))").monospacedDigit()
-                        }
-                    }
-                }
-            }
-            GridRow {
-                Text("Computer audio").fluidText(.rowTitle)
-                Picker("Computer audio", selection: self.$plan.soundIndex) {
-                    Text("Off").tag(-1)
-                    Text("All system audio").tag(-2)
-                    Divider()
-                    ForEach(Array(self.plan.applications.enumerated()), id: \.offset) { i, app in
-                        Text(verbatim: app.displayName).tag(i)
-                    }
-                }.labelsHidden().accessibilityIdentifier("meeting.screen.audio")
-            }
-            GridRow {
-                Text("Microphone").fluidText(.rowTitle)
-                Picker("Microphone", selection: self.$plan.microphoneIndex) {
-                    Text("Off").tag(-1)
-                    ForEach(Array(self.plan.microphones.enumerated()), id: \.offset) { i, microphone in
-                        Text(verbatim: microphone.displayName).tag(i)
-                    }
-                }.labelsHidden().accessibilityIdentifier("meeting.screen.microphone")
-            }
-            GridRow {
-                Text("Video quality").fluidText(.rowTitle)
-                Picker("Video quality", selection: self.$plan.quality) {
-                    Text("720p · Compact").tag(MeetingVideoQuality.p720)
-                    Text("1080p · More detail").tag(MeetingVideoQuality.p1080)
-                }.labelsHidden().pickerStyle(.segmented)
+                Text("Drag to select an area. Press Esc to cancel.").fluidText(.label)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var symbol: String {
+        switch self.plan.kind {
+        case .display: "display"
+        case .window: "macwindow"
+        case .application: "app"
+        case .region: "rectangle.dashed"
+        }
+    }
+
+    private func confirm() {
+        guard let choice = self.plan.video, MeetingScreenRecorder.allowed,
+              choice.generation == PrivateProfileStorage.current.generation else { return }
+        self.selected = choice
+        self.dismiss()
     }
 
     private func label(_ target: MeetingVideoWindow, index: Int) -> String {
         switch target.screenTarget {
-        case .window: return target.application + " · " + target.title
+        case .window: return target.application + " · " + target.title + " (#\(target.id))"
         case .application: return target.application + " · " + self.displayLabel(target)
         default: return self.displayLabel(target)
         }
@@ -286,6 +253,7 @@ struct MeetingScreenPanel: View {
             if let area = await MeetingRegionPicker.select(displayID: display), !Task.isCancelled,
                self.plan.kind == .region, self.plan.selection?.displayID == display {
                 self.plan.region = area
+                self.confirm()
             }
         }
     }
@@ -302,18 +270,31 @@ struct MeetingScreenPanel: View {
         }
         let profile = PrivateProfileStorage.current
         do {
-            async let inputs = MeetingCaptureSourceCatalog.availableMicrophones()
-            async let apps = try? MeetingCaptureSourceCatalog.availableApplications()
             let targets = try await MeetingWindowScreenSource.screenChoices(profile: profile)
-            let (microphones, applications) = await (inputs, apps)
             try Task.checkCancellation()
             guard PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
             self.plan.targets = targets
-            self.plan.microphones = microphones
-            self.plan.applications = (applications ?? []).filter { $0.processID != nil && $0.capturesAllInstances != true }
             if targets.isEmpty { self.failure = MeetingWindowMovie.Status.unavailable.message }
         } catch let error as MeetingWindowMovie.Status { self.failure = error.message }
         catch { self.failure = MeetingWindowMovie.Status.unavailable.message }
+    }
+
+}
+
+/// Secondary operations stay out of the recording controls.
+struct MeetingScreenImport: View {
+    let onStarted: () -> Void
+    @State private var importing = false
+    @State private var importFailure = false
+
+    var body: some View {
+        Button("Import a screen recording…") { self.importMovies() }
+            .buttonStyle(.link)
+            .disabled(self.importing || !MeetingScreenRecorder.allowed)
+            .accessibilityIdentifier("meeting.screen.import")
+            .alert("Could not import the recording. Your original file is unchanged.", isPresented: self.$importFailure) {
+                Button("OK", role: .cancel) {}
+            }
     }
 
     private func importMovies() {
@@ -340,7 +321,7 @@ struct MeetingScreenPanel: View {
                     else { throw MeetingWindowMovie.Status.storage }
                     let saved = try await MeetingScreenHistory.save(movie: url, id: UUID(), startedAt: nil, profile: profile)
                     guard owner.isCurrent else { throw CancellationError() }
-                    self.recorder.savedRecording.send(saved)
+                    MeetingScreenRecorder.shared.savedRecording.send(saved)
                 }
                 self.onStarted()
             } catch {

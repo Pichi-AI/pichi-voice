@@ -12,10 +12,24 @@ nonisolated enum MeetingVideoQuality: Int, CaseIterable {
 
 extension SettingsStore.Keys {
     static let meetingVideoQuality = "MeetingVideoQuality"
+    static let meetingVideoCountdownSeconds = "MeetingVideoCountdownSeconds"
     static let meetingVideoLimitGB = "MeetingVideoLimitGB"
 }
 
 extension SettingsStore {
+    var meetingVideoCountdownSeconds: Int {
+        get {
+            guard let seconds = self.defaults.object(forKey: Keys.meetingVideoCountdownSeconds) as? Int,
+                  [0, 3, 5].contains(seconds) else { return 3 }
+            return seconds
+        }
+        set {
+            guard [0, 3, 5].contains(newValue) else { return }
+            self.objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingVideoCountdownSeconds)
+        }
+    }
+
     var meetingVideoQuality: MeetingVideoQuality {
         get { MeetingVideoQuality(rawValue: self.defaults.integer(forKey: Keys.meetingVideoQuality)) ?? .p720 }
         set {

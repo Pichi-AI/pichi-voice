@@ -88,7 +88,7 @@ struct MeetingVideoStorageSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            MeetingAdaptiveSetupRow(title: "Video quality", detail: "Applies to the next recording. Video stays off until you choose a window.") {
+            MeetingAdaptiveSetupRow(title: "Video quality", detail: "Applies to the next recording. Video stays off until you choose a source.") {
                 Menu {
                     Picker("Video quality", selection: self.$settings.meetingVideoQuality) {
                         ForEach(MeetingVideoQuality.allCases, id: \.self) { option in

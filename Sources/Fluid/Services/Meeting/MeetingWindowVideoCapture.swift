@@ -293,6 +293,11 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
         worker.cancel()
     }
 
+    /// Room recordings have only a microphone. Both sources share the same monotonic clock.
+    static func origin(in contexts: [MeetingAudioTrackKind: MeetingRecordingClockContext]) -> CMTime? {
+        (contexts[.applicationAudio] ?? contexts[.microphone])?.origin
+    }
+
     static func begin(session: MeetingSession, configuration: MeetingCaptureConfiguration, directory: URL,
                       origin: CMTime?) -> MeetingWindowVideoCapture? {
         guard let window = configuration.windowVideo else { return nil }

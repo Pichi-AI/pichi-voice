@@ -176,8 +176,8 @@ struct MeetingHomeList: View {
         FluidListHeader(
             searchText: self.$searchText,
             total: self.sessions.count,
-            itemName: "meeting",
-            itemsName: "meetings",
+            itemName: "recording",
+            itemsName: "recordings",
             searchLeads: true
         ) {
             if self.screenRecorder.phase.busy {
@@ -204,18 +204,18 @@ struct MeetingHomeList: View {
                 description: Text(historyErrorMessage)
             )
         } else if self.isLoading, self.sessions.isEmpty {
-            ProgressView("Loading meetings…")
+            ProgressView("Loading recordings…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if self.filteredSessions.isEmpty, self.isSearchingTranscripts {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if self.filteredSessions.isEmpty {
             ContentUnavailableView(
-                self.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
+                self.searchText.isEmpty ? AppLocalization.text("No recordings yet") : AppLocalization.text("No matching recordings"),
                 systemImage: self.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
                 description: Text(
                     self.searchText.isEmpty
-                        ? AppLocalization.text("Completed meetings will appear here.")
+                        ? AppLocalization.text("Your recordings will appear here.")
                         : AppLocalization.text("Try different words, or a title, app, or speaker.")
                 )
             )

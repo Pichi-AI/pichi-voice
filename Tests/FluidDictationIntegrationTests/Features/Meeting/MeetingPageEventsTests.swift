@@ -126,15 +126,19 @@ final class MeetingPageEventsTests: XCTestCase {
         var saved = MeetingRecordingDefaults.unconfigured
         SettingsStore.shared.meetingRecordingDefaults = saved
         let page = try await self.open(route: .newRecording)
-        await self.expect("Be in the conversation.", in: page.host)
-        XCTAssertFalse(self.says("Currently In person", in: page.host))
+        await self.expect("New recording", in: page.host)
+        XCTAssertFalse(self.says("Be in the conversation.", in: page.host))
+        XCTAssertTrue(AccessibilityTree.values(ofElementsWhoseNameEndsWith: "Computer audio", under: page.host.view).contains("All system audio"))
 
         saved.isConfigured = true
         saved.mode = .inRoom
         SettingsStore.shared.meetingRecordingDefaults = saved
         // The page and the editor in Settings share this name inside their file.
         NotificationCenter.default.post(name: Notification.Name("MeetingRecordingSetupDidSave"), object: nil)
-        await self.expect("Currently In person", in: page.host)
+        let off = await page.host.settle(timeout: 8) {
+            AccessibilityTree.values(ofElementsWhoseNameEndsWith: "Computer audio", under: page.host.view).contains("Off")
+        }
+        XCTAssertTrue(off, page.host.dump())
     }
 
     /// Unsaved choices of the editor must not overwrite what a backup has just brought back.

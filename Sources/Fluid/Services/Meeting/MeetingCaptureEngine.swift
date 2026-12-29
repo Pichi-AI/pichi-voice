@@ -318,7 +318,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 session: session,
                 configuration: configuration,
                 directory: sessionDirectory,
-                origin: clockContexts[.applicationAudio]?.origin
+                origin: MeetingWindowVideoCapture.origin(in: clockContexts)
             )
         )
         // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.

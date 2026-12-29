@@ -1272,9 +1272,13 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertEqual(fixture.history.sessions.filter { $0.id == screen.id }.count, 1)
         model.route = .newRecording
         let setup = await host.settle(timeout: 3) {
-            !host.centers(ofControlsLabelled: AppLocalization.text("Screen recording")).isEmpty
+            ["meeting.setup.microphone", "meeting.setup.audio", "meeting.setup.video", "meeting.setup.begin"].allSatisfy {
+                AccessibilityTree.element($0, under: host.view) != nil
+            }
         }
         XCTAssertTrue(setup, host.dump())
+        XCTAssertNil(AccessibilityTree.element("meeting.setup.recordingType", under: host.view))
+        XCTAssertNil(AccessibilityTree.element("meeting.screen.begin", under: host.view))
     }
 
     func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {

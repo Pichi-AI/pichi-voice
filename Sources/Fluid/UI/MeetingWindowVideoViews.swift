@@ -5,10 +5,10 @@ import SwiftUI
 extension MeetingWindowMovie.Status {
     var message: String {
         switch self {
-        case .starting: AppLocalization.text("Starting window video…")
-        case .recording: AppLocalization.text("Recording window video")
-        case .completed: AppLocalization.text("Window video saved")
-        case .windowChanged: AppLocalization.text("Video stopped because the window changed or closed.")
+        case .starting: AppLocalization.text("Starting video…")
+        case .recording: AppLocalization.text("Recording video")
+        case .completed: AppLocalization.text("Video saved")
+        case .windowChanged: AppLocalization.text("Video stopped because the selected source changed or became unavailable.")
         case .permission: AppLocalization.text("Video needs Screen Recording access in System Settings.")
         case .storage: AppLocalization.text("Video stopped to leave space for audio.")
         case .limitReached: AppLocalization.text("Video limit reached. Audio and transcription can continue.")
@@ -17,8 +17,8 @@ extension MeetingWindowMovie.Status {
         case .profile: AppLocalization.text("Video stopped because the profile changed.")
         case .codec: AppLocalization.text("The video encoder stopped. Earlier frames may be available.")
         case .interrupted: AppLocalization.text("Video was interrupted. Showing the recovered part.")
-        case .paused: AppLocalization.text("Window video ended when recording was paused.")
-        case .unavailable: AppLocalization.text("Window video is unavailable.")
+        case .paused: AppLocalization.text("Video ended when recording was paused.")
+        case .unavailable: AppLocalization.text("Video is unavailable.")
         }
     }
 }

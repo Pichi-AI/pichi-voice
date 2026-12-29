@@ -132,12 +132,18 @@ final class MeetingVideoStorageTests: XCTestCase {
     }
 
     func testRestartUsesProfilePreferencesAndCountsIncompleteVideoDuringCapture() async throws {
+        XCTAssertEqual(self.settings.meetingVideoCountdownSeconds, 3)
+        self.settings.meetingVideoCountdownSeconds = 0
+        XCTAssertEqual(self.settings.meetingVideoCountdownSeconds, 0)
+        self.settings.meetingVideoCountdownSeconds = 5
+        self.settings.meetingVideoCountdownSeconds = -1
         XCTAssertEqual(self.settings.meetingVideoQuality, .p720)
         XCTAssertEqual(self.settings.meetingVideoLimitGB, 10)
         self.settings.meetingVideoQuality = .p1080
         self.settings.meetingVideoLimitGB = 1
         self.settings.meetingVideoLimitGB = -1
         let reopened = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: self.suite)), initializeDesktop: false)
+        XCTAssertEqual(reopened.meetingVideoCountdownSeconds, 5)
         XCTAssertEqual(reopened.meetingVideoQuality, .p1080)
         XCTAssertEqual(reopened.meetingVideoQuality.bitRate, 400_000)
         XCTAssertEqual(MeetingVideoQuality.p720.bitRate, 170_000)
