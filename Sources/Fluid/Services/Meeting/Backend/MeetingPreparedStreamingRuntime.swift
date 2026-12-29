@@ -100,25 +100,27 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private var incompleteOwnerProfiles = Set<MeetingBackendSpeakerToken>()
     private var confirmedOwnerTokens: Set<MeetingBackendSpeakerToken> = []
     private var ownerEncoderUnavailable = false
-    private var ownerPreparation: Task<Void, Never>?
+    typealias OwnerEncoder = @Sendable ([MeetingSpeakerVoiceSamples], MeetingOwnerVoiceVerifier.SingleVoiceBound?) throws
+        -> MeetingOwnerVoiceVerifier.Encoding
+    private var ownerPreparation: Task<OwnerEncoder?, Never>?
 
     /// Called before publishing this adapter to the controller. The one worker
     /// joins the task before encoding, or cancels and joins on every exit.
-    func prepareOwnerGraphIfNeeded() {
-        guard self.verifyOwnerDuringCapture, self.inferenceGate == nil, self.ownerPreparation == nil else { return }
-        self.ownerPreparation = Task(priority: .utility) { [runtime] in
-            await runtime.prepareOwnerGraph()
-        }
+    func prepareOwnerGraphIfNeeded(_ load: @escaping @Sendable () async -> OwnerEncoder?) {
+        guard self.verifyOwnerDuringCapture, self.ownerSamples?.allowShortOwnerAtEOF == true,
+              self.runtime.ownerVoiceProfileSnapshot != nil,
+              self.inferenceGate == nil, self.ownerPreparation == nil, !self.closed else { return }
+        self.ownerPreparation = Task(priority: .utility) { await load() }
     }
 
-    private func joinOwnerPreparation() async {
-        guard let preparation = self.ownerPreparation else { return }
-        await withTaskCancellationHandler {
+    /// The completed task owns exactly one graph until failure or joined cleanup.
+    private func joinOwnerPreparation() async -> OwnerEncoder? {
+        guard let preparation = self.ownerPreparation else { return nil }
+        return await withTaskCancellationHandler {
             await preparation.value
         } onCancel: {
             preparation.cancel()
         }
-        self.ownerPreparation = nil
     }
 
     struct OwnerEvidence: Sendable {
@@ -323,7 +325,8 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     func cleanup() async {
         self.lock.withLock { self.closed = true }
         self.ownerPreparation?.cancel()
-        await self.joinOwnerPreparation()
+        _ = await self.joinOwnerPreparation()
+        self.ownerPreparation = nil
         await self.diarizer.cleanupStreaming()
         self.speakers.removeAll()
         self.ownerSamples = nil
@@ -381,12 +384,12 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     }
 
     /// The same controller worker joins diarizer, optional voice inference and publication.
-    /// The encoder is scoped to this call; only eight two-vector profiles survive it. Scoring
-    /// waits for novel admitted speech, so silence and repeated progress never reload weights.
+    /// A single-source mobile V5 attempt can reuse its prepared graph. Scoring still
+    /// waits for novel admitted speech and keeps at most eight two-vector profiles.
     private func verifyLiveOwner(final: Bool = false) async throws {
         guard self.verifyOwnerDuringCapture, !self.ownerEncoderUnavailable,
               let samples = self.ownerSamples?.liveExcerpts(final: final, preserveCadenceAtEOF: self.preserveOwnerCadenceAtEOF), !samples.isEmpty else { return }
-        await self.joinOwnerPreparation()
+        let prepared = await self.joinOwnerPreparation()
         let policy = final && self.ownerSamples?.isSingleVoiceCandidate == true
             ? self.ownerVerificationPolicy.forSingleVoiceAtEOF(samples) : self.ownerVerificationPolicy
         try Task.checkCancellation()
@@ -398,7 +401,10 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         let bound = final && self.ownerProfiles.isEmpty && self.incompleteOwnerProfiles.isEmpty && self.confirmedOwnerTokens.isEmpty
             ? MeetingOwnerVoiceVerifier.SingleVoiceBound(policy: policy, samples: samples, owner: self.runtime.ownerVoiceProfileSnapshot) : nil
         do {
-            let result = try await self.withNativeOperation { try await self.runtime.speakerVoiceProfiles(samples: samples, bound: bound) }
+            let result = try await self.withNativeOperation {
+                if let prepared { return try prepared(samples, bound) }
+                return try await self.runtime.speakerVoiceProfiles(samples: samples, bound: bound)
+            }
             try Task.checkCancellation()
             switch result {
             case let .measured(values): profiles = values
@@ -418,6 +424,9 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 return
             }
         } catch {
+            // Retire a failed graph. A later eligible refresh may use the original
+            // on-demand loader, never a second inference for this same observation.
+            self.ownerPreparation = nil
             try Task.checkCancellation()
             if self.preserveOwnerEvidenceOnInconclusiveRefresh {
                 self.incompleteOwnerProfiles.formUnion(samples.map(\.token))
@@ -465,6 +474,8 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 self.ownerProfiles[sample.token] = .init(profile: profile, clipFrames: encodedClipFrames[sample.token])
                 self.incompleteOwnerProfiles.remove(sample.token)
             } else {
+                // An invalid or missing embedding should not poison later refreshes.
+                self.ownerPreparation = nil
                 if !self.preserveOwnerEvidenceOnInconclusiveRefresh { self.ownerProfiles[sample.token] = nil }
                 if self.ownerVerificationPolicy == .streamingV4 { self.incompleteOwnerProfiles.insert(sample.token) }
             }
@@ -570,7 +581,7 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
     #endif
     static let maximumAdaptiveVoiceFrames = 8 * (2 * adaptiveClipFrames + qualityBlockFrames)
     private let useAdaptiveOwnerEvidence: Bool
-    private let allowShortOwnerAtEOF: Bool
+    let allowShortOwnerAtEOF: Bool
     private var observedSlots = Set<Int>()
     var isSingleVoiceCandidate: Bool { self.allowShortOwnerAtEOF && self.observedSlots.count == 1 }
     private let epoch: MeetingAnalysisEpochID

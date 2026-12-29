@@ -138,6 +138,11 @@ enum PichiMeetingProviderFactory {
         onboardingPriority: Int
     ) -> Registration {
         let languages = Set(catalog.supportedLanguageCodes).union(catalog.isEnglishOnly ? [] : ["auto"])
+        #if os(iOS) && arch(arm64)
+        let supportsIdle = catalog.variant == .v3
+        #else
+        let supportsIdle = false
+        #endif
         return Registration(
             descriptor: MeetingBackendDescriptor(
                 id: backendID, version: "1", execution: .local,
@@ -166,7 +171,8 @@ enum PichiMeetingProviderFactory {
             speakerProcessingProfiles: [.afterRecording: .fast32SplitW8A8, .streaming: .experimentalFast128FP16CPU],
             modelsExistOnDisk: { SettingsStore.SpeechModel(rawValue: catalog.modelID)?.isInstalled == true },
             liveAdmission: LiveAdmission(minimumPhysicalMemoryBytes: 4 * 1_073_741_824, maximumTrackCount: 2),
-            admissionArtifactFingerprint: { nil }, supportsInstalledIdlePreparation: false,
+            admissionArtifactFingerprint: { nil },
+            supportsInstalledIdlePreparation: supportsIdle,
             installedArtifactFingerprint: {
                 let directory = catalog.cacheDirectory(in: AppBrand.modelsDirectory)
                 return { try catalog.installedArtifactFingerprint(at: directory) }
@@ -383,13 +389,28 @@ enum PichiMeetingProviderFactory {
     /// Uses the same registered provider constructor and immutable artifact selection as
     /// recording. This capability is explicit because generic prepare() may download.
     static func makeInstalledProviderForIdle(_ configuration: MeetingFinalProcessingConfiguration) throws -> (any TranscriptionProvider)? {
-        guard let registration = registrations[configuration.asrModel], registration.supportsInstalledIdlePreparation,
-              registration.modelsExistOnDisk() else { return nil }
-        try validateRecordingConfiguration(configuration, isAppleSilicon: CPUArchitecture.isAppleSilicon,
-            requiresInstalledArtifact: true)
+        guard let registration = registrations[configuration.asrModel], registration.supportsInstalledIdlePreparation else { return nil }
+        if registration.installedArtifactFingerprint != nil {
+            guard self.matchesInstalledIdleArtifact(configuration, installedDirectory: registration.installedArtifact().directory) else { return nil }
+        } else if !registration.modelsExistOnDisk() { return nil }
+        try validateRecordingConfiguration(
+            configuration,
+            isAppleSilicon: CPUArchitecture.isAppleSilicon,
+            requiresInstalledArtifact: true
+        )
         let provider = try registration.providerFactory(configuration)
         guard provider.modelsExistOnDisk() else { return nil }
         return provider
+    }
+
+    /// A digest and the directory are sampled separately. A disappearing export must
+    /// never turn a frozen attempt into a download, even if a new one is installed.
+    static func matchesInstalledIdleArtifact(
+        _ configuration: MeetingFinalProcessingConfiguration, installedDirectory: URL?
+    ) -> Bool {
+        guard configuration.effectiveSpeakerProcessingMode == .streaming,
+              let directory = configuration.asrArtifactDirectory, directory.isFileURL else { return false }
+        return directory == installedDirectory
     }
 
     static func selectedBackendID(languageCode: String, selectedModelID: String? = nil,

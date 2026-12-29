@@ -4,8 +4,8 @@ import CoreML
 import FluidAudio
 #endif
 
-/// One synchronous, scoped encoder body shared by meeting inference and explicit enrollment.
-/// The caller owns serialization and cancellation; all model weights die before returning.
+/// Meeting inference and explicit enrollment share clip admission and extraction.
+/// Only a prepared streaming session can keep the validated graph between requests.
 nonisolated enum MeetingSpeakerVoiceEncoder {
     static func encode(
         samples: [MeetingSpeakerVoiceSamples],
@@ -22,9 +22,7 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
         #if arch(arm64)
         guard !samples.isEmpty else { return .measured([]) }
         return try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { extractor, mask in
-            try self.encodeClips(samples, bound: bound) { clip in
-                try autoreleasepool { try extractor.getEmbeddings(audio: clip, masks: [mask]).first ?? [] }
-            }
+            try self.encodeClips(samples, bound: bound, extract: self.extraction(extractor, mask: mask))
         }
         #else
         return .measured([])
@@ -54,31 +52,80 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
         return .measured(profiles)
     }
 
-    /// The first Core ML load can take seconds. A live attempt without idle
-    /// preparation opens the validated graph while PCM is still arriving.
-    /// Leave all inference on the existing serial speaker path.
-    static func prepareGraph(directory: URL, validateDefaultRoot: Bool) throws {
-        #if arch(arm64)
-        try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { _, _ in
-            try Task.checkCancellation()
+    /// The extractor is not Sendable. The lock serializes its synchronous use after
+    /// transfer from the loading executor. Neither closure captures clips or a profile.
+    final nonisolated class Prepared: @unchecked Sendable {
+        private let lock = NSLock()
+        private let validate: () throws -> Void
+        private let extract: ([Float]) throws -> [Float]
+
+        init(validate: @escaping () throws -> Void, extract: @escaping ([Float]) throws -> [Float]) {
+            self.validate = validate
+            self.extract = extract
         }
-        #endif
+
+        var encoder: MeetingPreparedStreamingRuntime.OwnerEncoder {
+            { samples, bound in try self.encode(samples: samples, bound: bound) }
+        }
+
+        private func encode(samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?) throws
+            -> MeetingOwnerVoiceVerifier.Encoding {
+            try Task.checkCancellation()
+            guard !samples.isEmpty else { return .measured([]) }
+            let began = MeetingPCMRuntimeDiagnostics.begin(.voice)
+            defer { MeetingPCMRuntimeDiagnostics.completed(.voice, since: began, samples: samples.count) }
+            return try self.lock.withLock {
+                try autoreleasepool {
+                    try Task.checkCancellation()
+                    try self.validate()
+                    return try MeetingSpeakerVoiceEncoder.encodeClips(samples, bound: bound, extract: self.extract)
+                }
+            }
+        }
     }
 
-    /// Prime the exact encoder graph on synthetic silence within the existing idle model
-    /// lifecycle. No microphone, enrollment/profile or participant identity is involved.
-    static func prepare(directory: URL = MeetingSpeakerVoiceModelArtifacts.packageURL(),
-                        validateDefaultRoot: Bool = true) throws {
-        #if arch(arm64)
-        try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { extractor, mask in
-            _ = try extractor.getEmbeddings(audio: [Float](repeating: 0, count: 48_000), masks: [mask])
-            try Task.checkCancellation()
+    /// Guarded by the idle resource's existing lock. Never transport a reference
+    /// voice from the idle runtime into the attempt that claims its weights.
+    nonisolated struct IdleGraph {
+        nonisolated struct Selection: Equatable, Sendable {
+            let directory: URL
+            let profileGeneration: UUID
+            let enrollmentGeneration: UUID
         }
-        #endif
+        private var value: (Selection, Prepared)?
+
+        mutating func park(_ graph: Prepared, for selection: Selection) { self.value = (selection, graph) }
+
+        mutating func take(for selection: Selection?) -> Prepared? {
+            defer { self.value = nil }
+            guard let (original, graph) = self.value, original == selection else { return nil }
+            return graph
+        }
     }
 
     #if arch(arm64)
-    /// Both preparation and inference release weights/native temporaries before returning.
+    /// Cold capture only opens the graph. Idle preparation also primes it with
+    /// synthetic silence before the existing one-shot resource handoff.
+    static func prepareGraph(directory: URL, validateDefaultRoot: Bool, prime: Bool) throws -> Prepared {
+        try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { extractor, mask in
+            if prime {
+                _ = try extractor.getEmbeddings(audio: [Float](repeating: 0, count: 48_000), masks: [mask])
+            }
+            try Task.checkCancellation()
+            return Prepared(validate: { try self.validate(directory, defaultRoot: validateDefaultRoot) },
+                            extract: self.extraction(extractor, mask: mask))
+        }
+    }
+
+    private static func extraction(_ extractor: EmbeddingExtractor, mask: [Float]) -> ([Float]) throws -> [Float] {
+        { clip in try autoreleasepool { try extractor.getEmbeddings(audio: clip, masks: [mask]).first ?? [] } }
+    }
+
+    private static func validate(_ directory: URL, defaultRoot: Bool) throws {
+        if defaultRoot { try MeetingSpeakerVoiceModelArtifacts.validateRootContainment() }
+        try MeetingSpeakerVoiceModelArtifacts.validate(at: directory)
+    }
+
     private static func withPreparedEncoder<T>(directory: URL, validateDefaultRoot: Bool,
         _ body: (EmbeddingExtractor, [Float]) throws -> T) throws -> T {
         try autoreleasepool {
@@ -88,8 +135,7 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
             #else
             let computeUnits: MLComputeUnits = .cpuAndNeuralEngine
             #endif
-            if validateDefaultRoot { try MeetingSpeakerVoiceModelArtifacts.validateRootContainment() }
-            try MeetingSpeakerVoiceModelArtifacts.validate(at: directory)
+            try self.validate(directory, defaultRoot: validateDefaultRoot)
             let configuration = MLModelConfiguration()
             configuration.computeUnits = computeUnits
             let model = try MLModel(contentsOf: directory, configuration: configuration)

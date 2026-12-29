@@ -182,7 +182,8 @@ integration_builds = []
 integration_paths = list((ROOT / "Tests/MobileIntegrationTests").glob("*.swift"))
 for portable_name in ["MobileRegisteredModelInferenceTests.swift", "MeetingOwnerVoiceProfileTests.swift", "MeetingTranscriptAssemblerTests.swift",
                       "Features/Meeting/MeetingLocationAddressTests.swift", "Features/Meeting/MeetingChunkNumberHoleTests.swift",
-                      "Features/Meeting/MeetingAudioCompactionTests.swift"]:
+                      "Features/Meeting/MeetingAudioCompactionTests.swift", "Features/Meeting/MeetingPreparedOwnerEncoderTests.swift",
+                      "Features/Meeting/ParakeetInstalledIdleTests.swift"]:
     portable_test = ROOT / "Tests/FluidDictationIntegrationTests" / portable_name
     if portable_test.is_file(): integration_paths.append(portable_test)
 for path in sorted(integration_paths):
