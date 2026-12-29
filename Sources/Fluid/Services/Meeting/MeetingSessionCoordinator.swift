@@ -198,7 +198,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// The initial bind is a one-way milestone. It never promises a currently
     /// visible control and it must not change microphone admission.
     var isWaitingForCallMicrophone: Bool {
-        self.isRecording && self.activeSession?.mode == .onlineCall && self.recordingMute.observation == .notBound
+        self.isRecording && self.recordingMute.observation == .notBound
     }
 
     /// Used by both native microphone buttons. The capture owner applies admission before

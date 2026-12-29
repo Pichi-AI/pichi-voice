@@ -465,6 +465,34 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         }
     }
 
+    func testBindingWarningFollowsTheSelectedPolicyForBothComputerAudioModes() async throws {
+        for mode in [MeetingCaptureMode.onlineCall, .systemAudio, .inRoom] {
+            for enabled in [true, false] {
+                let dir = self.makeTempDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let capture = ReportingCapture()
+                var tracks = [self.makeMicrophoneTrack(chunks: [])]
+                if mode != .inRoom {
+                    var remote = self.makeMicrophoneTrack(chunks: [])
+                    remote.kind = .applicationAudio
+                    tracks.append(remote)
+                }
+                capture.startResult = MeetingCaptureStartResult(tracks: tracks, firstPresentationTime: nil)
+                let owner = self.makeCoordinator(store: MeetingSessionStore(rootDirectory: dir), capture: capture, logger: { _ in })
+                var config = mode == .onlineCall ? self.makeOnlineCallConfiguration() : self.makeConfiguration()
+                config.mode = mode
+                config.followCallMicrophone = enabled
+                XCTAssertFalse(owner.isWaitingForCallMicrophone)
+                _ = try await owner.startRecording(configuration: config)
+                XCTAssertEqual(owner.isWaitingForCallMicrophone, enabled && mode != .inRoom, "\(mode), sync=\(enabled)")
+                capture.emit(.callMicrophoneObservationBound)
+                await self.drainCaptureEvents()
+                XCTAssertFalse(owner.isWaitingForCallMicrophone)
+                await owner.shutdownForTermination()
+            }
+        }
+    }
+
     func testUnconfirmedCallIsDifferentFromReceivingMicrophoneAudio() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         for dark in [false, true] {
