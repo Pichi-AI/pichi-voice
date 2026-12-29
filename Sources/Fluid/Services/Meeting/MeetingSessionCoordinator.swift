@@ -4286,8 +4286,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 await self.flushQueuedPersistence()
                 guard self.operationGeneration == generation,
                       !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
-                try await self.savePipelineCopy(&session)
-                savedResultAttemptID = completedAttempt.id
+                try await self.savePipelineCopy(&session) {
+                    savedResultAttemptID = completedAttempt.id
+                }
                 succeeded = true
             }
             guard self.operationGeneration == generation,
@@ -4327,16 +4328,15 @@ final class MeetingSessionCoordinator: ObservableObject {
                 diagnosticOutcome = .superseded
                 throw error
             }
+            // Roll back the rejected transcript and its success together. Live inference can
+            // replace the pending ID. Once its first write lands, cancellation or a refused
+            // follow-up note must still address the ID on disk.
+            self.restoreStoredTranscript(&session, from: inputSession)
+            session.processingAttempts = inputSession.processingAttempts
+            if let savedResultAttemptID, let lastIndex = session.processingAttempts.indices.last {
+                session.processingAttempts[lastIndex].id = savedResultAttemptID
+            }
             if error is CancellationError {
-                self.restoreStoredTranscript(&session, from: inputSession)
-                // A cancel noticed while the result was being saved drops that result, so its completed
-                // attempt goes too: a restart would show the old text as the finished transcript.
-                session.processingAttempts = inputSession.processingAttempts
-                // A live result can have its own attempt ID. If the write already landed,
-                // undo its success under that identity, without reviving the superseded ID.
-                if let savedResultAttemptID, let lastIndex = session.processingAttempts.indices.last {
-                    session.processingAttempts[lastIndex].id = savedResultAttemptID
-                }
                 if requestedLanguageCode != nil, let lastIndex = session.processingAttempts.indices.last {
                     session.processingAttempts[lastIndex].errorCode = "cancelled"
                     session.processingAttempts[lastIndex].completedAt = Date()
@@ -4355,13 +4355,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             diagnosticFailure = failure
             self.failureReporter(.processing, error)
             self.processingFailuresReported &+= 1
-            // A failed completed-session save must not durably publish a sidecar or overwrite the
-            // last saved transcript under `.failed`. The verified new sidecar remains unreferenced
-            // for retry/journal reconciliation.
-            self.restoreStoredTranscript(&session, from: inputSession)
-            // A refused result must close the pending attempt already on disk. Its
-            // replacement ID belongs only to the result that could not be published.
-            session.processingAttempts = inputSession.processingAttempts
+            // A verified but unpublished sidecar stays unreferenced for retry.
             if let lastIndex = session.processingAttempts.indices.last {
                 session.processingAttempts[lastIndex].errorCode = failure.code
                 session.processingAttempts[lastIndex].completedAt = Date()
@@ -5437,13 +5431,14 @@ extension MeetingSessionCoordinator {
     /// Writes the pipeline's own copy. A title set during the write is written right after it,
     /// so neither the rename nor this copy's newer transcript can be lost.
     /// It also carries notes typed meanwhile on the active slot, like `saveCarryingLiveNotes`.
-    private func savePipelineCopy(_ session: inout MeetingSession) async throws {
+    private func savePipelineCopy(_ session: inout MeetingSession, onFirstSave: () -> Void = {}) async throws {
         self.isWritingPipelineCopy = true
         defer { self.isWritingPipelineCopy = false }
         await self.flushQueuedPersistence()
         self.applyPipelineTitleEdit(to: &session)
         self.carryLiveNotes(into: &session)
         try await self.store.save(session)
+        onFirstSave()
         self.markPipelineTitleSaved(in: session)
         while true {
             let hasNewerNotes = self.hasNewerLiveNotes(than: session)
