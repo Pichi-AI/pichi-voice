@@ -2056,3 +2056,24 @@ test('a competing room still waiting for its live document forbids selection and
         assert.equal((await host.panel({ panel: 'read' })).selected, false);
     }
 });
+
+test('a synchronous port error has not yet posted the muted boundary before a freeze', async t => {
+    for (const resumed of [true, false]) {
+        const host = await awaitingOpen(t);
+        const port = host.ports[0];
+        const close = packet(2, call, session(1), 13);
+        host.deliver(close);
+        host.time.advance(20);
+        host.deliver(packet(3, empty, session(1), 33));
+        if (resumed) host.deliver(packet(4, openMic, session(1), 33));
+        port.failed = true;
+        port.onMessage.fire({ ok: true });
+        host.time.advance(29);
+        assert.equal(host.sent.length, 1);
+        host.time.advance(1);
+        assert.deepEqual(host.sent, [frame(packet(1, openMic)), frame(close)]);
+        host.ports[1].onMessage.fire({ ok: true });
+        host.time.advance(1200);
+        assert.equal(host.sent.length, 2);
+    }
+});
