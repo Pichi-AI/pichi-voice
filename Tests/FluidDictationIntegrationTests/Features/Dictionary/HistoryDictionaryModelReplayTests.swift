@@ -7,26 +7,33 @@ import XCTest
 final class HistoryDictionaryModelReplayTests: XCTestCase {
     private typealias Receipt = DictionaryAudioLearningService.SavedCorrection
     private let entry = SettingsStore.CustomDictionaryEntry(triggers: ["synthetik"], replacement: "Synthetic")
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var fileURL: URL { self.directory.appendingPathComponent("profiles.json") }
     private let recording = UUID()
     private let request = UUID()
     private var warmed: [String] = []
     private var store: PronunciationDictionaryStore!
     private var settings: SettingsStore!
     private var worker: DictionaryAudioLearningService!
+    private var extract: @MainActor (DictionaryLearningAudioEvidence) async throws -> PronunciationEnrollmentCapture = {
+        .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey)
+    }
 
     override func setUp() async throws {
         try await super.setUp()
         let guest = try PichiMeetingGuestProfile()
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let settings = SettingsStore(defaults: try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil)), initializeDesktop: false)
         settings.customDictionaryEntries = [self.entry]
         self.settings = settings
-        self.store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
+        self.store = PronunciationDictionaryStore(fileURL: self.fileURL)
         self.worker = DictionaryAudioLearningService(
             store: self.store,
             settings: settings,
             prepareSavedPronunciations: { [weak self] key in self?.warmed.append(key) },
-            extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
+            extract: { [weak self] evidence in
+                guard let self else { throw CancellationError() }
+                return try await self.extract(evidence)
+            },
             canProcess: { true },
             canProcessHistory: { true }
         )
@@ -49,13 +56,14 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         )
     }
 
-    private func save(_ key: String, history: Bool = true, publishing: DictionaryAudioLearningService.TargetPublication = .unchanged) async throws -> Receipt? {
+    private func save(_ key: String, history: Bool = true, publishing: DictionaryAudioLearningService.TargetPublication = .unchanged,
+                      entry: SettingsStore.CustomDictionaryEntry? = nil, request: UUID? = nil) async throws -> Receipt? {
         let completed = expectation(description: "History approval resolved")
         let evidence = self.evidence(key)
         var receipt: Receipt?
         let accepted = self.worker.enqueue(
-            entry: self.entry,
-            evidenceID: self.request,
+            entry: entry ?? self.entry,
+            evidenceID: request ?? self.request,
             explicitHistory: history,
             isValid: { true },
             publishTarget: { publishing },
@@ -149,6 +157,567 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         let audio = try await self.store.originalAudioSamples(for: remaining, entryID: self.entry.id)
         XCTAssertEqual(audio, [0.25, -0.25])
         XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
+    }
+
+    func testDidPersistCanSynchronouslyReenqueueTheSameHistoryRequest() async throws {
+        let done = expectation(description: "Both models and their idempotent replays acknowledged")
+        let keys = ["synthetic-gigaam", "parakeet-v3", "parakeet-v3", "synthetic-gigaam"]
+        var receipts: [Receipt] = []
+        @MainActor func enqueueNext() {
+            let evidence = self.evidence(keys[receipts.count])
+            let accepted = self.worker.enqueue(entry: self.entry,
+                evidenceID: self.request,
+                isValid: { true },
+                didPersist: { receipt in
+                    receipts.append(receipt)
+                    if receipts.count < keys.count { enqueueNext() } else { done.fulfill() }
+                },
+                didFail: { XCTFail("Replay failed"); done.fulfill() },
+                prepare: { evidence })
+            guard accepted else {
+                XCTFail("A completed request still occupies its queue slot")
+                done.fulfill()
+                return
+            }
+            XCTAssertFalse(self.worker.enqueue(entry: self.entry,
+                evidenceID: self.request,
+                isValid: { true },
+                prepare: { XCTFail("Concurrent duplicate reached preparation"); return evidence }))
+        }
+        enqueueNext()
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(self.worker.pendingCount, 0)
+        XCTAssertEqual(receipts.map(\.wasAlreadyPresent), [false, false, true, true])
+        guard receipts.count == keys.count else { return }
+        XCTAssertNotEqual(receipts[0].id, receipts[1].id)
+        XCTAssertEqual(receipts[1].id, receipts[2].id)
+        XCTAssertEqual(receipts[0].id, receipts[3].id)
+        for duplicate in receipts.suffix(2) {
+            let undone = try await self.worker.undoSavedCorrection(duplicate)
+            XCTAssertFalse(undone)
+        }
+        XCTAssertEqual(self.warmed, ["synthetic-gigaam", "parakeet-v3"])
+        let profiles = await self.store.allProfiles()
+        let samples = profiles.flatMap(\.enrollments)
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertEqual(Set(samples.compactMap(\.originalAudioID)), [receipts[0].id, receipts[1].id])
+        for sample in samples {
+            let audio = try await self.store.originalAudioSamples(for: sample, entryID: self.entry.id)
+            XCTAssertEqual(audio, [0.25, -0.25])
+        }
+    }
+
+    func testFailedReplacementExtractionPreservesPreviousAudioAndUndo() async throws {
+        try await self.checkUnsuccessfulReplacement { _ in
+            throw PronunciationDictionaryStoreError.inconsistentEnrollment
+        }
+    }
+
+    func testWrongModelReplacementPreservesPreviousAudioAndUndo() async throws {
+        try await self.checkUnsuccessfulReplacement { _ in
+            .init(values: [1, 0], sourceFrameCount: 4, modelKey: "other-model")
+        }
+    }
+
+    func testPreemptedReplacementRetriesWithoutRetiringPreviousAudio() async throws {
+        var attempts = 0
+        try await self.checkUnsuccessfulReplacement { [weak self] evidence in
+            attempts += 1
+            guard attempts == 1 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+            self?.worker.cancelForRecording()
+            XCTAssertTrue(Task.isCancelled)
+            return .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testStaleReplacementRevisionRetriesWithoutRetiringPreviousAudio() async throws {
+        var attempts = 0
+        let store = try XCTUnwrap(self.store)
+        let destination = self.entry.id
+        try await self.checkUnsuccessfulReplacement { evidence in
+            attempts += 1
+            guard attempts == 1 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+            try await store.delete(dictionaryEntryID: destination)
+            return .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+        XCTAssertEqual(attempts, 2)
+    }
+
+    func testBlockedReplacementAudioFilePreservesPreviousAudioAndUndo() async throws {
+        let next = HistoryDictionaryAudioLearningService.sampleID(for: self.request, modelKey: "parakeet-v3")
+        let blocker = self.directory.appendingPathComponent("pronunciation-audio/\(next).json")
+        try await self.checkUnsuccessfulReplacement { evidence in
+            // A directory cannot be replaced by an atomic file write. No permission changes.
+            try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+            return .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+        XCTAssertTrue(try blocker.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+    }
+
+    func testSameIDReplacementWithInvalidInspectionPreservesPreviousAudioAndUndo() async throws {
+        try await self.checkUnsuccessfulReplacement(sameRequest: true) { evidence in
+            var capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+            capture.pendingInspection = DictionaryAudioInspection(
+                samples: [0], recordedSampleCount: 1, frames: [], words: [], selectedStart: 0, selectedEnd: 0
+            )
+            return capture
+        }
+    }
+
+    func testRejectedReplacementPreservesPreviousAudioAndUndo() async throws {
+        try await self.checkUnsuccessfulReplacement(publishing: .rejected) { evidence in
+            .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+    }
+
+    func testRejectedSameIDReplacementPreservesPreviousAudioAndUndo() async throws {
+        try await self.checkUnsuccessfulReplacement(sameRequest: true, publishing: .rejected) { evidence in
+            .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+    }
+
+    private func checkUnsuccessfulReplacement(
+        sameRequest: Bool = false, publishing: DictionaryAudioLearningService.TargetPublication = .unchanged,
+        extract: @escaping @MainActor (DictionaryLearningAudioEvidence) async throws -> PronunciationEnrollmentCapture
+    ) async throws {
+        let previous = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Previous")
+        let evidence = self.evidence("parakeet-v3")
+        let saved = expectation(description: "First acoustic term saved")
+        var receipt: Receipt?
+        XCTAssertTrue(self.worker.enqueue(entry: previous,
+            evidenceID: sameRequest ? self.request : UUID(),
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(previous) },
+            didPersist: { receipt = $0; saved.fulfill() },
+            prepare: { evidence }))
+        await fulfillment(of: [saved], timeout: 3)
+        let original = try XCTUnwrap(receipt)
+        XCTAssertTrue(original.createdEntry)
+
+        let originalProfiles = try Data(contentsOf: self.fileURL)
+        let audioURL = self.directory.appendingPathComponent("pronunciation-audio/\(original.id).json")
+        let originalAudio = try Data(contentsOf: audioURL)
+        var attempted = false
+        self.extract = { input in
+            attempted = true
+            return try await extract(input)
+        }
+        let replacement = try await self.save(evidence.modelKey, publishing: publishing)
+        XCTAssertTrue(attempted)
+        XCTAssertNil(replacement)
+        XCTAssertEqual(self.worker.pendingCount, 0)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry, previous])
+        XCTAssertEqual(try Data(contentsOf: self.fileURL), originalProfiles)
+        XCTAssertEqual(try Data(contentsOf: audioURL), originalAudio)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: self.directory.path).filter {
+            let url = self.directory.appendingPathComponent($0)
+            return try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        }
+        XCTAssertEqual(files.count, 2)
+        let profiles = await self.store.allProfiles()
+        let reopened = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertEqual(profiles, reopened)
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [previous.id])
+        let sample = try XCTUnwrap(profiles.first?.enrollments.first)
+        XCTAssertEqual(sample.originalAudioID, original.id)
+        let clip = try await self.store.originalAudioSamples(for: sample, entryID: previous.id)
+        XCTAssertEqual(clip, [0.25, -0.25])
+        let undone = try await self.worker.undoSavedCorrection(original)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
+    }
+
+    func testSameIDReplacementFromDidPersistRetiresOnlyThePreviousWord() async throws {
+        let previous = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Previous")
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Worker passed the replacement")
+        var receipts: [Receipt] = []
+        XCTAssertTrue(self.worker.enqueue(entry: previous,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(previous) },
+            didPersist: { first in
+                receipts.append(first)
+                XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+                    evidenceID: self.request,
+                    isValid: { true },
+                    didPersist: { receipts.append($0) },
+                    didFail: { XCTFail("Replacing the old word must not trigger a fallback") },
+                    prepare: { evidence }))
+                // Drain past a silently discarded replacement too.
+                XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+                    evidenceID: UUID(),
+                    isValid: { true },
+                    prepare: { finished.fulfill(); return nil }))
+            },
+            prepare: { evidence }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(receipts.map(\.entry), [previous, self.entry])
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
+        XCTAssertEqual(self.warmed, [evidence.modelKey, evidence.modelKey])
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
+        let sample = try XCTUnwrap(profiles.first?.enrollments.first)
+        XCTAssertEqual(sample.originalAudioID, receipts.first?.id)
+        let clip = try await self.store.originalAudioSamples(for: sample, entryID: self.entry.id)
+        XCTAssertEqual(clip, [0.25, -0.25])
+        let staleUndo = try await self.worker.undoSavedCorrection(XCTUnwrap(receipts.first))
+        XCTAssertFalse(staleUndo)
+        let undone = try await self.worker.undoSavedCorrection(XCTUnwrap(receipts.last))
+        XCTAssertTrue(undone)
+    }
+
+    func testReturningToTheSameWordAndIDDoesNotReviveTheFirstReceipt() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let key = "parakeet-v3"
+        let first = try await self.save(key)
+        let second = try await self.save(key, entry: other)
+        let final = try await self.save(key)
+        let saved = try XCTUnwrap(final)
+        XCTAssertEqual(saved.id, first?.id)
+        XCTAssertEqual(saved.id, second?.id)
+        XCTAssertFalse(saved.wasAlreadyPresent)
+        for old in [first, second] {
+            let stale = try await self.worker.undoSavedCorrection(XCTUnwrap(old))
+            XCTAssertFalse(stale)
+        }
+        let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertEqual(reloaded.map(\.dictionaryEntryID), [self.entry.id])
+        let clip = try await self.store.originalAudioSamples(for: XCTUnwrap(reloaded.first?.enrollments.first), entryID: self.entry.id)
+        XCTAssertEqual(clip, [0.25, -0.25])
+        let undone = try await self.worker.undoSavedCorrection(saved)
+        XCTAssertTrue(undone)
+    }
+
+    func testDifferentIDReplacementRetiresOnlyTheSameModelAndOccurrence() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let first = try await self.save("parakeet-v3")
+        let alternate = try await self.save("synthetic-gigaam")
+        let next = try await self.save("parakeet-v3", entry: other, request: UUID())
+        let saved = try XCTUnwrap(next)
+        XCTAssertNotEqual(first?.id, saved.id)
+        let stale = try await self.worker.undoSavedCorrection(XCTUnwrap(first))
+        XCTAssertFalse(stale)
+        let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertEqual(reloaded.first { $0.dictionaryEntryID == other.id }?.enrollments.first?.originalAudioID, saved.id)
+        XCTAssertEqual(reloaded.filter { $0.dictionaryEntryID == self.entry.id }.map(\.modelKey), ["synthetic-gigaam"])
+        let undone = try await self.worker.undoSavedCorrection(saved)
+        XCTAssertTrue(undone)
+        let remaining = await self.store.allProfiles()
+        XCTAssertEqual(remaining.flatMap(\.enrollments).compactMap(\.originalAudioID), [try XCTUnwrap(alternate).id])
+    }
+
+    func testFailedReplacementNeverRestoresAnExplicitlyUndoneSample() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let result = try await self.save("parakeet-v3")
+        let previous = try XCTUnwrap(result)
+        let worker = try XCTUnwrap(self.worker)
+        self.extract = { evidence in
+            let undone = try await worker.undoSavedCorrection(previous)
+            XCTAssertTrue(undone)
+            return .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey)
+        }
+        let failed = try await self.save("parakeet-v3", publishing: .rejected, entry: other)
+        XCTAssertNil(failed)
+        let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertTrue(reloaded.isEmpty)
+        let files = try FileManager.default.contentsOfDirectory(atPath: self.directory.appendingPathComponent("pronunciation-audio").path)
+        XCTAssertTrue(files.isEmpty)
+        let again = try await self.worker.undoSavedCorrection(previous)
+        XCTAssertFalse(again)
+    }
+
+    func testUndoDuringARejectedReplacementStillRemovesTheOldSample() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let result = try await self.save("parakeet-v3")
+        let previous = try XCTUnwrap(result)
+        let evidence = self.evidence("parakeet-v3")
+        let worker = try XCTUnwrap(self.worker)
+        let failed = expectation(description: "Replacement rejected")
+        var undo: Task<Bool, Error>?
+        XCTAssertTrue(worker.enqueue(entry: other,
+            evidenceID: UUID(),
+            isValid: { true },
+            publishTarget: {
+                // The new sample is on disk, the answer is no, and the user undoes the old one.
+                undo = Task { try await worker.undoSavedCorrection(previous) }
+                return .rejected
+            },
+            didFail: { failed.fulfill() },
+            prepare: { evidence }))
+        await fulfillment(of: [failed], timeout: 3)
+        let undone = try await XCTUnwrap(undo).value
+        XCTAssertTrue(undone)
+        let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertTrue(reloaded.isEmpty)
+    }
+
+    /// The second round starts an Undo while the worker still decides. Neither may wait for the other forever.
+    func testReplacementByAWordThatAlreadyHoldsTheSpeechRetiresTheOldSample() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let kept = UUID()
+        let evidence = self.evidence("parakeet-v3")
+        let worker = try XCTUnwrap(self.worker)
+        let inserted = try await self.store.learnOriginalAudio(
+            entryID: other.id,
+            label: other.replacement,
+            evidenceID: kept,
+            evidence: evidence,
+            capture: .init(values: [1, 0], sourceFrameCount: 4, modelKey: evidence.modelKey),
+            expectedRevision: self.store.revision(for: other.id)
+        )
+        XCTAssertTrue(inserted)
+        for undoes in [false, true] {
+            let first = try await self.save("parakeet-v3")
+            let previous = try XCTUnwrap(first)
+            let completed = expectation(description: "Replacement acknowledged")
+            var receipt: Receipt?
+            var undo: Task<Bool, Error>?
+            XCTAssertTrue(worker.enqueue(entry: other,
+                evidenceID: UUID(),
+                isValid: { true },
+                publishTarget: {
+                    if undoes { undo = Task { try await worker.undoSavedCorrection(previous) } }
+                    return .unchanged
+                },
+                didPersist: { receipt = $0; completed.fulfill() },
+                didFail: { completed.fulfill() },
+                prepare: { evidence }))
+            await fulfillment(of: [completed], timeout: 3)
+            XCTAssertEqual(receipt?.wasAlreadyPresent, true)
+            _ = try await undo?.value
+            let reloaded = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+            XCTAssertEqual(reloaded.map(\.dictionaryEntryID), [other.id])
+            XCTAssertEqual(reloaded.first?.enrollments.map(\.originalAudioID), [kept])
+        }
+    }
+
+    func testWarmupInvalidationCannotSplitPublicationFromItsReceipt() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Published the new target")
+        var receipt: Receipt?
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { self.warmed.isEmpty },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(self.entry) },
+            didPublishTarget: {
+                XCTAssertTrue(self.warmed.isEmpty)
+                XCTAssertEqual(receipt?.entry, self.entry)
+                finished.fulfill()
+            },
+            didPersist: { receipt = $0 },
+            didFail: { XCTFail("Published audio must not fall back") },
+            prepare: { evidence }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        let saved = try XCTUnwrap(receipt)
+        XCTAssertTrue(saved.audioWasSaved)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.flatMap(\.enrollments).compactMap(\.originalAudioID), [saved.id])
+        let undone = try await self.worker.undoSavedCorrection(saved)
+        XCTAssertTrue(undone)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+
+    func testProfileSwitchInDidPersistSuppressesOldPublicationAndWarmup() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let next = try PrivateProfileStorage.proposed(context: nil, generation: UUID())
+        let received = expectation(description: "Current guest received its receipt")
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: { self.worker.publishHistoryTarget(self.entry) },
+            didPublishTarget: { XCTFail("Old target announced to the next guest") },
+            didPersist: { receipt in
+                XCTAssertTrue(receipt.isCurrent)
+                PrivateProfileStorage.select(next)
+                XCTAssertFalse(receipt.isCurrent)
+                received.fulfill()
+            },
+            didFail: { XCTFail("The old guest's work must not fall back") },
+            prepare: { evidence }))
+        await fulfillment(of: [received], timeout: 3)
+        XCTAssertTrue(self.warmed.isEmpty)
+        XCTAssertEqual(self.worker.pendingCount, 0)
+    }
+
+    func testInvalidatedPublicationSuppressesBothCallbacksAndFallback() async throws {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Worker passed the invalidated publication")
+        var valid = true
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { valid },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                let result = self.worker.publishHistoryTarget(self.entry)
+                valid = false
+                return result
+            },
+            didPublishTarget: { XCTFail("Stale target announced") },
+            didPersist: { _ in XCTFail("Stale receipt delivered") },
+            didFail: { XCTFail("Committed work triggered a fallback") },
+            prepare: { evidence }))
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            prepare: { finished.fulfill(); return nil }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertFalse(valid)
+        XCTAssertTrue(self.warmed.isEmpty)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
+    }
+
+    func testRemovedWordCannotBeAnnouncedOrWarmedAfterAnApprovedSave() async {
+        self.settings.customDictionaryEntries = []
+        let evidence = self.evidence("synthetic-gigaam")
+        let finished = expectation(description: "The following request saw no valid target")
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                let result = self.worker.publishHistoryTarget(self.entry)
+                self.settings.customDictionaryEntries = []
+                return result
+            },
+            didPublishTarget: { XCTFail("A removed target must not be announced") },
+            didPersist: { _ in XCTFail("A removed word cannot receive an active receipt") },
+            didFail: { XCTFail("Committed work cannot fall back and recreate a removed word") },
+            prepare: { evidence }))
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            prepare: { finished.fulfill(); return nil }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+        XCTAssertTrue(self.warmed.isEmpty)
+    }
+
+    func testPreemptedPreparationReturningNilRetriesWithoutFallback() async {
+        let evidence = self.evidence("parakeet-v3")
+        let finished = expectation(description: "Preempted preparation resolved")
+        var attempts = 0
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            didPersist: { _ in finished.fulfill() },
+            didFail: { XCTFail("Recording preemption triggered a fallback"); finished.fulfill() },
+            prepare: {
+                attempts += 1
+                if attempts == 1 {
+                    self.worker.cancelForRecording()
+                    XCTAssertTrue(Task.isCancelled)
+                    return nil
+                }
+                return evidence
+            }))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        XCTAssertEqual(self.worker.pendingCount, 0)
+    }
+
+    func testExpiredPreparationCannotFailAfterReplacementOrDiscard() async {
+        for discard in [false, true] {
+            let worker = DictionaryAudioLearningService(store: self.store,
+                settings: self.settings,
+                lifetime: 0.1,
+                canProcessHistory: { true })
+            let gate = AsyncStream<Void>.makeStream()
+            let finished = expectation(description: "Only the next request may report missing evidence")
+            XCTAssertTrue(worker.enqueue(entry: self.entry,
+                evidenceID: self.request,
+                isValid: { true },
+                didFail: { XCTFail("Late failure from a retired request") },
+                prepare: {
+                    // The expiry task cancels this wait after freeing the queue slot.
+                    for await _ in gate.stream {}
+                    XCTAssertTrue(Task.isCancelled)
+                    XCTAssertEqual(worker.pendingCount, 0)
+                    if discard { worker.discardPendingEvidence(self.request) }
+                    XCTAssertTrue(worker.enqueue(entry: self.entry,
+                        evidenceID: discard ? UUID() : self.request,
+                        isValid: { true },
+                        didFail: { finished.fulfill() },
+                        prepare: { nil }))
+                    return nil
+                }))
+            await fulfillment(of: [finished], timeout: 3)
+            gate.continuation.finish()
+            await worker.prepareForPrivateProfileTransition()
+        }
+    }
+
+    func testDiscardBeforeWorkerStartSkipsRevokedPreparationAndKeepsReplacement() async throws {
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            didFail: { XCTFail("Discarded request triggered a fallback") },
+            prepare: { XCTFail("Discarded request reached preparation"); return nil }))
+        self.worker.discardPendingEvidence(self.request)
+        let result = try await self.save("parakeet-v3")
+        XCTAssertEqual(result?.historyRequestID, self.request)
+        XCTAssertEqual(self.warmed, ["parakeet-v3"])
+    }
+
+    func testRetractionDuringPreparationPreservesSameIDReplacement() async throws {
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["existing"], replacement: "Pichi")
+        self.settings.customDictionaryEntries = [entry]
+        self.settings.automaticDictionaryLearningEnabled = true
+        let edit = DictionaryAudioLearningService.HistoryEdit(entryID: self.recording,
+            original: NSRange(location: 0, length: 5),
+            approvalID: UUID(),
+            requestID: self.request,
+            history: nil)
+        let sampleID = HistoryDictionaryAudioLearningService.sampleID(for: self.request, modelKey: "synthetic-gigaam")
+        let saved = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(
+            candidate: .init(heardText: "пиччи", correctedText: "Pichi"),
+            evidenceID: sampleID,
+            learnSpelling: true,
+            history: edit,
+            isValid: { true }))
+        let done = expectation(description: "Replacement saved after retraction")
+        let next = self.evidence("parakeet-v3", spelling: "existing")
+        XCTAssertTrue(self.worker.enqueue(entry: saved.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            didPersist: { _ in XCTFail("Retracted audio acknowledged") },
+            didFail: { XCTFail("Retracted approval triggered a fallback") },
+            prepare: {
+                let retracted = try await self.worker.retractHistoryApproval(edit)
+                XCTAssertEqual(retracted?.id, saved.id)
+                XCTAssertTrue(Task.isCancelled)
+                XCTAssertTrue(self.worker.enqueue(entry: entry,
+                    evidenceID: self.request,
+                    isValid: { true },
+                    didPersist: { _ in done.fulfill() },
+                    prepare: { next }))
+                // A revoked preparation can return no evidence instead of throwing cancellation.
+                return nil
+            }))
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(edit))
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertEqual(self.warmed, [next.modelKey])
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.map(\.modelKey), [next.modelKey])
     }
 
     func testOlderAudioSurvivesModelSwitchRejectedPublicationAndSuccessfulRetry() async throws {

@@ -438,7 +438,10 @@ final class MeetingIdlePreparationController<IdleToken: Sendable> {
             || previous?.preparationEnabled != next.preparationEnabled
         let recordingFinished = previous?.hasRecordingActivity == true && !next.hasRecordingActivity
         let resourcesChanged = previous?.resourceRevision != next.resourceRevision
-        if configurationChanged || recordingFinished || resourcesChanged { attemptedIdentity = nil }
+        // Admission belongs to a profile lifetime. A later profile may use
+        // the same model and language, but cannot adopt the retired grant.
+        let readmitted = previous?.isUIReady == false && next.isUIReady
+        if configurationChanged || recordingFinished || resourcesChanged || readmitted { attemptedIdentity = nil }
         if next.hasOtherModelWork { attemptedIdentity = nil }
         let eligible = next.isSceneActive && next.isUIReady && next.preparationEnabled && !memoryPressure
         let keepForRecording = eligible && next.hasRecordingActivity && !configurationChanged
@@ -449,7 +452,7 @@ final class MeetingIdlePreparationController<IdleToken: Sendable> {
         guard input == next, eligible, !next.hasRecordingActivity, !next.hasOtherModelWork,
               task == nil, attemptedIdentity != next.configurationIdentity else { return }
         if let drain { await drain.value }
-        guard input == next, !memoryPressure, task == nil else { return }
+        guard !isTerminating, input == next, !memoryPressure, task == nil, attemptedIdentity != next.configurationIdentity else { return }
         attemptedIdentity = next.configurationIdentity
         let request = UUID()
         generation = request

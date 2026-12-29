@@ -31,6 +31,15 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         #endif
     }
 
+    func testTwoWindowsCanAnnounceTheSameStopOnlyOnce() {
+        let session = UUID()
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .background))
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .inactive))
+        XCTAssertTrue(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .active))
+        XCTAssertFalse(MobileMeetingOperations.claimStopAnnouncement(for: session, in: .active))
+        XCTAssertTrue(MobileMeetingOperations.claimStopAnnouncement(for: UUID(), in: .active))
+    }
+
     func testOnlyOneExplanationShowsAboveStop() {
         func notice(
             paused: Bool = false,
@@ -204,7 +213,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         print("LAYOUT_STEP \(variant.name) live start")
         let fixture = try Fixture(speech: speech, storage: .memoryOnly)
         addTeardownBlock { await fixture.cleanup() }
-        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
         let host = try RootWindow(fixture: fixture, variant: variant)
         defer { host.close() }
 
@@ -221,13 +230,35 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         await fixture.capture.emit(.interrupted(kind: .sourceRecovered, trackID: fixture.capture.track.id, detail: "Synthetic"))
         try await self.waitUntil { !fixture.coordinator.isCapturePaused }
 
-        print("LAYOUT_STEP \(variant.name) processing")
+        print("LAYOUT_STEP \(variant.name) stopping")
+        let (barrier, release) = AsyncStream<Void>.makeStream()
+        await fixture.capture.holdStop(until: barrier)
+        let prior = fixture.coordinator.liveTranscript.utterances.map(\.text)
+        XCTAssertFalse(prior.isEmpty)
         let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
-        try await self.waitUntil { fixture.processing.isHolding }
-        try await self.pause()
-        try await self.shot("\(variant.name)-3-processing", to: shots, window: host.window)
+        do {
+            try await self.waitUntil { fixture.coordinator.state == .stopping(started.id) }
+            let frozen = fixture.coordinator.elapsedTime
+            try await self.pause()
+            XCTAssertEqual(fixture.coordinator.elapsedTime, frozen)
+            XCTAssertEqual(fixture.coordinator.liveTranscript.utterances.map(\.text), prior)
+            try await self.shot("\(variant.name)-2b-stopping", to: shots, window: host.window)
+            release.finish()
+            print("LAYOUT_STEP \(variant.name) processing")
+            try await self.waitUntil { fixture.processing.isHolding }
+            try await self.pause()
+            try await self.shot("\(variant.name)-3-processing", to: shots, window: host.window)
+        } catch {
+            release.finish()
+            fixture.processing.release()
+            stop.cancel()
+            _ = await stop.result
+            throw error
+        }
         fixture.processing.release()
         _ = try await stop.value
+        let calls = await fixture.capture.stopCount
+        XCTAssertEqual(calls, 1)
     }
 
     private func renderSaved(_ variant: Variant, speech: InventedSpeech, shots: URL?) async throws {
@@ -449,11 +480,16 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         private var checkpoint: (@MainActor (MeetingPCMTranscriptBatch) async throws -> Void)?
         private var preview: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)?
         private var held: CheckedContinuation<Void, Never>?
+        private var released = false
         var isHolding: Bool { self.held != nil }
 
         init(speech: InventedSpeech) { self.speech = speech }
 
-        func release() { self.held?.resume(); self.held = nil }
+        func release() {
+            self.released = true
+            self.held?.resume()
+            self.held = nil
+        }
 
         func validateMemoryAudioInput(
             configuration: MeetingCaptureConfiguration,
@@ -489,7 +525,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             progress: @escaping @MainActor (MeetingProcessingStage) -> Void
         ) async throws -> MeetingProcessingResult {
             progress(.transcribing)
-            await withCheckedContinuation { self.held = $0 }
+            if !self.released { await withCheckedContinuation { self.held = $0 } }
             var attempt = try XCTUnwrap(session.processingAttempts.last)
             attempt.stage = .completed
             attempt.completedAt = Date()
@@ -536,7 +572,14 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
 
         func emit(_ event: MeetingCaptureEvent) { self.eventHandler?(event) }
 
+        private var stopBarrier: AsyncStream<Void>?
+        private(set) var stopCount = 0
+
+        func holdStop(until barrier: AsyncStream<Void>) { self.stopBarrier = barrier }
+
         func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
+            self.stopCount += 1
+            if let stopBarrier { for await _ in stopBarrier {} }
             self.eventHandler = nil
             var finished = self.track
             finished.chunks = self.chunk.map { [$0] } ?? []
