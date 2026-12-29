@@ -558,6 +558,7 @@ struct MeetingResultCanvas: View {
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
     @State private var videoSessionID: UUID?
+    @State private var videoDeletions = 0
     @StateObject private var listening = MeetingTranscriptListening()
     let onCopyTranscript: (MeetingSession, Bool) -> Bool
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
@@ -685,12 +686,13 @@ struct MeetingResultCanvas: View {
                                 .accessibilityIdentifier("meeting.video.play")
                             }
                             MeetingVideoDownload(session: self.session)
+                            MeetingVideoDeletion(session: self.session) { self.videoDeletions += 1 }
                         }
                     }
                 }
-                .task(id: self.session.id) {
-                    let session = self.session
-                    if await self.playback.hasWindowVideo(in: session), !Task.isCancelled { self.videoSessionID = session.id }
+                .task(id: MeetingVideoDeletion.Check(self.session, deletions: self.videoDeletions)) {
+                    let session = self.session, hasVideo = await self.playback.hasWindowVideo(in: session)
+                    if !Task.isCancelled { self.videoSessionID = hasVideo ? session.id : nil }
                 }
 
                 switch self.documentSection {
