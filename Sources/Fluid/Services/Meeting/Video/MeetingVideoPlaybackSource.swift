@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Darwin
 import Foundation
 
@@ -12,17 +13,26 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
         case video(MeetingVideoPlaybackSource)
     }
 
+    /// Some frames in a row. `start` counts from the file's second 0.
+    struct Fragment: Equatable, Sendable {
+        let start: CMTime
+        let frames: Int
+    }
+
     let url: URL
     /// The meeting's second at which the file's second 0 stands. Negative when the picture began before the sound.
     let startSeconds: Double
     /// Nil when the file was never closed. The picture then lasts as long as the file.
     let endSeconds: Double?
     let status: MeetingWindowMovie.Status
+    /// Only of a file that was never closed.
+    var fragments: [Fragment] = []
 
     private struct Timeline: Decodable {
         struct Event: Decodable {
             let kind: String
             let at: Int64
+            let frames: Int?
         }
 
         let version: Int
@@ -86,11 +96,71 @@ nonisolated struct MeetingVideoPlaybackSource: Equatable, Sendable {
         let start = first / scale - origin
         guard abs(start) <= self.maximumSeconds else { return nil }
         guard let last = times.events.last, last.kind == "end" else {
-            return Self(url: url, startSeconds: start, endSeconds: nil, status: .interrupted)
+            guard let fragments = self.fragments(of: times) else { return nil }
+            return Self(url: url, startSeconds: start, endSeconds: nil, status: .interrupted, fragments: fragments)
         }
         let length = (Double(last.at) - first) / scale
         guard length > 0, length <= self.maximumSeconds else { return nil }
         return Self(url: url, startSeconds: start, endSeconds: start + length, status: .completed)
+    }
+
+    private static func fragments(of times: Timeline) -> [Fragment]? {
+        var fragments: [Fragment] = []
+        for event in times.events where event.kind == "fragment" {
+            let seconds = (Double(event.at) - Double(times.origin)) / Double(times.timescale)
+            guard let frames = event.frames, frames > 0, seconds >= 0, seconds <= self.maximumSeconds else { return nil }
+            let start = CMTime(value: event.at - times.origin, timescale: times.timescale)
+            guard fragments.last.map({ $0.start < start }) ?? (start == .zero) else { return nil }
+            fragments.append(.init(start: start, frames: frames))
+        }
+        return fragments
+    }
+
+    /// The pictures at their own times. AVFoundation ignores the start time of a fragment (`tfdt`) and shows it right
+    /// after the one before, so in a file without an index everything after a still or interrupted picture comes too
+    /// early. Here the last picture before such a place stays until the next fragment. The file is only read.
+    @concurrent
+    func pictures() async throws -> AVAsset {
+        let file = AVURLAsset(url: self.url)
+        defer { withExtendedLifetime(file) {} }
+        guard self.fragments.count > 1 else { return file }
+        guard let track = try await file.loadTracks(withMediaType: .video).first,
+              let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { throw CocoaError(.fileReadCorruptFile) }
+        let range = try await track.load(.timeRange)
+        var segments: [AVCompositionTrackSegment] = []
+        var from = range.start, place = CMTime.zero
+        func add(until end: CMTime, at next: CMTime) {
+            guard end > from else { return }
+            segments.append(.init(
+                url: self.url,
+                trackID: track.trackID,
+                sourceTimeRange: CMTimeRange(start: from, end: end),
+                targetTimeRange: CMTimeRange(start: place, end: next)
+            ))
+            from = end
+            place = next
+        }
+        for (fragment, next) in zip(self.fragments, self.fragments.dropFirst()) {
+            try Task.checkCancellation()
+            // The end of the file can be torn off, and its times are still listed.
+            guard cursor.stepInDecodeOrder(byCount: Int64(fragment.frames) - 1) == fragment.frames - 1 else { break }
+            let last = cursor.presentationTimeStamp
+            guard cursor.stepInDecodeOrder(byCount: 1) == 1 else { break }
+            let end = cursor.presentationTimeStamp
+            guard next.start != place + (end - from) else { continue }
+            guard next.start > place + (last - from) else { throw CocoaError(.fileReadCorruptFile) }
+            add(until: last, at: place + (last - from))
+            add(until: end, at: next.start)
+        }
+        guard !segments.isEmpty else { return file }
+        add(until: range.end, at: place + (range.end - from))
+        let composition = AVMutableComposition()
+        guard let pictures = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        try pictures.validateSegments(segments)
+        pictures.segments = segments
+        guard let result = composition.copy() as? AVComposition else { throw CocoaError(.fileReadCorruptFile) }
+        return result
     }
 
     /// Removes the call video and its times and nothing else. While the meeting is played, exported or its video is

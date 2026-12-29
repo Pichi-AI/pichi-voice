@@ -98,6 +98,52 @@ final class MeetingVideoPlaybackSourceTests: XCTestCase {
         XCTAssertNotEqual(before[0][32..<36], Data("mdat".utf8), "The fixture has no index")
     }
 
+    private func assertPictures(_ expected: [(second: Double, picture: Int)], of source: Source, lasting seconds: Double, line: UInt = #line) async throws {
+        let pictures = try await source.pictures()
+        let duration = try await pictures.load(.duration)
+        XCTAssertEqual(duration.seconds, seconds, accuracy: 0.001, line: line)
+        for (second, picture) in expected {
+            let brightness = try await MeetingVideoFixture.brightness(of: pictures, at: second)
+            XCTAssertEqual(brightness, MeetingVideoFixture.brightness(picture), accuracy: 10, "\(second)", line: line)
+        }
+    }
+
+    func testPicturesOfAnUnclosedFileStandAtTheTimesOfTheirFragments() async throws {
+        let session = self.meeting(startedAt: 5000), video = Source.callVideo(in: self.folder)
+        try await MeetingVideoFixture.write(
+            in: self.folder,
+            hostSeconds: 5001,
+            pictures: [0, 1, 6, 7, 8.5],
+            pausedAt: 2,
+            length: 9,
+            isClosed: false
+        )
+        let interrupted = try await self.found(in: session)
+        XCTAssertEqual(interrupted.fragments.map(\.start.seconds), [0, 6, 8.5])
+        XCTAssertEqual(interrupted.fragments.map(\.frames), [2, 2, 1])
+        try await self.assertPictures([(0.5, 0), (1.5, 1), (5.9, 1), (6.5, 2), (8, 3), (8.8, 4)], of: interrupted, lasting: 9)
+
+        let whole = try Data(contentsOf: video)
+        let lastFragment = try XCTUnwrap(whole.range(of: Data("moof".utf8), options: .backwards)).lowerBound
+        try whole.prefix(lastFragment + 20).write(to: video)
+        try await self.assertPictures([(1.5, 1), (5.9, 1), (6.5, 2), (8, 3)], of: interrupted, lasting: 8.5)
+    }
+
+    func testFileWithAnIndexButWithoutAnEndIsReadAsItIs() async throws {
+        try await MeetingVideoFixture.write(in: self.folder, hostSeconds: 5001, pictures: [0, 1, 6], pausedAt: 2, length: 7)
+        let timeline = Source.callTimeline(in: self.folder)
+        let times = try String(contentsOf: timeline, encoding: .utf8)
+        let withoutEnd = times.replacingOccurrences(of: #",\n[^\n]*"kind":"end"\}"#, with: "", options: .regularExpression)
+        XCTAssertNotEqual(withoutEnd, times)
+        try MeetingVideoFixture.writeTimeline(withoutEnd, in: self.folder)
+        let source = try await self.found(in: self.meeting(startedAt: 5000))
+        XCTAssertNil(source.endSeconds)
+        XCTAssertEqual(source.fragments.count, 2)
+        let pictures = try await source.pictures()
+        XCTAssertTrue(pictures is AVURLAsset)
+        try await self.assertPictures([(1.5, 1), (5.9, 1), (6.5, 2)], of: source, lasting: 7)
+    }
+
     func testTimesOfManyHoursAreRead() async throws {
         let events = (0..<18_000).map { #"{"at":\#(450_000_000 + $0 * 180_000),"frames":10,"kind":"fragment"}"# }
         try self.writeCallVideo(times: #"{"version":1,"timescale":90000,"origin":450000000,"events":["#
@@ -178,6 +224,12 @@ final class MeetingVideoPlaybackSourceTests: XCTestCase {
             #"{"version":1,"timescale":90,"origin":0,"events":[{"at":9223372036854775807,"kind":"end"}]}"#,
             #"{"version":1,"timescale":90,"origin":900,"events":[\#(end)]}"#,
             #"{"version":1,"timescale":90,"origin":1800,"events":[\#(end)]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":0,"kind":"fragment"}]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":0,"frames":0,"kind":"fragment"}]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":90,"frames":1,"kind":"fragment"}]}"#,
+            #"{"version":1,"timescale":90,"origin":90,"events":[{"at":0,"frames":1,"kind":"fragment"}]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":0,"frames":1,"kind":"fragment"},{"at":0,"frames":1,"kind":"fragment"}]}"#,
+            #"{"version":1,"timescale":90,"origin":0,"events":[{"at":0,"frames":1,"kind":"fragment"},{"at":9223372036854775807,"frames":1,"kind":"fragment"}]}"#,
         ]
         for times in cases {
             try self.writeCallVideo(times: times)

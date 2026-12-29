@@ -8,6 +8,10 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
     let status: String
     let startSeconds: Double
     let endSeconds: Double
+    /// Read instead of the movie file when the times in the file are not enough.
+    var pictures: AVAsset?
+
+    private enum CodingKeys: String, CodingKey { case version, status, startSeconds, endSeconds }
 
     var earlyVideoEnd: Double? { status == "windowChanged" || status == "paused" ? endSeconds : nil }
 
@@ -32,7 +36,7 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
     /// already encoded AAC mix can lose its priming edit (88 ms at 24 kHz).
     func export(movie: URL, composition: AVMutableComposition, mix: AVAudioMix, to output: URL) async throws {
         try Task.checkCancellation()
-        let asset = AVURLAsset(url: movie)
+        let asset = self.pictures ?? AVURLAsset(url: movie)
         let tracks = try await asset.load(.tracks)
         guard tracks.count == 1, let video = tracks.first, video.mediaType == .video,
               let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)

@@ -188,11 +188,14 @@ is used, because the person chose its source. If `window.mov` is missing or empt
 cannot be read, `video.mp4` is used instead.
 
 - **Place on the timeline.** `origin / timescale` in `video.json` is the host time of the first picture, in seconds.
-  Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions already
-  take up their time inside `video.mp4`, so the file needs one offset and no cuts of its own.
+  Subtract `MeetingAnalysisManifest.presentationOrigin(of:)` to get its place in the meeting. Interruptions
+  already take up their time inside a closed `video.mp4`, so it needs one offset and no cuts of its own.
 - **Pauses.** The player skips the pauses of the recording, for the picture as for the sound. Where only the video
   was interrupted, the last picture stays and the sound goes on.
 - **Unfinished file.** After a crash the player shows the readable part. Reading never finishes or repairs the file.
+  AVFoundation ignores the start time of a fragment and shows each one right after the one before it (measured on
+  macOS 27 on 2026-12-29), so later pictures would come too early after every still or interrupted picture.
+  `MeetingVideoPlaybackSource.pictures()` therefore places the fragments by their times in `video.json`.
 - **Damaged file.** The sound plays and the page shows a message. A meeting without video looks as before.
 - **Download.** The picture and the sound of the meeting go into one new file. The picture is encoded again, and
   `video.mp4` stays as it is.

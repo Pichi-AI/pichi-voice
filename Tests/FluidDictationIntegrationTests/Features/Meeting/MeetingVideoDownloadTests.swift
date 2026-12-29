@@ -195,6 +195,25 @@ final class MeetingVideoDownloadTests: XCTestCase {
         XCTAssertEqual(try self.originals(), before)
     }
 
+    func testLastPictureStaysInTheDownloadWhileAnUnclosedVideoWasInterrupted() async throws {
+        try await MeetingVideoFixture.write(
+            in: self.directory,
+            hostSeconds: 2,
+            pictures: [0, 1, 6],
+            pausedAt: 2,
+            length: 7,
+            isClosed: false
+        )
+        let before = try self.originals()
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie)
+        let picture = try await self.pictureTime(of: movie)
+        XCTAssertEqual(picture.start, 2, accuracy: 0.05)
+        XCTAssertEqual(picture.end, 9, accuracy: 0.25)
+        try await self.assertPictures([(2.5, 0), (3.5, 1), (5, 1), (7.8, 1), (8.5, 2)], in: movie)
+        XCTAssertEqual(try self.originals(), before)
+    }
+
     func testDamagedCallVideoLeavesNoFile() async throws {
         try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
         try MeetingVideoFixture.writeTimeline("not json", in: self.directory)
