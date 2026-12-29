@@ -58,10 +58,40 @@ nonisolated enum MeetingScreenHistory {
         return url
     }
 
+    /// Nil when the video to download is the window movie, or there is none.
+    @concurrent
+    private static func callVideo(of session: MeetingSession, in directory: URL) async throws -> (timing: RecordingShareMovie, source: URL)? {
+        let movie = MeetingVideoPlaybackSource.callVideo(in: directory)
+        switch await MeetingVideoPlaybackSource.find(in: session, directory: directory) {
+        case let .video(found) where found.url == movie:
+            let end: Double
+            if let closed = found.endSeconds {
+                end = closed
+            } else {
+                let length = try await self.asset(at: movie).load(.duration)
+                guard length.isNumeric, length > .zero else { throw CocoaError(.fileReadCorruptFile) }
+                end = found.startSeconds + length.seconds
+            }
+            let timing = RecordingShareMovie(version: 1, status: found.status.rawValue, startSeconds: found.startSeconds, endSeconds: end)
+            return (timing, movie)
+        case .damaged where MeetingVideoPlaybackSource.hasCallVideo(in: directory):
+            throw CocoaError(.fileReadCorruptFile)
+        case .video, .damaged, .absent:
+            return nil
+        }
+    }
+
+    private static func windowMovie(in directory: URL) throws -> (timing: RecordingShareMovie, source: URL) {
+        let movie = try self.movie(in: directory)
+        let index = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: "tracks/window.json")
+        return (try RecordingShareMovie.load(from: index, movie: movie), movie)
+    }
+
     /// Export the intact movie or use the meeting's existing synchronized audio/video exporter.
     @concurrent
     static func download(_ selected: MeetingSession, into folder: URL, profile: PrivateProfileSnapshot,
-                         store: any MeetingSessionStoring = MeetingSessionStore.shared) async throws -> URL {
+                         store: any MeetingSessionStoring = MeetingSessionStore.shared,
+                         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) async throws -> URL {
         @Sendable func check() throws {
             try Task.checkCancellation()
             guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { throw CancellationError() }
@@ -75,17 +105,18 @@ nonisolated enum MeetingScreenHistory {
               source.session.retention.meetingDeletedAt == nil, source.session.maskSavedVoices != true,
               source.session.piiRedactionEnabled != true else { throw CocoaError(.fileReadNoPermission) }
         try check()
-        let movie = try self.movie(in: source.directory)
         if source.session.isScreenRecording != true && source.session.hasFinalizedAudio && source.session.retention.audioDeletedAt == nil {
-            let index = try MeetingChunkPathConfinement.containedURL(sessionDirectory: source.directory, relativePath: "tracks/window.json")
+            let call = try await self.callVideo(of: source.session, in: source.directory)
             return try await MeetingAudioExporter.export(
                 of: source.session,
                 from: source.directory,
                 into: folder,
-                window: (try RecordingShareMovie.load(from: index, movie: movie), movie),
+                window: try call ?? self.windowMovie(in: source.directory),
+                copyItem: copyItem,
                 validatePublication: check
             )
         }
+        let movie = try self.movie(in: source.directory)
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         let manager = FileManager.default
@@ -93,7 +124,7 @@ nonisolated enum MeetingScreenHistory {
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: staging) }
         let ready = staging.appendingPathComponent("recording.mov")
-        try manager.copyItem(at: movie, to: ready)
+        try copyItem(movie, ready)
         guard MeetingWindowMovie.isRegular(ready) else { throw CocoaError(.fileReadCorruptFile) }
         // A meeting can retain its silent window video after audio deletion. Check the
         // staged copy itself so a replaced or muxed movie cannot reintroduce sound.

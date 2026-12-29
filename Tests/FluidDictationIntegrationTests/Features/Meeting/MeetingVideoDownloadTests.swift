@@ -1,0 +1,252 @@
+@preconcurrency import AVFoundation
+@testable import FluidVoice_Debug
+import XCTest
+
+@MainActor
+final class MeetingVideoDownloadTests: XCTestCase {
+    private var root: URL!
+    private var target: URL!
+    private var directory: URL!
+    private var store: MeetingSessionStore!
+    private var session: MeetingSession!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.root = PichiMeetingUIFixtures.temporaryDirectory("MeetingVideoDownloadTests")
+        self.target = self.root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: self.target, withIntermediateDirectories: false)
+        self.store = MeetingSessionStore(rootDirectory: self.root.appendingPathComponent("Meetings"))
+        self.session = try await MeetingWholeRecordingTests.recording(in: self.store)
+        self.directory = try await self.store.sessionDirectory(for: self.session.id)
+    }
+
+    override func tearDown() async throws {
+        if let root { try FileManager.default.removeItem(at: root) }
+        try await super.tearDown()
+    }
+
+    private func download() async throws -> URL {
+        try await MeetingScreenHistory.download(self.session, into: self.target, profile: PrivateProfileStorage.current, store: self.store)
+    }
+
+    private func originals() throws -> [String: Data] {
+        let tracks = self.directory.appendingPathComponent("tracks")
+        let names = try FileManager.default.contentsOfDirectory(atPath: tracks.path)
+        return try Dictionary(uniqueKeysWithValues: names.map { ($0, try Data(contentsOf: tracks.appendingPathComponent($0))) })
+    }
+
+    private func downloads() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: self.target.path)
+    }
+
+    private func assertRefused(
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        check: (any Error) -> Void = { _ in },
+        copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+    ) async throws {
+        let before = try self.originals()
+        do {
+            _ = try await MeetingScreenHistory.download(
+                self.session,
+                into: self.target,
+                profile: PrivateProfileStorage.current,
+                store: self.store,
+                copyItem: copyItem
+            )
+            XCTFail("Downloaded: \(message)", file: file, line: line)
+        } catch { check(error) }
+        XCTAssertEqual(try self.downloads(), [], message, file: file, line: line)
+        XCTAssertEqual(try self.originals(), before, message, file: file, line: line)
+        XCTAssertFalse(MeetingAudioReading.isActive(self.session.id), message, file: file, line: line)
+    }
+
+    private func assertPictures(
+        _ expected: [(second: Double, picture: Int)],
+        in movie: URL,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let asset = AVURLAsset(url: movie)
+        for (second, picture) in expected {
+            let brightness = try await MeetingVideoFixture.brightness(of: asset, at: second)
+            XCTAssertEqual(brightness, MeetingVideoFixture.brightness(picture), accuracy: 14, "\(second)", file: file, line: line)
+        }
+    }
+
+    private func assertOneFileWithPictureAndWholeSound(_ movie: URL, file: StaticString = #filePath, line: UInt = #line) async throws {
+        XCTAssertEqual(try self.downloads(), [movie.lastPathComponent], file: file, line: line)
+        XCTAssertEqual(movie.pathExtension, "mp4", file: file, line: line)
+        let asset = AVURLAsset(url: movie)
+        let (duration, tracks) = try await asset.load(.duration, .tracks)
+        XCTAssertEqual(duration.seconds, 13, accuracy: 0.1, file: file, line: line)
+        XCTAssertEqual(tracks.count, 2, file: file, line: line)
+        XCTAssertEqual(tracks.filter { $0.mediaType == .video }.count, 1, file: file, line: line)
+        let sound = try XCTUnwrap(tracks.first { $0.mediaType == .audio }, file: file, line: line)
+        let time = try await sound.load(.timeRange)
+        XCTAssertEqual(time.start.seconds, 0, accuracy: 0.01, file: file, line: line)
+        XCTAssertEqual(time.duration.seconds, 13, accuracy: 0.1, file: file, line: line)
+    }
+
+    private func firstPictureSecond(of movie: URL) async throws -> Double {
+        let asset = AVURLAsset(url: movie)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let output = AVAssetReaderTrackOutput(
+            track: try XCTUnwrap(tracks.first),
+            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        )
+        let reader = try AVAssetReader(asset: asset)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        defer { reader.cancelReading() }
+        while let frame = output.copyNextSampleBuffer() {
+            guard let pixels = CMSampleBufferGetImageBuffer(frame) else { continue }
+            CVPixelBufferLockBaseAddress(pixels, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+            let level = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).load(as: UInt8.self)
+            if level > 20 { return CMSampleBufferGetPresentationTimeStamp(frame).seconds }
+        }
+        throw CocoaError(.fileReadCorruptFile)
+    }
+
+    private func writeWindowMovie(brightness: Int32) async throws {
+        let encoding = MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: self.directory, origin: .zero, encoding: encoding)
+        var frame: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
+        XCTAssertEqual(CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, attributes, &frame), kCVReturnSuccess)
+        let pixels = try XCTUnwrap(frame)
+        CVPixelBufferLockBaseAddress(pixels, [])
+        memset(try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)), brightness, CVPixelBufferGetDataSize(pixels))
+        CVPixelBufferUnlockBaseAddress(pixels, [])
+        try writer.append(pixels, at: CMTime(value: 1, timescale: 1))
+        try writer.append(pixels, at: CMTime(value: 2, timescale: 1))
+        let status = await writer.finish(at: CMTime(value: 3, timescale: 1), reason: .completed)
+        XCTAssertEqual(status, .completed)
+    }
+
+    func testCallVideoAndSoundBecomeOneFileWithThePictureInItsPlace() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 3)
+        let before = try self.originals()
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie)
+        let first = try await self.firstPictureSecond(of: movie)
+        XCTAssertEqual(first, 3, accuracy: 0.05)
+        try await self.assertPictures([(3.5, 0), (4.5, 1), (5.5, 2), (6.5, 3)], in: movie)
+        XCTAssertEqual(try self.originals(), before)
+        XCTAssertFalse(MeetingAudioReading.isActive(self.session.id))
+    }
+
+    func testPicturesFromBeforeTheSoundAreCutAndTheRestStayInTheirPlace() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -1.5)
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie)
+        let first = try await self.firstPictureSecond(of: movie)
+        XCTAssertEqual(first, 0, accuracy: 0.05)
+        try await self.assertPictures([(0.25, 1), (1, 2), (2, 3)], in: movie)
+    }
+
+    func testVideoThatEndedBeforeTheSoundIsNotDownloaded() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: -5)
+        try await self.assertRefused("no picture during the sound")
+    }
+
+    func testVideoThatWasNeverClosedIsDownloadedAndLeftAsItIs() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 2, isClosed: false)
+        let before = try self.originals()
+        let movie = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(movie)
+        try await self.assertPictures([(2.5, 0), (3.5, 1), (4.5, 2), (5.5, 3)], in: movie)
+        XCTAssertEqual(try self.originals(), before)
+    }
+
+    func testDamagedCallVideoLeavesNoFile() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
+        try MeetingVideoFixture.writeTimeline("not json", in: self.directory)
+        try await self.assertRefused("unreadable times", check: { XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadCorruptFile) })
+
+        try Data("not a movie".utf8).write(to: MeetingVideoPlaybackSource.callVideo(in: self.directory))
+        try MeetingVideoFixture.writeTimeline(
+            #"{"version":1,"timescale":1,"origin":1,"events":[{"at":5,"kind":"end"}]}"#,
+            in: self.directory
+        )
+        try await self.assertRefused("unreadable video")
+        try MeetingVideoFixture.writeTimeline(#"{"version":1,"timescale":1,"origin":1,"events":[]}"#, in: self.directory)
+        try await self.assertRefused("unreadable video that was never closed")
+    }
+
+    func testWindowMovieIsDownloadedInsteadOfTheCallVideoUnlessItsTimesAreUnusable() async throws {
+        try await self.writeWindowMovie(brightness: 220)
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
+        let window = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(window)
+        let first = try await self.firstPictureSecond(of: window)
+        XCTAssertEqual(first, 1, accuracy: 0.05)
+        let brightness = try await MeetingVideoFixture.brightness(of: AVURLAsset(url: window), at: 1.5)
+        XCTAssertEqual(brightness, 220, accuracy: 14)
+        try FileManager.default.removeItem(at: window)
+
+        try Data("not json".utf8).write(to: MeetingWindowMovie.index(in: self.directory))
+        let call = try await self.download()
+        try await self.assertOneFileWithPictureAndWholeSound(call)
+        try await self.assertPictures([(1.5, 0), (4.5, 3)], in: call)
+        try FileManager.default.removeItem(at: call)
+
+        try FileManager.default.removeItem(at: MeetingVideoPlaybackSource.callVideo(in: self.directory))
+        try await self.assertRefused("window movie without times")
+    }
+
+    func testCallVideoIsNotDownloadedWithoutTheSound() async throws {
+        var deleted = try XCTUnwrap(self.session)
+        for index in deleted.audioTracks.indices { deleted.audioTracks[index].chunks = [] }
+        deleted.retention.audioDeletedAt = Date()
+        try await self.store.save(deleted)
+        try await self.store.deleteAudioFiles(for: deleted.id)
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
+        try await self.assertRefused("deleted sound", check: { XCTAssertEqual(($0 as? CocoaError)?.code, .fileNoSuchFile) })
+    }
+
+    func testFullDiskLeavesNoPartOfTheFileAndTheOriginals() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
+        try await self.assertRefused(
+            "full disk",
+            check: { XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace) },
+            copyItem: { source, copy in
+                try FileManager.default.copyItem(at: source, to: copy)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        )
+    }
+
+    func testCancelledDownloadLeavesNoPartOfTheFileAndTheOriginals() async throws {
+        try await MeetingVideoFixture.write(in: self.directory, hostSeconds: 1)
+        let before = try self.originals()
+        let session = try XCTUnwrap(self.session), store = try XCTUnwrap(self.store), target = try XCTUnwrap(self.target)
+        let copied = self.expectation(description: "The sound is copied"), resume = DispatchSemaphore(value: 0)
+        let task = Task {
+            try await MeetingScreenHistory.download(
+                session,
+                into: target,
+                profile: PrivateProfileStorage.current,
+                store: store,
+                copyItem: { source, copy in
+                    try FileManager.default.copyItem(at: source, to: copy)
+                    copied.fulfill()
+                    _ = resume.wait(timeout: .now() + 10)
+                }
+            )
+        }
+        await self.fulfillment(of: [copied], timeout: 10)
+        XCTAssertEqual(try self.downloads().count, 1)
+        task.cancel()
+        resume.signal()
+        do {
+            _ = try await task.value
+            XCTFail("The cancelled download was published")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(try self.downloads(), [])
+        XCTAssertEqual(try self.originals(), before)
+        XCTAssertFalse(MeetingAudioReading.isActive(session.id))
+    }
+}

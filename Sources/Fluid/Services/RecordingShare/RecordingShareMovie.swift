@@ -38,10 +38,12 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
               let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw RecordingShare.Failure.invalid }
         let videoTime = try await video.load(.timeRange)
-        let offset = CMTime(seconds: startSeconds, preferredTimescale: 60_000)
-        let span = min(videoTime.duration, CMTime(seconds: endSeconds - startSeconds, preferredTimescale: 60_000))
+        let start = CMTime(seconds: startSeconds, preferredTimescale: 60_000)
+        // Pictures from before the first sound have no place in the mix.
+        let offset = max(start, .zero), early = offset - start
+        let span = min(videoTime.duration, CMTime(seconds: endSeconds - startSeconds, preferredTimescale: 60_000)) - early
         guard composition.duration > offset, videoTime.duration.isNumeric, span > .zero else { throw RecordingShare.Failure.invalid }
-        try picture.insertTimeRange(.init(start: videoTime.start, duration: span), of: video, at: offset)
+        try picture.insertTimeRange(.init(start: videoTime.start + early, duration: span), of: video, at: offset)
         picture.preferredTransform = try await video.load(.preferredTransform)
         try Task.checkCancellation()
         guard let encoder = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
