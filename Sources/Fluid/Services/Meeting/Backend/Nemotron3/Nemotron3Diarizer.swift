@@ -243,14 +243,8 @@ public nonisolated final class Nemotron3Diarizer {
                 let hi = min(coreEnd, speechMask.count)
                 let hasSpeech = lo < hi && speechMask[lo..<hi].contains(true)
                 if !hasSpeech {
-                    let lcEnc = (chunk.leftOffset + sub / 2) / sub
-                    let rcEnc = (chunk.rightOffset + sub - 1) / sub
-                    let encLen = (chunk.length + sub - 1) / sub
-                    let chunkFrames = min(
-                        max(encLen - lcEnc, 0), config.chunkEncFrames - lcEnc - rcEnc)
-                    total.append(
-                        contentsOf: repeatElement(
-                            0, count: chunkFrames * config.upsampleFactor * config.numSpeakers))
+                    // Only the core was checked for silence. Its right context may contain speech.
+                    total.append(contentsOf: repeatElement(0, count: (coreEnd - coreStart) * config.numSpeakers))
                     profile.skippedChunks += 1
                     coreStart = coreEnd
                     return true
