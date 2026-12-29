@@ -126,6 +126,8 @@ struct MeetingVideoDownload: View {
 /// Removes the call video of the meeting that was confirmed, even when the page has moved on.
 @MainActor
 final class MeetingVideoDeletionModel: ObservableObject {
+    nonisolated deinit {}
+
     enum Failure { case inUse, other }
 
     struct Request {
