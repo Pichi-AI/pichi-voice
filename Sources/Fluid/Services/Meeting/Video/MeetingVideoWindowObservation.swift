@@ -19,6 +19,7 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var listProgramWindows: @Sendable (Int32) -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows(ofProcess:)
     var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
+    var systemVersion: @Sendable () -> Int = { ProcessInfo.processInfo.operatingSystemVersion.majorVersion }
     var watchBrowser: @MainActor @Sendable (MeetingCallPage) -> any MeetingCallPageWatching = { page in
         MeetingPendingJoinFocus.forCallPage { MeetingCommunicationAXProbe.callWindow.window(of: page) }
     }
@@ -180,7 +181,7 @@ final class MeetingVideoWindowObservation {
         let (moment, begunAt, endedAt) = await Task.detached(priority: .userInitiated) { () -> (MeetingVideoBrowserShareSelector.Moment?, CMTime, CMTime) in
             let begunAt = sources.now()
             guard let windows = sources.listWindows(), let monitors = sources.listMonitors() else { return (nil, begunAt, sources.now()) }
-            return (.init(uptime: uptime, windows: windows, monitors: monitors), begunAt, sources.now())
+            return (.init(uptime: uptime, windows: windows, monitors: monitors, systemVersion: sources.systemVersion()), begunAt, sources.now())
         }.value
         guard !self.stopped, self.selector.page == page else { return }
         if let moment {

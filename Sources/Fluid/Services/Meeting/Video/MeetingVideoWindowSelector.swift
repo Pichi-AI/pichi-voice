@@ -272,8 +272,9 @@ nonisolated struct MeetingVideoWindowSelector {
         self.page(of: row).map(MeetingVideoSource.page) ?? .window(Self.window(of: row))
     }
 
+    /// Of an app only: two calls in windows of a browser wait.
     private func isHinted(_ row: MeetingCommunicationObservation) -> Bool {
-        row.snapshot.windowID == self.hintedWindowID && row.snapshot.processID == self.application?.processID
+        self.page(of: row) == nil && row.snapshot.windowID == self.hintedWindowID && row.snapshot.processID == self.application?.processID
     }
 
     private static func window(of row: MeetingCommunicationObservation) -> MeetingCallWindow {

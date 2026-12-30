@@ -250,6 +250,12 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertFalse(MeetingCommunicationAXProbe.shared.comparesAllWindows)
     }
 
+    func testSeveralPagesOfCallServicesNeedAnAnswerEach() {
+        for (windows, results, isWhole) in [(0, 0, true), (1, 0, true), (1, 1, true), (2, 2, true), (2, 1, false), (3, 0, false)] {
+            XCTAssertEqual(MeetingCommunicationAXProbe.answersForAll(windows, results: results), isWhole, "\(windows) \(results)")
+        }
+    }
+
     func testPageIdentifiersAreReadOnlyOnRequestAndFallBackToTheNativeOne() {
         func identifier(_ attributes: [String: String], readsDOM: Bool) -> String? {
             MeetingCommunicationAXProbe.identifier(readsDOMIdentifiers: readsDOM) { attributes[$0] }

@@ -1001,21 +1001,21 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         await self.run(service, from: 16, through: 17, step: 1)
         XCTAssertEqual(changes.values.count, 3)
         world.windows = [Fixture.sharingBar(number: 41)]
-        await self.run(service, from: 18, through: 18)
+        await self.run(service, from: 18, through: 19, step: 1)
         XCTAssertEqual(changes.values.last, screen)
         world.windows = nil
-        await self.run(service, from: 19, through: 19)
+        await self.run(service, from: 20, through: 20)
         XCTAssertEqual(changes.values.last, screen, "No answer lets nothing out, and the screen is not opened anew for it")
         XCTAssertEqual(user.sharingChecks.last, .unanswered)
         world.windows = []
-        await self.run(service, from: 20, through: 20)
+        await self.run(service, from: 21, through: 21)
         XCTAssertEqual(changes.values.last, page)
         world.windows = [Fixture.sharingBar(number: 41)]
-        await self.run(service, from: 21, through: 21)
+        await self.run(service, from: 22, through: 22)
         XCTAssertEqual(changes.values.last, screen)
         world.windowExists = false
         world.pages = []
-        await self.run(service, from: 22, through: 40, step: 1)
+        await self.run(service, from: 23, through: 41, step: 1)
         XCTAssertEqual(changes.values.last, .waiting, "The end of the call ends what it shares")
         observation.stop()
     }
@@ -1028,8 +1028,8 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         await self.run(service, from: 0, through: 1, step: 1)
         world.windows = [Fixture.sharingBar()]
         world.pageReading = .elsewhere
-        await self.run(service, from: 2, through: 2)
-        for (needs, start, checks) in [(false, 3.0, 2), (true, 5.0, 8)] {
+        await self.run(service, from: 2, through: 3, step: 1)
+        for (needs, start, checks) in [(false, 4.0, 2), (true, 6.0, 8)] {
             user.needsPageChecks = needs
             XCTAssertEqual(service.pollingIntervalNanoseconds, needs ? 250_000_000 : 1_000_000_000)
             let shared = user.sharingChecks.count, pages = world.pageReads.count
@@ -1452,6 +1452,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             },
             listMonitors: { self.lock.withLock { self.state.monitorLists += 1; return self.state.monitors } },
             accessibilityTrusted: { self.accessibilityTrusted },
+            systemVersion: { 27 },
             watchBrowser: { _ in self.watch },
             now: { self.now() }
         )

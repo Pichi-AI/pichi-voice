@@ -93,14 +93,17 @@ window. The address and the title change before the picture does, so `MeetingVid
 same page element has been seen at least half a second before and after it. A doubt, a missed check or a late answer to a
 browser notification drops the held pictures and opens the stream anew. The page is checked four times a second while
 pictures wait and once a second otherwise, on the schedule of `MeetingCallObservationService`. A page that is not shown is
-searched for only by the same address.
+searched for only by the same address, so a second call with another address does not get into the same movie. With several
+pages of call services open, the one with the call buttons is taken, and only when every such page gave an answer.
 
 `MeetingVideoBrowserShareSelector` tells what the page shares, without reading translated words. The signs are data of
 the browser: a bar whose title contains the host of the call, the 66 x 20 mark that macOS puts on a captured window, and
 the Control Center window that covers a monitor while a screen is being chosen. A mark on the call window comes from our
-own capture and is ignored. A shared screen needs the Control Center window just before the bar, so sharing that began
-before the recording leaves the call page. Pictures of what is shared pass the same gate, with a check that it is still
-shared. These signs were observed in Chrome 159 on macOS 27 with one monitor.
+own capture and is ignored. What a bar shares is decided once. A window needs a new mark within two seconds of the bar.
+A shared screen needs the Control Center window just before the bar, no new mark, macOS 27 and a single monitor. A bar
+that is already there in the first list, so sharing that began before the recording, leaves the call page. Pictures of
+what is shared pass the same gate, with a check that it is still shared. These signs were observed in Chrome 159 on
+macOS 27 with one monitor.
 
 The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
 failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream

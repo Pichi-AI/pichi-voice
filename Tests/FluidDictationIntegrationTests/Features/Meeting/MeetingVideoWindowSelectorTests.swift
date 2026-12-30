@@ -234,6 +234,13 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertEqual(selector.status, .waiting)
         selector.accept(.rows([Fixture.pageRow(.inCall), Fixture.row(.inCall)]))
         XCTAssertEqual(selector.status, .waiting, "A call in a program counts too")
+        selector.accept(.rows([Fixture.pageRow(.inCall), Fixture.pageRow(.indeterminate, second)]))
+        XCTAssertEqual(selector.status, .source(.page(Fixture.page)), "The other page has no call")
+        var detected = Fixture.selection(Fixture.browser, processID: 70)
+        detected.windowID = Fixture.browserWindow.windowID
+        selector = try self.pageSelector(detected)
+        selector.accept(.rows([Fixture.pageRow(.inCall), Fixture.pageRow(.inCall, second)]))
+        XCTAssertEqual(selector.status, .waiting, "The detector does not tell which of two calls is recorded")
         selector.accept(.rows([Fixture.pageRow(.inCall)]))
         XCTAssertEqual(selector.status, .source(.page(Fixture.page)))
     }

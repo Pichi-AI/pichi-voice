@@ -249,7 +249,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
             }
             var results: [MeetingCommunicationObservation] = []
-            var candidateDocument: String?
+            var candidateDocument: String?, candidateWindows = 0
             for window in windows {
                 if otherWindows {
                     // Only the top-level document of a verified owner's windows.
@@ -259,8 +259,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                           let doc = Self.documentIdentity(raw),
                           candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: doc) })
                     else { continue }
-                    guard candidateDocument == nil else { return nil }
+                    guard candidateDocument == nil || self.comparesAllWindows else { return nil }
                     candidateDocument = doc
+                    candidateWindows += 1
                 }
                 guard let frame = try reader.frame(window),
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
@@ -373,9 +374,12 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty && boundWindowID == nil), let window = initial.first {
                 guard let current = try focused(&reader), CFEqual(window, current) else { return nil }
             }
-            return results
+            return Self.answersForAll(candidateWindows, results: results.count) ? results : nil
         } catch { return nil }
     }
+
+    /// Dropping one of several windows in silence could make a competing call look unique.
+    static func answersForAll(_ candidateWindows: Int, results: Int) -> Bool { candidateWindows <= 1 || results == candidateWindows }
 
     private enum ReadFailure: Error { case unverifiedToolbar, unverifiedMute }
 

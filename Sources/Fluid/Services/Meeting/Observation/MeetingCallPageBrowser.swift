@@ -12,7 +12,12 @@ nonisolated struct MeetingBrowserSharingSigns: Sendable, Equatable {
     /// Covers the monitor that is being chosen until the bar appears. Not drawn when a window is chosen.
     let pickerBundleIdentifier: String
     let pickerLayer: Int
-    let longestPickerAge: TimeInterval
+    /// Between two lists of windows that follow each other.
+    let longestGap: TimeInterval
+    /// A mark can come later than the bar.
+    let markDelay: TimeInterval
+    /// The signs of a shared screen are known from here on.
+    let firstSystemWithPicker: Int
 }
 
 nonisolated struct MeetingCallPageBrowser: Sendable, Equatable {
@@ -29,7 +34,9 @@ nonisolated struct MeetingCallPageBrowser: Sendable, Equatable {
             markDistance: 3...19,
             pickerBundleIdentifier: "com.apple.controlcenter",
             pickerLayer: 498,
-            longestPickerAge: 2
+            longestGap: 2,
+            markDelay: 0.5,
+            firstSystemWithPicker: 27
         )
     )
 }

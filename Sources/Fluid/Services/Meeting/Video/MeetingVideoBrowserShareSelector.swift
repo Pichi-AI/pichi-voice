@@ -8,20 +8,25 @@ nonisolated struct MeetingVideoBrowserShareSelector {
         let uptime: TimeInterval
         let windows: [MeetingVideoListedWindow]
         let monitors: [MeetingVideoMonitor]
+        let systemVersion: Int
     }
+
+    private enum Shared { case undecided, window(MeetingCallWindow), screen(UInt32), unknown }
 
     /// Outlives a list without the bar: the system can leave a window out once.
     private struct Bar {
-        let screen: UInt32?
+        let seenAt: TimeInterval
+        let pickedScreen: UInt32?
         /// Not made by this sharing.
         let earlierMarks: Set<UInt32>
-        var sharesWindow = false
+        var shared: Shared
     }
 
-    private enum Marked { case window(MeetingCallWindow), doubt, nothing }
+    private enum Marked { case window(MeetingCallWindow), callWindow, doubt, nothing }
 
     private var bars: [UInt32: Bar] = [:]
     private var picked: (screen: UInt32, uptime: TimeInterval)?
+    private var lastRead = -TimeInterval.infinity
     private var marks: Set<UInt32> = []
     /// A mark belongs to one window for as long as it is there, wherever that window is moved.
     private var owners: [UInt32: MeetingCallWindow] = [:]
@@ -35,39 +40,83 @@ nonisolated struct MeetingVideoBrowserShareSelector {
         let visible = moment.windows.filter(\.isOnScreen)
         self.notePicker(among: visible, signs, at: moment)
         let shown = visible.filter { $0.window.processID == page.window.processID && $0.layer == signs.barLayer }
-        for bar in shown where self.bars[bar.window.windowID] == nil {
-            let isRecent = self.picked.map { moment.uptime - $0.uptime <= signs.longestPickerAge } ?? false
-            self.bars[bar.window.windowID] = Bar(screen: isRecent ? self.picked?.screen : nil, earlierMarks: self.marks)
-            self.picked = nil
-        }
+        self.noteBars(shown, signs, at: moment)
         let marked = self.readMarks(among: visible, signs, callWindow: page.window)
         self.marks = Set(marked.keys)
+        self.lastRead = moment.uptime
 
         guard shown.count == 1, var bar = self.bars[shown[0].window.windowID],
               let host = URLComponents(string: page.document)?.host, let title = shown[0].title, Self.names(host, in: title) else { return nil }
-        var windows: [MeetingCallWindow] = [], isDoubtful = false
-        for (mark, found) in marked where !bar.earlierMarks.contains(mark) {
-            switch found {
-            case let .window(window): if !windows.contains(where: window.isSameWindow) { windows.append(window) }
-            case .doubt: isDoubtful = true
-            case .nothing: break
-            }
+        if case .undecided = bar.shared {
+            bar.shared = Self.shared(by: bar, marked, signs, at: moment)
+            self.bars[shown[0].window.windowID] = bar
         }
-        if isDoubtful || !windows.isEmpty { bar.sharesWindow = true }
-        self.bars[shown[0].window.windowID] = bar
-        guard !isDoubtful, windows.count <= 1 else { return nil }
-        if let window = windows.first {
-            guard visible.contains(where: { $0.window.isSameWindow(as: window) }) else { return nil }
+        switch bar.shared {
+        case .undecided, .unknown:
+            return nil
+        case let .window(window):
+            guard case let .window(found) = Self.newMark(in: marked, bar), found.isSameWindow(as: window),
+                  visible.contains(where: { $0.window.isSameWindow(as: window) }) else { return nil }
             if case let .window(kept) = current, kept.isSameWindow(as: window) { return current }
             return .window(window)
+        case let .screen(screen):
+            guard moment.monitors.map(\.displayID) == [screen] else { return nil }
+            return .display(.init(
+                displayID: screen,
+                callProcessID: page.window.processID,
+                callBundleIdentifier: page.window.bundleIdentifier,
+                hidesCall: false
+            ))
         }
-        guard !bar.sharesWindow, let screen = bar.screen, moment.monitors.contains(where: { $0.displayID == screen }) else { return nil }
-        return .display(.init(
-            displayID: screen,
-            callProcessID: page.window.processID,
-            callBundleIdentifier: page.window.bundleIdentifier,
-            hidesCall: false
-        ))
+    }
+
+    /// Decided once for a bar. A window that is captured later by another program is not what the page shares.
+    private static func shared(by bar: Bar, _ marked: [UInt32: Marked], _ signs: MeetingBrowserSharingSigns, at moment: Moment) -> Shared {
+        let age = moment.uptime - bar.seenAt
+        guard age <= signs.longestGap, !self.sharesCallWindow(marked, bar) else { return .unknown }
+        switch self.newMark(in: marked, bar) {
+        case let .window(window): return .window(window)
+        case .doubt: return .unknown
+        case .callWindow, .nothing: break
+        }
+        guard age >= signs.markDelay, let screen = bar.pickedScreen else { return .undecided }
+        return moment.systemVersion >= signs.firstSystemWithPicker && moment.monitors.map(\.displayID) == [screen] ? .screen(screen) : .unknown
+    }
+
+    /// Marks of several windows are a doubt.
+    private static func newMark(in marked: [UInt32: Marked], _ bar: Bar) -> Marked {
+        var found: MeetingCallWindow?
+        for (mark, answer) in marked where !bar.earlierMarks.contains(mark) {
+            switch answer {
+            case .doubt: return .doubt
+            case let .window(window):
+                if let found, !found.isSameWindow(as: window) { return .doubt }
+                found = window
+            case .callWindow, .nothing: break
+            }
+        }
+        return found.map(Marked.window) ?? .nothing
+    }
+
+    /// Our own capture has one mark there, and a new capture takes the old mark away.
+    private static func sharesCallWindow(_ marked: [UInt32: Marked], _ bar: Bar) -> Bool {
+        let marks = marked.filter { if case .callWindow = $0.value { true } else { false } }.keys
+        return marks.contains(where: bar.earlierMarks.contains) && !marks.allSatisfy(bar.earlierMarks.contains)
+    }
+
+    /// Nobody saw what was there before a bar of the first list, so what it shares stays unknown.
+    private mutating func noteBars(_ shown: [MeetingVideoListedWindow], _ signs: MeetingBrowserSharingSigns, at moment: Moment) {
+        let isFollowed = moment.uptime - self.lastRead <= signs.longestGap
+        for bar in shown where self.bars[bar.window.windowID] == nil {
+            let isRecent = self.picked.map { moment.uptime - $0.uptime <= signs.longestGap } ?? false
+            self.bars[bar.window.windowID] = Bar(
+                seenAt: moment.uptime,
+                pickedScreen: isRecent ? self.picked?.screen : nil,
+                earlierMarks: self.marks,
+                shared: isFollowed ? .undecided : .unknown
+            )
+            self.picked = nil
+        }
     }
 
     private mutating func notePicker(among windows: [MeetingVideoListedWindow], _ signs: MeetingBrowserSharingSigns, at moment: Moment) {
@@ -91,7 +140,7 @@ nonisolated struct MeetingVideoBrowserShareSelector {
             let isOfCall = known?.isSameWindow(as: callWindow) ?? holders.contains { $0.isSameWindow(as: callWindow) }
             let owner = isOfCall ? callWindow : known ?? (holders.count == 1 ? holders[0] : nil)
             var answer = owner.map(Marked.window) ?? (holders.isEmpty ? .nothing : .doubt)
-            if isOfCall { answer = .nothing }
+            if isOfCall { answer = .callWindow }
             // For a moment a mark can stay behind the window that is being moved, but not at the corner of another one.
             if !isOfCall, let known, !holders.isEmpty, !holders.contains(where: known.isSameWindow) {
                 answer = .doubt
