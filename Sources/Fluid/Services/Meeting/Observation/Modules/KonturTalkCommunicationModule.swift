@@ -17,7 +17,7 @@ nonisolated enum KonturTalkCommunicationModule {
         registration?.allowsCallPageVideo = true
         registration?.callPageVideoBrowsers = [.chrome]
         // Camera and microphone share the device wrapper. Only the action label establishes mute.
-        registration?.toolbar = .init(root: "toolbar-buttons", localMicrophone: "_with-toggler", leave: "_negative", requiredSectionClass: "_center")
+        registration?.toolbar = .init(root: "content", localMicrophone: "_with-toggler", leave: "_negative", requiredSectionClass: "content")
         return registration
     }
 }

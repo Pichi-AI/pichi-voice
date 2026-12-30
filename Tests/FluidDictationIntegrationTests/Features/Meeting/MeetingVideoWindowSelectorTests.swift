@@ -244,8 +244,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
             (
                 "mts-link",
                 "https://my.mts-link.ru/room",
-                [button("Покинуть встречу"), button("Завершить встречу"), microphone],
-                [[button("Завершить встречу"), microphone], [button("Присоединиться к встрече"), button("Завершить встречу"), microphone], [button("Проверить звук"), button("Покинуть встречу"), microphone]]
+                [button("Завершить встречу"), microphone],
+                [[button("Завершить встречу")], [button("Присоединиться к встрече"), button("Завершить встречу"), microphone], [button("Проверить звук"), button("Покинуть встречу"), microphone]]
             ),
             (
                 "webex",

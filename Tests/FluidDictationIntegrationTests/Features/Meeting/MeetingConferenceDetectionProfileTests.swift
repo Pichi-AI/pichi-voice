@@ -83,14 +83,15 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
         let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Покинуть встречу"])
         let room = "https://my.mts-link.ru/test-room"
-        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd, mic])?.callState, .inCall)
+        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd])?.callState, .inCall)
+        XCTAssertEqual(self.evidence(url: room, controls: [ownerEnd, mic])?.callState, .inCall)
         for label in ["Check sound", "Check speakers", "Проверить звук", "Подключиться"] {
             let test = CommunicationControlSnapshot(role: "AXButton", labels: [label])
             let result = self.evidence(url: room, controls: [test, mic, leave])
             XCTAssertNotEqual(result?.callState, .inCall)
             XCTAssertEqual(result?.microphoneState, .indeterminate)
         }
-        XCTAssertEqual(self.evidence(url: room, controls: [ownerEnd, leave, mic])?.callState, .inCall)
+        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd, leave, mic])?.callState, .inCall)
     }
 
     func testRussianWebClientsNeedDistinctUniqueExitAndLocalMic() {

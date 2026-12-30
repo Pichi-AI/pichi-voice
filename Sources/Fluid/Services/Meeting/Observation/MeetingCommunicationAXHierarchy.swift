@@ -105,7 +105,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
                 // A flattened group carrying both wrappers cannot distinguish the two actions.
                 if toolbar.requiredSectionClass != nil, contains(labels, opposite) { return nil }
                 if contains(labels, toolbar.root) {
-                    if let section = toolbar.requiredSectionClass, !labels.contains(section) { return nil }
+                    if let section = toolbar.requiredSectionClass, !contains(labels, section) { return nil }
                     return marked ? node : nil
                 }
                 if contains(labels, marker) { marked = true }

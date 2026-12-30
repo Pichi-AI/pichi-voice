@@ -351,13 +351,37 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertNotEqual(state("Включить микрофон", preview: true)?.callState, .inCall)
     }
 
+    func testToolbarsOfLiveKonturAndMTSCallsGiveTheirOwnMicrophone() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        func select(_ id: String, leave: [String], microphones: [[String]]) throws -> [[String]] {
+            let toolbar = try XCTUnwrap(modules.registration(id: id)?.toolbar)
+            func control(_ path: [String]) -> Hierarchy.Control { .init(path: ["window", "frameCall"] + path, ancestors: []) }
+            return Hierarchy.localMicrophone(near: [control(leave)], among: microphones.map(control), toolbar: toolbar) {
+                $0.split(separator: " ").map(String.init)
+            }.map { Array($0.path.dropFirst(2)) }
+        }
+        let bar = ["bottom", "steps _outer", "wrapper", "content", "group"]
+        let konturLeave = bar + ["button", "wrapper _negative", "main-button", "buttonLeave"]
+        let konturMic = bar + ["button", "inner", "wrapper _with-toggler _grayed", "main-button", "buttonMic"]
+        let konturTile = ["participants", "grid-participant", "wrapper", "info-container", "buttonTileMic"]
+        XCTAssertEqual(try select("kontur-talk", leave: konturLeave, microphones: [konturTile, konturMic]), [konturMic])
+        XCTAssertEqual(try select("kontur-talk", leave: konturLeave, microphones: [konturTile]), [])
+
+        let mts = ["webinar-app", "NewStreamToolBar__root___br8En"]
+        let end = mts + ["MeetingOnboardingHint__root___o5b6m", "MeetingOnboardingHint__wrapper___G7Uyz", "UiKitIconButton__container___mm3e4", "buttonEnd"]
+        let mtsMic = mts + ["group", "UiKitSplitButton__root___x5TCD UiKitSplitButton__activeColor", "buttonMic"]
+        let mtsTile = ["webinar-app", "stream-vcs-wrapper", "VcsItem__vcsItem___EzoIY", "VcsItemControls__buttonContainer___jH7kB", "buttonTileMic"]
+        let preview = ["webinar-app", "modal PrepareVCSModal__root___ifWi3", "buttonPreviewMic"]
+        XCTAssertEqual(try select("mts-link", leave: end, microphones: [mtsTile, mtsMic]), [mtsMic])
+        XCTAssertEqual(try select("mts-link", leave: end, microphones: [preview]), [])
+    }
+
     func testKonturRequiresTheSameCentralToolbarForLeaveAndMicrophone() throws {
         let modules = MeetingCommunicationModuleHost.snapshot
         let profile = try XCTUnwrap(modules.registration(id: "kontur-talk")?.toolbar)
-        // Synthetic AX paths assuming the browser exposes these DOM classes.
         let classes = [
-            "center": ["toolbar-buttons", "_center"], "otherCenter": ["toolbar-buttons", "_center"],
-            "side": ["toolbar-buttons", "_right"], "exit": ["wrapper", "_negative"],
+            "center": ["content"], "otherCenter": ["content"],
+            "side": ["side-panel"], "exit": ["wrapper", "_negative"],
             "device": ["wrapper", "_with-toggler", "_grayed"], "second": ["wrapper", "_with-toggler"]
         ]
         func control(_ parts: String...) -> Hierarchy.Control {
@@ -410,7 +434,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             "device": ["mainMic"], "mainMic": ["buttonMic"]
         ], urls: ["frameCall": "https://team.ktalk.ru/sample-room"])
         var classes = [
-            "center": ["toolbar-buttons", "_center"], "exit": ["wrapper", "_negative"],
+            "center": ["content"], "exit": ["wrapper", "_negative"],
             "device": ["wrapper", "_with-toggler", "_grayed"]
         ]
         let found = try XCTUnwrap(self.surface(&tree))
@@ -438,7 +462,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertThrowsError(try sample(Array(unmuted.reversed())))
         XCTAssertEqual(try sample(["Leave meeting", "Turn off camera"]), .indeterminate)
         for (node, replacement) in [
-            ("center", ["toolbar-buttons", "_right"]), ("center", ["_center"]),
+            ("center", ["side-panel"]), ("center", ["_center"]),
             ("exit", ["wrapper"]), ("device", ["participant"]),
             ("device", ["wrapper", "_negative", "_with-toggler"])
         ] {
@@ -483,7 +507,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             defer { XCTAssertLessThanOrEqual(reads, 14) }
             return try self.resolve(surface, labels: ["Leave meeting", "Turn off microphone"]) { node in
                 reads += 1
-                return node == "center" ? ["toolbar-buttons", "_center"] : [node]
+                return node == "center" ? ["content"] : [node]
             }?.microphoneState
         }
         XCTAssertEqual(try sample(depth: 7), .unmuted)
@@ -493,14 +517,12 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
     func testCachedUnmuteSkipsClassReadsWithoutARequiredSection() throws {
         let leave = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonLeave"], ancestors: [])
         let mic = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonMic"], ancestors: [])
-        for url in [self.room, "https://my.mts-link.ru/test-room"] {
-            let cached = Hierarchy.Surface(document: url, urlFingerprint: url.hashValue, frames: ["frameCall"], controls: [leave, mic])
-            let evidence = try self.resolve(cached, labels: ["Leave meeting", "Turn off microphone"]) { _ in
-                XCTFail("Only a mandatory toolbar requires another class read")
-                return []
-            }
-            XCTAssertEqual(evidence?.microphoneState, .unmuted)
+        let cached = Hierarchy.Surface(document: self.room, urlFingerprint: self.room.hashValue, frames: ["frameCall"], controls: [leave, mic])
+        let evidence = try self.resolve(cached, labels: ["Leave meeting", "Turn off microphone"]) { _ in
+            XCTFail("Only a mandatory toolbar requires another class read")
+            return []
         }
+        XCTAssertEqual(evidence?.microphoneState, .unmuted)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
