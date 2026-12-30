@@ -142,7 +142,9 @@ nonisolated struct MeetingWindowFrameCheck {
         // Discard pictures from the gap. Reopen the stream only if it has no
         // new picture to replace a lost slide, or the title actually changed.
         let lostSlide = missingSince.map { (now - $0).seconds >= 0.35 } == true && picture == nil && pixels == nil
-        guard allowed, !lostSlide else {
+        let missed = gap < 0 || gap >= 0.045
+        // After a real change the stability interval must be fully observed.
+        guard allowed, !lostSlide, !(held && missed) else {
             picture = nil
             missingSince = nil
             if !held || notified { input.hold(at: now) }
@@ -156,7 +158,6 @@ nonisolated struct MeetingWindowFrameCheck {
             notified = true
             return
         }
-        let missed = gap < 0 || gap >= 0.045
         if missed { allowedFrom = now }
         if missed || (pixels != nil && allowedFrom.map { pts < $0 } == true) {
             if picture != nil || pixels != nil {

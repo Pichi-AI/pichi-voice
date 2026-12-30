@@ -527,6 +527,20 @@ final class MeetingWindowVideoTests: XCTestCase {
         }
     }
 
+    func testAReadingGapWhileReturningFromAnotherTitleRestartsTheStabilityInterval() {
+        let input = MeetingWindowVideoInput(), source = Source()
+        var check = MeetingWindowFrameCheck()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        check.observe(allowed: false, at: origin, input: input, source: source)
+        check.observe(allowed: true, at: at(20), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 1)
+        check.observe(allowed: true, at: at(250), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 2)
+        check.observe(allowed: true, at: at(270), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 2)
+        input.stop(.completed)
+    }
+
     func testSlowWindowCheckDropsOnlyUnverifiedPicturesWhenFreshOnesFollow() async throws {
         let input = MeetingWindowVideoInput(), source = Source()
         var check = MeetingWindowFrameCheck()
