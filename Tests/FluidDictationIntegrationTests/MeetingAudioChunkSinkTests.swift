@@ -1461,7 +1461,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         let gate = fixture.gate, clock = fixture.clock
         let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: { clock.now() }, publish: { _ in })
         let service = MeetingCallObservationService(automaticScheduling: false,
-            microphoneFactory: { _, _, handler in
+            microphoneFactory: { _, _, _, handler in
                 StopDrainMicrophone(handler: handler, onStop: {
                     control.setManuallyMuted(true)
                     control.setManuallyMuted(false)
@@ -1514,6 +1514,81 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
     private final nonisolated class StopDrainKeys: MeetingCallKeyListening, @unchecked Sendable {
         func start() -> Bool { false }
         func stop() {}
+    }
+
+    @MainActor
+    func testLateOwnedSpaceReleaseCanStillNarrowWriterSamplesAfterBrowserEnd() async throws {
+        let fixture = try Fixture(admissionPolicy: .latchedTransitions)
+        defer { fixture.removeDirectory() }
+        let clock = fixture.clock, gate = fixture.gate, writer = fixture.writer
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: { clock.now() }, publish: { _ in })
+        let opened = expectation(description: "Observed the held-key grant")
+        let refined = expectation(description: "The real key-up narrows the last open interval")
+        let page = BrowserMuteFixture()
+        let probe = BindingProbe(
+            bundle: BrowserMuteFixture.chrome,
+            url: "https://meet.google.com/abc-defg-hij",
+            leave: "Leave call",
+            hostTime: { clock.now() }
+        )
+        probe.simulateOwnedFocus = true
+        let application = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Chrome")
+        let release = Clock.ticks(1_000.6)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: application,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: { clock.now() },
+            handler: { event in
+                control.observe(event)
+                if event.state == .unmuted { opened.fulfill() }
+                if event.state == .muted, event.unsafeStartHostTime == release { refined.fulfill() }
+            }
+        )
+        let source = MeetingBrowserSignals(transport: nil, hostTime: { clock.now() })
+        let id = UUID()
+        source.start {}
+        source.receive(42, data: page.event(1, "muted", pinned: true))
+        let initial = source.observeMicrophone(id: id, application: application) { observer.receiveBrowser($0) }
+        observer.start(browser: try XCTUnwrap(initial))
+        probe.configure([42: ("Turn on microphone", 1)])
+        clock.set(1_000.05)
+        let bound = expectation(description: "Confirmed the call window")
+        probe.onRead = { _ in bound.fulfill() }
+        observer.requestPoll()
+        await fulfillment(of: [bound], timeout: 2)
+        clock.set(1_000.15)
+        observer.handleSharedPTT(.key(held: true, timestampNanoseconds: 1_000_100_000_000))
+        source.receive(42, data: page.event(2, "unmuted", pinned: true))
+        await fulfillment(of: [opened], timeout: 2)
+        func offer(_ marker: Float, at time: Double) throws {
+            clock.set(time + 0.02)
+            let buffer = try self.sample(marker: marker, at: time)
+            _ = gate.submit(buffer, deliveryQueue: fixture.deliveryQueue) { sample in
+                if gate.permitsReleasedSample(sample) { writer.enqueue(sample) }
+            }
+        }
+        try offer(0.25, at: 1_000.3)
+        try offer(0.9, at: 1_000.7)
+        XCTAssertEqual(gate.statistics.retainedBuffers, 2)
+        clock.set(1_000.9)
+        source.receive(42, data: page.event(3, "unknown", phase: "ended"))
+        observer.handleSharedPTT(.key(held: false, timestampNanoseconds: 1_000_600_000_000))
+        observer.handleSharedPTT(.key(held: true, timestampNanoseconds: 1_000_850_000_000))
+        await observer.stop()
+        await fulfillment(of: [refined], timeout: 2)
+        source.removeMicrophone(id: id)
+        source.stop()
+        clock.set(1_002)
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        control.finish()
+        await gate.stop()
+        let track = await writer.stop()
+        let samples = try self.readSamples(track, in: fixture.directory)
+        XCTAssertEqual(samples.count, 480)
+        XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.1 })
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
     }
 
     func testManualAndMeetingMuteExcludeRealWriterAndDiagnosticsThenResumeWithoutReplay() async throws {
@@ -1578,6 +1653,237 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertLessThan(samples.max() ?? 1, 0.88)
         XCTAssertEqual(gate.statistics.retainedBuffers, 0)
         XCTAssertEqual(fixture.observations.writerFailures, 0)
+    }
+
+    @MainActor
+    func testMissingChromeConnectorStillRecordsNativeCallTransitionsToDisk() async throws {
+        let fixture = try Fixture(liveClock: true)
+        defer { fixture.removeDirectory() }
+        let root = fixture.directory.appendingPathComponent("no-connector")
+        let source = MeetingBrowserSignals(transport: MeetingBrowserTransport(directory: root.path))
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        let service = MeetingCallObservationService(
+            automaticScheduling: false, browserSignals: source,
+            microphoneFactory: { application, _, onStatus, handler in
+                MeetingModuleMicrophoneObserver(application: application, snapshot: MeetingCommunicationModuleHost.snapshot,
+                                                probe: probe, onStatus: onStatus, handler: handler)
+            },
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        let closed = expectation(description: "Native UI mute closes the writer")
+        let opened = expectation(description: "Native UI unmute restores only new input")
+        let published = BrowserWriterStates([nil, nil, closed, opened])
+        let gate = fixture.gate, writer = fixture.writer
+        let control = MeetingMicrophoneRecordingControl(gate: gate) { published.accept($0) }
+        let observation = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            handler: { control.observe($0) }
+        )
+        try observation.start()
+        func sendMarker(_ marker: Float) async throws -> Bool {
+            try await Task.sleep(for: .milliseconds(40))
+            let now = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time()).seconds
+            let sample = try self.sample(marker: marker, at: now - 0.015)
+            return gate.submit(sample, deliveryQueue: fixture.deliveryQueue) { sample in
+                if gate.permitsReleasedSample(sample) { writer.enqueue(sample) }
+            }
+        }
+        probe.configure([42: ("Turn on microphone", 1)])
+        service.pollOnce()
+        await fulfillment(of: [closed], timeout: 2)
+        let denied = try await sendMarker(0.95)
+        XCTAssertFalse(denied)
+        probe.configure([42: ("Turn off microphone", 1)])
+        service.pollOnce()
+        await fulfillment(of: [opened], timeout: 2)
+        let accepted = try await sendMarker(0.25)
+        XCTAssertTrue(accepted)
+        try await Task.sleep(for: .milliseconds(1050))
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        control.beginFinishing()
+        await observation.stop()
+        await service.shutdown()
+        control.finish()
+        await gate.stop()
+        let track = await writer.stop()
+        let saved = try self.readSamples(track, in: fixture.directory)
+        XCTAssertTrue(saved.contains { abs($0 - 0.25) < 0.02 })
+        XCTAssertFalse(saved.contains { $0 > 0.85 })
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
+        XCTAssertEqual(gate.statistics.retainedBuffers, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    @MainActor
+    func testUnverifiedPageCannotWriteMicrophonePCMWhileTheOriginalWindowIsMuted() async throws {
+        let fixture = try Fixture()
+        defer { fixture.gate.close(); fixture.removeDirectory() }
+        let gate = fixture.gate, clock = fixture.clock, writer = fixture.writer
+        let host: @Sendable () -> UInt64 = { clock.now() }
+        let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { CMClockMakeHostTimeFromSystemUnits(host()).seconds })
+        let page = BrowserMuteFixture(konturRoom: "team/sample-room")
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://team.ktalk.ru/sample-room", leave: "Leave meeting", hostTime: host)
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host) { _ in }
+        let observer = MeetingModuleMicrophoneObserver(
+            application: chrome,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: host,
+            handler: control.observe
+        )
+        let id = UUID()
+        source.start {}
+        let current = source.observeMicrophone(id: id, application: chrome) { observer.receiveBrowser($0) }
+        observer.start(browser: current)
+        func poll(_ label: String? = nil) async {
+            let read = expectation(description: "Synthetic microphone observation")
+            probe.configure(label.map { [42: ($0, 1)] } ?? [:])
+            probe.onRead = { _ in read.fulfill() }
+            observer.requestPoll()
+            await fulfillment(of: [read], timeout: 2)
+            probe.onRead = nil
+        }
+        clock.set(1_000.1)
+        await poll("Turn on microphone")
+        await poll()
+        clock.set(1_000.5)
+        source.receive(42, data: page.event(1, "muted"))
+        await poll()
+        clock.set(1_003)
+        source.receive(42, data: page.event(2, "unmuted"))
+        await poll()
+        clock.set(1_003.1)
+        let privateAudio = try self.sample(marker: 0.95, at: 1_003.05)
+        XCTAssertFalse(gate.submit(privateAudio, deliveryQueue: fixture.deliveryQueue) { writer.enqueue($0) })
+        clock.set(1_003.2)
+        await poll("Turn off microphone")
+        await poll()
+        clock.set(1_003.4)
+        let permitted = try self.sample(marker: 0.25, at: 1_003.35)
+        XCTAssertTrue(gate.submit(permitted, deliveryQueue: fixture.deliveryQueue) { writer.enqueue($0) })
+        clock.set(1_004.6)
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        await observer.stop()
+        source.removeMicrophone(id: id)
+        source.stop()
+        control.finish()
+        await gate.stop()
+        let saved = try self.readSamples(await writer.stop(), in: fixture.directory)
+        XCTAssertEqual(saved.count, 480)
+        XCTAssertEqual(fixture.observations.markers, [0.25])
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
+
+        // AAC can change a short constant sample at its boundaries. Compare with
+        // the same writer given only the admitted interval, never the muted one.
+        let clean = try Fixture()
+        defer { clean.gate.close(); clean.removeDirectory() }
+        clean.clock.set(1_003.2)
+        clean.gate.setAdmitted(true, observedAtHostTime: clean.clock.now())
+        clean.clock.set(1_003.4)
+        let onlySpeech = try self.sample(marker: 0.25, at: 1_003.35)
+        XCTAssertTrue(clean.gate.submit(onlySpeech, deliveryQueue: clean.deliveryQueue) { clean.writer.enqueue($0) })
+        clean.clock.set(1_004.6)
+        clean.gate.checkFreshnessAndDrain()
+        clean.deliveryQueue.sync {}
+        await clean.gate.stop()
+        let reference = try self.readSamples(await clean.writer.stop(), in: clean.directory)
+        XCTAssertEqual(reference.count, 480)
+        XCTAssertTrue(reference.contains { abs($0 - 0.25) < 0.02 })
+        let error = try XCTUnwrap(zip(saved, reference).map { abs($0 - $1) }.max())
+        XCTAssertLessThan(error, 0.001)
+        XCTAssertFalse(saved.contains { abs($0) > 0.85 }, "Private PCM must never reach the recording")
+    }
+
+    /// Only the Chrome envelope and audio samples are fixtures. Run the actual
+    /// service, observation queue, admission fence, file writer and decoder.
+    @MainActor
+    func testPinnedBrowserMuteControlsTheSavedMicrophoneTrack() async throws {
+        for page in [BrowserMuteFixture(), BrowserMuteFixture("yandex-telemost"), BrowserMuteFixture(konturRoom: "team/sample-room")] {
+            let provider = page.provider
+            let fixture = try Fixture(liveClock: true)
+            defer { fixture.removeDirectory() }
+            let gate = fixture.gate, writer = fixture.writer
+            let source = MeetingBrowserSignals(transport: nil)
+            let service = MeetingCallObservationService(
+                automaticScheduling: false,
+                browserSignals: source,
+                keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+            )
+            let opened = expectation(description: "Unmute for \(provider)")
+            let closed = expectation(description: "Mute for \(provider)")
+            let resumed = expectation(description: "Unmute again for \(provider)")
+            let published = BrowserWriterStates([nil, nil, opened, closed, resumed])
+            let control = MeetingMicrophoneRecordingControl(gate: gate) { published.accept($0) }
+            source.start {}
+            source.receive(42, data: page.event(1, "muted", pinned: true))
+            let observation = service.makeMicrophoneObservation(
+                application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+                handler: { control.observe($0) }
+            )
+            try observation.start()
+            XCTAssertEqual(published.states, [.unmuted, .muted], "The mute applies before the audio runtime starts")
+            func offer(_ marker: Float, admitted: Bool) async throws {
+                try await Task.sleep(for: .milliseconds(40))
+                let now = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time()).seconds
+                let sample = try self.sample(marker: marker, at: now - 0.015)
+                let accepted = gate.submit(sample, deliveryQueue: fixture.deliveryQueue) { value in
+                    guard gate.permitsReleasedSample(value) else { return }
+                    writer.enqueue(value)
+                }
+                XCTAssertEqual(accepted, admitted)
+                if admitted {
+                    try await Task.sleep(for: .milliseconds(1050))
+                    gate.checkFreshnessAndDrain()
+                    fixture.deliveryQueue.sync {}
+                }
+            }
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(2, "unmuted"))
+            await fulfillment(of: [opened], timeout: 2)
+            try await offer(0.25, admitted: true)
+            source.receive(42, data: page.event(3, "muted"))
+            await fulfillment(of: [closed], timeout: 2)
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(4, "unknown", phase: "unknown"))
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(5, "unmuted"))
+            await fulfillment(of: [resumed], timeout: 2)
+            try await offer(0.5, admitted: true)
+            control.setManuallyMuted(true)
+            source.receive(42, data: page.event(6, "muted"))
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(7, "unmuted"))
+            try await offer(0.95, admitted: false)
+            control.beginFinishing()
+            await observation.stop()
+            await service.shutdown()
+            control.finish()
+            await gate.stop()
+            let track = await writer.stop()
+            let saved = try self.readSamples(track, in: fixture.directory)
+            XCTAssertEqual(fixture.observations.writerFailures, 0)
+            XCTAssertEqual(fixture.observations.markers, [0.25, 0.5])
+            XCTAssertTrue(saved.contains { abs($0 - 0.25) < 0.02 })
+            XCTAssertTrue(saved.contains { abs($0 - 0.5) < 0.02 })
+            XCTAssertFalse(saved.contains { $0 > 0.85 }, "Muted PCM reached the saved file for \(provider)")
+            XCTAssertEqual(gate.statistics.retainedBuffers, 0)
+        }
+    }
+
+    private final nonisolated class BrowserWriterStates: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [MeetingMicrophoneMuteState] = []
+        private let arrivals: [XCTestExpectation?]
+
+        init(_ arrivals: [XCTestExpectation?]) { self.arrivals = arrivals }
+        var states: [MeetingMicrophoneMuteState] { self.lock.withLock { self.values } }
+        func accept(_ state: MeetingMicrophoneMuteState) {
+            let index = self.lock.withLock { self.values.append(state); return self.values.count - 1 }
+            if index < self.arrivals.count { self.arrivals[index]?.fulfill() }
+        }
     }
 
     func testLatchedTransitionsKeepRecordingWithoutVisibleControlsAndExcludeMuteTail() async throws {
@@ -1862,13 +2168,14 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
 
         init(admissionPolicy: MeetingMicrophonePrivacyGate.Configuration.AdmissionPolicy = .latchedTransitions,
              recordingClockPolicy: Bool = false,
+             liveClock: Bool = false,
              onChunkFinalized: @escaping @Sendable () -> Void = {}) throws {
             self.directory = FileManager.default.temporaryDirectory.appendingPathComponent("FluidVoice-WriterPrivacy-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: false,
                 attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
             let clock = self.clock
             var info = mach_timebase_info_data_t(); mach_timebase_info(&info)
-            let timebase = MeetingTimebaseMetadata(startedHostTime: Clock.ticks(1_000),
+            let timebase = MeetingTimebaseMetadata(startedHostTime: liveClock ? mach_absolute_time() : Clock.ticks(1_000),
                 machTimebaseNumerator: info.numer, machTimebaseDenominator: info.denom, firstPresentationTime: nil,
                 recordingTimePolicy: recordingClockPolicy ? .hostMonotonicV1 : nil)
             let trackID = UUID()
@@ -1876,7 +2183,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
             self.clockContext = context
             let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: admissionPolicy),
                 clockContext: context,
-                hostTime: { clock.now() }, automaticWatchdog: false)
+                hostTime: { liveClock ? mach_absolute_time() : clock.now() }, automaticWatchdog: false)
             self.gate = gate
             let observations = self.observations
             let track = MeetingAudioTrack(id: trackID, kind: .microphone,

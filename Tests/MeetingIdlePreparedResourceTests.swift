@@ -5,6 +5,10 @@ import Foundation
     func warning(_ text: String, source: String) {}
 }
 
+nonisolated enum MeetingSessionFailure {
+    static func diagnosticCode(for error: Error) -> String { "\((error as NSError).code)" }
+}
+
 @MainActor private final class Gate {
     var entered = false
     private var open: Bool

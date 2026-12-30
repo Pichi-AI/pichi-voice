@@ -3,13 +3,13 @@ import CoreGraphics
 
 /// Windows and monitors as the system lists them, without Accessibility. Nil means that the system gave no answer.
 nonisolated enum MeetingVideoScreenReading {
-    static func description(of window: MeetingVideoWindow) -> [[String: Any]]? {
+    static func description(of window: MeetingCallWindow) -> [[String: Any]]? {
         var number = UnsafeRawPointer(bitPattern: UInt(window.windowID))
         guard let numbers = CFArrayCreate(nil, &number, 1, nil) else { return nil }
         return CGWindowListCreateDescriptionFromArray(numbers) as? [[String: Any]]
     }
 
-    static func isOnScreen(_ window: MeetingVideoWindow) -> Bool? {
+    static func isOnScreen(_ window: MeetingCallWindow) -> Bool? {
         self.description(of: window).map { self.isOnScreen(window, in: $0) }
     }
 
@@ -25,7 +25,7 @@ nonisolated enum MeetingVideoScreenReading {
     }
 
     /// The system leaves the flag out for a window that is not on screen.
-    static func isOnScreen(_ window: MeetingVideoWindow, in rows: [[String: Any]]) -> Bool {
+    static func isOnScreen(_ window: MeetingCallWindow, in rows: [[String: Any]]) -> Bool {
         rows.contains { row in
             self.number(kCGWindowNumber, in: row)?.uint32Value == window.windowID
                 && self.number(kCGWindowOwnerPID, in: row)?.int32Value == window.processID && self.isOnScreen(row)

@@ -429,7 +429,7 @@ nonisolated enum MeetingTranscriptExporter {
         let maximumBytes = 750_000
         let maximumTextUnits = 100_000
         let durationSeconds = session.duration
-        let title = session.displayTitle
+        let title = session.titleForProcessing(session.displayTitle)
         guard title.utf16.count <= 200, session.languageCode.utf16.count <= 35,
               session.activeSpeakers.allSatisfy({ $0.displayName.utf16.count <= 200 })
         else { throw PortableExportError.limitExceeded }

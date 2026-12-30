@@ -15,7 +15,7 @@ final class AnalyticsTestOutbox {
         calendar.firstWeekday = 2
         self.database = try AnalyticsDatabase(
             url: self.directory.appendingPathComponent("analytics.sqlite3"),
-            distinctID: "test-install-id",
+            distinctID: UUID().uuidString,
             appVersion: "test",
             osVersion: "macOS 15.6.1",
             calendar: calendar

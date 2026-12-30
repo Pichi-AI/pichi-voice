@@ -21,7 +21,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         for width in stride(from: 201.0, through: 3900, by: 37) {
             for height in stride(from: 151.0, through: 2300, by: 41) {
                 let place = try XCTUnwrap(MeetingVideoCapture.placement(of: .init(width: width, height: height)))
-                XCTAssertTrue(CGRect(origin: .zero, size: MeetingVideoEncoder.pictureSize).contains(place), "\(width)×\(height)")
+                XCTAssertTrue(CGRect(origin: .zero, size: MeetingVideoCapture.pictureSize).contains(place), "\(width)×\(height)")
                 XCTAssertTrue(place.width == 1920 || place.height == 1080, "\(width)×\(height)")
                 for edge in [place.minX, place.minY, place.width, place.height] { XCTAssertEqual(edge.remainder(dividingBy: 2), 0, "\(width)×\(height)") }
                 let scale = min(1920 / width, 1080 / height)
@@ -39,13 +39,11 @@ final class MeetingVideoCaptureTests: XCTestCase {
         for window in empty { XCTAssertNil(MeetingVideoCapture.placement(of: window), "\(window)") }
     }
 
-    // MARK: - The system's capture
-
     func testOnlyTheGivenWindowOfItsOwnerIsCaptured() {
         let window = MeetingVideoWindowFixture.window
         let others = [
-            MeetingVideoWindow(windowID: 8, processID: window.processID, bundleIdentifier: window.bundleIdentifier),
-            MeetingVideoWindow(windowID: window.windowID, processID: 43, bundleIdentifier: window.bundleIdentifier),
+            MeetingCallWindow(windowID: 8, processID: window.processID, bundleIdentifier: window.bundleIdentifier),
+            MeetingCallWindow(windowID: window.windowID, processID: 43, bundleIdentifier: window.bundleIdentifier),
         ]
         let missing = SystemCapture(windows: others)
         XCTAssertEqual(missing.events, ["failed -3815"])
@@ -60,8 +58,8 @@ final class MeetingVideoCaptureTests: XCTestCase {
     func testAWindowIsFoundWhateverItsBundleIdentifier() {
         let window = MeetingVideoWindowFixture.window
         for (listed, asked) in [("", window.bundleIdentifier), (window.bundleIdentifier, "")] {
-            let found = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: listed)
-            let wanted = MeetingVideoWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: asked)
+            let found = MeetingCallWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: listed)
+            let wanted = MeetingCallWindow(windowID: window.windowID, processID: window.processID, bundleIdentifier: asked)
             let capture = SystemCapture(of: .window(wanted), windows: [found])
             XCTAssertEqual(capture.events, ["started"])
             XCTAssertEqual(capture.system.opened, [found])
@@ -86,6 +84,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         XCTAssertFalse(configuration.capturesAudio)
         XCTAssertFalse(configuration.captureMicrophone)
         XCTAssertFalse(configuration.showsCursor)
+        XCTAssertFalse(configuration.includeChildWindows)
     }
 
     func testOnlyNewWholePicturesArrive() throws {
@@ -285,7 +284,7 @@ private final class SystemCapture {
 
     init(
         of source: MeetingVideoSource = .window(MeetingVideoWindowFixture.window),
-        windows: [MeetingVideoWindow] = [MeetingVideoWindowFixture.window],
+        windows: [MeetingCallWindow] = [MeetingVideoWindowFixture.window],
         displays: [UInt32] = [],
         programs: [MeetingVideoSystemProgram] = [MeetingVideoWindowFixture.callProgram],
         size: CGSize = .init(width: 1920, height: 1080),
@@ -364,9 +363,9 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
 
     private let lock = NSLock()
     private let size: CGSize
-    private var known: [MeetingVideoWindow]
+    private var known: [MeetingCallWindow]
     private var streams: [Stream] = []
-    private var made: [MeetingVideoWindow] = []
+    private var made: [MeetingCallWindow] = []
     private var knownDisplays: [UInt32]
     private var programs: [MeetingVideoSystemProgram]
     private var madeOfDisplays: [(displayID: UInt32, hidden: [MeetingVideoSystemProgram])] = []
@@ -383,7 +382,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
     var onStop: @Sendable () -> Void = {}
 
     init(
-        windows: [MeetingVideoWindow] = [],
+        windows: [MeetingCallWindow] = [],
         displays: [UInt32] = [],
         programs: [MeetingVideoSystemProgram] = [],
         size: CGSize = .init(width: 1920, height: 1080)
@@ -394,7 +393,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
         self.size = size
     }
 
-    var opened: [MeetingVideoWindow] { self.lock.withLock { self.made } }
+    var opened: [MeetingCallWindow] { self.lock.withLock { self.made } }
     var openedDisplays: [UInt32] { self.lock.withLock { self.madeOfDisplays.map(\.displayID) } }
     var hidden: [[MeetingVideoSystemProgram]] { self.lock.withLock { self.madeOfDisplays.map(\.hidden) } }
     var configurations: [SCStreamConfiguration] { self.lock.withLock { self.asked } }
@@ -409,7 +408,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
         }
     }
 
-    func show(_ windows: [MeetingVideoWindow]) { self.lock.withLock { self.known = windows } }
+    func show(_ windows: [MeetingCallWindow]) { self.lock.withLock { self.known = windows } }
     func show(displays: [UInt32]) { self.lock.withLock { self.knownDisplays = displays } }
 
     private func content() -> MeetingVideoSystemContent {
@@ -417,7 +416,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
         return .init(windows: windows.map(self.window), displays: displays.map(self.display), programs: programs)
     }
 
-    private func window(_ window: MeetingVideoWindow) -> MeetingVideoSystemWindow {
+    private func window(_ window: MeetingCallWindow) -> MeetingVideoSystemWindow {
         .init(window: window, size: self.size) { configuration, output in
             try self.makeStream(configuration, output) { self.made.append(window) }
         }
@@ -514,5 +513,32 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
             )
         }
         return try XCTUnwrap(sample)
+    }
+}
+
+nonisolated enum VideoFrames {
+    typealias Color = (red: UInt8, green: UInt8, blue: UInt8)
+
+    /// The BT.709 values of the color, saying that they are, as the system's capture does.
+    static func buffer(_ color: Color, width: Int, height: Int) throws -> CVPixelBuffer {
+        var created: CVPixelBuffer?
+        let format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        CVPixelBufferCreate(nil, width, height, format, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &created)
+        let buffer = try XCTUnwrap(created)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let red = Double(color.red) / 255, green = Double(color.green) / 255, blue = Double(color.blue) / 255
+        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        let y = UInt8((16 + 219 * luma).rounded())
+        let cb = UInt8((128 + 224 * (blue - luma) / 1.8556).rounded()), cr = UInt8((128 + 224 * (red - luma) / 1.5748).rounded())
+        memset(CVPixelBufferGetBaseAddressOfPlane(buffer, 0), Int32(y), CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) * height)
+        var pattern = [cb, cr, cb, cr]
+        memset_pattern4(try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 1)), &pattern, CVPixelBufferGetBytesPerRowOfPlane(buffer, 1) * height / 2)
+        for (key, value) in [
+            (kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2),
+            (kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2),
+            (kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+        ] { CVBufferSetAttachment(buffer, key, value, .shouldPropagate) }
+        return buffer
     }
 }

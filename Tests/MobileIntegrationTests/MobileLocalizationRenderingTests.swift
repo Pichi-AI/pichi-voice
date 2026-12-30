@@ -87,6 +87,18 @@ final class MobileLocalizationRenderingTests: XCTestCase {
         XCTAssertTrue(session.hasDistinctMobileTitle)
     }
 
+    func testStoppingListEntryDoesNotSayStillRecordingOrAlreadySaved() {
+        var session = locationSession()
+        session.state = .stopping
+        XCTAssertEqual(MobileMeetingStatus.listed(session, isWaiting: false), "Finishing recording…")
+        XCTAssertEqual(AppLocalization.text("Finishing recording…", language: .russian, bundle: .main), "Завершение записи…")
+        XCTAssertEqual(MobileMeetingStatus.listed(session, isWaiting: true), "Waiting")
+        session.state = .recording
+        XCTAssertEqual(MobileMeetingStatus.listed(session, isWaiting: false), "Recording")
+        session.state = .completed
+        XCTAssertNil(MobileMeetingStatus.listed(session, isWaiting: false))
+    }
+
     func testFinishedRecordingWarnsAboutAudioWithoutText() throws {
         var session = locationSession()
         session.transcriptIsComplete = false

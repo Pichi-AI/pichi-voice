@@ -109,8 +109,20 @@
         await awaitEntry(server)
         check(waiting.meetingSessionCoordinator.restores == 1 && waiting.recordingActivity?.resumes == 1,
               "A recording reaches the Lock Screen while publication still waits for the server")
+        check(waiting.idleUpdates == 0, "The last check runs after account activation")
         server.open()
         await operation.value
+        check(waiting.idleUpdates == 1, "A readmitted profile reevaluates idle models exactly once")
+
+        let obsolete = MobileRestorationProbe(), changing = Gate()
+        obsolete.cloudPublicationActivation?.gate = changing
+        let duringActivation = Task { await obsolete.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(changing)
+        PrivateProfileStorage.conceal(generation: UUID())
+        PrivateProfileStorage.select(b)
+        changing.open()
+        await duringActivation.value
+        check(obsolete.idleUpdates == 0, "An old profile cannot prepare models after the new one is selected")
 
         PrivateProfileStorage.select(a)
         let replaced = MobileRestorationProbe(), restoring = Gate()
@@ -128,7 +140,7 @@
         let locked = MobileRestorationProbe()
         locked.cloudPublication?.opens = false
         await locked.restorePrivateSourcesAfterCommit()
-        check(locked.meetingSessionCoordinator.restores == 0 && locked.recordingActivity?.resumes == 0,
+        check(locked.meetingSessionCoordinator.restores == 0 && locked.recordingActivity?.resumes == 0 && locked.idleUpdates == 0,
               "A missing recording key keeps mobile private sources closed")
     }
 

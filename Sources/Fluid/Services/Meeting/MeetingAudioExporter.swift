@@ -1,12 +1,13 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-/// One portable AAC/M4A file. Platforms own destination selection and presentation.
+/// One portable AAC mix, optionally with a completed window capture. Platforms own destination selection and presentation.
 nonisolated enum MeetingAudioExporter {
     private static let publicationLock = NSLock()
 
     static func export(
         of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
+        window: (timing: RecordingShareMovie, source: URL)? = nil,
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
         validatePublication: @escaping @Sendable () throws -> Void = {}
     ) async throws -> URL {
@@ -16,8 +17,14 @@ nonisolated enum MeetingAudioExporter {
         let worker = Task.detached(priority: .utility) {
             let accessing = destinationFolder.startAccessingSecurityScopedResource()
             defer { if accessing { destinationFolder.stopAccessingSecurityScopedResource() } }
-            return try await stageExport(of: session, from: sourceDirectory, into: destinationFolder,
-                                         copyItem: copyItem, validatePublication: validatePublication)
+            return try await stageExport(
+                of: session,
+                from: sourceDirectory,
+                into: destinationFolder,
+                window: window,
+                copyItem: copyItem,
+                validatePublication: validatePublication
+            )
         }
         // A synchronous copy may not be interruptible. Always join worker retirement and cleanup.
         return try await withTaskCancellationHandler {
@@ -56,6 +63,7 @@ nonisolated enum MeetingAudioExporter {
 
     private static func stageExport(
         of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
+        window: (timing: RecordingShareMovie, source: URL)?,
         copyItem: (URL, URL) throws -> Void,
         validatePublication: () throws -> Void
     ) async throws -> URL {
@@ -67,22 +75,66 @@ nonisolated enum MeetingAudioExporter {
         defer { try? manager.removeItem(at: staging) }
         let composition = AVMutableComposition()
         let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
+        try await compose(audibleTracks(of: session), from: sourceDirectory, into: composition, origin: origin,
+                          useHostClock: session.timebase.recordingTimePolicy == .hostMonotonicV1,
+                          staging: staging, copyItem: copyItem)
+        let encoded = staging.appendingPathComponent(window == nil ? "audio.m4a" : "video.mp4")
+        let mix = mix(of: composition.tracks)
+        if let window {
+            try validatePublication()
+            try await window.timing.export(movie: window.source, composition: composition, mix: mix, to: encoded)
+        } else {
+            guard let encoder = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            encoder.audioMix = mix
+            encoder.shouldOptimizeForNetworkUse = true
+            try Task.checkCancellation()
+            // The native async API cancels its encoder and waits for the terminal callback.
+            try await encoder.export(to: encoded, as: .m4a)
+        }
+        try Task.checkCancellation()
+        try validatePublication()
+        try Task.checkCancellation()
+        // Only final publication is serialized. Concurrent encoders use distinct private staging.
+        return try publicationLock.withLock {
+            try validatePublication()
+            try Task.checkCancellation()
+            let baseName = sanitizedExportName(session.displayTitle)
+            while true {
+                let name = uniqueExportName(baseName, suffix: "." + encoded.pathExtension, in: destinationFolder, fileManager: manager)
+                let destination = destinationFolder.appendingPathComponent(name)
+                do {
+                    // Successful move is the commit point. Late cancellation preserves output.
+                    try manager.moveItem(at: encoded, to: destination)
+                    return destination
+                } catch CocoaError.fileWriteFileExists { try Task.checkCancellation() }
+            }
+        }
+    }
+
+    /// Screen captures own their closed source directory until finalization. Ordinary exports
+    /// keep their private snapshot because the user may concurrently remove the meeting.
+    static func compose(
+        _ audioTracks: [MeetingAudioTrack], from sourceDirectory: URL, into composition: AVMutableComposition,
+        origin: Double, useHostClock: Bool?, staging: URL?, copyItem: (URL, URL) throws -> Void
+    ) async throws {
         guard origin.isFinite else { throw CocoaError(.fileReadCorruptFile) }
         var inserted = false, copies: [URL: URL] = [:]
-        for track in audibleTracks(of: session) {
+        for track in audioTracks {
             guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw CocoaError(.fileReadCorruptFile) }
             var previousEnd = CMTime.zero
             for chunk in track.chunks.sorted(by: { $0.presentationStart < $1.presentationStart })
                 where chunk.finalizationState == .finalized && chunk.byteCount > 0 {
                 try Task.checkCancellation()
-                let hostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
+                let hostClock = useHostClock ?? (chunk.clockMapping != nil)
                 guard let sound = sound(of: chunk, hostClock: hostClock), chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
                       chunk.presentationEnd > chunk.presentationStart else { throw CocoaError(.fileReadCorruptFile) }
                 let source = try MeetingChunkPathConfinement.containedURL(sessionDirectory: sourceDirectory, relativePath: sound.path)
-                let local = copies[source] ?? staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+                let local = copies[source] ?? staging?.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension) ?? source
                 // Retain a private snapshot so deletion cannot produce a successful partial export.
-                if copies.updateValue(local, forKey: source) == nil { try copyItem(source, local) }
+                if staging != nil, copies.updateValue(local, forKey: source) == nil { try copyItem(source, local) }
                 try Task.checkCancellation()
                 let asset = AVURLAsset(url: local)
                 let tracks = try await withTaskCancellationHandler {
@@ -121,33 +173,6 @@ nonisolated enum MeetingAudioExporter {
             }
         }
         guard inserted, composition.duration > .zero else { throw CocoaError(.fileNoSuchFile) }
-        let encoded = staging.appendingPathComponent("audio.m4a")
-        guard let encoder = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        encoder.audioMix = mix(of: composition.tracks)
-        encoder.shouldOptimizeForNetworkUse = true
-        try Task.checkCancellation()
-        // The native async API cancels its encoder and waits for the terminal callback.
-        try await encoder.export(to: encoded, as: .m4a)
-        try Task.checkCancellation()
-        try validatePublication()
-        try Task.checkCancellation()
-        // Only final publication is serialized. Concurrent encoders use distinct private staging.
-        return try publicationLock.withLock {
-            try validatePublication()
-            try Task.checkCancellation()
-            let baseName = sanitizedExportName(session.displayTitle)
-            while true {
-                let name = uniqueExportName(baseName, in: destinationFolder, fileManager: manager)
-                let destination = destinationFolder.appendingPathComponent(name)
-                do {
-                    // Successful move is the commit point. Late cancellation preserves output.
-                    try manager.moveItem(at: encoded, to: destination)
-                    return destination
-                } catch CocoaError.fileWriteFileExists { try Task.checkCancellation() }
-            }
-        }
     }
 
     /// Whole samples of the recorded file. The encoder drops tens of milliseconds at a joint that is off by a nanosecond.
@@ -205,12 +230,12 @@ nonisolated enum MeetingAudioExporter {
         return sanitized.isEmpty ? AppLocalization.text("Meeting") : sanitized
     }
 
-    private static func uniqueExportName(_ baseName: String, in folder: URL, fileManager: FileManager) -> String {
-        var candidate = baseName + ".m4a"
-        var suffix = 2
+    private static func uniqueExportName(_ baseName: String, suffix: String, in folder: URL, fileManager: FileManager) -> String {
+        var candidate = baseName + suffix
+        var number = 2
         while fileManager.fileExists(atPath: folder.appendingPathComponent(candidate).path) {
-            candidate = "\(baseName) \(suffix).m4a"
-            suffix += 1
+            candidate = "\(baseName) \(number)" + suffix
+            number += 1
         }
         return candidate
     }

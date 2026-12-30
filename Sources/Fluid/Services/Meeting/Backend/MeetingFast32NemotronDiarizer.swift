@@ -385,9 +385,11 @@ nonisolated struct MeetingFast32SpeakerIntervals: Codable, Sendable {
         self.frames = try container.decode(Int.self, forKey: .frames)
     }
 
+    #if arch(arm64)
     mutating func append(_ chunks: [Nemotron3ChunkResult]) throws {
         for chunk in chunks { try self.append(probabilities: chunk.probabilities, frameCount: chunk.frameCount) }
     }
+    #endif
 
     mutating func append(probabilities: [Float], frameCount: Int) throws {
         guard frameCount >= 0, frameCount <= 4_096,

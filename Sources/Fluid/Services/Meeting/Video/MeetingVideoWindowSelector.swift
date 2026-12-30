@@ -1,13 +1,20 @@
 import Foundation
 import PichiCallObservation
 
-nonisolated struct MeetingVideoWindow: Equatable {
+nonisolated struct MeetingCallWindow: Equatable {
     let windowID: UInt32
     let processID: Int32
     let bundleIdentifier: String
 
     /// The system's window list has no bundle identifier, and looking it up can fail.
     func isSameWindow(as other: Self) -> Bool { self.windowID == other.windowID && self.processID == other.processID }
+}
+
+nonisolated extension MeetingCommunicationModuleSnapshot {
+    var callWindowVideoApplications: [String] {
+        self.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor)
+            .filter { !$0.nativeBundleIdentifiers.isEmpty }.map(\.displayName)
+    }
 }
 
 nonisolated enum MeetingVideoWindowStatus: Equatable {
@@ -37,7 +44,7 @@ nonisolated struct MeetingVideoWindowSelector {
         self.modules = modules
     }
 
-    var window: MeetingVideoWindow? {
+    var window: MeetingCallWindow? {
         if case let .source(.window(window)) = self.status { window } else { nil }
     }
 
@@ -138,11 +145,11 @@ nonisolated struct MeetingVideoWindowSelector {
             && self.allows(row.evidence.moduleID, row.snapshot.bundleIdentifier)
     }
 
-    private static func window(of row: MeetingCommunicationObservation) -> MeetingVideoWindow {
+    private static func window(of row: MeetingCommunicationObservation) -> MeetingCallWindow {
         .init(windowID: row.snapshot.windowID, processID: row.snapshot.processID, bundleIdentifier: row.snapshot.bundleIdentifier)
     }
 
-    private static func shows(_ window: MeetingVideoWindow, _ row: MeetingCommunicationObservation) -> Bool {
+    private static func shows(_ window: MeetingCallWindow, _ row: MeetingCommunicationObservation) -> Bool {
         self.window(of: row) == window
     }
 }

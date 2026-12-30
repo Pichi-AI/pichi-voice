@@ -30,6 +30,55 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Grows with every jump to another moment.
     private(set) var seekRevision = 0
     private(set) var player: AVPlayer?
+    #if os(macOS)
+    @Published private(set) var windowVideo: MeetingWindowMovie.Status?
+
+    /// A self-contained movie uses native controls and stays paused until the user presses Play.
+    func prepareScreenRecording(in session: MeetingSession) async throws {
+        self.stop()
+        let requestID = self.requestID
+        guard session.isScreenRecording == true, PrivateProfileStorage.isReadable(self.profile) else {
+            throw MeetingSegmentPlaybackError.unavailable
+        }
+        let reading = MeetingAudioReading(session.id)
+        defer { withExtendedLifetime(reading) {} }
+        guard let source = try await self.store.loadExistingSource(id: session.id, expectedOwnership: session.profileOwnership ?? .guest),
+              source.session.id == session.id, source.session.isScreenRecording == true,
+              source.session.audioStorageMode == .retainedFiles, !source.session.isLocalContentConcealed,
+              source.session.requiresEncryptedPersistence != true else { throw MeetingSegmentPlaybackError.unavailable }
+        let url = try MeetingScreenHistory.movie(in: source.directory)
+        let asset = MeetingScreenHistory.asset(at: url)
+        guard try await asset.load(.isPlayable), try await !asset.loadTracks(withMediaType: .video).isEmpty else {
+            throw MeetingSegmentPlaybackError.unavailable
+        }
+        try Task.checkCancellation()
+        guard requestID == self.requestID, PrivateProfileStorage.isReadable(self.profile) else { throw CancellationError() }
+        self.reading = reading
+        self.activeSessionID = session.id
+        self.activeOwnership = session.profileOwnership
+        self.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        self.windowVideo = .completed
+    }
+
+    func hasWindowVideo(in session: MeetingSession) async -> Bool {
+        guard PrivateProfileStorage.isReadable(self.profile), session.audioStorageMode == .retainedFiles,
+              session.requiresEncryptedPersistence != true, session.maskSavedVoices != true,
+              session.piiRedactionEnabled != true, session.retention.meetingDeletedAt == nil else { return false }
+        let lease = MeetingAudioReading(session.id)
+        defer { withExtendedLifetime(lease) {} }
+        guard let directory = try? await store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        else { return false }
+        let available = await MeetingWindowMovie.exists(in: directory)
+        return available && !Task.isCancelled && PrivateProfileStorage.isReadable(self.profile)
+    }
+
+    func playWindowVideo(in session: MeetingSession, places: [MeetingSegmentPlaybackPlan.Place]) {
+        guard session.retention.audioDeletedAt == nil, let track = MeetingAudioExporter.audibleTracks(of: session).first else { return }
+        // A recording with no recognized words still has a transport.
+        let timeline = places.isEmpty ? [.init(segmentID: session.id, start: 0)] : places
+        self.play(session: session, trackID: track.id, places: timeline, from: .init(position: 0))
+    }
+    #endif
     private var loadTask: Task<Void, Never>?
     private var waveTask: Task<Void, Never>?
     private var wordTask: Task<Void, Never>?
@@ -265,13 +314,23 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     }
                     sound = try await Self.paragraph(of: session, segment: segment, directory: directory)
                 }
+                #if os(macOS)
+                var video: MeetingWindowMovie.Status?
+                if session.audioStorageMode == .retainedFiles, session.requiresEncryptedPersistence != true,
+                   session.retention.audioDeletedAt == nil, !session.isLocalContentConcealed {
+                    video = await MeetingWindowMovie.attach(in: directory, to: sound.composition, stretches: sound.stretches)
+                }
+                #endif
                 try Task.checkCancellation()
-                guard let self, self.requestID == requestID else { return }
+                guard let self, self.requestID == requestID, PrivateProfileStorage.isReadable(self.profile) else { return }
                 defer { self.loadTask = nil }
                 let item = AVPlayerItem(asset: sound.composition)
                 item.audioMix = sound.mix
                 let player = AVPlayer(playerItem: item)
                 self.player = player
+                #if os(macOS)
+                self.windowVideo = video
+                #endif
                 self.stretches = sound.stretches
                 self.soundTracks = sound.tracks
                 // The end of a recording whose last sound is gone stays on the slider.
@@ -331,8 +390,13 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 // A call, Siri or unplugged headphones pause the player without anybody asking for it here.
                 self.pauseObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
                     Task { @MainActor [weak self] in
-                        guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
-                              let player = self.player, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
+                        guard let self, self.requestID == requestID, let player = self.player else { return }
+                        // While the page shows a pause, nothing may sound.
+                        guard self.progress.isPlaying else {
+                            if player.rate != 0 { player.pause() }
+                            return
+                        }
+                        guard !self.isSeeking, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
                         self.keepMoment()
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
@@ -519,6 +583,9 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.failureObserver = nil
         self.player?.replaceCurrentItem(with: nil)
         self.player = nil
+        #if os(macOS)
+        self.windowVideo = nil
+        #endif
         self.reading = nil
         self.activeSegmentID = nil
         self.activeSegmentIDs = []

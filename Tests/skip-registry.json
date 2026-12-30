@@ -73,6 +73,10 @@
    "layer": "L4-hardware-or-manual",
    "reason": "Opt-in read-only live Core Audio ownership probe"
   },
+  "FluidDictationIntegrationTests/MeetingInputLiveAcceptanceTests/testLiveDetectorPromptEvents()": {
+   "layer": "L4-hardware-or-manual",
+   "reason": "Opt-in observation of live input owners and call windows. Requires a controlled local session."
+  },
   "FluidDictationIntegrationTests/MeetingBrowserAudioHardwareTests/testSelectedBrowserSpeechIsSavedInApplicationTrackWhenEnabled()": {
    "layer": "L4-hardware-or-manual",
    "reason": "Set PICHI_BROWSER_CAPTURE_CONSENT=1 and explicit target/root/run ID for browser capture."
@@ -188,10 +192,6 @@
   "FluidDictationIntegrationTests/MeetingTranscriptAssemblerTests/testOptInSavedMeetingReadingCoverage()": {
    "layer": "manual-private-data",
    "reason": "Set PICHI_SPEAKER_AUDIT_ROOT to an authorized read-only metadata snapshot"
-  },
-  "FluidDictationIntegrationTests/MeetingVideoEncoderTests/testRateSettlesUnderItsCeiling()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "This Mac has no hardware HEVC encoder, and only that one has a hard limit of the rate"
   },
   "FluidDictationIntegrationTests/MobileRegisteredModelInferenceTests/testDefaultEightSecondSpeakerWindowsForAllRegisteredModels()": {
    "layer": "L3-real-model",

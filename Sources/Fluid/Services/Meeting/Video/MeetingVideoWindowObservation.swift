@@ -12,14 +12,14 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var reader: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.callWindow
     var clearReader: @Sendable () -> Void = { MeetingCommunicationAXProbe.callWindow.invalidate() }
     var runningOwners: @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners
-    var windowExists: @Sendable (MeetingVideoWindow) -> Bool? = Self.windowExists
-    var isOnScreen: @Sendable (MeetingVideoWindow) -> Bool? = MeetingVideoScreenReading.isOnScreen
+    var windowExists: @Sendable (MeetingCallWindow) -> Bool? = Self.windowExists
+    var isOnScreen: @Sendable (MeetingCallWindow) -> Bool? = MeetingVideoScreenReading.isOnScreen
     var listWindows: @Sendable () -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows
     var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
 
     /// Nil when the system gave no answer. A list request for one window omits minimized and hidden windows, a description does not.
-    static func windowExists(_ window: MeetingVideoWindow) -> Bool? {
+    static func windowExists(_ window: MeetingCallWindow) -> Bool? {
         guard let rows = MeetingVideoScreenReading.description(of: window) else { return nil }
         return rows.contains { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == window.processID }
     }

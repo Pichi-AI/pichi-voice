@@ -73,6 +73,7 @@ final nonisolated class MeetingMuteControlLocator {
         var nodesRemaining = 480
 
         mutating func value(_ element: AXUIElement, _ attribute: String) throws -> CFTypeRef? {
+            try Task.checkCancellation()
             guard self.attributesRemaining > 0, ContinuousClock.now < self.deadline else { throw ReadFailure.budget }
             self.attributesRemaining -= 1
             _ = AXUIElementSetMessagingTimeout(element, Self.timeout)
@@ -115,6 +116,7 @@ final nonisolated class MeetingMuteControlLocator {
         }
 
         mutating func visit() throws {
+            try Task.checkCancellation()
             guard self.nodesRemaining > 0, ContinuousClock.now < self.deadline else { throw ReadFailure.budget }
             self.nodesRemaining -= 1
         }

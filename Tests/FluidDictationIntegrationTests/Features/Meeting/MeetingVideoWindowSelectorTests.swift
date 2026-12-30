@@ -136,6 +136,12 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         }
     }
 
+    func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom"])
+        XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
+        XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
+    }
+
     func testMissingAccessibilityIsItsOwnState() throws {
         var selector = try self.selector()
         selector.accept(.accessibilityDenied)
@@ -154,21 +160,21 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
 nonisolated enum MeetingVideoWindowFixture {
     static let calls = "com.example.calls", other = "com.example.other", silent = "com.example.silent", browser = "com.example.browser"
-    static let window = MeetingVideoWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
+    static let window = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
 
     static let frameTitle = "Example frame"
-    static let shared = MeetingVideoWindow(windowID: 90, processID: 77, bundleIdentifier: "com.example.notes")
+    static let shared = MeetingCallWindow(windowID: 90, processID: 77, bundleIdentifier: "com.example.notes")
     static let monitor = MeetingVideoMonitor(displayID: 1, frame: .init(x: 0, y: 0, width: 1920, height: 1080))
     static let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: calls))
     static let callProgram = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: calls)
 
     static func frame(_ area: CGRect = monitor.frame, processID: Int32 = 42) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: 91, processID: processID, bundleIdentifier: calls)
+        let window = MeetingCallWindow(windowID: 91, processID: processID, bundleIdentifier: calls)
         return .init(window: window, layer: 96, frame: area, title: Self.frameTitle, isOnScreen: true)
     }
 
     static func sharedRow(_ area: CGRect, bundle: String = shared.bundleIdentifier) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: Self.shared.windowID, processID: Self.shared.processID, bundleIdentifier: bundle)
+        let window = MeetingCallWindow(windowID: Self.shared.windowID, processID: Self.shared.processID, bundleIdentifier: bundle)
         return .init(window: window, layer: 0, frame: area, title: nil, isOnScreen: true)
     }
 

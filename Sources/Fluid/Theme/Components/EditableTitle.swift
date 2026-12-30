@@ -37,25 +37,39 @@ private struct EditableTitleModifier: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if self.editing {
-                TextField("Name", text: self.$draft)
-                    .textFieldStyle(.plain)
-                    .font(self.editorFont)
-                    .focused(self.$focused)
+                if let keptDraft {
+                    MeetingTitleInput(
+                        text: self.$draft,
+                        owner: keptDraft,
+                        resumed: keptDraft.field(for: self.identity)?.isTyped == true,
+                        submit: self.commit,
+                        cancel: self.cancel
+                    )
                     .padding(.horizontal, 6)
-                    .frame(minHeight: max(self.restingHeight, 24))
-                    .fluidFieldChrome(isFocused: self.focused, padding: 0)
+                    .frame(height: max(self.restingHeight, 36))
+                    .fluidFieldChrome(isFocused: true, padding: 0)
                     .accessibilityLabel("Rename \(self.title)")
-                    .onSubmit(self.commit)
-                    .onKeyPress(.escape) {
-                        self.cancel()
-                        return .handled
-                    }
-                    .task {
-                        // Wait until the native field is mounted before requesting focus.
-                        await Task.yield()
-                        guard self.editing else { return }
-                        self.focused = true
-                    }
+                } else {
+                    TextField("Name", text: self.$draft)
+                        .textFieldStyle(.plain)
+                        .onSubmit(self.commit)
+                        .font(self.editorFont)
+                        .focused(self.$focused)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: max(self.restingHeight, 24))
+                        .fluidFieldChrome(isFocused: self.focused, padding: 0)
+                        .accessibilityLabel("Rename \(self.title)")
+                        .onKeyPress(.escape) {
+                            self.cancel()
+                            return .handled
+                        }
+                        .task {
+                            // Wait until the native field is mounted before requesting focus.
+                            await Task.yield()
+                            guard !Task.isCancelled, self.editing else { return }
+                            self.focused = true
+                        }
+                }
             } else {
                 if self.singleClickEnabled {
                     HStack(alignment: .center, spacing: 8) {
@@ -102,8 +116,13 @@ private struct EditableTitleModifier: ViewModifier {
         .onChange(of: self.enabled && self.isEnabled) { _, enabled in
             if !enabled { self.cancel() }
         }
-        .modifier(EditableTitleDraftKeeper(id: self.identity, title: self.title, enabled: self.enabled && self.isEnabled,
-                                           editing: self.$editing, draft: self.$draft, focused: self.focused))
+        .modifier(EditableTitleDraftKeeper(
+            id: self.identity,
+            title: self.title,
+            enabled: self.enabled && self.isEnabled,
+            editing: self.$editing,
+            draft: self.$draft
+        ))
     }
 
     private var renameHelp: String {

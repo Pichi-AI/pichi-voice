@@ -49,7 +49,7 @@ final class MeetingVideoScreenReadingTests: XCTestCase {
     }
 
     func testOnlyTheSameWindowOfTheSameProcessIsOnScreen() {
-        let window = MeetingVideoWindow(windowID: 7, processID: 42, bundleIdentifier: "")
+        let window = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: "")
         let answers: [([[String: Any]], Bool)] = [
             ([self.row()], true),
             ([], false),
@@ -89,7 +89,7 @@ final class MeetingVideoScreenReadingTests: XCTestCase {
         XCTAssertEqual(Set(monitors.map(\.displayID)).count, monitors.count)
     }
 
-    private func identity(_ window: NSWindow) throws -> MeetingVideoWindow {
+    private func identity(_ window: NSWindow) throws -> MeetingCallWindow {
         try .init(
             windowID: XCTUnwrap(UInt32(exactly: window.windowNumber)),
             processID: ProcessInfo.processInfo.processIdentifier,

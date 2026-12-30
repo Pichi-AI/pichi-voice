@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum MeetingVideoSource: Equatable {
-    case window(MeetingVideoWindow)
+    case window(MeetingCallWindow)
     case display(MeetingVideoDisplay)
 }
 

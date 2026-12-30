@@ -471,7 +471,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
         defer { host.close() }
         await host.settle()
-        try host.type("Budget call", into: try await self.openTitleField(showing: session.displayTitle, in: host))
+        try await self.openTitleField(showing: session.displayTitle, in: host, replacingWith: "Budget call")
         host.pressReturn()
         await host.settle(timeout: 1) { !renamed.isEmpty }
         XCTAssertEqual(renamed, ["Budget call"])
@@ -506,6 +506,60 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
     }
 
+    func testRoomVideoWarnsThatCallMuteDoesNotControlTheMicrophone() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let mic = MeetingMicrophoneIdentity(captureDeviceID: "mic", displayName: "Synthetic")
+        var draft = MeetingTranscriptionSetupDraft(settings: settings)
+        draft.mode = .inRoom
+        draft.chooseMicrophone(mic)
+        let video = MeetingVideoWindow(
+            id: 55,
+            processID: 42,
+            bundleID: "synthetic.browser",
+            application: "Browser",
+            title: "Call",
+            generation: PrivateProfileStorage.current.generation,
+            screenSelection: .window(startedMicros: 33)
+        )
+        let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+        let canvas = MeetingTranscriptionCanvas(
+            setupDraft: .constant(draft),
+            windowVideo: .constant(video),
+            state: .setup(isStarting: false, recentSession: nil),
+            applications: [],
+            microphones: [.init(identity: mic)],
+            readiness: .checking,
+            errorMessage: nil,
+            notes: notes,
+            onStart: { XCTFail("No automatic start") },
+            onStop: {},
+            onRetrySession: { _ in },
+            onRevealAudio: { _ in },
+            onRecordAgain: { _ in },
+            onCopyTranscript: { _, _ in true },
+            onExportTranscript: { _, _, _ in },
+            onReassignSegments: { _, _, _ in },
+            onNameUnknownSegment: { _, _, _ in },
+            onUndoCorrection: { _ in false },
+            onRenameSession: { _, _ in },
+            onAssignSpeakers: { _, _ in nil },
+            canUndoCorrection: { _ in false },
+            isQuiescent: true,
+            onRepairSetup: {},
+            isRetrying: false,
+            onCloseSelection: nil
+        )
+        let host = PichiMeetingUIHost(canvas, size: NSSize(width: 550, height: 840))
+        defer { host.close() }
+        let warned = await host.settle(timeout: 3) {
+            AccessibilityTree.element("meeting.setup.independentMicrophone", under: host.view) != nil
+        }
+        XCTAssertTrue(warned, host.dump())
+    }
+
     func testLastMeetingKeepsTwoHourDurationVisible() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
@@ -531,6 +585,126 @@ final class PichiMeetingCanvasUITests: XCTestCase {
 
     /// Saving, transcription and the result replace each other while a person types the meeting's name. The field
     /// stays open with its text and its cursor, also when a page locks the title for a moment.
+    func testMeetingTitleOwnsItsEditorAndEscapeDoesNotReopenADiscardedDraft() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("Call", state: .processing)
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "План 🎙️")
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertFalse(editor.isFieldEditor, "A page change must not tear down the shared window editor")
+        XCTAssertTrue(DictationTextTarget.accepts(editor))
+        await host.settle(timeout: 0.2)
+        page.state = .processing(session: session, stage: .transcribing)
+        try await self.typeOn(" №2", after: "План 🎙️", in: host)
+        let resumed = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertEqual(resumed.string, "План 🎙️ №2")
+        XCTAssertFalse(resumed.isFieldEditor)
+        XCTAssertTrue(DictationTextTarget.accepts(resumed))
+        host.press(53, "\u{1b}")
+        let closed = await host.settle(timeout: 1) { host.textView(showing: "План 🎙️ №2", editable: true) == nil }
+        XCTAssertTrue(closed)
+        page.canRename = false
+        await host.settle(timeout: 0.15)
+        page.canRename = true
+        await host.settle(timeout: 0.2)
+        XCTAssertNil(host.textView(showing: "План 🎙️ №2", editable: true))
+        XCTAssertTrue(page.renamed.isEmpty)
+    }
+
+    func testMeetingTitleSelectsTheOriginalNameAndTabDoesNotBecomeText() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let name = "Встреча команды"
+        let session = PichiMeetingUIFixtures.session(name, state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800), dark: true)
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: name, in: host)
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        let selected = await host.settle(timeout: 1) { editor.selectedRange() == NSRange(location: 0, length: (name as NSString).length) }
+        XCTAssertTrue(selected)
+        editor.insertText("Встреча\r\n№2", replacementRange: editor.selectedRange())
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "Встреча №2")
+        host.press(48, "\t")
+        let closed = await host.settle(timeout: 1) { host.window.firstResponder !== editor }
+        XCTAssertTrue(closed)
+        XCTAssertFalse(editor.string.contains("\t"))
+        XCTAssertTrue(page.renamed.isEmpty)
+    }
+
+    func testMeetingTitlePasteInTheMiddleKeepsCaretUndoAndRedo() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("АБ и команда", state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "АБ и команда", in: host)
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.insertText("X\r\nY", replacementRange: editor.selectedRange())
+        editor.breakUndoCoalescing()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АX YБ и команда")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0))
+        let history = try XCTUnwrap(editor.undoManager)
+        XCTAssertTrue(history.canUndo)
+        history.undo()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АБ и команда")
+        XCTAssertTrue(history.canRedo)
+        history.redo()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АX YБ и команда")
+        host.pressReturn()
+        await host.settle(timeout: 1) { !page.renamed.isEmpty }
+        XCTAssertEqual(page.renamed, ["АБ и команда: АX YБ и команда"])
+    }
+
+    func testMeetingTitleReopensOnlyInItsOwnWindowWhileAnotherIsEdited() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("Договор", state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "Договор", in: host, replacingWith: "Черновик")
+        await host.settle(timeout: 0.2)
+        page.canRename = false
+        await host.settle(timeout: 0.25)
+
+        let second = PichiMeetingUIFixtures.session("Другое", state: .processing)
+        let other = TitlePage(.processing(session: second, stage: .transcribing))
+        let next = PichiMeetingUIHost(TitlePageCanvas(page: other, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { next.close() }
+        await next.settle()
+        try await self.openTitleField(showing: "Другое", in: next, replacingWith: "Ещё одно")
+        let untouched = try XCTUnwrap(next.window.firstResponder as? NSTextView)
+        let selection = NSRange(location: 1, length: 3)
+        untouched.setSelectedRange(selection)
+        page.canRename = true
+        await host.settle(timeout: 0.4)
+        let resumed = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertEqual(resumed.string, "Черновик")
+        XCTAssertTrue(next.window.firstResponder === untouched)
+        XCTAssertEqual(untouched.string, "Ещё одно")
+        XCTAssertEqual(untouched.selectedRange(), selection)
+        XCTAssertTrue(page.renamed.isEmpty)
+        XCTAssertTrue(other.renamed.isEmpty)
+    }
+
     func testATitleBeingTypedSurvivesTheEndOfTheTranscription() async throws {
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
@@ -540,7 +714,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        try host.type("Plan for A", into: try await self.openTitleField(showing: "Call", in: host))
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "Plan for A")
         await host.settle(timeout: 0.2)
 
         page.state = .processing(session: session, stage: .transcribing)
@@ -577,7 +751,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
             defer { host.close() }
             await host.settle()
-            try host.type("Private name", into: try await self.openTitleField(showing: "Call", in: host))
+            try await self.openTitleField(showing: "Call", in: host, replacingWith: "Private name")
             await host.settle(timeout: 0.2)
             page.state = state
             await host.settle(timeout: 0.4)
@@ -592,7 +766,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        try host.type("Left behind", into: try await self.openTitleField(showing: "Call", in: host))
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "Left behind")
         await host.settle(timeout: 0.2)
         host.window.makeFirstResponder(nil)
         await host.settle(timeout: 0.4)
@@ -616,7 +790,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: shown, in: host)
+        try await self.openTitleField(showing: shown, in: host)
 
         page.state = .processing(session: session, stage: .transcribing)
         let waits = await host.settle(timeout: 2) {
@@ -654,7 +828,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
             defer { host.close() }
             await host.settle()
-            try host.type("Plan", into: try await self.openTitleField(showing: "Meeting", in: host))
+            try await self.openTitleField(showing: "Meeting", in: host, replacingWith: "Plan")
             await host.settle(timeout: 0.2)
 
             if locksTheField {
@@ -681,7 +855,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: "Meeting", in: host)
+        try await self.openTitleField(showing: "Meeting", in: host)
 
         XCTAssertTrue(session.applyGeneratedTitle("Budget review"))
         page.state = .result(session)
@@ -744,12 +918,25 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     /// Rename in the title's context menu, which every page of a meeting offers.
-    private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
+    private func openTitleField(showing title: String, in host: PichiMeetingUIHost, replacingWith text: String? = nil) async throws {
         let menu = try XCTUnwrap(self.titlePlace(in: host)?.menu, "The title offers Rename in a context menu\n\(host.dump())")
         XCTAssertTrue(menu.items[0].isEnabled)
         menu.performActionForItem(at: 0)
-        await host.settle(timeout: 2) { host.textView(showing: title, editable: true) != nil }
-        return try XCTUnwrap(host.textView(showing: title, editable: true), host.dump())
+        // SwiftUI asks for focus after mounting the field. Starting another
+        // field-editor session here can race AppKit when the page goes away.
+        func currentEditor() -> NSTextView? {
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable,
+                  editor.string == title, let field = host.textView(showing: title, editable: true),
+                  field === editor || (field as? NSTextField)?.currentEditor() === editor else { return nil }
+            return editor
+        }
+        await host.settle(timeout: 2) { currentEditor() != nil }
+        let editor = try XCTUnwrap(currentEditor(), "Rename must focus its own editor\n\(host.dump())")
+        guard let text else { return }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        XCTAssertTrue(host.window.firstResponder === editor)
+        XCTAssertEqual(editor.string, text)
     }
 
     /// Goes on typing where the cursor is, as the keyboard does after the page changed under the hands.
@@ -867,6 +1054,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         menu.configure(meetingCoordinator: coordinator)
         let items = try XCTUnwrap(menu.menuForTesting)
 
+        // Bind a synthetic window to the recording without starting ScreenCaptureKit.
+        let video = MeetingWindowVideoInput()
+        let indicator = MeetingWindowVideoIndicator.shared
+        indicator.show(session: started.id, status: .recording, nearLimit: false, input: video)
+        defer { indicator.show(session: started.id, status: .completed, nearLimit: false, input: nil) }
+        XCTAssertNil(video.end)
         for dark in [false, true] {
             let host = PichiMeetingUIHost(MeetingRecordingPillContent(coordinator: coordinator),
                                           size: NSSize(width: 240, height: 120), dark: dark)
@@ -889,6 +1082,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                 XCTAssertTrue(coordinator.isRecording)
                 XCTAssertEqual(coordinator.activeSession?.id, started.id)
                 XCTAssertEqual(capture.pauses.last, expected)
+                XCTAssertEqual(video.end?.0, .paused, "Resume must not reopen the selected window")
+                indicator.show(session: started.id, status: .paused, nearLimit: false, input: nil)
                 let status = AppLocalization.text(expected ? "Meeting recording paused" : "Meeting Recording in Progress")
                 let label = AppBrand.text(expected ? "FluidVoice, meeting recording paused" : "FluidVoice, meeting recording")
                 let updated = await host.settle(timeout: 2) {

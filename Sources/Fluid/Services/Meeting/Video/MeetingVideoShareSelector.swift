@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// A window from the system's list. Frames of windows and monitors are in the same global points.
 nonisolated struct MeetingVideoListedWindow: Equatable {
-    let window: MeetingVideoWindow
+    let window: MeetingCallWindow
     let layer: Int
     let frame: CGRect
     let title: String?
@@ -27,7 +27,7 @@ nonisolated enum MeetingVideoShareSelector {
     static let tolerance: CGFloat = 3
 
     static func source(
-        callWindow: MeetingVideoWindow?,
+        callWindow: MeetingCallWindow?,
         programs: [MeetingVideoSharingProgram],
         current: MeetingVideoSource?,
         windows: [MeetingVideoListedWindow],
@@ -43,7 +43,7 @@ nonisolated enum MeetingVideoShareSelector {
 
         let shareable = visible.filter { $0.layer == 0 && $0.window.processID != program.processID }
         let matching = shareable.filter { self.matches($0.frame, frame) }
-        let kept: MeetingVideoWindow? = if case let .window(window) = current { window } else { nil }
+        let kept: MeetingCallWindow? = if case let .window(window) = current { window } else { nil }
         if matching.count == 1 {
             let found = matching[0].window
             return kept?.isSameWindow(as: found) == true ? current : .window(found)

@@ -1,11 +1,13 @@
 @testable import FluidVoice_Debug
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 
 /// Capture-time free drafts and the switch between draft and paid delivery. The real
 /// publication facade, legacy account session, encrypted outbox and recording store run
 /// here; the server, the keys and the local deletion owner are synthetic. No Keychain,
-/// socket, model or UI is involved.
+/// socket or model is involved. The desktop login test hosts the real panel offscreen.
 @MainActor
 final class PichiFreeDraftPublicationXCTests: XCTestCase {
     private var originalProfile: PrivateProfileSnapshot?
@@ -26,6 +28,58 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         if let originalProfile { PrivateProfileStorage.select(originalProfile) }
         if let root { try? FileManager.default.removeItem(at: root) }
         try await super.tearDown()
+    }
+
+    func testDesktopCredentialsAreRequiredAndConsumedOnceWithoutTrimmingThePassword() {
+        var fields = DesktopAccountSignInFields()
+        XCTAssertNil(fields.take())
+        fields.email = "  draft@synthetic.example  "
+        XCTAssertFalse(fields.canSubmit)
+        fields.password = " synthetic-only "
+        XCTAssertTrue(fields.canSubmit)
+        let submission = fields.take()
+        XCTAssertEqual(submission?.email, "draft@synthetic.example")
+        XCTAssertTrue(submission?.password == " synthetic-only ")
+        XCTAssertTrue(fields.email.isEmpty && fields.password.isEmpty)
+        XCTAssertNil(fields.take())
+        fields.email = "  "
+        fields.password = "synthetic-only"
+        XCTAssertFalse(fields.canSubmit)
+    }
+
+    func testDesktopAccountPanelSignsIntoConfiguredWorkspaceWithoutAutomaticDelivery() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.service.install()
+        let page = DesktopAccountView(
+            account: fixture.account,
+            publication: fixture.service,
+            signOut: { await fixture.account.logout() },
+            profiles: fixture.profiles
+        )
+        let host = PichiMeetingUIHost(page.padding(20), size: NSSize(width: 610, height: 750))
+        defer { host.close() }
+        let title = AppLocalization.text("account.action.signIn")
+        let visible = await host.settle(atMost: 5) {
+            AccessibilityTree.texts(under: host.view).contains(fixture.configuration.apiBaseURL.absoluteString)
+        }
+        XCTAssertTrue(visible)
+        let email = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && !($0 is NSSecureTextField) })
+        let password = try XCTUnwrap(host.descendants(NSSecureTextField.self).first)
+        try host.type("draft@synthetic.example", into: email)
+        try host.type("synthetic-only", into: password)
+        let enabled = await host.settle(atMost: 5) {
+            AccessibilityTree.elements(labelled: title, under: host.view).first.flatMap(AccessibilityTree.isEnabled) == true
+        }
+        XCTAssertTrue(enabled)
+        await host.press(title)
+        let ready = await host.settle(atMost: 5) { fixture.account.context?.workspaceID == "9" && fixture.account.isSignInAvailable }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(fixture.account.state, .signedIn)
+        XCTAssertFalse(fixture.service.snapshot.cloudSyncEnabled)
+        let requests = await fixture.transport.requestPaths
+        XCTAssertTrue(requests.isEmpty)
+        await fixture.shutdown()
     }
 
     /// A drafts-only build saves each admitted recording through the free route alone, and no

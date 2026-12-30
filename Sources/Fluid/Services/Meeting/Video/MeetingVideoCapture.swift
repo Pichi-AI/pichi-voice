@@ -20,20 +20,14 @@ nonisolated enum MeetingVideoCapture {
     /// Returns before the capture runs: starting is slow, and so its errors come as events. Any thread may send events.
     typealias Open = @Sendable (MeetingVideoSource, @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) throws -> any MeetingVideoCaptureStream
 
-    /// The sound's capture does not come back after these either.
-    static func finalAbsence(code: Int) -> MeetingVideoAbsence? {
-        switch SCStreamError.Code(rawValue: code) {
-        case .userStopped: .stoppedInSystem
-        case .userDeclined: .screenAccessDenied
-        default: nil
-        }
-    }
+    static let pictureSize = CGSize(width: 1920, height: 1080)
+    static let framesPerSecond = 5
 
     static let system = MeetingVideoSystemCapture.open(among: MeetingVideoSystemContent.all)
 
     /// Where a window or a monitor goes in the recorded picture: whole, undistorted, as large as fits, in the middle.
     /// Nil when nothing of it could be seen. Points or pixels give the same answer.
-    static func placement(of source: CGSize, in picture: CGSize = MeetingVideoEncoder.pictureSize) -> CGRect? {
+    static func placement(of source: CGSize, in picture: CGSize = Self.pictureSize) -> CGRect? {
         guard source.width > 0, source.height > 0, source.width.isFinite, source.height.isFinite else { return nil }
         let scale = min(picture.width / source.width, picture.height / source.height)
         // Color is stored once for every 2×2 pixels: an odd edge would mix with the background.
@@ -58,7 +52,7 @@ nonisolated protocol MeetingVideoSystemStream: AnyObject {
 nonisolated extension SCStream: MeetingVideoSystemStream {}
 
 nonisolated struct MeetingVideoSystemWindow {
-    let window: MeetingVideoWindow
+    let window: MeetingCallWindow
     let size: CGSize
     let makeStream: (SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
 }
@@ -169,7 +163,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
     private var stream: (any MeetingVideoSystemStream)?
     private var isRunning = false
     private var isOver = false
-    private var place = CGRect(origin: .zero, size: MeetingVideoEncoder.pictureSize)
+    private var place = CGRect(origin: .zero, size: MeetingVideoCapture.pictureSize)
     private var showsCursor = false
 
     private init(report: @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) { self.report = report }
@@ -186,8 +180,8 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
 
     static func configuration(place: CGRect, showsCursor: Bool) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        configuration.width = Int(MeetingVideoEncoder.pictureSize.width)
-        configuration.height = Int(MeetingVideoEncoder.pictureSize.height)
+        configuration.width = Int(MeetingVideoCapture.pictureSize.width)
+        configuration.height = Int(MeetingVideoCapture.pictureSize.height)
         configuration.destinationRect = place
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
@@ -197,11 +191,12 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         configuration.ignoreGlobalClipSingleWindow = true
         configuration.backgroundColor = .black
         configuration.showsCursor = showsCursor
+        configuration.includeChildWindows = false
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         // The curve that players expect. With the one of `itur_709` they show the picture too light.
         configuration.colorSpaceName = CGColorSpace.coreMedia709
         configuration.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(MeetingVideoEncoder.framesPerSecond))
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(MeetingVideoCapture.framesPerSecond))
         // The documented maximum. While all of them are in use the capture waits, and then sends the window as it is.
         configuration.queueDepth = 8
         return configuration

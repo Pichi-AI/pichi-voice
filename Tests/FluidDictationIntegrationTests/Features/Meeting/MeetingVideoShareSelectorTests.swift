@@ -2,8 +2,8 @@
 import XCTest
 
 final class MeetingVideoShareSelectorTests: XCTestCase {
-    private let callWindow = MeetingVideoWindow(windowID: 8382, processID: 42, bundleIdentifier: "com.example.calls")
-    private let sharedWindow = MeetingVideoWindow(windowID: 8099, processID: 77, bundleIdentifier: "com.example.notes")
+    private let callWindow = MeetingCallWindow(windowID: 8382, processID: 42, bundleIdentifier: "com.example.calls")
+    private let sharedWindow = MeetingCallWindow(windowID: 8099, processID: 77, bundleIdentifier: "com.example.notes")
     private let frameTitle = "Sharing frame"
     private let main = MeetingVideoMonitor(displayID: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
     private let left = MeetingVideoMonitor(displayID: 2, frame: CGRect(x: -1440, y: -200, width: 1440, height: 900))
@@ -220,7 +220,7 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         isOnScreen: Bool = true,
         bundle: String = "com.example.calls"
     ) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: id, processID: 42, bundleIdentifier: bundle)
+        let window = MeetingCallWindow(windowID: id, processID: 42, bundleIdentifier: bundle)
         return .init(window: window, layer: layer, frame: area, title: title, isOnScreen: isOnScreen)
     }
 
@@ -233,7 +233,7 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         isOnScreen: Bool = true,
         bundle: String = "com.example.notes"
     ) -> MeetingVideoListedWindow {
-        let window = MeetingVideoWindow(windowID: windowID, processID: processID, bundleIdentifier: bundle)
+        let window = MeetingCallWindow(windowID: windowID, processID: processID, bundleIdentifier: bundle)
         return .init(window: window, layer: layer, frame: area, title: title, isOnScreen: isOnScreen)
     }
 }

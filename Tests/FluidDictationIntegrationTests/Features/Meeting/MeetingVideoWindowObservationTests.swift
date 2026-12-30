@@ -236,7 +236,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
 
     func testVideoNeitherSlowsNorCrowdsTheMicrophone() async throws {
         let polls = VideoWindowTestMicrophone()
-        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _ in polls }, keyListenerFactory: { _ in VideoWindowTestKeys() })
+        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _, _ in polls }, keyListenerFactory: { _ in VideoWindowTestKeys() })
         let world = VideoWindowTestWorld()
         let asked = self.expectation(description: "video request")
         world.holdAnswers { asked.fulfill() }
@@ -696,6 +696,8 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         var monitors: [MeetingVideoMonitor]? = [MeetingVideoWindowFixture.monitor]
         var screenChecks = 0, windowLists = 0, monitorLists = 0
         var onScreenCheck: (@Sendable () -> Void)?
+        var windowID: UInt32 = 7
+        var windowTitle: String?
         var accessibilityTrusted = true
         var accessibilityOmitsHiddenWindow = false
         var requests: [UInt32?] = []
@@ -740,6 +742,14 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     var onScreenCheck: (@Sendable () -> Void)? {
         get { self.lock.withLock { self.state.onScreenCheck } }
         set { self.lock.withLock { self.state.onScreenCheck = newValue } }
+    }
+    var windowID: UInt32 {
+        get { self.lock.withLock { self.state.windowID } }
+        set { self.lock.withLock { self.state.windowID = newValue } }
+    }
+    var windowTitle: String? {
+        get { self.lock.withLock { self.state.windowTitle } }
+        set { self.lock.withLock { self.state.windowTitle = newValue } }
     }
     var accessibilityTrusted: Bool {
         get { self.lock.withLock { self.state.accessibilityTrusted } }
@@ -805,12 +815,14 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             let omitsWindow = self.state.accessibilityOmitsHiddenWindow && self.state.isOnScreen != true
             return (self.state.buttons[processID] ?? nil, omitsWindow, self.state.onRequest)
         }
+        let windowID = self.windowID, windowTitle = self.windowTitle
         let rows = labels.map { labels -> [MeetingCommunicationObservation] in
             if omitsWindow { return [] }
             let snapshot = CommunicationObservationSnapshot(
                 bundleIdentifier: application.bundleIdentifier,
                 processID: processID,
-                windowID: 7,
+                windowID: windowID,
+                windowTitle: windowTitle,
                 controls: labels.map { .init(role: "AXButton", labels: [$0]) }
             )
             return modules.resolve(snapshot).map { [.init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: 0)] } ?? []

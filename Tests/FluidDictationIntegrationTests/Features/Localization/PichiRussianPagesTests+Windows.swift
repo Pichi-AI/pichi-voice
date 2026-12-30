@@ -93,13 +93,13 @@ extension PichiRussianPagesTests {
     func testFeedbackAboutACallThatCannotBeSentHasNoEnglishText() async throws {
         let model = FeedbackFormModel(
             delivery: .email("team@example.invalid"), meetingPlatforms: [.init(id: "zoom", name: "Zoom")],
-            loadRecentMeeting: { FeedbackMeetingContext(moduleID: "zoom", applicationName: "Zoom", mode: "onlineCall") },
+            loadRecentMeeting: { FeedbackMeetingContext(moduleID: "zoom", mode: .onlineCall) },
             composeEmail: { _, _, _ in false }
         )
         model.message = "Не слышно собеседника."
         let page = "Feedback about a call"
         try await self.withPage(width: 716, { FeedbackView(model: model) }, { host in
-            await self.expect("Заполнено по сегодняшней записи. Если неверно, выберите другую.", of: page, in: host)
+            await self.expect("Вместе с сообщением уйдёт выбранный сервис. Чтобы убрать его, выберите «Не про встречу».", of: page, in: host)
             XCTAssertEqual(model.meetingPlatform, .module("zoom"))
             let calls = await self.checkMenu("Видеоконференция", of: page, in: host)
             XCTAssertEqual(calls.suffix(3), ["Не про встречу", "Zoom", "Другая ВКС"])

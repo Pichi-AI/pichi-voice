@@ -109,6 +109,9 @@ nonisolated struct MeetingCalendarEvent: Codable, Equatable, Identifiable {
         self.unnamedAttendeeCount = unnamedAttendeeCount
     }
 
+    /// A directly connected calendar has a per-account opaque identifier.
+    var isDirectInvitation: Bool { self.calendarID.hasPrefix("direct.") }
+
     var currentUser: MeetingCalendarAttendee? {
         self.attendees.first(where: \.isCurrentUser)
     }
@@ -120,6 +123,13 @@ nonisolated struct MeetingCalendarEvent: Codable, Equatable, Identifiable {
 
     var isDeclinedByCurrentUser: Bool {
         self.currentUser?.response == .declined
+    }
+
+    /// Require a room at the boundary for new imports. Older, manually linked
+    /// events can still be decoded, shown and unlinked.
+    func canImport(excluding ids: Set<String>) -> Bool {
+        self.end > self.start && !ids.contains(self.calendarID) && !self.isDeclinedByCurrentUser &&
+            self.callLinks?.contains { !($0.room?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) } == true
     }
 }
 
@@ -136,6 +146,15 @@ nonisolated struct MeetingCalendarLink: Codable, Equatable {
 }
 
 extension MeetingSession {
+    /// Reading a direct calendar authorizes the local match. Do not carry an
+    /// imported subject into a model request or a protected transcript.
+    /// Use the same provenance as unlinking, so a user's own title survives.
+    nonisolated func titleForProcessing(_ proposed: String) -> String {
+        guard let link = self.calendarLink, link.event.isDirectInvitation,
+              link.replacedTitle != nil, self.title == link.event.title else { return proposed }
+        return AppLocalization.text("Online call")
+    }
+
     /// A title the user typed is never replaced. An automatic or generated one is.
     nonisolated mutating func linkCalendarEvent(_ event: MeetingCalendarEvent, source: MeetingCalendarLink.Source) {
         self.unlinkCalendarEvent(declined: false)
@@ -187,5 +206,9 @@ nonisolated struct MeetingInviteSummary: Equatable, Identifiable {
     static func next(in invites: [Self], after now: Date) -> Self? {
         invites.filter { $0.start > now && $0.end > $0.start }
             .min { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
+    }
+
+    static func nextConference(in events: [MeetingCalendarEvent], excluding ids: Set<String>, after now: Date) -> Self? {
+        self.next(in: events.filter { $0.canImport(excluding: ids) }.map(Self.init), after: now)
     }
 }

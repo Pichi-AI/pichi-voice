@@ -138,6 +138,7 @@ struct FeedbackView: View {
                     if self.model.showsEmailField { self.emailRow }
                     self.meetingRow
                     self.detailsRow
+                    self.profileCodeRow
                 }
             }
             .padding(self.theme.metrics.spacing.xl)
@@ -236,8 +237,8 @@ struct FeedbackView: View {
                     Text("Other video call").tag(FeedbackMeetingPlatform.other)
                 }
             }
-            if self.model.recentMeeting != nil {
-                Text("Filled in from today’s recording. Change it if it’s wrong.")
+            if self.model.meetingPlatform != .notAboutMeeting {
+                Text("The selected service goes with your message. Choose “Not about a meeting” to leave it out.")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.tertiaryText)
             }
@@ -266,10 +267,38 @@ struct FeedbackView: View {
                     .fluidSettingsSwitch()
             }
             if self.model.includeDetails {
+                if let detected = self.model.detectedDetails {
+                    Text(AppLocalization.format("Detected service and recording mode today: %@", detected))
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                }
                 Text(FeedbackSubmission.appDetails)
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .textSelection(.enabled)
+            }
+        }
+    }
+
+    @ViewBuilder private var profileCodeRow: some View {
+        if let code = self.model.profileCode {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Text("Include profile code")
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.text)
+                    Text(verbatim: code)
+                        .font(self.theme.typography.codeCaption)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .textSelection(.enabled)
+                    Spacer(minLength: self.theme.metrics.spacing.sm)
+                    Toggle("Include profile code", isOn: self.$model.includeProfileCode)
+                        .fluidSettingsSwitch()
+                }
+                Text("The team can use this code to find your detailed analytics in PostHog. No logs are attached.")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -295,7 +324,11 @@ struct FeedbackView: View {
                     .foregroundStyle(self.theme.look.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let recipient = self.model.recipient {
+            if case .analytics = self.delivery {
+                Text("Send shares this message with PostHog and may forward it to the team in Slack.")
+                    .foregroundStyle(self.theme.look.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let recipient = self.model.recipient {
                 Text(AppLocalization.format("Review and send the draft to %@ in your mail app.", recipient))
                     .foregroundStyle(self.theme.look.tertiaryText)
                     .textSelection(.enabled)

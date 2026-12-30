@@ -46,6 +46,7 @@ python3 -S scripts/dev/update-mobile-project.py --check
 python3 -S Tests/test_localization_catalog.py
 python3 -B -S Tests/test_agent_plugins.py
 python3 -S Tests/test_build_identity.py
+python3 -B -S Tests/test_calendar_config.py
 python3 -S scripts/dev/check-xcode-build-settings.py
 python3 -S Tests/test_xcode_build_settings.py
 python3 -B -S Tests/test_macos_release.py

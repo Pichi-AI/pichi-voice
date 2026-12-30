@@ -14,11 +14,11 @@ nonisolated enum TeamsCommunicationModule {
         // are distinct from the in-call buttons; generated prejoin switch IDs are not stable.
         let consumer = CommunicationModuleDescriptor(id: enterprise.id, displayName: enterprise.displayName,
             browserBundleIdentifiers: MeetingCommunicationProfiles.browsers, urlRules: [.init(host: "teams.live.com")],
-            callRules: .init(connected: [.init(identifier: "hangup-button", labels: ["Leave"])],
-                prejoin: [.init(identifier: "prejoin-join-button", labels: ["Join now"])]),
+            callRules: .init(connected: [.init(identifier: "hangup-button", labels: ["Leave", "Покинуть", "Выйти", "Завершить звонок"])],
+                prejoin: [.init(identifier: "prejoin-join-button", labels: ["Join now", "Присоединиться", "Присоединиться сейчас"])]),
             microphoneRules: .init(
-                muted: [.init(identifier: "microphone-button", labels: ["Unmute mic"], ancestorIdentifier: "horizontalMiddleEnd")],
-                unmuted: [.init(identifier: "microphone-button", labels: ["Mute mic"], ancestorIdentifier: "horizontalMiddleEnd")]),
+                muted: [.init(identifier: "microphone-button", labels: ["Unmute mic", "Включить микрофон"], ancestorIdentifier: "horizontalMiddleEnd")],
+                unmuted: [.init(identifier: "microphone-button", labels: ["Mute mic", "Выключить микрофон", "Отключить микрофон"], ancestorIdentifier: "horizontalMiddleEnd")]),
             pushToTalkChords: enterprise.pushToTalkChords)
         do {
             return .init(module: try TeamsSurfaces(enterprise: enterprise, consumer: consumer),
