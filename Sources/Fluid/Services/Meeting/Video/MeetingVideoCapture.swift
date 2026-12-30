@@ -75,6 +75,7 @@ nonisolated struct MeetingVideoSystemContent {
     typealias Subject = (
         size: CGSize,
         isDisplay: Bool,
+        area: CGRect?,
         makeStream: (SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
     )
 
@@ -94,7 +95,13 @@ nonisolated struct MeetingVideoSystemContent {
     func subject(of source: MeetingVideoSource) -> Subject? {
         switch source {
         case let .window(window):
-            return self.windows.first { $0.window.isSameWindow(as: window) }.map { ($0.size, false, $0.makeStream) }
+            return self.windows.first { $0.window.isSameWindow(as: window) }.map { ($0.size, false, nil, $0.makeStream) }
+        case let .page(page):
+            // In a window of another size the area would show something else.
+            return self.windows.first {
+                $0.window.isSameWindow(as: page.window)
+                    && abs($0.size.width - page.windowSize.width) <= 1 && abs($0.size.height - page.windowSize.height) <= 1
+            }.map { ($0.size, false, page.area, $0.makeStream) }
         case let .display(display):
             let isOfCall = { (program: MeetingVideoSystemProgram) in
                 program.processID == display.callProcessID || program.bundleIdentifier == display.callBundleIdentifier
@@ -102,7 +109,7 @@ nonisolated struct MeetingVideoSystemContent {
             guard let found = self.displays.first(where: { $0.displayID == display.displayID }),
                   self.programs.contains(where: isOfCall) else { return nil }
             let hidden = self.programs.filter { isOfCall($0) || $0.bundleIdentifier == Self.notificationCenter }
-            return (found.size, true, { try found.makeStream(hidden, $0, $1) })
+            return (found.size, true, nil, { try found.makeStream(hidden, $0, $1) })
         }
     }
 }
@@ -165,6 +172,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
     private var isOver = false
     private var place = CGRect(origin: .zero, size: MeetingVideoCapture.pictureSize)
     private var isDisplay = false
+    private var area: CGRect?
 
     private init(report: @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) { self.report = report }
 
@@ -178,10 +186,11 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         }
     }
 
-    static func configuration(place: CGRect, isDisplay: Bool) -> SCStreamConfiguration {
+    static func configuration(place: CGRect, isDisplay: Bool, area: CGRect? = nil) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(MeetingVideoCapture.pictureSize.width)
         configuration.height = Int(MeetingVideoCapture.pictureSize.height)
+        if let area { configuration.sourceRect = area }
         configuration.destinationRect = place
         configuration.scalesToFit = true
         configuration.preservesAspectRatio = true
@@ -220,9 +229,10 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         guard !self.lock.withLock({ self.isOver }) else { return }
         guard let found else { return self.fail(error ?? SCStreamError(.noCaptureSource)) }
         do {
-            self.place = MeetingVideoCapture.placement(of: found.size) ?? self.place
+            self.place = MeetingVideoCapture.placement(of: found.area?.size ?? found.size) ?? self.place
             self.isDisplay = found.isDisplay
-            let stream = try found.makeStream(Self.configuration(place: self.place, isDisplay: self.isDisplay), self)
+            self.area = found.area
+            let stream = try found.makeStream(Self.configuration(place: self.place, isDisplay: self.isDisplay, area: self.area), self)
             let isWanted = self.lock.withLock {
                 if !self.isOver { self.stream = stream }
                 return !self.isOver
@@ -263,7 +273,8 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
               let info = attachments.first, info[.status] as? Int == SCFrameStatus.complete.rawValue,
               let picture = sample.imageBuffer, sample.presentationTimeStamp.isNumeric,
               !self.lock.withLock({ self.isOver }) else { return }
-        if let bounds = info[.contentRect] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds) { self.follow(rect.size) }
+        // A page keeps its area. When its window changes, the page is checked and captured anew.
+        if self.area == nil, let bounds = info[.contentRect] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds) { self.follow(rect.size) }
         self.report(.picture(picture, capturedAt: sample.presentationTimeStamp))
     }
 

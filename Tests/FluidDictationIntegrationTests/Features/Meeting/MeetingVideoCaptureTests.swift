@@ -221,6 +221,35 @@ final class MeetingVideoCaptureTests: XCTestCase {
         }
     }
 
+    // MARK: - A page
+
+    func testOnlyTheAreaOfThePageIsCapturedAndKeepsItsPlace() throws {
+        let page = MeetingVideoWindowFixture.placedPage
+        let capture = SystemCapture(of: .page(page), windows: [page.window], size: page.windowSize)
+        try capture.system.send(size: .init(width: 700, height: 812), at: 1)
+        XCTAssertEqual(capture.events, ["started", "picture 1.0"])
+        XCTAssertEqual(capture.system.opened, [page.window])
+        let configuration = try XCTUnwrap(capture.system.configurations.first)
+        XCTAssertEqual(capture.system.configurations.count, 1, "A window of another size is checked, not followed")
+        XCTAssertEqual(configuration.sourceRect, page.area)
+        XCTAssertEqual(configuration.destinationRect, MeetingVideoCapture.placement(of: page.area.size))
+        XCTAssertEqual(configuration.width, 1920)
+        XCTAssertEqual(configuration.height, 1080)
+        XCTAssertFalse(configuration.showsCursor)
+        XCTAssertFalse(configuration.includeChildWindows)
+        XCTAssertEqual(SystemCapture().system.configurations.first?.sourceRect, .zero, "A window is whole")
+    }
+
+    func testAPageIsNotLookedForInAWindowOfAnotherSize() {
+        let page = MeetingVideoWindowFixture.placedPage
+        let sizes = [CGSize(width: page.windowSize.width, height: page.windowSize.height - 56), .init(width: 1920, height: 1080)]
+        for size in sizes {
+            let capture = SystemCapture(of: .page(page), windows: [page.window], size: size)
+            XCTAssertEqual(capture.events, ["failed -3815"])
+            XCTAssertEqual(capture.system.opened, [])
+        }
+    }
+
     // MARK: - A monitor
 
     func testOnlyTheCallProgramAndNotificationsAreLeftOutOfTheMonitor() {
