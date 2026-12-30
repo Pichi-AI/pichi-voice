@@ -30,6 +30,9 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
             self.restoreRecognizer?()
             self.panel?.concealPrivatePresentation()
             await self.history?.finishPendingWrites()
+            // Release the writer and its SQLite handles before removing the fixture.
+            self.service = nil
+            self.history = nil
             PrivateProfileStorage.select(previous.0)
             if !previous.1 { PrivateProfileStorage.closeAdmission() }
             if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
@@ -317,6 +320,59 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         _ = try self.edit(repeated.edit.entryID, "Zorbina", "")
         let remaining = try await self.samples()
         XCTAssertEqual(remaining.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testExpiryBetweenStagingAndPublicationCannotRetireTheOldRule() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        self.settings.customDictionaryEntries.append(other)
+        let evidence = DictionaryLearningAudioEvidence(recordingID: first.edit.entryID,
+            modelKey: "synthetic",
+            observedText: "Zarbina",
+            sourceWordRange: 0..<1,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.25, -0.25])
+        var confirmed = false
+        XCTAssertTrue(self.worker.enqueue(entry: other,
+            evidenceID: UUID(),
+            isValid: { true },
+            publishTarget: {
+                confirmed = true
+                self.now.addTimeInterval(1)
+                return .unchanged
+            },
+            didPersist: { _ in XCTFail("Ownership expired before commit") },
+            prepare: { evidence }))
+        let clips = try await self.samples()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, other])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testIndependentAudioOutlivesTheOlderTextApprovalButDoesNotOwnItsSpelling() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        _ = try await self.saveAudio(second.edit, acoustic: true)
+        self.now.addTimeInterval(1)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        _ = try self.edit(second.edit.entryID, "Zorbina", "")
+        let clips = try await self.samples()
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
         XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }

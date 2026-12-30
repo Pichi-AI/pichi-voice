@@ -93,6 +93,7 @@ final class DictionaryAudioLearningService {
     private let extract: Extractor
     private let prepareSavedPronunciations: @MainActor (String) -> Void
     private let lifetime: TimeInterval
+    private static let ownershipLifetime: TimeInterval = 600
     private let ownershipNow: @MainActor () -> Date
     private let canProcess: @MainActor () -> Bool
     private let canProcessHistory: @MainActor () -> Bool
@@ -268,19 +269,26 @@ final class DictionaryAudioLearningService {
     }
 
     /// Called only for a newly inserted, accepted sample. An idempotent replay leaves its owner intact.
-    private func claimSample(_ id: UUID, request: Request, heardText: String, replacing previous: SavedCorrection?) -> SavedCorrection {
+    private func claimSample(_ id: UUID, request: Request, heardText: String, replacing previous: SavedCorrection?, at now: Date) -> RecentCorrection {
         // Retire an evicted save before looking up a pending word. A replay of the same ID
         // must not inherit the earlier save's trigger or share its Undo.
         self.endRemovedSample(id, entryID: request.entry.id, replacing: previous?.ownership)
+        // Adding audio must not restart the lifetime of a spelling. A later
+        // confirmation still owns its clip when the original spelling expires.
         let receipt: SavedCorrection
-        if var saved = self.wordOnlyCorrections[id]?.receipt, saved.entry == request.entry {
+        let savedAt: Date
+        if let word = self.wordOnlyCorrections[id], word.entry == request.entry, now.timeIntervalSince(word.savedAt) < Self.ownershipLifetime {
+            var saved = word.receipt
             saved.audioWasSaved = true
             receipt = saved
+            savedAt = word.savedAt
         } else {
             let parent = self.confirmations.first {
-                $0.value[id] != nil && self.wordOnlyCorrections[$0.key]?.entry.id == request.entry.id
+                guard $0.value[id] != nil, let word = self.wordOnlyCorrections[$0.key] else { return false }
+                return word.entry.id == request.entry.id && now.timeIntervalSince(word.savedAt) < Self.ownershipLifetime
             }
-            let edit = parent == nil ? request.acousticEdit : nil
+            let edit = request.acousticEdit
+            savedAt = now
             receipt = SavedCorrection(
                 id: id,
                 entry: request.entry,
@@ -294,7 +302,7 @@ final class DictionaryAudioLearningService {
             )
         }
         self.sampleOwners.setObject(receipt.ownership, forKey: id as NSUUID)
-        return receipt
+        return (receipt, savedAt)
     }
 
     /// Keep history saves in edit order and warm the lexicons off the main actor, as for field edits.
@@ -354,7 +362,7 @@ final class DictionaryAudioLearningService {
             history.sameOccurrence(as: edit) && (!exactApproval || history.approvalID == edit.approvalID)
         }
         let now = self.ownershipNow()
-        for (id, save) in self.wordOnlyCorrections where now.timeIntervalSince(save.savedAt) < 600 {
+        for (id, save) in self.wordOnlyCorrections where now.timeIntervalSince(save.savedAt) < Self.ownershipLifetime {
             if let history = save.history, matches(history) { return (save.receipt, history) }
             guard let (sample, confirmation) = self.confirmations[id]?.first(where: { matches($0.value.edit) }) else { continue }
             // The repeated approval owns its own audio and pending request only.
@@ -373,19 +381,26 @@ final class DictionaryAudioLearningService {
         // A decoder spelling is never the basis for a revised text rule. Only the
         // explicit retraction of this exact approval can use its acoustic receipt.
         guard exactApproval, let (receipt, savedAt) = self.acousticApprovals[edit.approvalID],
-              now.timeIntervalSince(savedAt) < 600, let history = receipt.acousticEdit, matches(history),
+              now.timeIntervalSince(savedAt) < Self.ownershipLifetime, let history = receipt.acousticEdit, matches(history),
               receipt.isCurrent, !receipt.ownership.ended else { return nil }
         return (receipt, history)
     }
 
-    private static func remember<Key: Hashable>(_ receipt: SavedCorrection, at date: Date,
+    private static func remember<Key: Hashable>(_ save: RecentCorrection, at date: Date,
                                                 for key: Key, in recent: inout [Key: RecentCorrection]) {
-        recent = recent.filter { !$0.value.receipt.ownership.ended && date.timeIntervalSince($0.value.savedAt) < 600 }
+        recent = recent.filter { !$0.value.receipt.ownership.ended && date.timeIntervalSince($0.value.savedAt) < Self.ownershipLifetime }
         if recent[key] == nil, recent.count >= 128,
            let oldest = recent.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
             recent.removeValue(forKey: oldest)
         }
-        recent[key] = (receipt, date)
+        recent[key] = save
+    }
+
+    private func replacement(for occurrence: Occurrence, movingTo entryID: UUID) -> SavedCorrection? {
+        guard let save = self.recentCorrections[occurrence],
+              !save.receipt.ownership.ended, save.receipt.entry.id != entryID,
+              self.ownershipNow().timeIntervalSince(save.savedAt) < Self.ownershipLifetime else { return nil }
+        return save.receipt
     }
 
     func ownsHistoryApproval(_ edit: HistoryEdit) -> Bool {
@@ -408,9 +423,9 @@ final class DictionaryAudioLearningService {
             return nil
         }
         let ownershipDate = self.ownershipNow()
-        self.wordOnlyCorrections = self.wordOnlyCorrections.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
-        self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
-        self.observations = self.observations.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
+        self.wordOnlyCorrections = self.wordOnlyCorrections.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < Self.ownershipLifetime }
+        self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < Self.ownershipLifetime }
+        self.observations = self.observations.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < Self.ownershipLifetime }
         var entries = self.settings.customDictionaryEntries
         guard let target = Self.correctionTarget(heard: learnSpelling ? candidate.heardText : "",
             corrected: candidate.correctedText,
@@ -869,12 +884,9 @@ final class DictionaryAudioLearningService {
                     modelKey: evidence.modelKey,
                     words: evidence.sourceWordRange,
                     samples: samples)
-                let previous: SavedCorrection? = self.recentCorrections[occurrence].flatMap { save in
-                    guard !save.receipt.ownership.ended, save.receipt.entry.id != request.entry.id,
-                          self.ownershipNow().timeIntervalSince(save.savedAt) < 600 else { return nil }
-                    return save.receipt
-                }
-                if let previous, let undo = self.undoTasks[previous.id] { _ = try? await undo.value }
+                if let candidate = self.replacement(for: occurrence, movingTo: request.entry.id),
+                   let undo = self.undoTasks[candidate.id] { _ = try? await undo.value }
+                let previous = self.replacement(for: occurrence, movingTo: request.entry.id)
                 try Task.checkCancellation()
                 guard canPersistRequest() else { return }
                 let sampleID = request.sampleID(for: evidence.modelKey)
@@ -888,14 +900,19 @@ final class DictionaryAudioLearningService {
                     self.publishingEdit = request.acousticEdit
                     didConfirm = true
                     replaced = didReplace
-                    guard let publish = request.publishTarget else { return }
-                    let entries = self.dictionaryEntries
-                    switch publish() {
-                    case .rejected: throw CancellationError()
-                    case .created:
-                        notifyPublication = true
-                        addedProvisionalWord = !entries.contains(where: { $0.id == request.entry.id })
-                    case .unchanged: break
+                    if let publish = request.publishTarget {
+                        let entries = self.dictionaryEntries
+                        switch publish() {
+                        case .rejected: throw CancellationError()
+                        case .created:
+                            notifyPublication = true
+                            addedProvisionalWord = !entries.contains(where: { $0.id == request.entry.id })
+                        case .unchanged: break
+                        }
+                    }
+                    // A queued Undo or the expiry boundary may have been reached in the store.
+                    if let previous, self.replacement(for: occurrence, movingTo: request.entry.id)?.ownership !== previous.ownership {
+                        throw PronunciationDictionaryStoreError.staleEvidence
                     }
                 }
                 self.replacingSample = previous?.id
@@ -920,23 +937,21 @@ final class DictionaryAudioLearningService {
                 addedProvisionalWord = false
                 if inserted {
                     let ownershipDate = self.ownershipNow()
-                    self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
-                    if notifyPublication || self.createdEntries[request.entry.id]?.entry == request.entry {
-                        self.createdEntries[request.entry.id] = (request.entry, ownershipDate)
-                    }
+                    self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < Self.ownershipLifetime }
+                    if notifyPublication { self.createdEntries[request.entry.id] = (request.entry, ownershipDate) }
                     if self.createdEntries.count > 128,
                        let oldest = self.createdEntries.filter({ candidate in
                            !self.wordOnlyCorrections.values.contains { $0.entry.id == candidate.key }
                        }).min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
                         self.createdEntries.removeValue(forKey: oldest)
                     }
-                    let receipt = self.claimSample(sampleID, request: request, heardText: evidence.observedText, replacing: previous)
-                    Self.remember(receipt, at: ownershipDate, for: occurrence, in: &self.recentCorrections)
-                    if let approval = receipt.acousticEdit?.approvalID {
-                        Self.remember(receipt, at: ownershipDate, for: approval, in: &self.acousticApprovals)
+                    let save = self.claimSample(sampleID, request: request, heardText: evidence.observedText, replacing: previous, at: ownershipDate)
+                    Self.remember(save, at: ownershipDate, for: occurrence, in: &self.recentCorrections)
+                    if let approval = save.receipt.acousticEdit?.approvalID {
+                        Self.remember(save, at: ownershipDate, for: approval, in: &self.acousticApprovals)
                     }
                     if let previous { await self.finishReplacement(of: previous, sampleWasReplaced: replaced) }
-                    persisted = receipt
+                    persisted = save.receipt
                     warmModelKey = evidence.modelKey
                 } else {
                     if let previous {
