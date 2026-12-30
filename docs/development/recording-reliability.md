@@ -88,13 +88,18 @@ window. The frame cannot tell a window that fills the display from the display i
 [Privacy](../product/privacy.md#call-video-on-mac) says what can get into the picture.
 
 A module opts in to the page of a browser call with `allowsCallPageVideo` and names the browsers in
-`callPageVideoBrowsers`: Google Meet and Telemost, in Chrome only. The stream captures the area of the page inside its
+`callPageVideoBrowsers`: Google Meet, Telemost, Teams, Webex, Kontur.Talk and MTS Link, in Chrome only. The stream captures the area of the page inside its
 window. The address and the title change before the picture does, so `MeetingVideoPageGate` holds each picture until the
 same page element has been seen at least half a second before and after it. A doubt, a missed check or a late answer to a
 browser notification drops the held pictures and opens the stream anew. The page is checked four times a second while
 pictures wait and once a second otherwise, on the schedule of `MeetingCallObservationService`. A page that is not shown is
 searched for only by the same address, so a second call with another address does not get into the same movie. With several
 pages of call services open, the one with the call buttons is taken, and only when every such page gave an answer.
+
+Teams and Webex can show chats at the address of the call after it ends. Their modules set `callPageEndsWithLeaveButton`:
+a check then also needs the same Leave button in its place, and a page without it counts as not shown. A button that was
+drawn anew is found by the next search. Teams also has a `callVideoModule`, stricter rules that only the reader of video
+uses: a call is known by the page identifier `hangup-button`, never by the word on a button.
 
 `MeetingVideoBrowserShareSelector` tells what the page shares, without reading translated words. The signs are data of
 the browser: a bar whose title contains the host of the call, the 66 x 20 mark that macOS puts on a captured window, and
