@@ -385,7 +385,45 @@ struct MeetingCapturePCMTransportTests {
         print("Desktop source callback: deferral and session stop are reported independently passed.")
     }
 
+    /// A native mono tap needs no sample-rate conversion or priming delay.
+    static func testMatchingMonoPacketsAreReadyBeforeStop() throws {
+        for target in [16_000.0, 48_000] {
+            let converter = try MeetingCapturePCMConverter(targetSampleRate: target)
+            let scale = CMTimeScale(target)
+            let origin = CMTime(value: 37, timescale: 1)
+            var offset: Int64 = 0
+            for frames in [8_000, 1, 1024, 4_800, 77] {
+                let buffer = pcm(frames: frames, sampleRate: target)
+                let values = buffer.floatChannelData![0]
+                for frame in 0..<frames { values[frame] = Float(frame - 4) / Float(frames + 4) }
+                let expected = origin + CMTime(value: offset, timescale: scale)
+                // Harmless callback jitter must not change the continuous output timeline.
+                let jitter = CMTime(value: offset == 0 ? 0 : 1, timescale: scale)
+                let sample = try converter.convert(buffer, presentationTime: expected + jitter)
+                try require(sample.map(CMSampleBufferGetNumSamples) == frames,
+                            "same-rate packet must reach live recognition in full before Stop")
+                guard let sample else {
+                    throw MeetingCapturePCMError.invalidBuffer
+                }
+                try require(CMSampleBufferGetPresentationTimeStamp(sample) == expected, "same-rate timestamps stay contiguous")
+                values[0] = .nan
+                guard let copy = MeetingLiveSampleCopy.copy(sample) else { throw MeetingCapturePCMError.invalidBuffer }
+                defer { withExtendedLifetime(copy) {} }
+                let samples = copy.buffer.floatChannelData![0]
+                try require((0..<frames).allSatisfy { samples[$0] == Float($0 - 4) / Float(frames + 4) },
+                            "same-rate PCM is exact and independent of the tap")
+                offset += Int64(frames)
+            }
+            try require(try converter.finish() == nil, "no same-rate tail to flush")
+            do {
+                _ = try converter.convert(pcm(frames: 4, sampleRate: target), presentationTime: origin)
+                throw MeetingCapturePCMError.invalidBuffer
+            } catch MeetingCapturePCMError.timelineDiscontinuity {}
+        }
+    }
+
     static func main() async throws {
+        try testMatchingMonoPacketsAreReadyBeforeStop()
         try await testSourceTimeline()
         try await testMultiTrackCaptureTee()
         try await testStreamingConsumerShedsAndRecovers()
