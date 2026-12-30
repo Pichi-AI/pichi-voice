@@ -356,6 +356,100 @@ final class MobileDebugAudioInputTests: XCTestCase {
     }
 
     #if DEBUG
+    /// Two half-second packets enter the microphone runtime before start returns. Stop drains
+    /// its PCM queue, so the tests need neither a running microphone nor a timing assumption.
+    private nonisolated final class PacketInput: IOSMeetingAudioInput {
+        static let originSeconds = 1_000.0
+        let gap: Double
+        init(gap: Double) { self.gap = gap }
+        var configurationSource: AnyObject { self }
+        var isMicrophoneRouted: Bool { true }
+        var isMicrophoneAvailable: Bool { true }
+        var isHealthy: Bool { true }
+        func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
+            for seconds in [Self.originSeconds, Self.originSeconds + 0.5 + gap] {
+                onBuffer(try MobileDebugAudioInputTests.pcm(frames: 8_000),
+                         AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: seconds)))
+            }
+        }
+        func suspend() {}
+        func rebuild() {}
+        func shutdown() {}
+    }
+
+    private func stopWithLiveBudget(_ seconds: Double, storage: MeetingAudioStorageMode, gap: Double = 0)
+        async throws -> (result: MeetingCaptureStopResult, recognized: Int, saved: Int) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recognized = DebugAudioFrameCounter()
+        let capture = IOSMeetingCaptureEngine(
+            audioInput: PacketInput(gap: gap),
+            notifications: NotificationCenter(),
+            memoryConsumerFactory: { _, _, track, eventHandler in
+                // The first packet cannot start a preview yet. A 0.75 s budget therefore
+                // sheds the second packet even on a fast recognizer.
+                try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+                    chunkSeconds: 0.75,
+                    maximumPendingSeconds: seconds,
+                    initialPreviewSeconds: 0.75,
+                    previewIntervalSeconds: 0.75,
+                    sourceTimeline: try MeetingPCMSourceTimeline(),
+                    recognize: { window, _ in
+                        while let update = try await window.next() { recognized.add(update.samples.count) }
+                        return MeetingPCMTranscriptBatch(segments: [], speakers: [])
+                    },
+                    checkpoint: { _ in },
+                    liveCoverageLost: {
+                        eventHandler(.liveAudioShed(trackID: track.id, detail: "Synthetic overload"))
+                    },
+                    failure: { _ in XCTFail("Live recognition failed") })
+            })
+        let configuration = MeetingCaptureConfiguration(
+            mode: .inRoom,
+            title: "Synthetic live coverage",
+            microphone: IOSMeetingDebugFileInput.identity,
+            audioStorageMode: storage,
+            speakerProcessingMode: .streaming)
+        let timebase = MeetingTimebaseMetadata(
+            startedHostTime: UInt64(PacketInput.originSeconds * 1e9),
+            machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1,
+            firstPresentationTime: nil)
+        let session = MeetingSession(configuration: configuration, timebase: timebase)
+        // Ignore downstream events to exercise Stop independently of main-queue delivery.
+        _ = try await capture.start(session: session, configuration: configuration, sessionDirectory: directory, eventHandler: { _ in })
+        let result = try await capture.stop(sessionID: session.id)
+        if storage == .memoryOnly { XCTAssertTrue(Self.audioFiles(in: directory).isEmpty) }
+        return (result, recognized.frames, Self.savedFrames(in: directory))
+    }
+
+    func testStopReportsShedLiveAudioBeforeEventDelivery() async throws {
+        for storage in [MeetingAudioStorageMode.retainedFiles, .memoryOnly] {
+            let capture = try await self.stopWithLiveBudget(0.75, storage: storage)
+            XCTAssertEqual(capture.recognized, 8_000)
+            XCTAssertEqual(capture.saved, storage == .retainedFiles ? 16_000 : 0)
+            XCTAssertFalse(capture.result.transcriptionDeferred)
+            XCTAssertTrue(capture.result.liveCoverageIncomplete)
+            XCTAssertTrue(capture.result.liveAudioShed)
+        }
+    }
+
+    func testStopDistinguishesMissingInputFromHealthyLiveCoverage() async throws {
+        let gap = try await self.stopWithLiveBudget(2, storage: .memoryOnly, gap: 1)
+        XCTAssertEqual(gap.recognized, 16_000)
+        XCTAssertFalse(gap.result.transcriptionDeferred)
+        XCTAssertTrue(gap.result.liveCoverageIncomplete)
+        XCTAssertFalse(gap.result.liveAudioShed)
+
+        let healthy = try await self.stopWithLiveBudget(2, storage: .retainedFiles)
+        XCTAssertEqual(healthy.recognized, 16_000)
+        XCTAssertEqual(healthy.saved, 16_000)
+        XCTAssertFalse(healthy.result.transcriptionDeferred)
+        XCTAssertFalse(healthy.result.liveCoverageIncomplete)
+        XCTAssertFalse(healthy.result.liveAudioShed)
+    }
+
     /// The microphone runtime writes every admitted second to the file after live recognition
     /// rejected PCM, and Stop succeeds. Without a file the rejection still stops the recording.
     func testMicrophoneRuntimeKeepsWritingAfterLiveRejectionOnlyWithAFile() async throws {

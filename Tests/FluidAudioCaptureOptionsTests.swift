@@ -54,7 +54,10 @@ nonisolated enum DictionaryMatcherExperiment {
 }
 nonisolated enum PrivateProfileDefaults {
     static let shared = Defaults()
-    final class Defaults: Sendable { func bool(forKey key: String) -> Bool { true } }
+    final class Defaults: Sendable {
+        func bool(forKey key: String) -> Bool { true }
+        func object(forKey key: String) -> Any? { true }
+    }
 }
 nonisolated struct PronunciationEnrollmentCapture {
     var modelKey = "A"

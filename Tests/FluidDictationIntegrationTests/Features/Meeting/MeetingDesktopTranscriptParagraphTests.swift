@@ -50,6 +50,41 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         try await MeetingResultTranscriptProjection.make(for: session)
     }
 
+    func testProcessingProgressReusesOnlyTheSameReadingDocument() async throws {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        var source = self.session()
+        source.state = .processing
+        source.processingAttempts = [.init(id: UUID(), startedAt: source.startedAt, stage: .pending, pipelineVersion: 14)]
+        source.audioTracks = [.init(id: source.transcriptSegments[0].sourceTrackID,
+            kind: .microphone,
+            sourceIdentifier: "fixture",
+            sourceDisplayName: "Fixture",
+            format: nil,
+            timebase: source.timebase,
+            health: .waiting,
+            chunks: [])]
+        let projection = try await self.projection(source)
+        let shown = try XCTUnwrap(projection.document(matching: Input(source), includeEchoes: false))
+        source.processingAttempts[0].stage = .transcribing
+        source.audioTracks[0].health.level = 0.6
+        XCTAssertEqual(projection.document(matching: Input(source), includeEchoes: false), shown)
+        var changed = source
+        changed.speakerLabelsEnabled = false
+        XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
+        changed = source
+        changed.audioTracks[0].kind = .applicationAudio
+        XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
+        changed = source
+        changed.processingAttempts[0].id = UUID()
+        XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
+        changed = source
+        changed.transcriptSegments[0].text += "!"
+        XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
+        changed = source
+        changed.state = .completed
+        XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
+    }
+
     func testDesktopRowsGroupWordsAndKeepGenuineOneWordReply() async throws {
         let source = self.session()
         let projection = try await self.projection(source)

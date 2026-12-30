@@ -12,12 +12,8 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     func open(_ text: String) async throws -> (scene: Scene, row: DictationHistoryCorrectionSession) {
-        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
         let folder = self.directory.appendingPathComponent(UUID().uuidString)
-        let history = TranscriptionHistoryStore(writer: .init(defaults: defaults, url: folder.appendingPathComponent("history.sqlite3")),
-            audioStore: DictationAudioHistoryStore(rootDirectory: folder),
-            removeDictionaryEvidence: { _ in })
-        try await history.waitUntilLoaded()
+        let history = try await self.makeHistory(in: folder)
         let id = UUID()
         history.addEntry(id: id, rawText: text, processedText: text, appName: "Fixture", windowTitle: "Fixture")
         let row = try XCTUnwrap(DictationHistoryCorrectionSession(history: history,

@@ -87,9 +87,12 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     let field = CorrectionTestField()
     let clock = CorrectionTestClock()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let databases = PichiHistoryWordCorrectionTests.HistoryDatabases()
     lazy var learning = DictionaryAudioLearningService(store: PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("test.json")), canProcess: { false })
     lazy var panel = DictionaryCorrectionOverlayController(audioLearning: self.learning, presentsPanel: false)
     lazy var tracker = AutomaticDictionaryCorrectionTracker(editor: self.field, learning: self.learning, overlay: self.panel, schedule: self.clock.schedule)
+    private var mayExtract = false
+    private var confirmationDate = Date()
     var shown = 0
     var entries: [SettingsStore.CustomDictionaryEntry] { SettingsStore.shared.customDictionaryEntries }
 
@@ -109,15 +112,25 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             await self.tracker.prepareForPrivateProfileTransition()
             self.panel.concealPrivatePresentation()
             await self.learning.prepareForPrivateProfileTransition()
-            PrivateProfileStorage.select(profile)
-            settings.customDictionaryEntries = entries
-            settings.automaticDictionaryLearningEnabled = enabled
-            settings.automaticDictionaryPromptDelay = delay
-            settings.onboardingCompleted = completed
-            ASRService.invalidateDictionaryCache()
-            if !admitting { PrivateProfileStorage.closeAdmission() }
-            try? FileManager.default.removeItem(at: self.directory)
+            defer {
+                PrivateProfileStorage.select(profile)
+                settings.customDictionaryEntries = entries
+                settings.automaticDictionaryLearningEnabled = enabled
+                settings.automaticDictionaryPromptDelay = delay
+                settings.onboardingCompleted = completed
+                ASRService.invalidateDictionaryCache()
+                if !admitting { PrivateProfileStorage.closeAdmission() }
+            }
+            try await self.databases.removeDirectory(self.directory)
         }
+    }
+
+    func makeHistory(in folder: URL) async throws -> TranscriptionHistoryStore {
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let writer = self.databases.makeWriter(defaults: defaults, url: folder.appendingPathComponent("history.sqlite3"))
+        let history = self.databases.makeStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: folder))
+        try await history.waitUntilLoaded()
+        return history
     }
 
     func insert(_ text: String, prefix: String = "", suffix: String = "") {
@@ -280,12 +293,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testTypedPhraseEndsWithPauseOrCaretDeparture() async throws {
-        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer,
-            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
-            removeDictionaryEvidence: { _ in })
-        try await history.waitUntilLoaded()
+        let history = try await self.makeHistory(in: self.directory)
         for pause in [60, 2_950] {
             for (heard, typed, learned, suffix) in [
                 ("Orbidesk", "Orbit Desk", true, " now."), ("Desk", "Orbit Desk", false, " now."),
@@ -400,12 +408,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testHistoryEditorKeepsAnExtendedLabelLocalWithoutRejectingTheRule() async throws {
-        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer,
-            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
-            removeDictionaryEvidence: { _ in })
-        try await history.waitUntilLoaded()
+        let history = try await self.makeHistory(in: self.directory)
         let hit = DictionaryHistoryReplacement(id: UUID(),
             entryID: UUID(),
             label: "Orbit",
@@ -521,6 +524,58 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.entries.first?.triggers, ["пичьи", "пи чи"])
         _ = try await self.learning.undoSavedCorrection(second)
         XCTAssertEqual(self.entries, [original])
+    }
+
+    func testDelayedVoiceForKnownSpellingGetsItsOwnUndoDeadline() async throws {
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи"], replacement: "Pichi")
+        SettingsStore.shared.customDictionaryEntries = [entry]
+        let store = PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("late-audio.json"))
+        let worker = DictionaryAudioLearningService(store: store,
+            ownershipNow: { [unowned self] in self.confirmationDate },
+            extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
+            canProcess: { [unowned self] in self.mayExtract })
+        let panel = DictionaryCorrectionOverlayController(audioLearning: worker, presentsPanel: false)
+        let tracker = AutomaticDictionaryCorrectionTracker(editor: self.field, learning: worker, overlay: panel, schedule: self.clock.schedule)
+        self.addTeardownBlock { @MainActor in
+            await tracker.prepareForPrivateProfileTransition()
+            panel.concealPrivatePresentation()
+            await worker.prepareForPrivateProfileTransition()
+        }
+        let audio = try XCTUnwrap(DictionaryLearningRecording(
+            alignment: .init(modelKey: "synthetic", words: [.init(text: "пиччи", start: 0.2, end: 0.8)]),
+            samples: Array(repeating: 0.25, count: 16_000)))
+        self.field.value = "пиччи"
+        self.field.selection = NSRange(location: self.field.value.utf16.count, length: 0)
+        tracker.beginObservingInsertion(self.field.value, targetPID: nil, learningRecording: audio)
+        self.field.value = "Pichi"
+        self.field.selection = NSRange(location: self.field.value.utf16.count, length: 0)
+        tracker.observe(self.field.snapshot())
+        self.clock.advance(.seconds(3))
+        await tracker.settleCorrections()
+        let row = try XCTUnwrap(panel.presentedSessions.first)
+        let receipt = try XCTUnwrap(row.savedCorrection)
+        XCTAssertTrue(receipt.wasAlreadyPresent)
+        XCTAssertEqual(worker.pendingCount, 1)
+        panel.setArchiveWarning("Fixture warning", receiptID: receipt.id)
+        self.confirmationDate.addTimeInterval(90)
+        self.mayExtract = true
+        worker.activityDidEnd()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while row.savedCorrection?.audioWasSaved != true, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let before = await store.allProfiles()
+        XCTAssertEqual(before.flatMap(\.enrollments).compactMap(\.originalAudioID), [receipt.id])
+        XCTAssertEqual(row.savedCorrection?.audioWasSaved, true)
+        self.confirmationDate.addTimeInterval(520)
+        row.undoSavedCorrection()
+        let end = ContinuousClock.now.advanced(by: .seconds(3))
+        while row.isUndoingSavedCorrection, ContinuousClock.now < end { await Task.yield() }
+        XCTAssertTrue(row.didUndoSavedCorrection)
+        XCTAssertFalse(row.isUndoExpired)
+        let after = await store.allProfiles()
+        XCTAssertTrue(after.isEmpty)
+        XCTAssertEqual(self.entries, [entry])
     }
 
     func testRepeatsAndOneUndo() async throws {

@@ -28,7 +28,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         let writer: MeetingAudioChunkWriter?
         let memoryConsumer: (any MeetingMemoryAudioConsuming)?
         var track: MeetingAudioTrack
-        /// The Stop receipt of a live deferral, independent of when the coordinator sees the event.
+        /// Stop reports deferrals and coverage gaps independently of coordinator event delivery.
         let continuity: MeetingCaptureContinuityState
     }
 
@@ -374,7 +374,12 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             // deferral for the saved-audio pass, not a Stop failure. Without a file it is one.
             let deferred = active.writer != nil && (active.continuity.transcriptionDeferred || consumerFailure != nil)
             if let consumerFailure, active.writer == nil { failure = failure ?? consumerFailure }
-            let result = MeetingCaptureStopResult(tracks: [track], stoppedAt: stoppedAt, transcriptionDeferred: deferred)
+            let result = MeetingCaptureStopResult(
+                tracks: [track],
+                stoppedAt: stoppedAt,
+                transcriptionDeferred: deferred,
+                liveCoverageIncomplete: active.continuity.liveCoverageIncomplete,
+                liveAudioShed: active.continuity.liveAudioShed)
             if let failure { throw MeetingCaptureError.captureStopFailed(failure.localizedDescription, partialResult: result) }
             return result
         }
