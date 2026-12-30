@@ -113,6 +113,7 @@ struct MeetingStillRecordingNudgeContent: View {
         self.nativeWindowLossRequiresStoppedAudio()
         self.targetWithdrawalCannotRearmShutdown()
         self.endWatchReturnsAfterLockAndUnlock()
+        self.endWatchRecognizesOnlyTheKnownRoom()
         await self.detectorEvidence()
         await self.controllerActions()
         await self.stopAction()
