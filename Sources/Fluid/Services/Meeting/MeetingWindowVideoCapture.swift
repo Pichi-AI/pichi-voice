@@ -81,6 +81,9 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
         }
     }
 
+    /// The pictures in question were dropped, so the last one may be repeated again.
+    func stoppedCheckingPicture() { lock.withLock { checkingPicture = false } }
+
     private func enqueue(_ pixels: CVPixelBuffer?, at time: CMTime, admission: Frame.Admission) {
         lock.withLock {
             // An idle screen may never send this slide again. A timer can

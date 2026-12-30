@@ -1,3 +1,4 @@
+import ApplicationServices
 @preconcurrency import AVFoundation
 @testable import FluidVoice_Debug
 import ScreenCaptureKit
@@ -709,6 +710,163 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         }
     }
 
+    // MARK: - A page in a browser
+
+    func testOnlyThePageOfTheCallIsInTheFileAndItsLastPictureStays() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        XCTAssertEqual(call.source.reason, .windowHidden, "Nothing of the page is known to be safe yet")
+        XCTAssertEqual(call.system.configurations.last?.sourceRect, Fixture.placedPage.area)
+        try await call.show(.red, at: 2)
+        try await call.checkPage(at: 2.1)
+        try await call.checkPage(at: 2.4)
+        XCTAssertNotEqual(call.states.last, .recording)
+        try await call.checkPage(at: 2.6)
+        try await call.wait { call.states.last == .recording }
+
+        try await call.show(.blue, at: 3)
+        call.world.pageReading = .elsewhere
+        try await call.checkPage(at: 3.02)
+        XCTAssertEqual(call.system.stops, 1)
+        try call.system.send(CallVideo.Color.blue.rgb, at: 103.1)
+        for second in 4...7 {
+            try await call.checkPage(at: Double(second))
+            try await call.tick(at: Double(second))
+        }
+        XCTAssertEqual(call.states.last, .waiting)
+        XCTAssertEqual(call.system.opened.count, 1, "Another tab is not captured")
+
+        call.world.pageReading = Fixture.shownPage
+        try await call.openPage(at: 8)
+        XCTAssertEqual(call.system.opened.count, 2)
+        try await call.showPage(.green, at: 9)
+        try await call.tick(at: 10)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 11.5)
+        let status = await call.finish(at: 12)
+        XCTAssertEqual(status, .completed)
+        let pictures = try await call.assertShown([.red, .green])
+        XCTAssertEqual(try XCTUnwrap(MeetingWindowMovie.read(in: call.folder)).startSeconds, 2, accuracy: 0.01, "The time of the picture, not of its release")
+        XCTAssertGreaterThan(try XCTUnwrap(pictures.last { $0.color == .red }).time, 4, "The last picture is repeated")
+    }
+
+    func testARepeatDoesNotOvertakeAPictureThatWaits() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 4)
+        try await call.checkPage(at: 4)
+        try await call.show(.green, at: 5)
+        try await call.show(.blue, at: 5.3)
+        call.input.offer(nil, at: call.time(5.4))
+        try await call.checkPage(at: 5.3)
+        try await call.checkPage(at: 5.55)
+        call.input.offer(nil, at: call.time(5.6))
+        try await call.checkPage(at: 5.8)
+        XCTAssertFalse(call.source.needsPageChecks)
+        try await call.tick(at: 7)
+        let status = await call.finish(at: 8)
+        XCTAssertEqual(status, .completed)
+        let shown = try await call.pictures()
+        XCTAssertEqual(shown.last?.color, .blue)
+        let last = try XCTUnwrap(shown.first { $0.color == .blue })
+        XCTAssertEqual(last.time, 3.3, accuracy: 0.05, "It keeps its own time")
+    }
+
+    func testAPictureTakenJustBeforeARepeatIsNotLost() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        try await call.checkPage(at: 4)
+        try await call.tick(at: 5)
+        try call.system.send(CallVideo.Color.green.rgb, at: 104.96)
+        try await call.checkPage(at: 5.2)
+        try await call.checkPage(at: 5.5)
+        try await call.tick(at: 7)
+        let status = await call.finish(at: 8)
+        XCTAssertEqual(status, .completed)
+        try await call.assertShown([.red, .green])
+    }
+
+    func testAPauseAndTheEndDropWhatWaits() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        try await call.show(.blue, at: 4)
+        XCTAssertTrue(call.source.needsPageChecks)
+        call.pause(true, at: 4.1)
+        XCTAssertFalse(call.source.needsPageChecks)
+        for time in [4.3, 4.6, 5] { try await call.checkPage(at: time) }
+        try await call.tick(at: 5)
+        try await call.wait { call.states.last == .waiting }
+        XCTAssertEqual(call.system.opened.count, 1)
+        call.pause(false, at: 6)
+        try await call.openPage(at: 6)
+        try await call.showPage(.green, at: 7)
+        try await call.tick(at: 8)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 9.5)
+        try await call.show(.blue, at: 10)
+        try await call.checkPage(at: 10.1)
+        let status = await call.finish(at: 10.2)
+        XCTAssertEqual(status, .completed)
+        try await call.checkPage(at: 10.6)
+        try await call.assertShown([.red, .green])
+    }
+
+    func testAnotherPlaceOfThePageIsCapturedAnew() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        let lower = CGRect(x: 0, y: 143, width: 1400, height: 757)
+        try await call.show(.blue, at: 4)
+        call.world.pageReading = .shown(windowSize: Fixture.placedPage.windowSize, area: lower)
+        try await call.openPage(at: 4.02)
+        XCTAssertEqual(call.system.configurations.map(\.sourceRect), [Fixture.placedPage.area, lower])
+        try await call.showPage(.green, at: 5)
+        try await call.tick(at: 6)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 7.5)
+        let status = await call.finish(at: 8)
+        XCTAssertEqual(status, .completed)
+        try await call.assertShown([.red, .green])
+    }
+
+    func testAFailedCaptureOfAPageIsTriedAgainLater() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        call.system.end(NSError(domain: "Private", code: 5))
+        XCTAssertEqual(call.source.reason, .failed)
+        XCTAssertFalse(call.source.needsPageChecks)
+        for time in [2.0, 2.3, 2.6] { try await call.checkPage(at: time) }
+        XCTAssertEqual(call.system.opened.count, 1)
+        try await call.tick(at: 4)
+        XCTAssertTrue(call.source.needsPageChecks)
+        try await call.openPage(at: 4.1)
+        XCTAssertEqual(call.system.opened.count, 2)
+        await call.source.stop()
+    }
+
+    func testLogOfAPageNamesNothing() async throws {
+        let lines = LogLines(self), recording = try Recording(self, isPage: true)
+        let capture = try XCTUnwrap(try recording.begin())
+        try await recording.wait { lines.all.contains { $0.message.contains("state=waiting") } }
+        try await recording.search()
+        await recording.settlePage()
+        recording.world.pageReading = .elsewhere
+        let before = recording.world.pageReads.count
+        recording.world.watch.send(kAXTitleChangedNotification as String)
+        await recording.settlePage(after: before)
+        _ = await capture.finish()
+        XCTAssertGreaterThan(recording.world.pageReads.count, 1)
+        XCTAssertTrue(lines.all.contains { $0.message.contains("reason=windowHidden") })
+        XCTAssertEqual(lines.all.filter { $0.message.contains("example.com") || $0.message.contains("/room") }.map(\.source), [])
+    }
+
     func testPauseAndResumeOfARealMeetingReachItsCallWindow() async throws {
         let profile = try PichiMeetingGuestProfile()
         defer { profile.restore() }
@@ -1049,27 +1207,31 @@ private final class CallVideo {
     let clock = Clock(CallVideo.origin)
     let world = VideoWindowTestWorld()
     let service = MeetingCallObservationService(automaticScheduling: false)
-    let system = VideoTestSystem(
-        windows: [MeetingVideoWindowFixture.window, MeetingVideoWindowFixture.shared],
-        displays: [1],
-        programs: [MeetingVideoWindowFixture.callProgram]
-    )
+    let system: VideoTestSystem
     let input = MeetingWindowVideoInput()
+    private let observed = ObservedPage()
     let reasons = Reasons()
     let folder: URL
     let source: MeetingCallWindowVideoSource
     private(set) var states: [MeetingWindowMovie.Status] = []
     private var capture: MeetingWindowVideoCapture?
 
-    init(_ test: XCTestCase, isStarted: Bool = true, sharingFrameTitle: String? = nil, open: MeetingVideoCapture.Open? = nil) throws {
+    init(_ test: XCTestCase, isStarted: Bool = true, sharingFrameTitle: String? = nil, isPage: Bool = false, open: MeetingVideoCapture.Open? = nil) throws {
+        self.system = .forCall(isPage: isPage)
+        if isPage { self.world.showPage() }
+        self.world.now = { [clock] in clock.now }
         self.world.sharingFrameTitle = sharingFrameTitle
         self.folder = PichiMeetingUIFixtures.temporaryDirectory("MeetingCallWindowVideoTests")
         let folder = self.folder
         test.addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("tracks"), withIntermediateDirectories: true)
-        let sources = try self.world.sources(), service = self.service
+        let sources = try self.world.sources(), service = self.service, observed = self.observed
         self.source = MeetingCallWindowVideoSource(
-            makeObservation: { MeetingVideoWindowObservation(service: service, application: nil, sources: sources, onChange: $0) },
+            makeObservation: {
+                let observation = MeetingVideoWindowObservation(service: service, application: nil, sources: sources, onChange: $0)
+                observed.observation = observation
+                return observation
+            },
             hasScreenAccess: { [access] in access.isAllowed },
             open: open ?? MeetingVideoSystemCapture.open(among: self.system.find, longestStart: 600),
             now: { [clock] in clock.now },
@@ -1107,6 +1269,25 @@ private final class CallVideo {
         self.clock.set(self.time(seconds))
         self.service.pollOnce(at: seconds)
         await self.service.videoWindowPoll?.value
+    }
+
+    func checkPage(at seconds: Double) async throws {
+        self.clock.set(self.time(seconds))
+        self.service.pollOnce(at: seconds)
+        await self.service.videoWindowPoll?.value
+        await self.observed.settle()
+    }
+
+    /// Checks that see the page for long enough to capture it.
+    func openPage(at seconds: Double) async throws {
+        try await self.wait { self.service.pollingIntervalNanoseconds != nil }
+        for time in [seconds, seconds + 0.25, seconds + 0.55] { try await self.checkPage(at: time) }
+    }
+
+    /// A picture of the page and the checks that let it out.
+    func showPage(_ color: Color, at seconds: Double) async throws {
+        try await self.show(color, at: seconds)
+        for time in [seconds + 0.3, seconds + 0.6] { try await self.checkPage(at: time) }
     }
 
     func show(_ color: Color, at seconds: Double) async throws {
@@ -1174,6 +1355,30 @@ private final class CallVideo {
     }
 }
 
+/// The checks of a page that begin beside the schedule.
+@MainActor
+private final class ObservedPage {
+    weak var observation: MeetingVideoWindowObservation?
+
+    func settle() async {
+        for _ in 0..<20 {
+            await Task.yield()
+            await self.observation?.pageCheck?.value
+        }
+    }
+}
+
+private extension VideoTestSystem {
+    nonisolated static func forCall(isPage: Bool) -> VideoTestSystem {
+        if isPage { return .init(windows: [MeetingVideoWindowFixture.browserWindow], size: MeetingVideoWindowFixture.placedPage.windowSize) }
+        return .init(
+            windows: [MeetingVideoWindowFixture.window, MeetingVideoWindowFixture.shared],
+            displays: [1],
+            programs: [MeetingVideoWindowFixture.callProgram]
+        )
+    }
+}
+
 private final nonisolated class LogLines: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [(source: String, message: String)] = []
@@ -1230,11 +1435,7 @@ private final class Recording {
     let clock = Clock()
     let world = VideoWindowTestWorld()
     let service = MeetingCallObservationService(automaticScheduling: false)
-    let system = VideoTestSystem(
-        windows: [MeetingVideoWindowFixture.window, MeetingVideoWindowFixture.shared],
-        displays: [1],
-        programs: [MeetingVideoWindowFixture.callProgram]
-    )
+    let system: VideoTestSystem
     var isEnabled = true
     var configuration = MeetingCaptureConfiguration(
         mode: .onlineCall,
@@ -1244,7 +1445,10 @@ private final class Recording {
     )
     private(set) var session: MeetingSession
 
-    init(_ test: XCTestCase) throws {
+    init(_ test: XCTestCase, isPage: Bool = false) throws {
+        self.system = .forCall(isPage: isPage)
+        if isPage { self.world.showPage() }
+        self.world.now = { [clock] in clock.now }
         // The space check follows no symbolic link, and the temporary folder is behind one.
         let physical = try XCTUnwrap(realpath(PichiMeetingUIFixtures.temporaryDirectory("MeetingCallWindowVideoTests").path, nil))
         defer { free(physical) }
@@ -1271,6 +1475,10 @@ private final class Recording {
         try await self.wait { self.service.pollingIntervalNanoseconds != nil }
         self.service.pollOnce(at: seconds)
         await self.service.videoWindowPoll?.value
+    }
+
+    func settlePage(after count: Int = 0) async {
+        for _ in 0..<1000 where self.world.pageReads.count <= count { await Task.yield() }
     }
 
     func show(_ color: CallVideo.Color) async throws {

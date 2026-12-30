@@ -50,6 +50,9 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
     private var stream: (any MeetingVideoCaptureStream)?
     private var picture: CVPixelBuffer?
     private var offeredAt = CMTime.zero
+    /// Holds the pictures of a page until the page is known to have been there around them.
+    private var gate: MeetingVideoPageGate<CVPixelBuffer>?
+    private var repeatedAt = CMTime.zero
     private var failure: MeetingCallVideoReason?
     private var failures = 0
     private var retryAt: CMTime?
@@ -100,6 +103,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
     func restart(_ input: MeetingWindowVideoInput) async throws {
         self.lock.withLock {
             if let picture = self.picture { self.offer(picture, at: self.now(), to: input) }
+            if self.gate?.isWaiting == true { input.beganCheckingPicture() }
         }
     }
 
@@ -112,7 +116,8 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
     func verify() throws {
         guard self.hasScreenAccess() else { throw Status.permission }
         let (hasPicture, isRetryDue) = self.lock.withLock {
-            (self.picture != nil, self.retryAt.map { self.now() >= $0 } ?? false)
+            if self.gate?.isWaiting == false { self.repeatedAt = self.now() }
+            return (self.picture != nil, self.retryAt.map { self.now() >= $0 } ?? false)
         }
         if isRetryDue { self.renew() }
         guard hasPicture else { throw Status.waiting }
@@ -147,6 +152,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             if !self.isOver { self.observation = observation }
             return !self.isOver
         }
+        observation.pageUser = self
         if isWanted { observation.start() }
     }
 
@@ -159,8 +165,8 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
     }
 
     /// Ends the capture that runs and opens the next one when there is something to capture.
-    private func renew() {
-        let (old, next) = self.lock.withLock { () -> ((any MeetingVideoCaptureStream)?, (source: MeetingVideoSource, attempt: Int)?) in
+    private func renew(keepsGate: Bool = false) {
+        let (old, next, observation) = self.lock.withLock { () -> ((any MeetingVideoCaptureStream)?, (source: MeetingVideoSource, attempt: Int)?, MeetingVideoWindowObservation?) in
             let old = self.stream
             self.attempt += 1
             self.stream = nil
@@ -168,17 +174,23 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             self.openedAt = nil
             self.retryAt = nil
             if self.failure != .stoppedInSystem { self.failure = nil }
-            guard !self.isOver, !self.isPaused else { return (old, nil) }
+            if self.gate != nil { self.input?.stoppedCheckingPicture() }
+            if !keepsGate { self.gate = nil }
+            guard !self.isOver, !self.isPaused else { return (old, nil, nil) }
             switch self.found {
+            case .source(.page), .shared(.page):
+                if self.gate == nil { self.gate = .init() }
+                return (old, nil, self.observation)
             case let .source(source), let .shared(source):
                 self.openedAt = self.now()
-                return (old, (source, self.attempt))
+                return (old, (source, self.attempt), nil)
             case .waiting, .accessibilityDenied:
-                return (old, nil)
+                return (old, nil, nil)
             }
         }
         old?.stop()
         if let next { self.open(next.source, attempt: next.attempt) }
+        observation?.pageNeedsChecks()
         self.reportReason()
     }
 
@@ -201,16 +213,27 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
         case .started:
             break
         case let .picture(picture, time):
-            self.lock.withLock {
-                guard self.attempt == attempt, let openedAt = self.openedAt, time >= openedAt else { return }
-                self.picture = picture
-                self.failures = 0
-                self.reported = nil
-                self.offer(picture, at: time, to: self.input)
+            let observation = self.lock.withLock { () -> MeetingVideoWindowObservation? in
+                guard self.attempt == attempt, let openedAt = self.openedAt, time >= openedAt else { return nil }
+                guard let isWaiting = self.gate?.isWaiting else {
+                    self.show(picture, at: time)
+                    return nil
+                }
+                self.gate?.hold(picture, at: time)
+                self.input?.beganCheckingPicture()
+                return isWaiting ? nil : self.observation
             }
+            observation?.pageNeedsChecks()
         case let .failed(code):
             self.fail(code: code, attempt: attempt)
         }
+    }
+
+    private func show(_ picture: CVPixelBuffer, at time: CMTime) {
+        self.picture = picture
+        self.failures = 0
+        self.reported = nil
+        self.offer(picture, at: time, to: self.input)
     }
 
     private func fail(code: Int, attempt: Int) {
@@ -219,6 +242,10 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             self.stream = nil
             self.picture = nil
             self.openedAt = nil
+            if self.gate != nil {
+                self.gate = .init()
+                self.input?.stoppedCheckingPicture()
+            }
             // The sound's capture does not come back after these two either.
             switch SCStreamError.Code(rawValue: code) {
             case .userStopped:
@@ -246,6 +273,42 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             return reason
         }
         if let news { self.onReason(news) }
+    }
+}
+
+nonisolated extension MeetingCallWindowVideoSource: MeetingCallPageUser {
+    private enum Step { case nothing, renew, open(MeetingVideoSource, attempt: Int) }
+
+    var needsPageChecks: Bool {
+        self.lock.withLock { self.gate.map { $0.isWaiting || (self.openedAt == nil && self.retryAt == nil) } ?? false }
+    }
+
+    func pageChanged(at time: CMTime, isTitle: Bool) { self.lock.withLock { self.gate?.noteChange(at: time, isTitle: isTitle) } }
+
+    func pageChecked(_ check: MeetingCallPageCheck) {
+        let step = self.lock.withLock { () -> Step in
+            guard case .source(.page(var page)) = self.found, let decision = self.gate?.accept(check) else { return .nothing }
+            switch decision {
+            case .wait: break
+            case .lost: if self.openedAt != nil { return .renew }
+            case let .release(pictures):
+                for (picture, time) in pictures {
+                    // A repeat that overtook this picture is already in the movie, which drops a time that does not rise.
+                    self.show(picture, at: max(time, self.repeatedAt + CMTime(value: 1, timescale: 1000)))
+                }
+                if self.gate?.isWaiting == true { self.input?.beganCheckingPicture() }
+            }
+            guard self.openedAt == nil, self.retryAt == nil, let place = self.gate?.readyPlace else { return .nothing }
+            self.openedAt = self.now()
+            page.windowSize = place.windowSize
+            page.area = place.area
+            return .open(.page(page), attempt: self.attempt)
+        }
+        switch step {
+        case .nothing: break
+        case .renew: self.renew(keepsGate: true)
+        case let .open(source, attempt): self.open(source, attempt: attempt)
+        }
     }
 }
 
