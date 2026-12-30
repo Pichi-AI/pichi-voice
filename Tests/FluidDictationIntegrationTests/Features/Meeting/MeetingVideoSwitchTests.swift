@@ -186,10 +186,10 @@ final class MeetingVideoSwitchTests: XCTestCase {
         XCTAssertEqual(label(.inRoom), off)
         XCTAssertEqual(label(microphoneOff: true), off)
         XCTAssertEqual(label(application: "us.zoom.xos"), on)
-        for bundle in ["com.google.Chrome", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] {
+        for bundle in ["com.apple.Safari", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] {
             XCTAssertEqual(label(application: bundle), choose, bundle)
         }
-        XCTAssertEqual(label(application: "com.microsoft.teams2"), on)
+        for bundle in ["com.microsoft.teams2", "com.google.Chrome"] { XCTAssertEqual(label(application: bundle), on, bundle) }
         settings.meetingPIIRedactionEnabled = true
         XCTAssertEqual(label(), off)
     }

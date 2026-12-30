@@ -71,14 +71,14 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(allowsVideo: false)).canFindWindow)
     }
 
-    func testBuiltInModulesAllowVideoOnlyInTheirApps() {
+    func testBuiltInModulesAllowVideoOnlyInTheirAppsAndChrome() {
         let modules = MeetingCommunicationModuleHost.snapshot
         XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom", "microsoft-teams", "webex"])
         func canFind(_ bundle: String) -> Bool {
             MeetingVideoWindowSelector(application: Fixture.selection(bundle), modules: modules).canFindWindow
         }
-        for bundle in ["us.zoom.xos", "com.microsoft.teams2", "Cisco-Systems.Spark"] { XCTAssertTrue(canFind(bundle), bundle) }
-        for bundle in ["com.google.Chrome", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] { XCTAssertFalse(canFind(bundle), bundle) }
+        for bundle in ["us.zoom.xos", "com.microsoft.teams2", "Cisco-Systems.Spark", "com.google.Chrome"] { XCTAssertTrue(canFind(bundle), bundle) }
+        for bundle in ["com.apple.Safari", "com.microsoft.edgemac", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] { XCTAssertFalse(canFind(bundle), bundle) }
     }
 
     func testTheFrameTitleComesFromTheModuleOfTheProgram() throws {
