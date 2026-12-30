@@ -25,6 +25,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// The same URL can span preview, waiting room, call and exit. Even when the
     /// tab reader supplies a URL, the detector must require explicit call controls.
     var requiresExplicitBrowserPhase = false
+    /// The same for single hosts whose call addresses are not known.
+    var explicitPhaseHosts: Set<String> = []
     var browserControlDepth = 16
     var nativeControlDepth = 12
     /// The app draws its windows as web pages, where a button has its page identifier only in AXDOMIdentifier.
@@ -67,7 +69,8 @@ nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
         return matches.count == 1 ? matches.first : nil
     }
     func recognizesCallURL(host: String, path: String) -> Bool {
-        self.registration(host: host, path: path)?.requiresExplicitBrowserPhase == false
+        guard let registration = self.registration(host: host, path: path) else { return false }
+        return !registration.requiresExplicitBrowserPhase && !registration.explicitPhaseHosts.contains(host.lowercased())
     }
     func resolve(_ snapshot: CommunicationObservationSnapshot) -> CommunicationModuleEvidence? {
         guard let evidence = self.registry.resolve(snapshot: snapshot) else { return nil }

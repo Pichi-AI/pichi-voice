@@ -4,7 +4,7 @@ import PichiCallObservation
 nonisolated enum TeamsCommunicationModule {
     static var registration: MeetingCommunicationModuleRegistration? {
         let enterprise = MeetingCommunicationProfiles.descriptor(id: "microsoft-teams", name: "Microsoft Teams",
-            native: ["com.microsoft.teams2", "com.microsoft.teams"], hosts: ["teams.microsoft.com"],
+            native: ["com.microsoft.teams2", "com.microsoft.teams"], hosts: ["teams.microsoft.com", "teams.cloud.microsoft"],
             connected: ["Leave", "Leave call", "Hang up", "Покинуть", "Завершить звонок"],
             muted: ["Unmute mic", "Unmute microphone", "Включить микрофон"],
             unmuted: ["Mute mic", "Mute microphone", "Отключить микрофон", "Выключить микрофон"],
@@ -49,7 +49,7 @@ nonisolated enum TeamsCommunicationModule {
                 allowsCallWindowVideo: true, allowsCallPageVideo: true, callPageVideoBrowsers: [.chrome], callPageEndsWithLeaveButton: true,
                 callVideoModule: try TeamsSurfaces(enterprise: page(enterprise), consumer: page(consumer), native: native),
                 sharingFrameTitle: "Sharing Indicator",
-                allowsLegacyURLDetection: true, nativeControlDepth: 16, readsNativeDOMIdentifiers: true, legacyWindowMatcher: { _ in true })
+                allowsLegacyURLDetection: true, explicitPhaseHosts: ["teams.cloud.microsoft"], nativeControlDepth: 16, readsNativeDOMIdentifiers: true, legacyWindowMatcher: { _ in true })
         } catch { return nil }
     }
 }

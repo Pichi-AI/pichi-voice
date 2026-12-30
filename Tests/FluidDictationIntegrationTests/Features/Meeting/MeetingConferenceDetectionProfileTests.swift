@@ -242,6 +242,29 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertEqual(rules[0].registry.modules.map(\.descriptor.id), rules[1].registry.modules.map(\.descriptor.id))
     }
 
+    func testTeamsAtItsCloudHostNeedsTheButtonsOfACall() {
+        let leave = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Leave"])
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for (host, isTeams) in [
+            ("teams.cloud.microsoft", true), ("teams.cloud.microsoft.example.com", false), ("evil-teams.cloud.microsoft", false),
+            ("a.teams.cloud.microsoft", false), ("outlook.cloud.microsoft", false), ("cloud.microsoft", false),
+        ] {
+            let url = "https://\(host)/v2/"
+            XCTAssertEqual(self.evidence(url: url, controls: [leave])?.callState, isTeams ? .inCall : nil, host)
+            XCTAssertNotEqual(self.evidence(url: url, controls: [])?.callState, .inCall, host)
+            let page = CommunicationObservationSnapshot(
+                bundleIdentifier: self.chrome,
+                processID: 42,
+                windowID: 7,
+                documentURL: url,
+                controls: [leave]
+            )
+            XCTAssertEqual(modules.forCallVideo.resolve(page)?.callState, isTeams ? .inCall : nil, host)
+            for path in ["/", "/v2/", "/l/meetup-join/abc"] { XCTAssertFalse(MeetingInCallURLMatcher.isInCallURL(host: host, path: path), host + path) }
+        }
+        XCTAssertTrue(MeetingInCallURLMatcher.isInCallURL(host: "teams.microsoft.com", path: "/l/meetup-join/abc"))
+    }
+
     private func teams(_ controls: [CommunicationControlSnapshot]) -> CommunicationModuleEvidence? {
         MeetingCommunicationModuleHost.snapshot.resolve(.init(
             bundleIdentifier: "com.microsoft.teams2",

@@ -218,6 +218,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
     func testOnlyTheVideoOfTeamsReadsIdentifiersOfAPage() {
         for (document, isRead) in [
             ("https://teams.microsoft.com/v2/", true), ("https://teams.live.com/v2/", true),
+            ("https://teams.cloud.microsoft/", true),
             ("https://meet.google.com/abc-defg-hij", false), ("https://example.com/", false),
         ] {
             XCTAssertEqual(
