@@ -408,6 +408,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var temporalWarmTask: Task<Void, Never>?
     private var temporalWarmRequest: (source: WarmupSource, generation: String)?
     private var pronunciationProfilesToWarm: [NativeReference] = []
+    // Only an already prepared recognizer can encounter new references between
+    // recordings. A disabled or newly enabled cold cache keeps its existing policy.
+    private var preparedPronunciationGeneration: String?
     private var pronunciationTransfers: [ParakeetPronunciationTransfer] = [] {
         didSet { self.transfersByProfile = Dictionary(uniqueKeysWithValues: self.pronunciationTransfers.map { ($0.source.id, $0) }) }
     }
@@ -687,19 +690,28 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         try self.requireCurrentRecording(generation)
         self.didLoadAutomaticPronunciationProfiles = true
         self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && (!activeProfiles.isEmpty || !transfers.isEmpty)
-        self.updatePronunciationReferences(activeProfiles, transfers: transfers)
-        // A resident provider can see a new transfer on a short dictation with no preview.
-        if warmReferences || !transfers.isEmpty { self.scheduleTemporalWarmup() }
+        // A save may have completed while the recognizer was busy. Start the same
+        // bounded worker when the first read discovers a new reference, even for a
+        // recording with no preview. Never wait for a graph on microphone startup.
+        let changed = self.updatePronunciationReferences(activeProfiles, transfers: transfers)
+        if warmReferences || changed || !transfers.isEmpty { self.scheduleTemporalWarmup() }
     }
 
     /// Free space for retrained words before checking either cache's limit.
-    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) {
+    @discardableResult
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) -> Bool {
+        let references: [NativeReference] = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
+        let generation = self.pronunciationGeneration
+        let changed = self.preparedPronunciationGeneration == generation
+            && !references.elementsEqual(self.pronunciationProfilesToWarm, by: { $0.key == $1.key })
+        self.preparedPronunciationGeneration = generation
         self.pronunciationTransfers = transfers
-        self.pronunciationProfilesToWarm = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
+        self.pronunciationProfilesToWarm = references
         let activeKeys = Set(self.pronunciationProfilesToWarm.map(\.key))
         self.temporalReferenceCache.retain(keys: activeKeys.union(transfers.map(\.cacheKey)))
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
+        return changed
     }
 
     static func matchingProfiles(
@@ -2397,6 +2409,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.finalAsrManager = nil
         self.temporalModels = nil
         self.pronunciationProfilesToWarm = []
+        self.preparedPronunciationGeneration = nil
         self.pronunciationTransfers = []
         self.edgeReferenceCache.removeAll()
         self.temporalReferenceCache.removeAll()
