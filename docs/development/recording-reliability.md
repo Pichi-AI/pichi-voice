@@ -100,7 +100,7 @@ pages of call services open, the one with the call buttons is taken, and only wh
 the browser: a bar whose title contains the host of the call, the 66 x 20 mark that macOS puts on a captured window, and
 the Control Center window that covers a monitor while a screen is being chosen. A mark on the call window comes from our
 own capture and is ignored. What a bar shares is decided once. A window needs a new mark within two seconds of the bar.
-A shared screen needs the Control Center window just before the bar, no new mark, macOS 27 and a single monitor. A bar
+A shared screen needs the Control Center window just before the bar, no new mark of any window, macOS 27 and a single monitor. A bar
 that is already there in the first list, so sharing that began before the recording, leaves the call page. Pictures of
 what is shared pass the same gate, with a check that it is still shared. These signs were observed in Chrome 159 on
 macOS 27 with one monitor.

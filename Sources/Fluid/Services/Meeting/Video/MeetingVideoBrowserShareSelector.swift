@@ -16,7 +16,7 @@ nonisolated struct MeetingVideoBrowserShareSelector {
     /// Outlives a list without the bar: the system can leave a window out once.
     private struct Bar {
         let seenAt: TimeInterval
-        let pickedScreen: UInt32?
+        var pickedScreen: UInt32?
         /// Not made by this sharing.
         let earlierMarks: Set<UInt32>
         var shared: Shared
@@ -48,6 +48,7 @@ nonisolated struct MeetingVideoBrowserShareSelector {
         guard shown.count == 1, var bar = self.bars[shown[0].window.windowID],
               let host = URLComponents(string: page.document)?.host, let title = shown[0].title, Self.names(host, in: title) else { return nil }
         if case .undecided = bar.shared {
+            if Self.hasNewCallMark(marked, bar) { bar.pickedScreen = nil }
             bar.shared = Self.shared(by: bar, marked, signs, at: moment)
             self.bars[shown[0].window.windowID] = bar
         }
@@ -102,6 +103,13 @@ nonisolated struct MeetingVideoBrowserShareSelector {
     private static func sharesCallWindow(_ marked: [UInt32: Marked], _ bar: Bar) -> Bool {
         let marks = marked.filter { if case .callWindow = $0.value { true } else { false } }.keys
         return marks.contains(where: bar.earlierMarks.contains) && !marks.allSatisfy(bar.earlierMarks.contains)
+    }
+
+    /// Ours after a new capture, or of the browser that shares the call window: not a screen in any case of doubt.
+    private static func hasNewCallMark(_ marked: [UInt32: Marked], _ bar: Bar) -> Bool {
+        marked.contains { mark, answer in
+            if case .callWindow = answer { !bar.earlierMarks.contains(mark) } else { false }
+        }
     }
 
     /// Nobody saw what was there before a bar of the first list, so what it shares stays unknown.
