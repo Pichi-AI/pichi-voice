@@ -280,6 +280,14 @@ final class MeetingVideoCaptureTests: XCTestCase {
         }
     }
 
+    func testTheScreenSharedFromABrowserKeepsTheBrowserInThePicture() {
+        let browser = MeetingVideoSystemProgram(processID: 70, bundleIdentifier: MeetingVideoWindowFixture.browser)
+        let notifications = MeetingVideoSystemProgram(processID: 50, bundleIdentifier: "com.apple.notificationcenterui")
+        let capture = SystemCapture(of: MeetingVideoWindowFixture.browserScreen, displays: [1], programs: [browser, notifications])
+        XCTAssertEqual(capture.system.hidden, [[notifications]])
+        XCTAssertEqual(SystemCapture(of: MeetingVideoWindowFixture.browserScreen, displays: [1]).events, ["failed -3815"], "The browser is gone")
+    }
+
     func testTheWholeMonitorIsAskedForWithItsCursorAndPlacedOnce() throws {
         let capture = SystemCapture(of: MeetingVideoWindowFixture.display, displays: [1], size: .init(width: 1512, height: 982))
         let place = CGRect(x: 128, y: 0, width: 1662, height: 1080)

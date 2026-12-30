@@ -59,11 +59,19 @@ nonisolated struct MeetingVideoWindowSelector {
         if case let .source(.page(page)) = self.status { page } else { nil }
     }
 
+    /// How the browser of the found page shows that the page shares something.
+    var sharingSigns: MeetingBrowserSharingSigns? {
+        guard let bundleIdentifier = self.page?.window.bundleIdentifier else { return nil }
+        return self.modules.registrations.lazy.filter(\.allowsCallPageVideo).flatMap(\.callPageVideoBrowsers)
+            .first { $0.bundleIdentifier == bundleIdentifier }?.sharing
+    }
+
     private var isSearching: Bool { self.window == nil || !self.isPageShown }
 
     /// Whether the program of the call window, or while there is none any that is searched, draws a frame with a known title.
     var canFollowSharing: Bool {
         guard self.status != .accessibilityDenied else { return false }
+        if self.page != nil { return self.sharingSigns != nil }
         let bundleIdentifiers = self.window.map { [$0.bundleIdentifier] }
             ?? self.modules.registrations.flatMap { $0.module.descriptor.nativeBundleIdentifiers }
         return bundleIdentifiers.contains { self.sharingFrameTitle(of: $0) != nil }
@@ -72,7 +80,7 @@ nonisolated struct MeetingVideoWindowSelector {
     var canFindWindow: Bool {
         self.modules.registrations.contains { registration in
             registration.module.descriptor.nativeBundleIdentifiers.contains(where: self.allows)
-                || registration.callPageVideoBrowsers.contains(where: self.allowsPage)
+                || registration.callPageVideoBrowsers.contains { self.allowsPage($0.bundleIdentifier) }
         }
     }
 
@@ -175,7 +183,7 @@ nonisolated struct MeetingVideoWindowSelector {
 
     private func allowsPage(_ moduleID: String, _ bundleIdentifier: String) -> Bool {
         guard let registration = self.modules.registration(id: moduleID) else { return false }
-        return registration.allowsCallPageVideo && registration.callPageVideoBrowsers.contains(bundleIdentifier)
+        return registration.allowsCallPageVideo && registration.callPageVideoBrowsers.contains { $0.bundleIdentifier == bundleIdentifier }
     }
 
     private func allows(_ moduleID: String, _ bundleIdentifier: String) -> Bool {

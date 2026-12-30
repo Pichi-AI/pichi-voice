@@ -836,6 +836,35 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.assertShown([.red, .green])
     }
 
+    func testAWindowSharedFromThePageTakesItsPlaceAndGivesItBackThroughTheChecks() async throws {
+        let call = try CallVideo(self, isPage: true), area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        try await call.show(.blue, at: 3.5)
+        call.world.windows = [Fixture.sharingBar(), Fixture.sharedRow(area), Fixture.mark(at: area)]
+        try await call.checkPage(at: 3.6)
+        XCTAssertEqual(call.system.opened.last, Fixture.shared)
+        XCTAssertFalse(call.source.needsPageChecks)
+        try await call.show(.green, at: 4)
+        try await call.tick(at: 5)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 6.5)
+        call.world.windows = []
+        try await call.checkPage(at: 7)
+        XCTAssertEqual(call.system.opened.count, 2, "The page is checked first")
+        XCTAssertEqual(call.system.stops, 2)
+        try await call.openPage(at: 7.1)
+        XCTAssertEqual(call.system.opened.last, Fixture.browserWindow)
+        try await call.showPage(.red, at: 8)
+        try await call.tick(at: 9)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 10.5)
+        let status = await call.finish(at: 11)
+        XCTAssertEqual(status, .completed)
+        try await call.assertShown([.red, .green, .red])
+    }
+
     func testAFailedCaptureOfAPageIsTriedAgainLater() async throws {
         let call = try CallVideo(self, isPage: true)
         try await call.openPage(at: 1)
@@ -1370,7 +1399,7 @@ private final class ObservedPage {
 
 private extension VideoTestSystem {
     nonisolated static func forCall(isPage: Bool) -> VideoTestSystem {
-        if isPage { return .init(windows: [MeetingVideoWindowFixture.browserWindow], size: MeetingVideoWindowFixture.placedPage.windowSize) }
+        if isPage { return .init(windows: [MeetingVideoWindowFixture.browserWindow, MeetingVideoWindowFixture.shared], size: MeetingVideoWindowFixture.placedPage.windowSize) }
         return .init(
             windows: [MeetingVideoWindowFixture.window, MeetingVideoWindowFixture.shared],
             displays: [1],

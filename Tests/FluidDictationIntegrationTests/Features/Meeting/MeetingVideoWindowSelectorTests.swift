@@ -186,7 +186,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
         XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), [])
-        XCTAssertTrue(builtIn.registrations.allSatisfy { $0.callPageVideoBrowsers == ["com.google.Chrome"] })
+        XCTAssertTrue(builtIn.registrations.allSatisfy { $0.callPageVideoBrowsers.map(\.bundleIdentifier) == ["com.google.Chrome"] })
     }
 
     func testTwoCallsInWindowsOfTheBrowserWait() throws {
@@ -256,6 +256,27 @@ nonisolated enum MeetingVideoWindowFixture {
     static let shared = MeetingCallWindow(windowID: 90, processID: 77, bundleIdentifier: "com.example.notes")
     static let monitor = MeetingVideoMonitor(displayID: 1, frame: .init(x: 0, y: 0, width: 1920, height: 1080))
     static let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: calls))
+    static let browserScreen = MeetingVideoSource.display(
+        .init(displayID: 1, callProcessID: 70, callBundleIdentifier: browser, hidesCall: false)
+    )
+
+    /// No language has these words.
+    static func sharingBar(_ title: String? = "Zorp calls.example.com blik!", number: UInt32 = 40, processID: Int32 = 70) -> MeetingVideoListedWindow {
+        let window = MeetingCallWindow(windowID: number, processID: processID, bundleIdentifier: browser)
+        return .init(window: window, layer: 25, frame: .init(x: 700, y: 1000, width: 500, height: 50), title: title, isOnScreen: true)
+    }
+
+    static func mark(at area: CGRect, number: UInt32 = 92, processID: Int32 = shared.processID) -> MeetingVideoListedWindow {
+        let window = MeetingCallWindow(windowID: number, processID: processID, bundleIdentifier: shared.bundleIdentifier)
+        return .init(
+            window: window,
+            layer: 0,
+            frame: .init(x: area.minX + 16, y: area.minY + 16, width: 66, height: 20),
+            title: nil,
+            isOnScreen: true
+        )
+    }
+
     static let callProgram = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: calls)
 
     static func frame(_ area: CGRect = monitor.frame, processID: Int32 = 42) -> MeetingVideoListedWindow {
@@ -318,7 +339,7 @@ nonisolated enum MeetingVideoWindowFixture {
                 module: try SemanticCommunicationModule(descriptor: descriptor),
                 allowsCallWindowVideo: allowsVideo && id != "silent",
                 allowsCallPageVideo: allowsPage && id == "calls",
-                callPageVideoBrowsers: [Self.browser],
+                callPageVideoBrowsers: [.init(bundleIdentifier: Self.browser, sharing: MeetingCallPageBrowser.chrome.sharing)],
                 sharingFrameTitle: id == "calls" ? sharingFrameTitle : nil
             )
         }

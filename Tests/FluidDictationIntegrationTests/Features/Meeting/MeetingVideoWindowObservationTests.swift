@@ -733,6 +733,41 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         observation.stop()
     }
 
+    func testWhatThePageSharesGoesBeforeItEvenFromAnotherTab() async throws {
+        let world = self.pageWorld(), service = self.service(), area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 1, step: 1)
+        XCTAssertEqual(world.screenRequests[0], 0, "The page is in sight while it shares")
+        let page = MeetingVideoWindowStatus.source(.page(Fixture.page)), window = MeetingVideoWindowStatus.shared(.window(Fixture.shared))
+        world.windows = [Fixture.sharingBar(), Fixture.sharedRow(area), Fixture.mark(at: area)]
+        await self.run(service, from: 2, through: 2)
+        XCTAssertEqual(changes.values, [page, window])
+        world.pageReading = .elsewhere
+        world.pages = []
+        await self.run(service, from: 3, through: 14, step: 1)
+        XCTAssertEqual(changes.values, [page, window], "The user can leave the tab")
+        world.pageReading = Fixture.shownPage
+        world.windows = [Fixture.sharedRow(area)]
+        await self.run(service, from: 15, through: 15)
+        XCTAssertEqual(changes.values, [page, window, page])
+
+        world.windows = [Fixture.sharingBar(number: 41), Fixture.sharedRow(area)]
+        await self.run(service, from: 16, through: 17, step: 1)
+        XCTAssertEqual(changes.values.count, 3)
+        world.windows = nil
+        await self.run(service, from: 18, through: 18)
+        world.windows = [Fixture.sharingBar(number: 41), Fixture.sharedRow(area)]
+        await self.run(service, from: 19, through: 20, step: 1)
+        XCTAssertEqual(changes.values.count, 3, "The system was silent in between")
+        await self.run(service, from: 21, through: 21)
+        XCTAssertEqual(changes.values, [page, window, page, .shared(Fixture.browserScreen)])
+        world.windowExists = false
+        world.pages = []
+        await self.run(service, from: 22, through: 40, step: 1)
+        XCTAssertEqual(changes.values.last, .waiting, "The end of the call ends what it shares")
+        observation.stop()
+    }
+
     func testAPageMovedToItsOwnWindowIsFoundByItsAddress() async throws {
         let world = self.pageWorld(), service = self.service()
         let moved = Fixture.page(.init(windowID: 18, processID: 70, bundleIdentifier: Fixture.browser), element: 2)
@@ -1057,6 +1092,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             listWindows: { self.lock.withLock { self.state.windowLists += 1; return self.state.windows } },
             listMonitors: { self.lock.withLock { self.state.monitorLists += 1; return self.state.monitors } },
             accessibilityTrusted: { self.accessibilityTrusted },
+            systemVersion: { 27 },
             watchBrowser: { _ in self.watch },
             now: { self.now() }
         )

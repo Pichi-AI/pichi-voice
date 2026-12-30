@@ -108,7 +108,7 @@ nonisolated struct MeetingVideoSystemContent {
             }
             guard let found = self.displays.first(where: { $0.displayID == display.displayID }),
                   self.programs.contains(where: isOfCall) else { return nil }
-            let hidden = self.programs.filter { isOfCall($0) || $0.bundleIdentifier == Self.notificationCenter }
+            let hidden = self.programs.filter { display.hidesCall && isOfCall($0) || $0.bundleIdentifier == Self.notificationCenter }
             return (found.size, true, nil, { try found.makeStream(hidden, $0, $1) })
         }
     }

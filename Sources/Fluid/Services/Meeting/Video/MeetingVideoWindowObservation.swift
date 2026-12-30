@@ -18,6 +18,7 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var listWindows: @Sendable () -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows
     var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
+    var systemVersion: @Sendable () -> Int = { ProcessInfo.processInfo.operatingSystemVersion.majorVersion }
     var watchBrowser: @MainActor @Sendable (MeetingCallPage) -> any MeetingCallPageWatching = { page in
         MeetingPendingJoinFocus.forCallPage { MeetingCommunicationAXProbe.callWindow.window(of: page) }
     }
@@ -42,6 +43,7 @@ final class MeetingVideoWindowObservation {
     private let sources: MeetingVideoWindowSources
     private let onChange: @MainActor (MeetingVideoWindowStatus) -> Void
     private var selector: MeetingVideoWindowSelector
+    private var browserSharing = MeetingVideoBrowserShareSelector()
     /// Nil while the call window itself is recorded.
     private var sharedSource: MeetingVideoSource?
     private var lastSharingCheck = -Double.infinity
@@ -128,12 +130,16 @@ final class MeetingVideoWindowObservation {
     }
 
     private func isSharingCheckDue(at uptime: TimeInterval) -> Bool {
-        uptime - self.lastSharingCheck >= 1 && self.selector.canFollowSharing
+        uptime - self.lastSharingCheck >= 1 && self.selector.canFollowSharing && (self.selector.page == nil || self.page?.isWatched == true)
     }
 
     /// Returns what is shared only when the call window has to be searched before it: the window can be on screen and not found yet.
     private func checkSharing(at uptime: TimeInterval) async -> MeetingVideoSource? {
         self.lastSharingCheck = uptime
+        if let page = self.selector.page, let signs = self.selector.sharingSigns {
+            await self.checkSharing(from: page, signs, at: uptime)
+            return nil
+        }
         let sources = self.sources, selector = self.selector, current = self.sharedSource
         let source = await Task.detached(priority: .utility) { () -> MeetingVideoSource? in
             if let callWindow = selector.window {
@@ -158,6 +164,24 @@ final class MeetingVideoWindowObservation {
         }
         self.update { self.sharedSource = source }
         return nil
+    }
+
+    /// The page stays in its window while it shares, so what it shares goes before it.
+    private func checkSharing(from page: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, at uptime: TimeInterval) async {
+        let sources = self.sources
+        let moment = await Task.detached(priority: .utility) { () -> MeetingVideoBrowserShareSelector.Moment? in
+            guard let windows = sources.listWindows(), let monitors = sources.listMonitors() else { return nil }
+            return .init(uptime: uptime, windows: windows, monitors: monitors, systemVersion: sources.systemVersion())
+        }.value
+        guard !self.stopped, self.selector.page == page else { return }
+        self.update {
+            if let moment {
+                self.sharedSource = self.browserSharing.source(page: page, signs: signs, current: self.sharedSource, at: moment)
+            } else {
+                self.browserSharing.noAnswer()
+                self.sharedSource = nil
+            }
+        }
     }
 
     private func update(_ change: () -> Void) {
@@ -186,7 +210,10 @@ final class MeetingVideoWindowObservation {
                     self.report()
                     self.pageNeedsChecks()
                 } else {
-                    self.update { self.selector.refusePage() }
+                    self.update {
+                        self.selector.refusePage()
+                        self.sharedSource = nil
+                    }
                 }
             },
             onChange: { [weak self] in self?.pageUser?.pageChanged(at: $0, isTitle: $1) },

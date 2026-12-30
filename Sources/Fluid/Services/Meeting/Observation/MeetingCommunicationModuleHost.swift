@@ -11,7 +11,7 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     var allowsCallWindowVideo = false
     /// Video may record the page of the call in these browsers. Turned on only after a trial in the real browser.
     var allowsCallPageVideo = false
-    var callPageVideoBrowsers = ["com.google.Chrome"]
+    var callPageVideoBrowsers = [MeetingCallPageBrowser.chrome]
     /// Title of the window that this program draws around a shared window or screen. Nil: video keeps to the call window.
     var sharingFrameTitle: String? = nil
     /// A native adapter can prove a connected local call when its toolbar is hidden.
