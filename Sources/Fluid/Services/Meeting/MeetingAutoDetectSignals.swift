@@ -351,12 +351,20 @@ nonisolated enum MeetingBrowserEvidence: Equatable {
     case absent, ambiguous, connected(MeetingBrowserSignal)
 }
 
+/// A broad manual recording has no PID yet. Only negative evidence is
+/// available until audio and the current call are independently attributed.
+nonisolated enum MeetingBrowserEndRestriction: Equatable {
+    case ambiguous
+    case page(pid: Int32, room: MeetingBrowserSignal.Room)
+}
+
 @MainActor
 protocol MeetingBrowserSignalListening: AnyObject {
     func start(_ changed: @escaping @MainActor () -> Void)
     func stop()
     func forget(_ pid: Int32)
     func evidence(for pid: Int32) -> MeetingBrowserEvidence
+    func endRestriction() -> MeetingBrowserEndRestriction?
     func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool
     func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool?
 }
