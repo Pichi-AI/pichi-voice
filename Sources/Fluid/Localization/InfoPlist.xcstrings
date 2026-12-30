@@ -79,13 +79,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Screen & System Audio access lets you record the selected application or all system audio, according to your meeting settings."
+            "value": "Screen & System Audio access lets you record the selected application or all system audio, according to your meeting settings. If you turn on call video, the call window is recorded too."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Доступ к записи экрана и системного звука позволяет записывать выбранное приложение или звук всех приложений согласно настройкам встречи."
+            "value": "Доступ к записи экрана и системного звука позволяет записывать выбранное приложение или звук всех приложений согласно настройкам встречи. Если вы включите видео звонка, будет записываться и окно звонка."
           }
         }
       }

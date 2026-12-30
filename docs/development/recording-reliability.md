@@ -22,19 +22,78 @@ select the first item automatically. The video countdown defaults to three
 seconds, with five seconds or no delay available. Cancelling, leaving the page,
 losing admission or changing a source during countdown must not start capture.
 
-Audio may follow a call across windows and processes. Video uses a fixed
+Audio may follow a call across windows and processes. A source chosen by hand uses a fixed
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
-start and title even if either sound input is off. A change ends window video.
-A window ID and title cannot distinguish two browser tabs with the same title.
+start and title even if either sound input is off. A closed window or another
+process ends window video. A different title puts video on hold. The last
+admitted picture stays until the title returns or the user confirms the visible
+window's new, nonempty title. This also applies to Google Meet. A shared title
+prefix cannot prove that two pages belong to the same room.
+For single-window recording, check the title on the callback queue even between
+pictures. A frame can arrive after another page has already disappeared. Hold at
+most one new surface outside the encoder until two later checks agree. A repeat
+must never advance the movie past this picture while it is waiting. A change,
+an unreadable title or a gap in observation drops the unconfirmed picture.
+When the same title is visible after a gap, reject late callbacks from the
+gap and continue with the next fresh picture. If no replacement arrives for a
+lost still slide, restart the selected stream to obtain a fresh frame.
+The title check only runs during window video, including a window recorded
+without microphone audio. It does not increase the video frame rate.
+A hold survives frame replacement and asynchronous storage checks. After a
+hold, reopen the stream and discard queued pictures from before the return.
+A window on another Space remains selected. The recording shows a held or
+missing video, and the diagnostics log names its state without the title.
+A window ID and title cannot distinguish two browser tabs with the same title
+or a switch that leaves no observable change between readings.
 Use a dedicated window when only one tab should be visible. When computer sound is off,
 call mute does not control the room microphone. Warn before recording it with video.
 Memory-only and encrypted recordings never create video files.
+
+### Automatic call window
+
+When it is on, a recording that captures computer audio and has no source chosen by hand gets
+`MeetingCallWindowVideoSource`. `SettingsStore.meetingVideoEnabled` is the general setting, off
+by default. The switch on the recording page is a choice for the next recording of a call, wherever
+it starts. `MeetingNextVideoChoice` keeps it in memory for the current profile until that
+recording begins or the setting is changed. `MeetingCaptureConfiguration.recordsCallWindow` is the
+choice made in the prompt that offers the sources, for its recording alone. The prompt wins over
+the page and the page over the setting, and neither changes the setting. All are read
+once when the recording begins. While the video is off there is no video status and no
+Accessibility request.
+
+A chosen source always wins, and its behavior does not change. Privacy, storage, profile and
+permission checks are the same for both. `verify` checks Screen Recording access every time and
+ends the video with `permission` once it is taken away.
+
+A communication module opts in with `allowsCallWindowVideo`. `MeetingCallObservationService`
+owns the search schedule: every two seconds, and every ten seconds after half a minute or once
+the window is found. If the recorded application has no such module, the search never starts and
+the recording says so. The window is identified by number, process and bundle, never by title,
+because a call renames its window. Ambiguous calls are not recorded.
+
+The source plugs into the same capture loop, mailbox and writer. Each window, pause or
+failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
+are ignored. `verify` throws `waiting` until the current stream has a picture. The movie keeps
+the last admitted picture meanwhile, and `restart` gives it the first one of the new stream. The
+times given to the loop always rise, so a picture taken just before a restart is not lost. One
+file therefore holds several windows. A minimized window keeps its last picture. A failed
+stream is tried again after 2, 4, 8 and at most 60 seconds. Stopping screen recording in macOS
+ends the video. Otherwise it ends with the recording, not with the call: the next call goes into
+the same file.
+
+Pause closes the stream synchronously, before the coordinator pauses the sound. Pictures with
+a time before the resume are refused, also when the pause is shorter than one check of the loop.
+The automatic video continues after a pause because its consent covers the meeting. A
+source chosen by hand ends at a pause.
 
 Stop closes video input before joining audio. The last accepted image can be
 repeated once a second. The stream has a queue depth of three and the encoder
 receives only the newest queued image. Explicit screen sources use up to 10 fps
 at 720p or 15 fps at 1080p. The call-window prompt uses up to five fps.
+The automatic call window is always fitted into 1920 x 1080 at up to five fps and
+200 kbit/s, with a key frame at least every 20 seconds. Its stream has a queue depth of eight.
+The quality setting does not apply to it.
 
 For a transcribed recording, `tracks/window.mov` is a fragmented HEVC movie without sound.
 `tracks/window.json` version 1 maps the first frame to `startSeconds` on the

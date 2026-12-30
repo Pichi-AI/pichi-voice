@@ -104,7 +104,7 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
         return MeetingInviteSummary.nextConference(in: events, excluding: ids, after: now)
     }
 
-    private static func invites(
+    static func invites(
         in store: EKEventStore, from start: Date, to end: Date, excluding ids: Set<String>,
         includePeople: Bool, upcoming: Bool = false
     ) -> [MeetingCalendarEvent] {

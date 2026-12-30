@@ -26,6 +26,8 @@ Obtain independent automated review of the integrated revision before publishing
 
 ## Native acceptance
 
+Before a Mac update, check whether the installed build has [direct calendar connections](direct-calendars.md#preserve-approved-connections-across-mac-updates). A successful signature check alone does not confirm that the new bundle retained the intended clients and callbacks.
+
 Use this section for actual UI, permission, audio, device or model acceptance. Also read the affected feature's guide, such as [mobile Release recording](mobile-release-ui-verification.md) or [native HTTP acceptance](native-http-acceptance.md).
 
 1. Establish ownership of device/UI/audio resources. Inspect installed app revision and activity before planning an install. Resolve compatibility before building. Never overwrite a newer feature build with an older baseline or replace an active recording.

@@ -102,6 +102,32 @@ final class MeetingScreenTargetTests: XCTestCase {
         XCTAssertTrue(window(1).matchesWindow(id: 1, pid: 33, title: "Private slide"))
     }
 
+    func testMeetingTitlesDoNotProveRoomIdentityInEitherWindowPicker() {
+        let names = ["Google Meet", "Meet - abc-defg-hij", "Meet - xyz-abcd-efg", "Meet \u{2013} Weekly", "Meet: Weekly"]
+        for bundle in ["com.google.Chrome", "example.editor"] {
+            for before in names {
+                var selection = MeetingVideoWindow(
+                    id: 1,
+                    processID: 33,
+                    bundleID: bundle,
+                    application: "Example",
+                    title: before,
+                    generation: UUID()
+                )
+                for explicit in [false, true] {
+                    if explicit { selection.screenSelection = .window(startedMicros: 8) }
+                    for after in names {
+                        XCTAssertEqual(selection.matchesWindow(id: 1, pid: 33, title: after), before == after)
+                    }
+                    for other in ["Inbox", "Meeting notes", "Meet the team", "", " ", nil] as [String?] {
+                        XCTAssertFalse(selection.matchesWindow(id: 1, pid: 33, title: other))
+                    }
+                    XCTAssertFalse(selection.matchesWindow(id: 2, pid: 33, title: before))
+                }
+            }
+        }
+    }
+
     func testSeparateScreenConsentStillRequiresRetainedUnencryptedFiles() {
         let mic = MeetingMicrophoneIdentity(captureDeviceID: "", displayName: "")
         var config = MeetingCaptureConfiguration(mode: .systemAudio, title: "Synthetic", microphone: mic)

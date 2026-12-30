@@ -319,6 +319,7 @@ builds/
 /scripts/dev/*
 !/scripts/dev/*.sh
 !/scripts/dev/check-localization.py
+!/scripts/dev/calendar-config.py
 !/scripts/dev/checked-before.py
 !/scripts/dev/check-test-policy.py
 !/scripts/dev/check-transcribe-sdk.py

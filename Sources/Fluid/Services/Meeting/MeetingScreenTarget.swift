@@ -67,9 +67,10 @@ nonisolated extension MeetingVideoWindow {
     }
 
     func matchesWindow(id: UInt32, pid: Int32, title: String?) -> Bool {
-        guard self.id == id, processID == pid else { return false }
+        guard self.id == id, processID == pid, let title,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch screenSelection {
-        // The unified picker never grants permission to follow another browser tab.
+        // A service name or prefix cannot distinguish two calls in one browser window.
         case nil, .window: return self.title == title
         default: return false
         }

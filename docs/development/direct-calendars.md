@@ -18,6 +18,20 @@ Only use approved public native app registrations for the actual bundle identifi
 
 For example, a synthetic Google ID of `123-example.apps.googleusercontent.com` pairs with `com.googleusercontent.apps.123-example`. Never ship example identifiers. Missing IDs and mismatched Google schemes leave sign-in unavailable. Presence of a correctly formatted ID does not verify registration, tenant policy, consent or token exchange.
 
+### Preserve approved connections across Mac updates
+
+A new checkout has no private build inputs. For a calendar-enabled Pichi Voice installation, keep the approved public IDs in a separate file outside Git. Use one `SETTING = value` line for each enabled provider from the table above. The Google return scheme is derived from its ID. A supplied scheme must agree. Keep testing and production registrations separate. Never include secrets, accounts or arbitrary Xcode directives.
+
+Prepare the input in the checkout that will build the app. When analytics is enabled, prepare its [own configuration](analytics.md) first and add `--with-analytics` to the first command. The generated file then includes the local analytics file by name.
+
+```sh
+python3 -B -S scripts/dev/calendar-config.py --registrations "$calendar_registrations" --prepare
+# Pass -xcconfig "$PWD/.build/private/pichi-native-calendars.xcconfig" to xcodebuild.
+python3 -B -S scripts/dev/calendar-config.py --registrations "$calendar_registrations" --verify "$signed_app"
+```
+
+Check the exact signed bundle before replacing the installed copy, then check the installed bundle again. A mismatch means the selected account integration or its return scheme will change. Rebuild with the intended inputs. Do not edit a signed plist. The check does not sign in or read events. Builds intentionally delivered without direct calendars keep the Apple-only option.
+
 ## Behavior and acceptance
 
 1. Start with no client settings. Confirm that the direct rows explain their state and offer no login action. Only choosing Apple may request EventKit permission.

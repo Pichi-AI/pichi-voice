@@ -1,0 +1,179 @@
+@testable import FluidVoice_Debug
+import PichiCallObservation
+import XCTest
+
+final class MeetingVideoWindowSelectorTests: XCTestCase {
+    private typealias Fixture = MeetingVideoWindowFixture
+
+    func testTheOnlyCallIsChosenWhileJoinedOrOnHold() throws {
+        for phase in [CommunicationCallState.inCall, .onHold] {
+            var selector = try self.selector()
+            selector.accept(.rows([Fixture.row(phase)]))
+            XCTAssertEqual(selector.status, .window(Fixture.window), "\(phase)")
+        }
+        for phase in [CommunicationCallState.indeterminate, .prejoin, .ringing, .ended] {
+            var selector = try self.selector()
+            selector.accept(.rows([Fixture.row(phase)]))
+            XCTAssertEqual(selector.status, .waiting, "\(phase)")
+        }
+    }
+
+    func testNoCallOrTwoCallsWait() throws {
+        for application in [nil, Fixture.selection(allInstances: true)] {
+            var selector = try self.selector(application)
+            selector.accept(.rows([]))
+            XCTAssertEqual(selector.status, .waiting)
+            selector.accept(.rows([Fixture.row(.inCall), Fixture.row(.onHold, windowID: 8, processID: 43)]))
+            XCTAssertEqual(selector.status, .waiting)
+            selector.accept(.rows([Fixture.row(.inCall), Fixture.row(.prejoin, windowID: 8, processID: 43)]))
+            XCTAssertEqual(selector.status, .window(Fixture.window))
+        }
+    }
+
+    func testOnlyTheRecordedProgramIsLookedAt() throws {
+        let owners = [Fixture.owner(Fixture.calls, 42), Fixture.owner(Fixture.calls, 43), Fixture.owner(Fixture.other, 50),
+                      Fixture.owner(Fixture.silent, 60), Fixture.owner(Fixture.browser, 70), Fixture.owner("com.example.unknown", 80)]
+        let expected: [(MeetingApplicationIdentity?, [Int32])] = [
+            (nil, [42, 43, 50]),
+            (Fixture.selection(processID: 43), [43]),
+            (Fixture.selection(), [42, 43]),
+            (Fixture.selection(processID: 43, allInstances: true), [42, 43]),
+            (Fixture.selection(processID: 99), [42, 43]),
+            (Fixture.selection(Fixture.silent, processID: 60), []),
+            (Fixture.selection(Fixture.browser, processID: 70), []),
+        ]
+        for (application, processes) in expected {
+            XCTAssertEqual(try self.selector(application).candidates(among: owners).map(\.processID), processes, "\(String(describing: application))")
+        }
+        XCTAssertEqual(try self.selector(Fixture.selection(processID: 43)).candidates(among: [owners[2]]).count, 0)
+    }
+
+    func testACallOfAnotherProgramOrModuleIsNotTaken() throws {
+        let strangers: [(MeetingApplicationIdentity?, MeetingCommunicationObservation)] = [
+            (Fixture.selection(), Fixture.row(.inCall, bundle: Fixture.other, module: "other")),
+            (nil, Fixture.row(.inCall, bundle: Fixture.silent, module: "silent")),
+            (nil, Fixture.row(.inCall, bundle: Fixture.browser, module: "calls")),
+            (nil, Fixture.row(.inCall, module: "silent")),
+        ]
+        for (application, row) in strangers {
+            var selector = try self.selector(application)
+            selector.accept(.rows([row]))
+            XCTAssertEqual(selector.status, .waiting, "\(row.snapshot.bundleIdentifier) \(row.evidence.moduleID)")
+        }
+    }
+
+    func testAModuleTakesPartOnlyWithTheFieldAndANativeProgram() throws {
+        XCTAssertTrue(try self.selector().canFindWindow)
+        XCTAssertTrue(try self.selector(Fixture.selection()).canFindWindow)
+        XCTAssertFalse(try self.selector(Fixture.selection(Fixture.silent)).canFindWindow)
+        XCTAssertFalse(try self.selector(Fixture.selection(Fixture.browser)).canFindWindow)
+        XCTAssertFalse(try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(allowsVideo: false)).canFindWindow)
+    }
+
+    func testAmongBuiltInModulesOnlyNativeZoomAllowsVideo() {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom"])
+        func canFind(_ bundle: String) -> Bool {
+            MeetingVideoWindowSelector(application: Fixture.selection(bundle), modules: modules).canFindWindow
+        }
+        XCTAssertTrue(canFind("us.zoom.xos"))
+        XCTAssertFalse(canFind("com.google.Chrome"))
+        XCTAssertFalse(canFind("com.microsoft.teams2"))
+    }
+
+    func testAChosenWindowSurvivesEverythingButAnExplicitEnd() throws {
+        let kept: [MeetingVideoWindowSelector.Answer] = [
+            .unknown, .rows([]), .rows([Fixture.row(.indeterminate)]), .rows([Fixture.row(.inCall)]), .rows([Fixture.row(.onHold)]),
+            .rows([Fixture.row(.inCall, windowID: 8)]), .rows([Fixture.row(.ended, windowID: 8)]), .rows([Fixture.row(.ended, processID: 43)]),
+        ]
+        var selector = try self.selector()
+        selector.accept(.rows([Fixture.row(.inCall)]))
+        for answer in kept {
+            selector.accept(answer)
+            XCTAssertEqual(selector.status, .window(Fixture.window), "\(answer)")
+        }
+        let lost: [MeetingVideoWindowSelector.Answer] = [
+            .windowGone, .rows([Fixture.row(.ended)]), .rows([Fixture.row(.prejoin)]), .rows([Fixture.row(.ringing)]),
+        ]
+        for answer in lost {
+            selector.accept(.rows([Fixture.row(.inCall)]))
+            XCTAssertEqual(selector.status, .window(Fixture.window))
+            selector.accept(answer)
+            XCTAssertEqual(selector.status, .waiting, "\(answer)")
+        }
+    }
+
+    func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom"])
+        XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
+        XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
+    }
+
+    func testMissingAccessibilityIsItsOwnState() throws {
+        var selector = try self.selector()
+        selector.accept(.accessibilityDenied)
+        XCTAssertEqual(selector.status, .accessibilityDenied)
+        selector.accept(.unknown)
+        XCTAssertEqual(selector.status, .waiting)
+        selector.accept(.rows([Fixture.row(.inCall)]))
+        selector.accept(.accessibilityDenied)
+        XCTAssertEqual(selector.status, .accessibilityDenied)
+    }
+
+    private func selector(_ application: MeetingApplicationIdentity? = nil) throws -> MeetingVideoWindowSelector {
+        try .init(application: application, modules: Fixture.modules())
+    }
+}
+
+nonisolated enum MeetingVideoWindowFixture {
+    static let calls = "com.example.calls", other = "com.example.other", silent = "com.example.silent", browser = "com.example.browser"
+    static let window = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
+
+    static func modules(allowsVideo: Bool = true) throws -> MeetingCommunicationModuleSnapshot {
+        let registrations = try [("calls", Self.calls), ("other", Self.other), ("silent", Self.silent)].map { id, bundle in
+            let descriptor = CommunicationModuleDescriptor(
+                id: id,
+                displayName: id,
+                nativeBundleIdentifiers: [bundle],
+                browserBundleIdentifiers: [Self.browser],
+                urlRules: [.init(host: "\(id).example.com")],
+                callRules: .init(
+                    connected: [.init(labels: ["Leave"])],
+                    ended: [.init(labels: ["Rejoin"])],
+                    ringing: [.init(labels: ["Answer"])],
+                    held: [.init(labels: ["Resume"])],
+                    prejoin: [.init(labels: ["Join"])]
+                )
+            )
+            return MeetingCommunicationModuleRegistration(
+                module: try SemanticCommunicationModule(descriptor: descriptor),
+                allowsCallWindowVideo: allowsVideo && id != "silent"
+            )
+        }
+        return .init(registry: try .init(modules: registrations.map(\.module)), registrations: registrations)
+    }
+
+    static func selection(_ bundle: String = calls, processID: Int32? = nil, allInstances: Bool? = nil) -> MeetingApplicationIdentity {
+        var application = MeetingApplicationIdentity(bundleIdentifier: bundle, processID: processID, displayName: "Example")
+        application.capturesAllInstances = allInstances
+        return application
+    }
+
+    static func owner(_ bundle: String, _ processID: Int32) -> MeetingProcessOwner {
+        .init(processID: processID, bundleIdentifier: bundle, bundlePath: "/Applications/Example.app")
+    }
+
+    static func row(
+        _ phase: CommunicationCallState,
+        windowID: UInt32 = 7,
+        processID: Int32 = 42,
+        bundle: String = calls,
+        module: String = "calls"
+    ) -> MeetingCommunicationObservation {
+        .init(
+            snapshot: .init(bundleIdentifier: bundle, processID: processID, windowID: windowID),
+            evidence: .init(moduleID: module, callState: phase),
+            acquiredAtHostTime: 0
+        )
+    }
+}

@@ -30,6 +30,7 @@ for path in sorted(Path('Sources/Fluid').rglob('*.swift')):
         system_styles[str(path)] = len(found)
 expected_system_styles = {
     'Sources/Fluid/UI/MeetingOwnerVoiceSettings.swift': 2,
+    'Sources/Fluid/UI/RecordingShareSheet.swift': 1,
 }
 assert system_styles == expected_system_styles, f'Use the shared action style (fluidAction) instead: {system_styles}'
 

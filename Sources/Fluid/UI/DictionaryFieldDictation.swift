@@ -15,6 +15,9 @@ private struct DictionaryFieldDictation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // A repeat has no isRunning/finalText cycle. Keep this opt-in separate from
+            // DictationTextTarget so live dictation still has exactly one writer below.
+            .background { if self.focused { DictionaryRepeatTarget() } }
             .onReceive(self.services.asr.$isRunning.dropFirst()) { running in
                 if running {
                     self.cancel()
@@ -65,6 +68,31 @@ private struct DictionaryFieldDictation: ViewModifier {
         self.stopped = false
         self.editor = nil
         self.originalText = ""
+    }
+}
+
+/// The focused dictionary control, including a TextField using the window's shared editor.
+struct DictionaryRepeatTarget: NSViewRepresentable {
+    final class Marker: NSView {
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context _: Context) -> Marker { Marker() }
+    func updateNSView(_: Marker, context _: Context) {}
+
+    static func owns(_ control: NSView, in window: NSWindow) -> Bool {
+        guard let root = window.contentView, control.window === window else { return false }
+        let frame = control.convert(control.bounds, to: root)
+        guard !frame.isEmpty else { return false }
+        var views = [root]
+        while let view = views.popLast() {
+            guard !view.isHidden else { continue }
+            if view is Marker, view.convert(view.bounds, to: root).insetBy(dx: -2, dy: -2).contains(frame) {
+                return true
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        return false
     }
 }
 

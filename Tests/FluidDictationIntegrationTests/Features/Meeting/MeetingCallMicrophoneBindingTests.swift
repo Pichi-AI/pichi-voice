@@ -59,17 +59,19 @@ private final class ReopenedCallFixture {
         )
     }
 
-    func start(_ mute: String) {
+    func start(_ mute: String?) {
         self.source.start {}
-        self.source.receive(42, data: self.page.event(1, mute))
+        if let mute { self.source.receive(42, data: self.page.event(1, mute)) }
         let initial = self.source.observeMicrophone(id: self.id, application: self.application) { [observer] in observer.receiveBrowser($0) }
         self.observer.start(browser: initial)
     }
 
+    func setManualMute(_ value: Bool) { self.control.setManuallyMuted(value) }
+
     /// Without a label the call window is not readable, as when its tab is in the background.
-    func poll(_ label: String? = nil, frame: Int = 1) async {
+    func poll(_ label: String? = nil, frame: Int = 1, muteOnly: Bool = false, document: String? = nil) async {
         let read = self.test.expectation(description: "Call window read")
-        self.probe.configure(label.map { [42: ($0, frame)] } ?? [:])
+        self.probe.configure(label.map { [42: ($0, frame)] } ?? [:], muteOnly: muteOnly, document: document)
         self.probe.onRead = { _ in read.fulfill() }
         self.observer.requestPoll()
         await self.test.fulfillment(of: [read], timeout: 2)
@@ -93,6 +95,7 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
     private var muteOnly = false
+    private var document: String?
     private let hostTime: @Sendable () -> UInt64
     var requiresFocusedWindow = false
     var simulateOwnedFocus = false
@@ -117,27 +120,36 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
         self.hostTime = hostTime
     }
 
-    func configure(_ values: [Int32: (String, Int)], muteOnly: Bool = false) {
+    func configure(_ values: [Int32: (String, Int)], muteOnly: Bool = false, document: String? = nil) {
         self.lock.withLock {
             self.states = values
             self.muteOnly = muteOnly
+            self.document = document
         }
     }
     var visited: [Int32] { self.lock.withLock { self.requests } }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let pid = application.processID ?? 0
-        let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
+        let (value, url) = self.lock.withLock {
+            self.requests.append(pid)
+            return (self.states[pid], self.document ?? self.url)
+        }
         self.beforeAnswer?()
         if self.requiresFocusedWindow && !allowFocusedBrowserWindow { completion([]) }
         else if pid == self.unavailablePID { completion(nil) }
         else if let (label, frameID) = value {
-            let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
-                controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
+            let snapshot = CommunicationObservationSnapshot(
+                bundleIdentifier: self.bundle,
+                processID: pid,
+                windowID: 7,
+                documentURL: url,
+                controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])]
+            )
             if let evidence = modules.resolve(snapshot) {
                 // Stand-in AX identities distinguish two documents with exactly the same URL.
                 let frame = AXUIElementCreateApplication(pid_t(frameID))
-                let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
+                let version = MeetingAXDocumentVersion(urlFingerprint: url.hashValue, frames: [frame])
                 completion([.init(
                     snapshot: snapshot,
                     evidence: evidence,
@@ -736,6 +748,452 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         XCTAssertEqual(source.evidence(for: 42), .absent)
         XCTAssertEqual(states.states, [.muted, .unmuted, .muted, .unmuted])
         await service.shutdown()
+    }
+
+    /// macOS hid the call window for a whole call on 2026-12-29: one early mute silenced the rest of the recording.
+    @MainActor
+    func testUnconfirmedPageTakesBackOnlyItsOwnMuteWhenTheCallWindowIsNeverReadable() async throws {
+        for scenario in ["same", "quick", "silent", "stale", "otherPage", "secondCall", "ended"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, scenario)
+            call.clock.set(5)
+            switch scenario {
+            case "stale":
+                // Delivered after the unmute has lost its freshness.
+                let packet = call.page.event(2, "unmuted")
+                let sample = try XCTUnwrap(MeetingBrowserMuteSample(
+                    pid: 42, signal: JSONDecoder().decode(MeetingBrowserSignal.self, from: packet), data: packet, received: call.host()
+                ))
+                call.clock.set(6)
+                call.observer.receiveBrowser(sample)
+            case "otherPage":
+                call.source.receive(42, data: BrowserMuteFixture(konturRoom: call.page.room).event(1, "unmuted"))
+            case "secondCall":
+                call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+            case "ended":
+                call.source.receive(42, data: call.page.event(2, "unknown", phase: "ended"))
+                call.source.receive(42, data: call.page.event(3, "unmuted"))
+            case "quick", "silent":
+                // The window goes first, and a page that was silent for long has to report twice.
+                call.clock.set(scenario == "quick" ? 1 : 12)
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, .muted, scenario)
+                call.clock.set(call.clock.now + 4)
+                call.source.receive(42, data: call.page.event(3, "unmuted"))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, .unmuted, scenario)
+                await call.finish()
+                continue
+            default:
+                call.source.receive(42, data: call.page.event(2, "unmuted"))
+            }
+            if scenario == "ended" {
+                // The window of an ended call is not read any more.
+                try await Task.sleep(for: .milliseconds(50))
+            } else {
+                await call.poll()
+                await call.poll()
+            }
+            guard scenario == "same" else {
+                XCTAssertEqual(call.changes.last, .muted, scenario)
+                await call.finish()
+                continue
+            }
+            XCTAssertEqual(call.changes.last, .unmuted)
+            // The user mutes and unmutes all through the call, and the window stays unreadable.
+            for (index, state) in ["muted", "unmuted", "muted", "unmuted"].enumerated() {
+                call.clock.set(Double(8 + 3 * index))
+                call.source.receive(42, data: call.page.event(3 + index, state))
+                await call.poll()
+                await call.poll()
+                XCTAssertEqual(call.changes.last, state == "muted" ? .muted : .unmuted, "Change \(index)")
+            }
+            // A second call tab takes away the right to open the microphone, never the duty to close it.
+            call.clock.set(20)
+            call.source.receive(42, data: BrowserMuteFixture(konturRoom: "other/sample-room").event(1, "unmuted"))
+            call.source.receive(42, data: call.page.event(7, "muted"))
+            await call.poll()
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The mute counts beside another call")
+            call.clock.set(23)
+            call.source.receive(42, data: call.page.event(8, "unmuted"))
+            await call.poll()
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The unmute waits until the other call is gone")
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testPageCannotAdoptAPriorWindowMuteEvenBySelectingTheSameRoom() async {
+        for selected in [false, true] {
+            let call = ReopenedCallFixture(self)
+            call.start(nil)
+            call.clock.set(0.1)
+            await call.poll("Turn on microphone")
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted])
+            // A tab for the same room appears after the window closed admission.
+            // Neither its first mute nor a repeated heartbeat closed the gate.
+            for sequence in 1...2 {
+                call.clock.set(Double(sequence))
+                call.source.receive(42, data: call.page.event(sequence, "muted", pinned: selected))
+                await call.poll()
+            }
+            call.clock.set(5)
+            call.source.receive(42, data: call.page.event(3, "unmuted", pinned: selected))
+            await call.poll()
+            await call.poll("Turn off microphone", frame: 2)
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted], "The same URL does not prove a document")
+            call.clock.set(5.1)
+            await call.poll("Turn off microphone")
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted], "The original window and page agree")
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testWindowMuteDuringUnconfirmedPageVetoStillRequiresAgreement() async {
+        for muteOnly in [false, true] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            call.clock.set(0.1)
+            await call.poll("Turn off microphone")
+            await call.poll()
+            call.clock.set(0.3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll("Turn on microphone", muteOnly: muteOnly)
+            await call.poll()
+            call.clock.set(5)
+            call.source.receive(42, data: call.page.event(3, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted])
+            call.clock.set(5.1)
+            await call.poll("Turn off microphone")
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testPendingPageRecheckIsNotASecondReportOrANewUnmute() async {
+        for time in [1.9, 12.0] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            call.clock.set(time)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            call.clock.set(time + 0.2)
+            await call.poll("Turn on microphone")
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted], "No transient grant on a contradictory window read")
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testHiddenPageThatRestoredAudioStillClosesItWhenAnUnconfirmedTabAppears() async {
+        for room in ["other/new-room", "team/sample-room"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .unmuted)
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+            let other = BrowserMuteFixture(konturRoom: room)
+            call.clock.set(3.2)
+            call.source.receive(42, data: other.event(1, "unmuted"))
+            // Let B reach the observer while it is the sole visible page.
+            await call.poll()
+            call.clock.set(3.3)
+            call.source.receive(42, data: call.page.event(4, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The original document still owns its mute")
+            call.clock.set(6)
+            call.source.receive(42, data: other.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(6.1)
+            call.source.receive(42, data: other.event(3, "unknown", phase: "ended"))
+            await call.poll()
+            call.clock.set(6.2)
+            call.source.receive(42, data: call.page.event(5, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testOnlyAnEndedPageOrAnExplicitSelectionTransfersUnconfirmedMuteRecovery() async {
+        for scenario in ["hidden", "ended", "selected"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .unmuted)
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: scenario == "ended" ? "ended" : "unknown"))
+            await call.poll()
+            let second = BrowserMuteFixture(konturRoom: "other/second")
+            call.clock.set(3.2)
+            call.source.receive(42, data: second.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(6)
+            call.source.receive(42, data: second.event(2, "unmuted", pinned: scenario == "selected"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, scenario == "hidden" ? .muted : .unmuted, scenario)
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testEndingAnUnconfirmedCompetitorDoesNotRetireTheOriginalCall() async {
+        for windowConfirms in [false, true] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+            let second = BrowserMuteFixture(konturRoom: "other/second")
+            call.clock.set(3.2)
+            call.source.receive(42, data: second.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(3.3)
+            call.source.receive(42, data: second.event(2, "unknown", phase: "ended"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "Closing a different tab cannot resume recording")
+            call.clock.set(5.6)
+            call.source.receive(42, data: call.page.event(4, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "A heartbeat alone cannot release the veto")
+            call.clock.set(5.7)
+            if windowConfirms {
+                await call.poll("Turn off microphone")
+            } else {
+                call.source.receive(42, data: call.page.event(5, "unmuted", pinned: true))
+            }
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testWindowCanVetoACompetingOpenWithoutPermanentlyClaimingTheCall() async {
+        let call = ReopenedCallFixture(self)
+        call.start("muted")
+        await call.poll()
+        call.clock.set(3)
+        call.source.receive(42, data: call.page.event(2, "unmuted"))
+        await call.poll()
+        call.clock.set(3.1)
+        call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+        await call.poll()
+        let other = BrowserMuteFixture(konturRoom: "other/second")
+        call.clock.set(3.2)
+        call.source.receive(42, data: other.event(1, "unmuted"))
+        await call.poll("Turn on microphone", frame: 2, document: "https://other.ktalk.ru/second")
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+        call.clock.set(3.3)
+        call.source.receive(42, data: other.event(2, "unmuted", pinned: true))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "Selection cannot cancel a native mute")
+        call.clock.set(3.4)
+        call.source.receive(42, data: other.event(3, "unknown", phase: "ended"))
+        await call.poll()
+        call.clock.set(5.7)
+        call.source.receive(42, data: call.page.event(4, "unmuted"))
+        await call.poll("Turn off microphone")
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+        await call.finish()
+    }
+
+    @MainActor
+    func testEndingHiddenPageCannotTurnADisputedWindowMuteIntoAThirdWindowsGrant() async {
+        let call = ReopenedCallFixture(self)
+        call.start("muted")
+        await call.poll()
+        call.clock.set(3)
+        call.source.receive(42, data: call.page.event(2, "unmuted"))
+        await call.poll()
+        call.clock.set(3.1)
+        call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+        await call.poll()
+        let second = BrowserMuteFixture(konturRoom: "other/second")
+        let url = "https://other.ktalk.ru/second"
+        call.clock.set(3.2)
+        call.source.receive(42, data: second.event(1, "unmuted"))
+        await call.poll("Turn on microphone", frame: 2, document: url)
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+        call.clock.set(3.3)
+        call.source.receive(42, data: call.page.event(4, "unknown", phase: "ended"))
+        await call.poll()
+        call.clock.set(5.5)
+        await call.poll("Turn off microphone", frame: 3, document: "https://third.ktalk.ru/foreign")
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "The first page ending does not resolve another window's mute")
+        call.clock.set(5.7)
+        call.source.receive(42, data: second.event(2, "unmuted", pinned: true))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "Selection alone cannot undo a disputed mute")
+        await call.poll("Turn off microphone", frame: 2, document: url)
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+        await call.finish()
+    }
+
+    @MainActor
+    func testCompetitorCannotClaimAWindowOnContradictionOrAfterLeavingDuringARead() async throws {
+        for scenario in ["conflict", "pin", "leftDuringRead", "duplicate", "confirmed"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+
+            let duplicate = scenario == "duplicate"
+            let other = BrowserMuteFixture(konturRoom: duplicate ? call.page.room : "other/second")
+            let url = duplicate ? call.probe.url : "https://other.ktalk.ru/second"
+            call.clock.set(3.2)
+            call.source.receive(42, data: other.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+            call.clock.set(3.25)
+            let left = other.event(2, "unknown", phase: "ended")
+            if scenario == "leftDuringRead" || duplicate {
+                let sample = try XCTUnwrap(MeetingBrowserMuteSample(
+                    pid: 42, signal: JSONDecoder().decode(MeetingBrowserSignal.self, from: left), data: left, received: call.host()
+                ))
+                call.probe.beforeAnswer = { [observer = call.observer] in observer.receiveBrowser(sample) }
+            }
+            let agrees = scenario == "confirmed"
+            await call.poll(agrees ? "Turn on microphone" : "Turn off microphone", frame: 2, document: url)
+            call.probe.beforeAnswer = nil
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, scenario)
+            call.clock.set(3.3)
+            if agrees {
+                // A genuine pair may transfer the call. Its next unmute must work without a window.
+                call.source.receive(42, data: other.event(2, "unmuted"))
+            } else {
+                call.source.receive(42, data: left)
+                await call.poll()
+                call.clock.set(5.7)
+                call.source.receive(42, data: call.page.event(4, "unmuted", pinned: scenario == "pin" || scenario == "leftDuringRead"))
+                if scenario == "conflict" || duplicate { await call.poll("Turn off microphone") }
+            }
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted], scenario)
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testSilentSelfRestoredPageStillAllowsNativeMuteAndRecovery() async {
+        for sameRoom in [true, false] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted])
+            // The positive expired. The original room can bind now. A new
+            // native room is eligible only after the browser has gone quiet.
+            let next = sameRoom ? "https://team.ktalk.ru/sample-room" : "https://other.ktalk.ru/second"
+            call.clock.set(sameRoom ? 4 : 14)
+            await call.poll("Turn on microphone", document: next)
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(sameRoom ? 5 : 15)
+            await call.poll("Turn off microphone", document: next)
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testOtherRoomCannotDisplaceTheHiddenPagesNextMute() async {
+        let call = ReopenedCallFixture(self)
+        call.start(nil)
+        call.clock.set(0.1)
+        await call.poll("Turn off microphone")
+        await call.poll()
+        // The window names A, then vanishes before the first extension message.
+        call.clock.set(0.2)
+        call.source.receive(42, data: call.page.event(1, "unmuted"))
+        await call.poll()
+        call.clock.set(0.3)
+        call.source.receive(42, data: call.page.event(2, "unknown", phase: "unknown"))
+        let other = BrowserMuteFixture(konturRoom: "other/sample-room")
+        call.clock.set(0.4)
+        call.source.receive(42, data: other.event(1, "unmuted"))
+        await call.poll()
+        call.clock.set(0.5)
+        call.source.receive(42, data: call.page.event(3, "muted"))
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted])
+        call.clock.set(3)
+        call.source.receive(42, data: call.page.event(4, "unmuted"))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "B is still connected")
+        call.source.receive(42, data: other.event(2, "unknown", phase: "ended"))
+        call.clock.set(4)
+        call.source.receive(42, data: call.page.event(5, "unmuted"))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .unmuted, "A is alone and can release its own mute")
+        await call.finish()
+    }
+
+    @MainActor
+    func testUnconfirmedPageRestoresItsOwnMuteWithoutOverridingManualPause() async {
+        let call = ReopenedCallFixture(self)
+        call.start(nil)
+        call.clock.set(0.1)
+        await call.poll("Turn off microphone")
+        await call.poll()
+        call.clock.set(1)
+        call.source.receive(42, data: call.page.event(1, "muted"))
+        await call.poll()
+        call.setManualMute(true)
+        call.clock.set(4)
+        call.source.receive(42, data: call.page.event(2, "unmuted"))
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .manuallyMuted])
+        call.clock.set(4.1)
+        call.setManualMute(false)
+        XCTAssertEqual(call.changes.last, .unmuted)
+        await call.finish()
     }
 
     /// The old page can never report an unmute. Its successor in the same room takes over once the window agrees.

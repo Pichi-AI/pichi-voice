@@ -191,11 +191,17 @@ final class Coordinator { var isQuiescent = true; var activeLanguage = "en" }
     var isTransitioning = false
     func register(_ participant: any PrivateProfileTransitionParticipant) {}
 }
+// No movie is being saved in this probe, so the page start is never held back by one.
+@MainActor final class MeetingScreenRecorder {
+    static let shared = MeetingScreenRecorder()
+    struct Phase { let busy = false }
+    let phase = Phase()
+}
 // Keep the floating panel inert, but run the real check before a direct page start.
 @MainActor final class MeetingRecordingSourcePromptController {
     static let shared = MeetingRecordingSourcePromptController()
     var pageMicrophone: PageMicrophone?
-    func handleShortcut(microphoneID: String?, pageMicrophone: PageMicrophone?) {}
+    func handleShortcut(microphoneID: String?, pageMicrophone: PageMicrophone?, windowVideo: UInt32?) {}
     func rememberPageMicrophone(_ microphone: MeetingMicrophoneIdentity) { pageMicrophone = PageMicrophone(microphone: microphone) }
 ''' + declaration(prompt, "nonisolated struct PageMicrophone:") + '\n' + declaration(prompt, "func startFromPage(") + r'''
 }

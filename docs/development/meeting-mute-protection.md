@@ -11,6 +11,23 @@ and local action through localized help and accessibility. A new recording reset
 
 ## Observation paths
 
+An unconfirmed tab can release only a mute that it applied to an open microphone.
+A mute already seen in the call window, a later independent window mute or a temporary
+push-to-talk grant rules out that fallback. Selecting the same room or repeating a
+muted heartbeat cannot transfer ownership of the window's mute to the tab. A fresh
+matching observation from the original window and the page can restore normal tracking.
+Rechecking a pending sample against a window never counts as another page report.
+When the window has identified a room, a different room cannot displace its hidden
+tab as the source of the next mute.
+If a tab has already lifted its own mute without a window, it retains that duty
+even while its controls are hidden. A different unconfirmed tab may close the
+microphone. It cannot resume it on its own until the previous page ends or the
+new one is independently confirmed or explicitly selected.
+If the second page closes while macOS is reading it, or the controls and the page
+disagree, that window cannot claim the call. An independent mute still stops
+capture of the microphone track. After a disputed window mute, a fresh matching
+page and window must agree before the track can resume.
+
 Chrome integration is optional. Without a registered host the app still uses the ordinary native observer, recording and video pipeline. During a call, loss of an extension heartbeat is never an unmute or a hangup. A fresh positive from the same bound native window may resume a previously page-muted microphone after the page evidence has expired only if both sources agreed while live. A different document with the same URL, another active room, an explicit page end or a manual pause cannot grant access. A background tab can hide changes from macOS. For sensitive speech use Pichi's microphone pause.
 
 | Source | Transition evidence | No new usable observation |
@@ -21,7 +38,7 @@ Chrome integration is optional. Without a registered host the app still uses the
 | System audio or an application with several running copies | Only one unambiguous connected call can bind | Keep the default until binding, then retain the last state |
 | Unregistered applications | No owned conference transition evidence | Remain enabled by default |
 
-The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. The browser observer pins the identities of the accessibility frames that own the controls. Another tab or replacement frame with the same room URL cannot grant microphone access to the original recording. The one exception is a page that can no longer report an unmute: it reported its own unload or the end of its call, or it has sent nothing for ten seconds. The next connected page of the same service then takes its place if it is the only one and its room matches. When no window reading had named the room yet, the user has to select the new page, and a call that already ended stays closed. Until a call window reading taken after that moment agrees with the new page, the last microphone state stays in force. From then on a mute on the new page closes the microphone at once, also while another tab is in a call. If the first page was only hidden and reports the call again, its mute takes the call back at once, its unmute only when no other page is in a call. Selecting the page in the extension does not replace that reading.
+The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. The browser observer pins the identities of the accessibility frames that own the controls. Another tab or replacement frame with the same room URL cannot grant microphone access to the original recording. A page that closed the microphone with its own mute before any window reading confirmed it can take back exactly that mute with a fresh unmute, as long as it is the only connected page and was not reopened. macOS can hide the call window for the whole call, and without this rule one early mute silenced the recording to its end. This binds no window and grants nothing beyond the state before the mute. A readable window goes first: the page waits two seconds after its mute, and after a silence of ten seconds it has to report twice. The next mute of that page counts also while another tab is in a call. The other exception is a page that can no longer report an unmute: it reported its own unload or the end of its call, or it has sent nothing for ten seconds. The next connected page of the same service then takes its place if it is the only one and its room matches. When no window reading had named the room yet, the user has to select the new page, and a call that already ended stays closed. Until a call window reading taken after that moment agrees with the new page, the last microphone state stays in force. From then on a mute on the new page closes the microphone at once, also while another tab is in a call. If the first page was only hidden and reports the call again, its mute takes the call back at once, its unmute only when no other page is in a call. Selecting the page in the extension does not replace that reading.
 
 One `MeetingCallObservationService` schedules discovery and active mute observation and owns the passive PTT listener. Platform modules register contracts through `PichiCallObservation`; the [platform report](../research/communication-platforms-2026-11.md) separates observed client surfaces, provisional rules and disabled research profiles.
 

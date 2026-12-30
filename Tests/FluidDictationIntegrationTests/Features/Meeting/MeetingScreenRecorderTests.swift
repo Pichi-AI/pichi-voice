@@ -134,6 +134,22 @@ final class MeetingScreenRecorderTests: XCTestCase {
         XCTAssertFalse(window.matchesWindow(id: 4, pid: 33, title: "Changed"))
     }
 
+    func testHeldVideoIsShownUntilThePictureReturnsOrTheVideoEnds() {
+        let recorder = MeetingScreenRecorder()
+        recorder.show(.waiting, hasAudio: true)
+        XCTAssertTrue(recorder.onHold)
+        XCTAssertNil(recorder.failure, "The recording goes on")
+        recorder.show(.recording, hasAudio: true)
+        XCTAssertFalse(recorder.onHold)
+        XCTAssertEqual(recorder.phase, .recording)
+        XCTAssertNotNil(recorder.began)
+        recorder.show(.waiting, hasAudio: true)
+        recorder.show(.windowChanged, hasAudio: true)
+        XCTAssertFalse(recorder.onHold)
+        XCTAssertEqual(recorder.phase, .audioOnly)
+        XCTAssertEqual(recorder.failure, MeetingWindowMovie.Status.windowChanged.message)
+    }
+
     func testRepairSkipsDisabledMicrophoneWhenBothPermissionsAreMissing() {
         var readiness = MeetingSetupReadiness.checking
         readiness.showMicrophoneSettingsAction = true

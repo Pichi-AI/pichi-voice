@@ -450,14 +450,15 @@ import XCTest
         CVPixelBufferLockBaseAddress(picture, [])
         memset(CVPixelBufferGetBaseAddress(picture), 0xff, CVPixelBufferGetDataSize(picture))
         CVPixelBufferUnlockBaseAddress(picture, [])
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        // A busy build machine can take many seconds to start its video encoder.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         for i in 0..<5 {
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing, ContinuousClock.now < deadline else {
                     writer.cancelWriting()
                     return XCTFail("Synthetic movie writer stopped")
                 }
-                await Task.yield()
+                try await Task.sleep(for: .milliseconds(10))
             }
             XCTAssertTrue(adaptor.append(picture, withPresentationTime: CMTime(value: Int64(i), timescale: 5)))
         }

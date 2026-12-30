@@ -7,6 +7,8 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
     enum Status: String, Codable, Error, Sendable {
         case starting, recording, completed, windowChanged, permission, storage, profile, codec, interrupted, paused, unavailable
         case limitReached, storageUnavailable, restricted
+        /// Only while recording: the chosen window shows something else. Never saved with a movie.
+        case waiting
     }
 
     var version = 1
@@ -99,6 +101,7 @@ nonisolated struct MeetingVideoEncoding: Equatable, Sendable {
     let height: Int
     let bitsPerSecond: Int
     let fps: Int32
+    var keyFrameSeconds = 3
 
     init(size: CGSize, quality: MeetingVideoQuality, screenRecording: Bool = false) {
         let box = CGSize(width: quality.height * 16 / 9, height: quality.height)
@@ -144,7 +147,7 @@ final nonisolated class MeetingWindowMovieWriter {
                 AVVideoExpectedSourceFrameRateKey: encoding.fps,
                 // Dense text is expensive at every keyframe. Keep the MOV recovery
                 // interval independent from the maximum decoder seek distance.
-                AVVideoMaxKeyFrameIntervalDurationKey: 3,
+                AVVideoMaxKeyFrameIntervalDurationKey: encoding.keyFrameSeconds,
                 AVVideoAllowFrameReorderingKey: false
             ]
         ]

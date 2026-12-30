@@ -22,6 +22,7 @@ nonisolated struct MeetingRecordingSourceSnapshot {
     var piiRedactionEnabled = false
     var profile = PrivateProfileStorage.current
     var windowVideo: MeetingVideoWindow?
+    var recordsCallWindow: Bool?
     var pageMicrophone: MeetingRecordingSourcePromptController.PageMicrophone?
 
     /// Both policies belong to this discovery snapshot. Changing the selected source must
@@ -103,6 +104,7 @@ nonisolated struct MeetingRecordingSourceSnapshot {
         )
         if request.mode == .onlineCall, self.audioStorageMode == .retainedFiles {
             request.windowVideo = self.windowVideo
+            request.recordsCallWindow = self.recordsCallWindow
         }
         return request
     }
@@ -140,6 +142,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
     private var panel: MeetingFloatingCaptionsPanel?
     private var refreshSelection: MeetingRecordingSourceSnapshot?
     private var refreshMicrophoneID: String?
+    private var refreshWindowVideo: MeetingVideoWindow?
     private let load: Loader
     private let start: Starter
     private let showsPanel: Bool
@@ -226,7 +229,8 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         foreground: MeetingApplicationIdentity? = nil,
         restoring selection: MeetingRecordingSourceSnapshot? = nil,
         microphoneID: String? = nil,
-        pageMicrophone: PageMicrophone? = nil
+        pageMicrophone: PageMicrophone? = nil,
+        windowVideo: MeetingVideoWindow? = nil
     ) {
         guard SettingsStore.shared.fluidMeetEnabled else { self.cancel(); return }
         guard PrivateProfileStorage.acceptsNewWork, PrivateProfileService.shared.isPrivateDataVisible else {
@@ -248,6 +252,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         let generation = self.generation
         self.refreshSelection = selection
         self.refreshMicrophoneID = microphoneID
+        self.refreshWindowVideo = windowVideo
         self.presentedPageMicrophone = pageMicrophone
         self.snapshot = nil
         self.errorMessage = nil
@@ -272,6 +277,11 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                     if snapshot.selectedApplication == nil, snapshot.sourceMessage == nil, let recent = snapshot.recentApplication {
                         snapshot.sourceMessage = AppLocalization.format("%@, your last picked app, is unavailable. Choose an app or refresh sources.", recent.displayName)
                     }
+                }
+                snapshot.recordsCallWindow = selection?.recordsCallWindow
+                if let video = selection.map(\.windowVideo) ?? windowVideo, video.screenSelection != nil,
+                   video.generation == snapshot.profile.generation {
+                    snapshot.windowVideo = video
                 }
                 if let selection {
                     snapshot.defaults.mode = selection.defaults.mode
@@ -303,6 +313,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
                 guard !Task.isCancelled, self.generation == generation, self.isPresented, self.canPresentCurrentProfile else { return }
                 self.refreshSelection = nil
                 self.refreshMicrophoneID = nil
+                self.refreshWindowVideo = nil
                 self.snapshot = snapshot
                 self.errorMessage = snapshot.sourceMessage
                 self.isLoading = false
@@ -316,7 +327,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
 
     func selectApplication(_ application: MeetingApplicationIdentity?) {
         guard self.canPresentCurrentProfile, !self.isStarting, self.snapshot != nil else { return }
-        self.snapshot?.windowVideo = nil
+        if self.snapshot?.windowVideo?.screenSelection == nil { self.snapshot?.windowVideo = nil }
         self.snapshot?.defaults.mode = application == nil ? .inRoom : .onlineCall
         if application != nil { self.snapshot?.defaults.applicationAudioScope = .selectedApplication }
         self.snapshot?.selectedApplication = application
@@ -336,7 +347,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
 
     func selectSystemAudio() {
         guard self.canPresentCurrentProfile, !self.isStarting, self.snapshot != nil else { return }
-        self.snapshot?.windowVideo = nil
+        if self.snapshot?.windowVideo?.screenSelection == nil { self.snapshot?.windowVideo = nil }
         self.snapshot?.defaults.mode = .onlineCall
         self.snapshot?.defaults.applicationAudioScope = .systemAudio
         self.snapshot?.selectedApplication = nil
@@ -361,6 +372,11 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         self.snapshot?.windowVideo = video
     }
 
+    func selectCallWindow(_ isRecorded: Bool?) {
+        guard self.canPresentCurrentProfile, !self.isStarting else { return }
+        self.snapshot?.recordsCallWindow = isRecorded
+    }
+
     func selectMicrophone(_ id: String) {
         guard self.canPresentCurrentProfile, !self.isStarting else { return }
         self.snapshot?.selectedMicrophoneID = id
@@ -371,8 +387,15 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         let selection = self.snapshot ?? self.refreshSelection
         let microphoneID = self.refreshMicrophoneID
         let choice = self.presentedPageMicrophone
+        let windowVideo = self.refreshWindowVideo
         self.cancel()
-        self.handleShortcut(foreground: selection?.selectedApplication, restoring: selection, microphoneID: microphoneID, pageMicrophone: choice)
+        self.handleShortcut(
+            foreground: selection?.selectedApplication,
+            restoring: selection,
+            microphoneID: microphoneID,
+            pageMicrophone: choice,
+            windowVideo: windowVideo
+        )
     }
 
     func confirm() {
@@ -420,6 +443,7 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
         self.snapshot = nil
         self.refreshSelection = nil
         self.refreshMicrophoneID = nil
+        self.refreshWindowVideo = nil
         self.presentedPageMicrophone = nil
         self.panel?.orderOut(nil)
     }
@@ -564,6 +588,8 @@ struct MeetingRecordingSourcePromptContent: View {
                    snapshot.defaults.effectiveApplicationAudioScope == .systemAudio || snapshot.selectedApplication != nil {
                     MeetingWindowVideoPicker(selected: Binding(get: { self.controller.snapshot?.windowVideo },
                                                               set: self.controller.selectWindowVideo),
+                                             recordsCallWindow: Binding(get: { self.controller.snapshot?.recordsCallWindow },
+                                                                        set: self.controller.selectCallWindow),
                                              application: snapshot.selectedApplication)
                         .disabled(self.controller.isStarting)
                 }

@@ -287,7 +287,6 @@ struct ContentView: View {
     @State private var pendingModifierOnly = false
     @State private var shortcutRecordingMessage: String? = nil
     @State private var shortcutCaptureMonitor: Any?
-    @FocusState private var isTranscriptionFocused: Bool
 
     @State private var selectedSidebarItem: SidebarItem?
     @State private var modelsSection: ModelsSection = .overview
@@ -448,10 +447,6 @@ struct ContentView: View {
     func blockDictationModeSwitchForTesting(savingCancellation: Bool = false, processing: Bool = false) {
         self.isSavingCancelledRecording = savingCancellation
         self.processingDictationLifecycleID = processing ? self.overlayLifecycleID : nil
-    }
-
-    func reprocessForTesting(_ operation: @escaping @MainActor () async -> Void) async {
-        await self.performCancellableReprocess(operation)
     }
 
     func pressCancelShortcutForTesting() -> GlobalHotkeyManager.CancelHandlingResult {
@@ -732,7 +727,6 @@ struct ContentView: View {
                 self.handleContentAppear()
             }
             .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
-                self.isTranscriptionFocused = false
                 self.showsFluidIntelligenceDemo = false
                 self.showsReleaseHighlights = false
                 self.asr.showError = false
@@ -2906,6 +2900,7 @@ struct ContentView: View {
     private func processTextWithAIMetrics(
         _ inputText: String,
         overrideSystemPrompt: String? = nil,
+        overrideAppInfo: (name: String, bundleId: String, windowTitle: String)? = nil,
         overrideProviderID: String? = nil,
         overrideModel: String? = nil,
         dictationSlot: SettingsStore.DictationShortcutSlot? = nil,
@@ -2915,7 +2910,7 @@ struct ContentView: View {
         client: LLMClient = .shared
     ) async throws -> AITextProcessingResult {
         let routeStartedAt = ProcessInfo.processInfo.systemUptime
-        let appInfo = stopSnapshot?.appInfo ?? self.recordingAppInfo ?? self.getCurrentAppInfo()
+        let appInfo = stopSnapshot?.appInfo ?? overrideAppInfo ?? self.recordingAppInfo ?? self.getCurrentAppInfo()
         let route: DictationProviderRoute
         if let stopSnapshot {
             // Stop-time admission is immutable across ASR finalization. Never
@@ -3210,21 +3205,21 @@ struct ContentView: View {
             await PrivateProfileService.shared.requestCaptureStop(id: retainedID)
             return
         }
-        if let output = self.privateCaptureOutput, output.hasPendingPersistenceRetry {
-            await self.finishCancelledCaptureOutput(output, id: self.privateCaptureStopID)
-            return
-        }
         let outputLifecycleID = self.overlayLifecycleID
         let privateStopID = self.privateCaptureStopID
         let privateOutput = self.privateCaptureOutput
         self.processingDictationLifecycleID = outputLifecycleID
-        // The recording is ending: Spoken Send needs no more of the room.
-        self.stopSpokenSendVoiceActivityMonitoring()
         defer {
             if self.processingDictationLifecycleID == outputLifecycleID {
                 self.processingDictationLifecycleID = nil
             }
         }
+        if let privateOutput, privateOutput.hasPendingPersistenceRetry {
+            await self.finishCancelledCaptureOutput(privateOutput, id: privateStopID)
+            return
+        }
+        // The recording is ending: Spoken Send needs no more of the room.
+        self.stopSpokenSendVoiceActivityMonitoring()
         var closeTrace = OverlayCloseTrace("content.stopCallback")
         defer { closeTrace.finish() }
         let lifecycle = self.overlayLifecycleID
@@ -3698,8 +3693,8 @@ struct ContentView: View {
             self.pendingAIReprocess = nil
         }
 
-        let isFluidFrontmost = stopSnapshot
-            .map { $0.target?.pid == ProcessInfo.processInfo.processIdentifier } ?? (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier)
+        let isFluidFrontmost = stopSnapshot.map { Self.isOwnDictationTarget($0.target) }
+            ?? (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier)
 
         // Persist analytics & history on the next run-loop turn after Cmd+V and overlay
         // dismissal so UI/disk work never delays the alpha-0 transaction commit or paste.
@@ -4480,9 +4475,7 @@ struct ContentView: View {
            !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             DebugLogger.shared.info("Actions: Reprocessing pending failed dictation", source: "ContentView")
-            Task { @MainActor in
-                await self.reprocessDictationText(pending)
-            }
+            self.reprocessDictationText(pending)
             return
         }
 
@@ -4498,9 +4491,7 @@ struct ContentView: View {
         }
 
         DebugLogger.shared.info("Actions: Reprocessing latest dictation history entry", source: "ContentView")
-        Task { @MainActor in
-            await self.reprocessDictationText(.init(text: rawText))
-        }
+        self.reprocessDictationText(.init(text: rawText))
     }
 
     private func copyLastDictationFromHistory() {
@@ -4852,40 +4843,109 @@ struct ContentView: View {
         }
     }
 
-    private func reprocessDictationText(_ request: PendingAIReprocess) async {
-        await self.performCancellableReprocess { await self.reprocessDictationTextBound(request) }
+    struct RepeatedDictationTarget {
+        let context: TypingService.RecordingTargetContext?
+        let editor: DictationTextTarget.RepeatedEditor
+        let appInfo: (name: String, bundleId: String, windowTitle: String)
+        let precedingText: String
     }
 
-    /// Pichi: a dictation being redone owns the output like a stopped one, so Escape ends it and the
-    /// next recording waits for it.
-    private func performCancellableReprocess(_ operation: @escaping @MainActor () async -> Void) async {
-        guard self.processingDictationLifecycleID == nil, !self.isSavingCancelledRecording else { return }
-        // If live recording is still active, stop it first so reprocess does not
-        // leave ASR running in the background (which causes the next hotkey press
-        // to behave like a stop instead of start).
-        if self.asr.isRunning {
-            DebugLogger.shared.info("Actions: stopping active recording before reprocess", source: "ContentView")
-            await self.stopCaptureWithoutOutputTask()?.value
-            self.cancelPrewarmDictationIfNeeded()
+    private func reprocessDictationText(_ request: PendingAIReprocess) {
+        self.performCancellableReprocess {
+            let target = TypingService.captureRecordingTargetContext()
+            let editor = DictationTextTarget.RepeatedEditor(window: Self.isOwnDictationTarget(target) ? NSApp.keyWindow : nil)
+            let app = target.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
+            let appInfo = (
+                name: app?.localizedName ?? "Unknown",
+                bundleId: target?.bundleIdentifier ?? "unknown",
+                windowTitle: target.flatMap { self.getFrontmostWindowTitle(ownerPid: $0.pid) } ?? ""
+            )
+            let precedingText = SettingsStore.shared.needsDictationFormattingContext && target.map(TypingService.isCapturedFocusStillActive) == true
+                ? TypingService.textBeforeCursorInFocusedField() : ""
+            return RepeatedDictationTarget(context: target, editor: editor, appInfo: appInfo, precedingText: precedingText)
+        } operation: { destination in
+            await self.reprocessDictationTextBound(request, destination: destination)
         }
-        guard self.processingDictationLifecycleID == nil, !self.asr.isRunningOrStarting else { return }
-        self.advanceOverlayLifecycle()
-        let lifecycleID = self.overlayLifecycleID
-        self.processingDictationLifecycleID = lifecycleID
-        defer {
-            if self.processingDictationLifecycleID == lifecycleID {
-                self.processingDictationLifecycleID = nil
-                self.clearActiveRecordingMode()
+    }
+
+    /// Pin the destination and reserve output synchronously, including while a live capture stops.
+    @discardableResult
+    func performCancellableReprocess(
+        capture: () -> RepeatedDictationTarget,
+        operation: @escaping @MainActor (RepeatedDictationTarget) async -> Void
+    ) -> Task<Void, Never>? {
+        guard self.privateOutputOperations.isCurrent, !Task.isCancelled, !self.asr.isStarting,
+              self.processingDictationLifecycleID == nil, !self.isSavingCancelledRecording else { return nil }
+        let stopping = self.asr.isRunning
+        let retry = stopping ? nil : self.privateCaptureOutput
+        if stopping {
+            guard !NotchContentState.shared.isAIProcessingFailureVisible,
+                  !self.asr.isDictionaryTrainingCaptureActive, let recording = self.privateCaptureOutput,
+                  recording.isVisible, recording.id == self.privateCaptureStopID else { return nil }
+        } else if let retry {
+            guard retry.id == self.privateCaptureStopID, retry.isVisible, retry.hasPendingPersistenceRetry else { return nil }
+        } else if self.privateCaptureStopID != nil || PrivateProfileService.shared.hasRetainedCaptureStopHandler {
+            return nil
+        }
+        let destination = capture()
+        // Keep Try again visible and reserve the current stop until its original write succeeds.
+        if retry == nil { self.advanceOverlayLifecycle() }
+        let reservedID = self.overlayLifecycleID
+        self.processingDictationLifecycleID = reservedID
+        let stop = stopping ? self.stopCaptureWithoutOutputTask(reservedBy: reservedID) : nil
+        return Task { @MainActor in
+            var lifecycleID = reservedID
+            defer {
+                if self.processingDictationLifecycleID == lifecycleID {
+                    self.processingDictationLifecycleID = nil
+                    if self.overlayLifecycleID == lifecycleID, !self.asr.isRunningOrStarting {
+                        self.clearActiveRecordingMode()
+                    }
+                }
             }
+            if let stop {
+                self.cancelPrewarmDictationIfNeeded()
+                await stop.value
+            } else if let retry {
+                await self.finishCancelledCaptureOutput(retry, id: retry.id)
+            }
+            guard !Task.isCancelled, self.privateOutputOperations.isCurrent, !self.asr.isRunningOrStarting,
+                  self.privateCaptureStopID == nil, self.processingDictationLifecycleID == lifecycleID,
+                  self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else { return }
+            if retry != nil {
+                self.advanceOverlayLifecycle()
+                lifecycleID = self.overlayLifecycleID
+                self.processingDictationLifecycleID = lifecycleID
+            }
+            _ = try? await self.performCancellableOutputAI { await operation(destination) }
         }
-        _ = try? await self.performCancellableOutputAI(operation)
     }
 
-    private func reprocessDictationTextBound(_ request: PendingAIReprocess) async {
+    private static func isOwnDictationTarget(_ target: TypingService.RecordingTargetContext?) -> Bool {
+        target?.pid == ProcessInfo.processInfo.processIdentifier
+    }
+
+    /// A repeat has its own captured field. An in-app refusal must never fall through to external typing.
+    static func routeRepeatedDictation(
+        _ text: String,
+        to target: TypingService.RecordingTargetContext?,
+        isStillFocused: @MainActor (TypingService.CapturedFocusTarget) -> Bool = { TypingService.isExactFocusTargetActive($0) },
+        deliverInApp: (String, TypingService.CapturedFocusTarget?) -> TextDeliveryFailure?
+    ) -> (shouldTypeExternally: Bool, failure: TextDeliveryFailure?) {
+        guard let target else { return (false, .targetRestoreFailed) }
+        let focus = target.element.map { TypingService.CapturedFocusTarget(pid: target.pid, window: target.window, element: $0) }
+        if Self.isOwnDictationTarget(target) { return (false, deliverInApp(text, focus)) }
+        guard let focus, isStillFocused(focus) else { return (false, .targetUnavailable) }
+        return (true, nil)
+    }
+
+    private func reprocessDictationTextBound(_ request: PendingAIReprocess, destination: RepeatedDictationTarget) async {
         let transcribedText = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let history = TranscriptionHistoryStore.shared
         let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }
         guard isOutputValid() else { return }
+        NotchContentState.shared.recordingTargetContext = destination.context
+        NotchContentState.shared.recordingTargetPID = destination.context?.pid
         self.setActiveRecordingMode(.dictate)
         self.menuBarManager.setProcessing(true)
         NotchOverlayManager.shared.updateTranscriptionText(AppLocalization.text("Reprocessing..."))
@@ -4895,7 +4955,7 @@ struct ContentView: View {
         var aiProcessingDurationMilliseconds: Int?
         var aiTokensPerSecond: Double?
         var aiFallbackNotificationError: String?
-        let appInfo = self.getCurrentAppInfo()
+        let appInfo = destination.appInfo
         let punctuationFormattedText = ASRService.applySpokenPunctuationFormatting(
             transcribedText,
             appName: appInfo.name,
@@ -4904,6 +4964,7 @@ struct ContentView: View {
         )
         let finalDictionaryRules = ASRService.caseSensitiveDictionaryRules()
         let textNormalizer = await DictationTextNormalizationService.shared.formatter(for: punctuationFormattedText)
+        guard isOutputValid() else { return }
         let normalizedTranscribedText = textNormalizer.normalize(punctuationFormattedText, phase: .beforeCleanup)
         var finalText = normalizedTranscribedText
         let shouldUseAI = DictationAIPostProcessingGate.isConfigured(for: request.dictationSlot, appBundleID: appInfo.bundleId)
@@ -4917,6 +4978,7 @@ struct ContentView: View {
                 let result = try await self.processTextWithAIMetrics(
                     normalizedTranscribedText,
                     overrideSystemPrompt: request.systemPrompt,
+                    overrideAppInfo: appInfo,
                     dictationSlot: request.dictationSlot
                 )
                 guard isOutputValid() else { return }
@@ -4946,10 +5008,7 @@ struct ContentView: View {
             windowTitle: appInfo.windowTitle
         )
         finalText = ASRService.applyGAAVFormatting(finalText)
-        let precedingText = SettingsStore.shared.needsDictationFormattingContext
-            ? TypingService.textBeforeCursorInFocusedField()
-            : ""
-        finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: precedingText)
+        finalText = ASRService.applyContinuousDictationFormatting(finalText, precedingText: destination.precedingText)
         finalText = textNormalizer.normalize(finalText, phase: .afterCleanup)
         finalText = ASRService.applyCaseSensitiveDictionary(finalText, rules: finalDictionaryRules, initialRule: request.initialDictionaryRule)
         finalText = ASRService.applyTerminalLiteralAutocompleteSpacing(
@@ -4987,19 +5046,26 @@ struct ContentView: View {
             self.pendingAIReprocess = nil
         }
 
-        let targetContext = TypingService.captureRecordingTargetContext()
-        NotchContentState.shared.recordingTargetContext = targetContext
-        NotchContentState.shared.recordingTargetPID = targetContext?.pid
-
-        let frontmostApp = NSWorkspace.shared.frontmostApplication
-        let isFluidFrontmost = frontmostApp?.bundleIdentifier?.contains("fluid") == true
-        let shouldTypeExternally = !isFluidFrontmost || self.isTranscriptionFocused == false
+        guard isOutputValid() else { return }
+        // Check the current window as well when one was captured. The observation
+        // can veto delivery, but must never become the destination of this repeat.
+        let (shouldTypeExternally, deliveryFailure) = Self.routeRepeatedDictation(finalText, to: destination.context) { focus in
+            guard let window = focus.window else { return TypingService.isExactFocusTargetActive(focus) }
+            guard let targetContext = TypingService.captureRecordingTargetContext(),
+                  let currentWindow = TypingService.reuseMatchingWindow(pid: focus.pid, element: focus.element, from: targetContext)
+            else { return false }
+            return CFEqual(window, currentWindow)
+        } deliverInApp: { text, focus in
+            DictationTextTarget.deliver(text, recordingFocus: focus, repeatedEditor: destination.editor)
+        }
+        let targetContext = destination.context
         if shouldTypeExternally {
-            let typingTarget = self.resolveTypingTargetPID(returnToStartingField: true, context: targetContext, fallbackOriginalPID: targetContext?.pid)
-            let focusTarget = targetContext.flatMap { context -> TypingService.CapturedFocusTarget? in
-                guard context.pid == typingTarget.pid, let element = context.element else { return nil }
-                return .init(pid: context.pid, window: context.window, element: element)
+            guard let targetContext, let element = targetContext.element else {
+                self.showTextDeliveryFailure(.targetUnavailable, transcript: finalText)
+                return
             }
+            let typingTarget = self.resolveTypingTargetPID(returnToStartingField: true, context: targetContext, fallbackOriginalPID: targetContext.pid)
+            let focusTarget = TypingService.CapturedFocusTarget(pid: targetContext.pid, window: targetContext.window, element: element)
             if typingTarget.shouldRestoreOriginalFocus {
                 guard await self.prepareRecordingTargetForDelivery(finalText, keepBackup: SettingsStore.shared.copyTranscriptionToClipboard, targetContext: targetContext, isOutputValid: isOutputValid) else {
                     guard isOutputValid() else { return }
@@ -5024,6 +5090,10 @@ struct ContentView: View {
         }
 
         guard isOutputValid() else { return }
+        if let deliveryFailure {
+            self.showTextDeliveryFailure(deliveryFailure, transcript: finalText)
+            return
+        }
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
             self.pendingAIReprocess = request
@@ -5454,13 +5524,14 @@ struct ContentView: View {
         if let id { PrivateProfileService.shared.clearCaptureStopHandler(id: id) }
     }
 
-    private func stopCaptureWithoutOutputTask() -> Task<Void, Never>? {
+    private func stopCaptureWithoutOutputTask(reservedBy lifecycleID: UInt64? = nil) -> Task<Void, Never>? {
         guard let output = self.privateCaptureOutput, let id = self.privateCaptureStopID,
-              output.id == id, output.isVisible, self.processingDictationLifecycleID == nil else { return nil }
+              output.id == id, output.isVisible, self.processingDictationLifecycleID == lifecycleID else { return nil }
         return Task { @MainActor in
             guard self.privateCaptureStopID == id, self.privateCaptureOutput?.id == id,
-                  output.isVisible, self.processingDictationLifecycleID == nil else { return }
+                  output.isVisible, self.processingDictationLifecycleID == lifecycleID else { return }
             await self.asr.stopWithoutTranscription()
+            if lifecycleID != nil, self.asr.isRunningOrStarting { return }
             await self.finishCancelledCaptureOutput(output, id: id)
         }
     }

@@ -36,11 +36,39 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         }
     }
 
+    /// What a recording takes from the Mac and the open profile.
+    struct Parts {
+        var allowed: @MainActor () -> Bool = { MeetingScreenRecorder.allowed }
+        var policy: @MainActor () async throws -> MeetingCapturePersistencePolicy = {
+            try await MeetingSessionStore.shared.prepareCapturePersistencePolicy()
+        }
+        var microphoneAccess: @MainActor () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
+        var arbiter: @MainActor () -> any MeetingAudioActivityArbitrating = { AppServices.shared.meetingAudioActivityArbiter }
+        var files: @MainActor (UUID) throws -> (work: URL, movie: URL) = { try MeetingScreenRecorder.files(id: $0) }
+        var used: @MainActor @Sendable (PrivateProfileSnapshot) async throws -> Int64 = {
+            try await MeetingVideoStorage.shared.budget(profile: $0).used
+        }
+        var audio: @MainActor () -> MeetingScreenAudio = { MeetingScreenAudio() }
+        var source: @MainActor (MeetingVideoWindow) -> any MeetingWindowVideoSource = { MeetingWindowScreenSource(window: $0) }
+        var save: @MainActor (URL, UUID, Date, PrivateProfileSnapshot) async throws -> MeetingSession = {
+            try await MeetingScreenHistory.save(movie: $0, id: $1, startedAt: $2, profile: $3)
+        }
+    }
+
+    private let parts: Parts
+
+    init(parts: Parts = Parts()) {
+        self.parts = parts
+        super.init()
+    }
+
     @Published private(set) var phase = Phase.idle
     let savedRecording = PassthroughSubject<MeetingSession, Never>()
     @Published private(set) var recovery: URL?
     @Published private(set) var failure: String?
     @Published private(set) var began: Date?
+    /// The chosen window shows something else, so the picture stands still.
+    @Published private(set) var onHold = false
     private var statusItem: NSStatusItem?
     private var attempt: Task<Void, Never>?
     private var input: MeetingWindowVideoInput?
@@ -70,7 +98,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
         guard !self.phase.busy, self.attempt == nil else { return }
         self.failure = nil
         let profile = PrivateProfileStorage.current
-        guard Self.allowed, PrivateProfileStorage.isReadable(profile) else {
+        guard self.parts.allowed(), PrivateProfileStorage.isReadable(profile) else {
             self.failure = MeetingWindowMovie.Status.restricted.message
             return
         }
@@ -122,12 +150,35 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
 
     @objc private func menuStop() { self.requestStop() }
 
+    /// What the video reports while it runs.
+    func show(_ state: MeetingWindowMovie.Status, hasAudio: Bool) {
+        self.onHold = state == .waiting
+        switch state {
+        case .starting, .waiting: break
+        case .recording:
+            if self.began == nil { self.began = Date() }
+            self.phase = .recording
+        default:
+            self.failure = state.message
+            if hasAudio && state != .profile && state != .storage {
+                self.phase = .audioOnly
+                self.began = self.began ?? Date()
+            } else { self.requestStop() }
+        }
+    }
+
+    func recordCurrentTitle() {
+        guard self.onHold else { return }
+        self.input?.acceptCurrentTitle()
+    }
+
     private func reset() {
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         self.statusItem = nil
         self.input = nil
         self.stopSignal = nil
         self.began = nil
+        self.onHold = false
         self.attempt = nil
         self.startingInputs = false
         self.phase = .idle
@@ -137,36 +188,37 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
     private func check(_ profile: PrivateProfileSnapshot) throws {
         try Task.checkCancellation()
         guard !self.stopping else { throw CancellationError() }
-        guard Self.allowed, PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
+        guard self.parts.allowed(), PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
     }
 
     private func record(_ request: Request, profile: PrivateProfileSnapshot, id: UUID) async {
         defer { self.reset() }
-        let arbiter = AppServices.shared.meetingAudioActivityArbiter
+        let arbiter = self.parts.arbiter()
         var lease: MeetingAudioActivityLease?
-        let audio = MeetingScreenAudio()
+        let audio = self.parts.audio()
         var scratch: URL?
         var hasStarted = false
         do {
             try self.check(profile)
-            let policy = try await MeetingSessionStore.shared.prepareCapturePersistencePolicy()
+            let policy = try await self.parts.policy()
             guard !policy.requiresEncryptedPersistence, !policy.requiresPIIRedaction else {
                 throw MeetingWindowMovie.Status.restricted
             }
             if request.microphone != nil {
-                guard await AVCaptureDevice.requestAccess(for: .audio) else { throw MeetingCaptureError.microphoneUnavailable }
+                guard await self.parts.microphoneAccess() else { throw MeetingCaptureError.microphoneUnavailable }
             }
             try self.check(profile)
             lease = try await arbiter.acquireMeetingCapture()
             try self.check(profile)
-            let files = try Self.files(id: id)
+            let files = try self.parts.files(id)
             scratch = files.work
             let limit = SettingsStore.shared.meetingVideoLimitGB
-            let used = try await MeetingVideoStorage.shared.budget(profile: profile).used
+            let used = try await self.parts.used(profile)
             try self.check(profile)
             _ = try Self.checkSpace(at: files.work, limit: limit, used: used)
-            let source = MeetingWindowScreenSource(window: request.video)
-            try source.verify()
+            let source = self.parts.source(request.video)
+            // The page can rename itself during the countdown. The video then waits for it.
+            do { try source.verify() } catch MeetingWindowMovie.Status.waiting {}
             let startedAt = Date()
             let origin = CMClockGetTime(CMClockGetHostTimeClock())
             let input = MeetingWindowVideoInput()
@@ -185,24 +237,13 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 source: source,
                 quality: { quality },
                 admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) },
-                storage: {
-                    let used = try await MeetingVideoStorage.shared.budget(profile: profile).used
+                storage: { [used = self.parts.used] in
+                    let used = try await used(profile)
                     return try Self.checkSpace(at: files.work, limit: limit, used: used)
                 },
                 progress: { [weak self] state, _ in
                     guard let self, self.currentID == id, !self.stopping else { return }
-                    switch state {
-                    case .starting: break
-                    case .recording:
-                        if self.began == nil { self.began = Date() }
-                        self.phase = .recording
-                    default:
-                        self.failure = state.message
-                        if request.hasAudio && state != .profile && state != .storage {
-                            self.phase = .audioOnly
-                            self.began = self.began ?? Date()
-                        } else { self.requestStop() }
-                    }
+                    self.show(state, hasAudio: request.hasAudio)
                 }
             )
             for await _ in signal.stream { break }
@@ -216,7 +257,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             hasStarted = false
             let status = await videoResult
             if let acquired = lease { await arbiter.release(acquired); lease = nil }
-            guard PrivateProfileStorage.isReadable(profile), Self.allowed else { throw MeetingWindowMovie.Status.profile }
+            guard PrivateProfileStorage.isReadable(profile), self.parts.allowed() else { throw MeetingWindowMovie.Status.profile }
             if status != .completed { self.failure = status.message }
             guard await MeetingWindowMovie.exists(in: files.work) else { throw status == .completed ? MeetingWindowMovie.Status.unavailable : status }
             let movie = try await MeetingScreenExport.export(
@@ -224,7 +265,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                 admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) }
             )
             guard MeetingWindowMovie.isRegular(movie) else { throw MeetingWindowMovie.Status.codec }
-            let saved = try await MeetingScreenHistory.save(movie: movie, id: id, startedAt: startedAt, profile: profile)
+            let saved = try await self.parts.save(movie, id, startedAt, profile)
             guard PrivateProfileStorage.isReadable(profile) else { throw MeetingWindowMovie.Status.profile }
             self.savedRecording.send(saved)
             if !Self.audioComplete(tracks, requested: request, loss: audio.continuity.incomplete) {

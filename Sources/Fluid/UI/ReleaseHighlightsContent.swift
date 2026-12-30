@@ -131,6 +131,9 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.9.4", 0): (.soundWave, "History", "Open history", .dictations)
         case ("v0.9.4", 1): (.agentAccess, "AI Agents", "Open settings", .agents)
         case ("v0.9.4", 2): (.wordPlayback, "Transcript", "Open meetings", .meetings)
+        case ("v0.9.5", 0): (.meeting, "Recording", "Open meetings", .meetings)
+        case ("v0.9.5", 1): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
+        case ("v0.9.5", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
         default: nil
         }
     }

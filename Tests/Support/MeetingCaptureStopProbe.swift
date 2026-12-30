@@ -124,10 +124,17 @@ actor MeetingDesktopCaptureStopProbe {
     struct ComparisonProbe: Sendable {
         func stop() async { fatalError("Audio comparison recording is outside this probe") }
     }
+    struct WindowVideoProbe: Sendable {
+        enum End { case completed }
+        struct Input: Sendable { func stop(_: End) { fatalError("Window video is outside this transport probe") } }
+        let input = Input()
+        func finish() async { fatalError("Window video is outside this transport probe") }
+    }
     private struct ActiveCapture {
         let sessionID: MeetingSessionID
         let runtime: MeetingCaptureStopRuntimeProbe
         let writers: [MeetingCaptureStopWriterProbe]
+        let windowVideo: WindowVideoProbe? = nil
         let continuity = MeetingCaptureContinuityState()
         let comparisonProbe: ComparisonProbe? = nil
         let streamingTee: MeetingMultiTrackCaptureTee?
