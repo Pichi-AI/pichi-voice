@@ -185,8 +185,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             if self.moduleID != nil, !sample.matches(self.application, moduleID: self.moduleID, document: self.document) { return }
             if let call = self.reopened, !Self.continues(call, sample) { return }
             // A different room cannot displace the page whose next mute we still need.
-            if selectedChrome, confirmation == nil,
-               !self.restoredWithoutWindow || self.moduleID != nil || self.followedPage?.samePage(as: sample) == true {
+            let competing = self.restoredWithoutWindow && self.moduleID == nil && self.followedPage?.samePage(as: sample) == false
+            if selectedChrome, confirmation == nil, !competing {
                 self.followedPage = sample
             }
             let verified = confirmation.map {
@@ -203,9 +203,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             let current = sample.activity == nil || sample.currentPairRevision != nil
             guard current && (verified || userPicked) else {
                 self.pendingPage = current ? sample : nil
-                // A lone muted Chrome room can veto initial intake for Chrome.
+                // A competing page can close the gate, but cannot take ownership.
+                // Its departure must not retire the original page or reopen audio.
                 if selectedChrome, signal.mute == .muted, confirmation == nil {
-                    self.unverifiedMute = sample
+                    if !competing { self.unverifiedMute = sample }
                     self.pageMuted = true
                     self.observePageMute(sample, now: now)
                 }
@@ -290,7 +291,6 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
               MeetingMicrophoneMuteMonitor.elapsed(since: ownMuteSince, until: now) >= 2,
               MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoHeard, until: now) < MeetingBrowserSignals.lifetime,
               sample.signal.sequence > veto.signal.sequence,
-              !self.restoredWithoutWindow || self.moduleID != nil || self.followedPage?.samePage(as: sample) == true,
               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document),
               self.transition.observe(.unmuted, at: sample.sampledAt) else { return }
         self.restoredWithoutWindow = self.moduleID == nil
