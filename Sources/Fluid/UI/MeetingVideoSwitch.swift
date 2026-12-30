@@ -73,8 +73,9 @@ enum MeetingCallVideoText {
     }
 
     static var source: String {
-        let modules = MeetingCommunicationModuleHost.snapshot
-        return AppLocalization.format("Call window, auto (%@)", self.list(modules.callWindowVideoApplications + modules.callPageVideoServices))
+        let modules = MeetingCommunicationModuleHost.snapshot, applications = modules.callWindowVideoApplications
+        let pages = modules.callPageVideoServices.filter { !applications.contains($0) }
+        return AppLocalization.format("Call window, auto (%@)", self.list(applications + pages))
     }
 
     static var explanation: String {

@@ -32,6 +32,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let urlFingerprint: Int
         let frames: [Element]
         var embeddedFingerprint: Int?
+        var leaveButton: Element?
     }
 
     struct Surface {
@@ -42,9 +43,18 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let frames: [Element]
         let controls: [Control]
         var embeddedFingerprint: Int?
+        /// Set when the page belongs to the call only as long as this button is in it.
+        var leaveButton: Control?
 
         var documentVersion: DocumentVersion? {
-            self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames, embeddedFingerprint: self.embeddedFingerprint) }
+            self.urlFingerprint.map {
+                DocumentVersion(
+                    urlFingerprint: $0,
+                    frames: self.frames,
+                    embeddedFingerprint: self.embeddedFingerprint,
+                    leaveButton: self.leaveButton?.path.last
+                )
+            }
         }
 
         func keeping(_ controls: [Control]) -> Self {
@@ -56,6 +66,9 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             guard let top = self.frames.first else { return self.document == nil }
             guard let url = try reader.documentURL(top), url.hashValue == self.urlFingerprint,
                   MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
+            if let path = self.leaveButton?.path {
+                guard path.count > 1, try reader.children(path[path.count - 2]).contains(path[path.count - 1]) else { return false }
+            }
             if let embeddedFingerprint {
                 guard self.frames.count == 2, let child = try reader.documentURL(self.frames[1]) else { return false }
                 return child.hashValue == embeddedFingerprint

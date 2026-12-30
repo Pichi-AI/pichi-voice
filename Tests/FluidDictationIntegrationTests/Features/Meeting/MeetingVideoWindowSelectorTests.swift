@@ -140,7 +140,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Cisco Webex", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
@@ -204,10 +204,11 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost", "kontur-talk", "mts-link"])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "webex", "yandex-telemost", "kontur-talk", "mts-link"])
         for registration in builtIn.registrations {
             XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
         }
+        XCTAssertEqual(builtIn.registrations.filter(\.callPageEndsWithLeaveButton).map(\.module.descriptor.id), ["webex"])
     }
 
     func testBuiltInCallsAreFoundOnlyInChrome() throws {
@@ -246,6 +247,12 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
                 [button("Покинуть встречу"), button("Завершить встречу"), microphone],
                 [[button("Завершить встречу"), microphone], [button("Присоединиться к встрече"), button("Завершить встречу"), microphone], [button("Проверить звук"), button("Покинуть встречу"), microphone]]
             ),
+            (
+                "webex",
+                "https://web.webex.com/meetings",
+                [button("Leave meeting", role: "AXPopUpButton"), microphone],
+                [[button("Join meeting"), microphone], [button("Leave space")]]
+            ),
             // calls end
         ]
         let modules = MeetingCommunicationModuleHost.snapshot
@@ -273,6 +280,21 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
             for controls in others + [[], [microphone]] { XCTAssertEqual(status(controls, document), .waiting, "\(module) \(controls)") }
             XCTAssertEqual(status(call, "https://example.com/room"), .waiting, module)
             for bundle in ["com.apple.Safari", "com.microsoft.edgemac"] { XCTAssertEqual(status(call, document, bundle: bundle), .waiting, module) }
+        }
+    }
+
+    func testAPageWithChatsIsGivenUpWithoutItsLeaveButton() {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for registration in modules.registrations where registration.allowsCallPageVideo {
+            let id = registration.module.descriptor.id
+            let window = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: "com.google.Chrome"), page = Fixture.page(window)
+            var selector = MeetingVideoWindowSelector(application: nil, modules: modules)
+            selector.accept(.rows([Fixture.pageRow(.inCall, page, module: id)]))
+            selector.accept(.rows([]))
+            selector.accept(.unknown)
+            XCTAssertEqual(selector.page, page, "\(id): nothing was read")
+            selector.accept(.rows([Fixture.pageRow(.indeterminate, page, module: id)]))
+            XCTAssertEqual(selector.status, registration.callPageEndsWithLeaveButton ? .waiting : .source(.page(page)), id)
         }
     }
 

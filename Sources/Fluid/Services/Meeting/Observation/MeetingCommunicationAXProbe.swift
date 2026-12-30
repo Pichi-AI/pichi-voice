@@ -324,6 +324,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         ) { try reader.classes($0) }
                         surface = surface?.keeping(anchors + phases + local)
                     }
+                    if self.comparesAllWindows, registrations.contains(where: \.callPageEndsWithLeaveButton) { surface?.leaveButton = anchors.first }
                     guard let surface else { return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }

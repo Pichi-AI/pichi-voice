@@ -12,6 +12,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// Turned on only after a trial in the real browser.
     var allowsCallPageVideo = false
     var callPageVideoBrowsers: [MeetingCallPageBrowser] = []
+    /// The page stays open with the same address after the call and shows chats, so video needs its Leave button in place.
+    var callPageEndsWithLeaveButton = false
     /// Title of the window that this program draws around a shared window or screen. Nil: video keeps to the call window.
     var sharingFrameTitle: String? = nil
     /// A native adapter can prove a connected local call when its toolbar is hidden.

@@ -588,6 +588,33 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(try read(&page), .elsewhere, "The element is reused for another address")
     }
 
+    func testAPageWithChatsIsOfTheCallOnlyWhileItsLeaveButtonIsThere() throws {
+        for endsWithButton in [false, true] {
+            var page = Page()
+            page.tree.links["frameCall"] = ["bar"]
+            page.tree.links["bar"] = ["buttonLeave"]
+            page.tree.urls["frameCall"] = self.room
+            page.windowDocument = self.room
+            let path = try XCTUnwrap(Hierarchy.outerDocument(in: "window", reader: &page))
+            func surface() throws -> Hierarchy.Surface {
+                var surface = try XCTUnwrap(Hierarchy.surface(prefix: path, browserURL: self.room, reader: &page) { _, _ in true })
+                if endsWithButton { surface.leaveButton = surface.controls.first }
+                return surface
+            }
+            let call = try surface()
+            func isShown() throws -> Bool { try MeetingCallPageReader.reading(of: call, at: path, reader: &page) != .elsewhere }
+            XCTAssertTrue(try isShown())
+            page.tree.links["frameCall"] = ["bar", "chat"]
+            XCTAssertTrue(try isShown(), "A chat beside the call")
+            page.tree.links["bar"] = ["buttonAgain"]
+            XCTAssertEqual(try isShown(), !endsWithButton)
+            XCTAssertEqual(try surface().documentVersion == call.documentVersion, !endsWithButton, "The call is found anew by its new button")
+            page.tree.links["frameCall"] = ["chat"]
+            page.tree.links["bar"] = nil
+            XCTAssertEqual(try isShown(), !endsWithButton, "Only the chat is left at the same address")
+        }
+    }
+
     func testWhileAnotherTabIsOpenOnlyTheAddressOfTheWindowIsRead() throws {
         var (page, read) = try self.page()
         for document in ["https://example.com/private", "https://telemost.yandex.ru/j/another", nil] {

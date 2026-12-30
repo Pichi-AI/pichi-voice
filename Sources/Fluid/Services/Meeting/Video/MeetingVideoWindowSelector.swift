@@ -22,8 +22,9 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
     }
 
     var sharingVideoApplications: [String] {
+        // A service whose app does not show what is shared is left out, even if its page does.
         self.registrations.filter {
-            $0.allowsCallWindowVideo && $0.sharingFrameTitle != nil || $0.allowsCallPageVideo && $0.callPageVideoBrowsers.contains { $0.sharing != nil }
+            $0.allowsCallWindowVideo ? $0.sharingFrameTitle != nil : $0.allowsCallPageVideo && $0.callPageVideoBrowsers.contains { $0.sharing != nil }
         }.map(\.module.descriptor.displayName)
     }
 }
@@ -166,6 +167,13 @@ nonisolated struct MeetingVideoWindowSelector {
         return !own.isEmpty && own.allSatisfy { $0.evidence.callState == .indeterminate }
     }
 
+    /// The page reader misses a button that the page has turned into another one.
+    private func lostLeaveButton(in rows: [MeetingCommunicationObservation]) -> Bool {
+        guard self.isPageShown, let page = self.page, let moduleID = self.pageModuleID,
+              self.modules.registration(id: moduleID)?.callPageEndsWithLeaveButton == true else { return false }
+        return rows.contains { self.shows(page.window, $0) && $0.evidence.callState == .indeterminate }
+    }
+
     /// The windows of a program that can be read one by one. Nil when only a reading of all of them can tell them apart:
     /// the reader finds a window by its frame, and among several with one frame by its title.
     static func separateWindows(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? {
@@ -201,7 +209,7 @@ nonisolated struct MeetingVideoWindowSelector {
             self.status = .waiting
         case let .rows(rows):
             if let window = self.window {
-                if rows.contains(where: { self.shows(window, $0) && [.ended, .prejoin, .ringing].contains($0.evidence.callState) }) {
+                if rows.contains(where: { self.shows(window, $0) && [.ended, .prejoin, .ringing].contains($0.evidence.callState) }) || self.lostLeaveButton(in: rows) {
                     self.status = .waiting
                 } else if let page = self.page, !self.isPageShown {
                     let calls = rows.filter(self.isRecordableCall)
