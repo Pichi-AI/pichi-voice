@@ -495,6 +495,7 @@ final class MeetingWindowVideoTests: XCTestCase {
                 screenSelection: selection
             )
             let source = MeetingWindowScreenSource(window: window)
+            addTeardownBlock { await source.stop() }
             let old = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
             let first = MeetingWindowVideoInput()
             try source.attach(old, to: first)
@@ -534,6 +535,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             screenSelection: .display(display)
         )
         let source = MeetingWindowScreenSource(window: window)
+        addTeardownBlock { await source.stop() }
         let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
         let input = MeetingWindowVideoInput()
         try source.attach(stream, to: input)
