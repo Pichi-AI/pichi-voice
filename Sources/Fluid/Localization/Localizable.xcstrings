@@ -2568,19 +2568,19 @@
         }
       }
     },
-    "Your organization has too little storage left. Go back to change what you save or ask an administrator to raise the quota.": {
+    "Not enough storage in your organization. Go back to change the selection or ask an administrator for more space.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your organization has too little storage left. Go back to change what you save or ask an administrator to raise the quota."
+            "value": "Not enough storage in your organization. Go back to change the selection or ask an administrator for more space."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В хранилище организации недостаточно места. Вернитесь назад, чтобы выбрать, что сохранить, или попросите администратора увеличить квоту."
+            "value": "В хранилище организации мало места. Измените выбор на предыдущем шаге или попросите администратора увеличить квоту."
           }
         }
       }

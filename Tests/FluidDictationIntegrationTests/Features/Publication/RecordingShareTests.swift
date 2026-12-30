@@ -392,7 +392,7 @@ import XCTest
         defer { host.close() }
         await host.settle { AccessibilityTree.element("recordingShare.error", under: host.view) != nil }
         XCTAssertNotNil(AccessibilityTree.element("recordingShare.error", under: host.view))
-        let expected = AppLocalization.text("Your organization has too little storage left. Go back to change what you save or ask an administrator to raise the quota.", language: language, bundle: .main)
+        let expected = AppLocalization.text("Not enough storage in your organization. Go back to change the selection or ask an administrator for more space.", language: language, bundle: .main)
         XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(expected))
         XCTAssertNotNil(AccessibilityTree.element("recordingShare.backToSelection", under: host.view))
         XCTAssertNil(AccessibilityTree.element("recordingShare.retry", under: host.view))
@@ -738,7 +738,7 @@ import XCTest
                     await withCheckedContinuation { gate = $0; waiter?.resume(); waiter = nil }
                 }
                 if loseSave { loseSave = false; return response("", 503) }
-                if let saveConflict { return response("{\"code\":\"\(saveConflict)\"}", 409) }
+                if let saveConflict { return response("{\"code\":\"\(saveConflict)\",\"remainingBytes\":7}", 409) }
                 return response(record, 201)
             case .list(.grant): calls.append("grants"); return response("[]")
             case .recipients: return response(#"[{"id":41,"email":"self@example.invalid"},{"id":42,"email":"member@example.invalid"}]"#)

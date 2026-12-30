@@ -20,6 +20,9 @@ import Foundation
 
     enum Step { case opening, choose, preview, saved, sharing, confirmGrant, revoked, deleted, closed }
     enum Activity { case loading, preparing, saving, granting, cancelling, checking, revoking, deleting }
+    private struct Refusal: Decodable {
+        let code: String
+    }
     enum Problem { case access, changed, invalid, tooLarge, quota, unavailable, uncertain, cancellation, recovering, privacy, needsModel }
     enum Attempt {
         case save(Share.Preview)
@@ -326,15 +329,12 @@ import Foundation
         }
         try check()
         guard success.contains(response.status) else {
-            if case .save(_, .multipartFile) = request, response.status == 409,
-               let error = try? JSONDecoder().decode([String: String].self, from: response.body),
-               error["code"] == "MEDIA_QUOTA_EXCEEDED" {
-                throw Share.Failure.quota
-            }
-            if case .cancel(.recording, _) = request, response.status == 409,
-               let error = try? JSONDecoder().decode([String: String].self, from: response.body),
-               error["code"] == "ALREADY_SAVED" {
-                throw Share.Failure.alreadySaved
+            if response.status == 409, let error = try? JSONDecoder().decode(Refusal.self, from: response.body) {
+                switch (request, error.code) {
+                case (.save(_, .multipartFile), "MEDIA_QUOTA_EXCEEDED"): throw Share.Failure.quota
+                case (.cancel(.recording, _), "ALREADY_SAVED"): throw Share.Failure.alreadySaved
+                default: break
+                }
             }
             switch response.status {
             case 401, 403, 404: throw Share.Failure.access
