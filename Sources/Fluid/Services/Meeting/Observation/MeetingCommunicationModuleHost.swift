@@ -5,7 +5,7 @@ import PichiCallObservation
 /// Composition-only registration. Module implementations own platform names and selectors.
 nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingRenderedMicrophoneBinding?, MeetingCallSpeakerMonitor?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
-    let module: any CommunicationObservationModule
+    var module: any CommunicationObservationModule
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
     var allowsCallWindowVideo = false
@@ -14,6 +14,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     var callPageVideoBrowsers: [MeetingCallPageBrowser] = []
     /// The page stays open with the same address after the call and shows chats, so video needs its Leave button in place.
     var callPageEndsWithLeaveButton = false
+    /// Stricter rules for video alone. In a browser they read the identifiers of the page itself.
+    var callVideoModule: (any CommunicationObservationModule)?
     /// Title of the window that this program draws around a shared window or screen. Nil: video keeps to the call window.
     var sharingFrameTitle: String? = nil
     /// A native adapter can prove a connected local call when its toolbar is hidden.
@@ -45,6 +47,15 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
 nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
     let registry: CommunicationModuleRegistry
     let registrations: [MeetingCommunicationModuleRegistration]
+    var forCallVideo: Self {
+        let registrations = self.registrations.map { registration in
+            var registration = registration
+            if let module = registration.callVideoModule { registration.module = module }
+            return registration
+        }
+        return .init(registry: (try? .init(modules: registrations.map(\.module))) ?? .init(), registrations: registrations)
+    }
+
     func registration(id: String) -> MeetingCommunicationModuleRegistration? {
         self.registrations.first { $0.module.descriptor.id == id }
     }

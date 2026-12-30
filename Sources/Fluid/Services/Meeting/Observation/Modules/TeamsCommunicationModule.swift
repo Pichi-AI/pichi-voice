@@ -33,9 +33,22 @@ nonisolated enum TeamsCommunicationModule {
             microphoneRules: enterprise.microphoneRules,
             pushToTalkChords: enterprise.pushToTalkChords
         )
+        // Teams keeps its chats at the address of the call, and "Leave" is also the name of a chat action.
+        func page(_ surface: CommunicationModuleDescriptor) -> CommunicationModuleDescriptor {
+            .init(
+                id: surface.id,
+                displayName: surface.displayName,
+                nativeBundleIdentifiers: surface.nativeBundleIdentifiers,
+                browserBundleIdentifiers: surface.browserBundleIdentifiers,
+                urlRules: surface.urlRules,
+                callRules: .init(connected: native.callRules.connected, prejoin: [.init(identifier: "prejoin-join-button")])
+            )
+        }
         do {
             return .init(module: try TeamsSurfaces(enterprise: enterprise, consumer: consumer, native: native),
-                allowsCallWindowVideo: true, sharingFrameTitle: "Sharing Indicator",
+                allowsCallWindowVideo: true, allowsCallPageVideo: true, callPageVideoBrowsers: [.chrome], callPageEndsWithLeaveButton: true,
+                callVideoModule: try TeamsSurfaces(enterprise: page(enterprise), consumer: page(consumer), native: native),
+                sharingFrameTitle: "Sharing Indicator",
                 allowsLegacyURLDetection: true, nativeControlDepth: 16, readsNativeDOMIdentifiers: true, legacyWindowMatcher: { _ in true })
         } catch { return nil }
     }
@@ -56,7 +69,7 @@ private nonisolated struct TeamsSurfaces: CommunicationObservationModule {
             nativeBundleIdentifiers: enterprise.nativeBundleIdentifiers,
             browserBundleIdentifiers: enterprise.browserBundleIdentifiers, urlRules: enterprise.urlRules + consumer.urlRules,
             callRules: .init(connected: enterprise.callRules.connected + consumer.callRules.connected + native.callRules.connected,
-                ended: enterprise.callRules.ended, ringing: enterprise.callRules.ringing,
+                ended: native.callRules.ended, ringing: enterprise.callRules.ringing,
                 held: enterprise.callRules.held, prejoin: consumer.callRules.prejoin),
             microphoneRules: .init(muted: enterprise.microphoneRules.muted + consumer.microphoneRules.muted,
                 unmuted: enterprise.microphoneRules.unmuted + consumer.microphoneRules.unmuted),

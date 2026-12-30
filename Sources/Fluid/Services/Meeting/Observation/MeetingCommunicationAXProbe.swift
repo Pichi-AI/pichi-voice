@@ -124,7 +124,8 @@ nonisolated enum MeetingCommunicationAXValue {
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
     typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
-    /// A single window of an app is told from the other windows of the app, not only found by its frame.
+    /// The reader of call video. It tells a single window of an app from the other windows of the app, not only finds it by its frame,
+    /// and uses the rules for video where a service has them.
     let comparesAllWindows: Bool
     private let queue = DispatchQueue(label: "meeting.communication.ax", qos: .utility)
     private let admissionLock = NSLock()
@@ -192,6 +193,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                       otherWindows: Bool) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
+        let modules = self.comparesAllWindows ? modules.forCallVideo : modules
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
         guard !candidates.isEmpty else { return [] }
         let began = mach_absolute_time()
@@ -207,7 +209,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
-            let (nativeDepth, readsDOMIdentifiers) = Self.nativeReading(bundleIdentifier: application.bundleIdentifier, modules: modules)
+            let (nativeDepth, readsNativeDOMIdentifiers) = Self.nativeReading(bundleIdentifier: application.bundleIdentifier, modules: modules)
+            func readsDOMIdentifiers(at document: String?) -> Bool {
+                readsNativeDOMIdentifiers || self.comparesAllWindows
+                    && Self.readsPageIdentifiers(bundleIdentifier: application.bundleIdentifier, document: document, modules: modules)
+            }
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
             let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
             func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
@@ -301,6 +307,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
                     var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
                     let frameRule = registrations.count == 1 ? registrations.first?.ownsEmbeddedCall : nil
+                    let readsDOM = readsDOMIdentifiers(at: browserURL)
                     var surface = try Hierarchy.surface(
                         prefix: areaPath ?? [window],
                         browserURL: browserURL,
@@ -310,7 +317,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         reader: &reader
                     ) { item, reader in
                         guard let element = item.path.last else { return false }
-                        let value = try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOMIdentifiers, reader: &reader)
+                        let value = try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOM, reader: &reader)
                         guard selectors.contains(where: { $0.matches(value) }) else { return false }
                         if connected.contains(where: { $0.matches(value) }) { anchors.append(item) }
                         else if microphones.contains(where: { $0.matches(value) }) { buttons.append(item) }
@@ -338,9 +345,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                           Self.documentIdentity(raw) == document else { return nil }
                 }
                 guard boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
+                let readsDOM = readsDOMIdentifiers(at: document)
                 let controls = try current.surface.controls.compactMap { item -> CommunicationControlSnapshot? in
                     guard let element = item.path.last else { return nil }
-                    return try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOMIdentifiers, reader: &reader)
+                    return try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOM, reader: &reader)
                 }
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
@@ -481,6 +489,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     ) -> (depth: Int, readsDOMIdentifiers: Bool) {
         let registrations = modules.registrations.filter { $0.module.descriptor.nativeBundleIdentifiers.contains(bundleIdentifier) }
         return (registrations.map(\.nativeControlDepth).max() ?? 12, registrations.contains(where: \.readsNativeDOMIdentifiers))
+    }
+
+    static func readsPageIdentifiers(bundleIdentifier: String, document: String?, modules: MeetingCommunicationModuleSnapshot) -> Bool {
+        modules.registrations.contains { $0.callVideoModule?.matches(bundleIdentifier: bundleIdentifier, documentURL: document) == true }
     }
 
     static func identifier(readsDOMIdentifiers: Bool, attribute: (String) throws -> String?) rethrows -> String? {

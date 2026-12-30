@@ -140,7 +140,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Cisco Webex", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Microsoft Teams", "Cisco Webex", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
@@ -204,11 +204,11 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "webex", "yandex-telemost", "kontur-talk", "mts-link"])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "microsoft-teams", "webex", "yandex-telemost", "kontur-talk", "mts-link"])
         for registration in builtIn.registrations {
             XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
         }
-        XCTAssertEqual(builtIn.registrations.filter(\.callPageEndsWithLeaveButton).map(\.module.descriptor.id), ["webex"])
+        XCTAssertEqual(builtIn.registrations.filter(\.callPageEndsWithLeaveButton).map(\.module.descriptor.id), ["microsoft-teams", "webex"])
     }
 
     func testBuiltInCallsAreFoundOnlyInChrome() throws {
@@ -252,6 +252,18 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
                 "https://web.webex.com/meetings",
                 [button("Leave meeting", role: "AXPopUpButton"), microphone],
                 [[button("Join meeting"), microphone], [button("Leave space")]]
+            ),
+            (
+                "microsoft-teams",
+                "https://teams.microsoft.com/v2/",
+                [button("Verlassen", id: "hangup-button"), button("Leave"), button("Chat", id: "chat-button")],
+                [[button("Leave"), button("Покинуть")], [button("Join now", id: "prejoin-join-button")], [button("Возобновить"), button("Ответить")]]
+            ),
+            (
+                "microsoft-teams",
+                "https://teams.live.com/v2/",
+                [button("Verlassen", id: "hangup-button"), button("Leave"), button("Chat", id: "chat-button")],
+                [[button("Leave"), button("Покинуть")], [button("Join now", id: "prejoin-join-button")], [button("Возобновить"), button("Ответить")]]
             ),
             // calls end
         ]

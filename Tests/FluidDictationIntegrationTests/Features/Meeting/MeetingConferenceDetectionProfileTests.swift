@@ -219,6 +219,29 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertEqual(self.evidence(url: home, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .indeterminate)
     }
 
+    func testTheRulesForVideoDoNotChangeTheTeamsApp() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        let rules = [modules, modules.forCallVideo]
+        for (control, state) in [
+            (CommunicationControlSnapshot(role: "AXPopUpButton", identifier: "hangup-button", labels: ["Verlassen"]), CommunicationCallState.inCall),
+            (.init(role: "AXButton", labels: ["Rejoin"]), .ended),
+            (.init(role: "AXButton", labels: ["Leave"]), .indeterminate),
+        ] {
+            for rules in rules {
+                let selectors = try XCTUnwrap(rules.registration(id: "microsoft-teams")).module.descriptor.selectors
+                if state != .indeterminate { XCTAssertTrue(selectors.contains { $0.matches(control) }, "The reader looks for it") }
+                let snapshot = CommunicationObservationSnapshot(
+                    bundleIdentifier: "com.microsoft.teams2",
+                    processID: 42,
+                    windowID: 7,
+                    controls: [control]
+                )
+                XCTAssertEqual(rules.resolve(snapshot)?.callState, state)
+            }
+        }
+        XCTAssertEqual(rules[0].registry.modules.map(\.descriptor.id), rules[1].registry.modules.map(\.descriptor.id))
+    }
+
     private func teams(_ controls: [CommunicationControlSnapshot]) -> CommunicationModuleEvidence? {
         MeetingCommunicationModuleHost.snapshot.resolve(.init(
             bundleIdentifier: "com.microsoft.teams2",

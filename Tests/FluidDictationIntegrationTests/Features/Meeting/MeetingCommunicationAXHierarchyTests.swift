@@ -215,6 +215,23 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
+    func testOnlyTheVideoOfTeamsReadsIdentifiersOfAPage() {
+        for (document, isRead) in [
+            ("https://teams.microsoft.com/v2/", true), ("https://teams.live.com/v2/", true),
+            ("https://meet.google.com/abc-defg-hij", false), ("https://example.com/", false),
+        ] {
+            XCTAssertEqual(
+                MeetingCommunicationAXProbe.readsPageIdentifiers(
+                    bundleIdentifier: "com.google.Chrome",
+                    document: document,
+                    modules: MeetingCommunicationModuleHost.snapshot
+                ),
+                isRead,
+                document
+            )
+        }
+    }
+
     func testButtonsBelongToAWindowOnlyWhenItsFrameOrTitleTellsItFromTheOthers() {
         let area = CGRect(x: 0, y: 30, width: 1920, height: 1050), side = area.offsetBy(dx: 400, dy: 0)
         func listed(_ id: UInt32, _ frame: CGRect, _ title: String?) -> MeetingMuteControlLocator.WindowDescriptor {
