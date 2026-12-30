@@ -29,6 +29,7 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
     private let lock = NSLock()
     private var terminal: (Status, CMTime)?
     private var pending: Frame?
+    private var checkingPicture = false
     private var changes: UInt64 = 0
     private var titleAccepted: (@Sendable () -> Void)?
     private let wake = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -69,11 +70,26 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
         self.enqueue(nil, at: time, admission: .held)
     }
 
+    /// A repeat must not advance the movie beyond a still slide that has not
+    /// left the title check yet. The last approved slide is still valid.
+    func beganCheckingPicture() {
+        lock.withLock {
+            guard terminal == nil else { return }
+            checkingPicture = true
+            if pending?.admission == .unchecked, pending?.pixels == nil { pending = nil }
+        }
+    }
+
     private func enqueue(_ pixels: CVPixelBuffer?, at time: CMTime, admission: Frame.Admission) {
         lock.withLock {
             // An idle screen may never send this slide again. A timer can
             // refresh a previous tick, but only a real frame can replace pixels.
-            guard terminal == nil, admission == .held || pixels != nil || pending?.pixels == nil else { return }
+            guard terminal == nil else { return }
+            if admission == .held || pixels != nil {
+                checkingPicture = false
+            } else if checkingPicture || pending?.pixels != nil {
+                return
+            }
             let shouldWake = pending == nil
             // This edge survives replacement of the pending frame, including by a timer.
             if admission == .held { changes &+= 1 }
@@ -134,6 +150,7 @@ nonisolated struct MeetingWindowFrameCheck {
         }
         if let pixels {
             guard pts.isNumeric else { return }
+            input.beganCheckingPicture()
             picture = Picture(pixels: pixels, pts: pts, arrival: now)
             return
         }
@@ -154,7 +171,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
     typealias Status = MeetingWindowMovie.Status
     private let window: MeetingVideoWindow
     private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .utility)
-    // Only accessed on queue. No timer for recording a display, region or application.
+    // Only the capture task owns the timer. Frame state is confined to queue.
     private var titleTimer: DispatchSourceTimer?
     private var frameCheck = MeetingWindowFrameCheck()
     private let lock = NSLock()
@@ -390,19 +407,14 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             live = ObjectIdentifier(stream)
         }
         if window.screenTarget == nil || window.screenTarget == .window {
-            await withCheckedContinuation { ready in
-                queue.async {
-                    let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                    timer.setEventHandler { [weak self, weak stream] in
-                        guard let self, let stream else { return }
-                        self.checkWindow(of: stream)
-                    }
-                    timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
-                    self.titleTimer = timer
-                    timer.resume()
-                    ready.resume()
-                }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self, weak stream] in
+                guard let self, let stream else { return }
+                self.checkWindow(of: stream)
             }
+            timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
+            titleTimer = timer
+            timer.resume()
         }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         let started = await MeetingSupervisedTimeout.run(seconds: 5) {
@@ -443,7 +455,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         switch status {
         case .complete:
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
-            if titleTimer != nil {
+            if window.screenTarget == nil || window.screenTarget == .window {
                 checkWindow(of: stream, pixels: frame, pts: sample.presentationTimeStamp)
                 return
             }
@@ -468,13 +480,12 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         }
         guard let stream else { return }
         self.stream = nil
-        await withCheckedContinuation { stopped in
-            queue.async {
-                self.titleTimer?.cancel()
-                self.titleTimer = nil
-                self.frameCheck = MeetingWindowFrameCheck()
-                stopped.resume()
-            }
+        if let titleTimer {
+            titleTimer.cancel()
+            self.titleTimer = nil
+            // The serial queue orders this before a new stream's callbacks.
+            // Stop must never wait for a WindowServer query to return.
+            queue.async { [weak self] in self?.frameCheck = MeetingWindowFrameCheck() }
         }
         try? stream.removeStreamOutput(self, type: .screen)
         _ = await MeetingSupervisedTimeout.run(seconds: 3) { try? await stream.stopCapture() }
