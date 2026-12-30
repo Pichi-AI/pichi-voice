@@ -20,9 +20,24 @@ nonisolated enum TeamsCommunicationModule {
                 muted: [.init(identifier: "microphone-button", labels: ["Unmute mic", "Включить микрофон"], ancestorIdentifier: "horizontalMiddleEnd")],
                 unmuted: [.init(identifier: "microphone-button", labels: ["Mute mic", "Выключить микрофон", "Отключить микрофон"], ancestorIdentifier: "horizontalMiddleEnd")]),
             pushToTalkChords: enterprise.pushToTalkChords)
+        // Observed in a real call of the Mac app, 2026-12-28. The button becomes a pop-up while the user shares.
+        // Labels alone also name the sign-out, chat and reply buttons of the app.
+        let native = CommunicationModuleDescriptor(
+            id: enterprise.id,
+            displayName: enterprise.displayName,
+            nativeBundleIdentifiers: enterprise.nativeBundleIdentifiers,
+            callRules: .init(
+                connected: ["AXButton", "AXPopUpButton"].map { .init(role: $0, identifier: "hangup-button") },
+                ended: enterprise.callRules.ended,
+                ringing: ["Accept call", "Answer call"].map { MeetingCommunicationProfiles.button([$0]) },
+                held: enterprise.callRules.held
+            ),
+            microphoneRules: enterprise.microphoneRules,
+            pushToTalkChords: enterprise.pushToTalkChords
+        )
         do {
-            return .init(module: try TeamsSurfaces(enterprise: enterprise, consumer: consumer),
-                allowsLegacyURLDetection: true, legacyWindowMatcher: { _ in true })
+            return .init(module: try TeamsSurfaces(enterprise: enterprise, consumer: consumer, native: native),
+                allowsLegacyURLDetection: true, nativeControlDepth: 16, readsNativeDOMIdentifiers: true, legacyWindowMatcher: { _ in true })
         } catch { return nil }
     }
 }
@@ -33,13 +48,15 @@ private nonisolated struct TeamsSurfaces: CommunicationObservationModule {
     let descriptor: CommunicationModuleDescriptor
     private let enterprise: SemanticCommunicationModule
     private let consumer: SemanticCommunicationModule
-    init(enterprise: CommunicationModuleDescriptor, consumer: CommunicationModuleDescriptor) throws {
+    private let native: SemanticCommunicationModule
+    init(enterprise: CommunicationModuleDescriptor, consumer: CommunicationModuleDescriptor, native: CommunicationModuleDescriptor) throws {
         self.enterprise = try .init(descriptor: enterprise)
         self.consumer = try .init(descriptor: consumer)
+        self.native = try .init(descriptor: native)
         self.descriptor = .init(id: enterprise.id, displayName: enterprise.displayName,
             nativeBundleIdentifiers: enterprise.nativeBundleIdentifiers,
             browserBundleIdentifiers: enterprise.browserBundleIdentifiers, urlRules: enterprise.urlRules + consumer.urlRules,
-            callRules: .init(connected: enterprise.callRules.connected + consumer.callRules.connected,
+            callRules: .init(connected: enterprise.callRules.connected + consumer.callRules.connected + native.callRules.connected,
                 ended: enterprise.callRules.ended, ringing: enterprise.callRules.ringing,
                 held: enterprise.callRules.held, prejoin: consumer.callRules.prejoin),
             microphoneRules: .init(muted: enterprise.microphoneRules.muted + consumer.microphoneRules.muted,
@@ -54,6 +71,7 @@ private nonisolated struct TeamsSurfaces: CommunicationObservationModule {
         if self.consumer.matches(bundleIdentifier: snapshot.bundleIdentifier, documentURL: snapshot.documentURL) {
             return self.consumer.evaluate(snapshot)
         }
+        if self.native.matches(bundleIdentifier: snapshot.bundleIdentifier, documentURL: nil) { return self.native.evaluate(snapshot) }
         return self.enterprise.evaluate(snapshot)
     }
 }

@@ -182,6 +182,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
+            let readsDOMIdentifiers = !browser && candidates.contains {
+                modules.registration(id: $0.descriptor.id)?.readsNativeDOMIdentifiers == true
+            }
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
             let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
             func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
@@ -259,6 +262,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let selectors = matching.flatMap { $0.descriptor.selectors }
                     let registrations = matching.compactMap { modules.registration(id: $0.descriptor.id) }
                     let depth = registrations.map(\.browserControlDepth).max() ?? 16
+                    let nativeDepth = registrations.map(\.nativeControlDepth).max() ?? 12
                     let connected = matching.flatMap { $0.descriptor.callRules.connected }
                     let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
                     var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
@@ -267,11 +271,12 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         prefix: areaPath ?? [window],
                         browserURL: browserURL,
                         browserDepth: depth,
+                        nativeDepth: nativeDepth,
                         ownsEmbeddedCall: frameRule,
                         reader: &reader
                     ) { item, reader in
                         guard let element = item.path.last else { return false }
-                        let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
+                        let value = try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOMIdentifiers, reader: &reader)
                         guard selectors.contains(where: { $0.matches(value) }) else { return false }
                         if connected.contains(where: { $0.matches(value) }) { anchors.append(item) }
                         else if microphones.contains(where: { $0.matches(value) }) { buttons.append(item) }
@@ -300,7 +305,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 guard boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
                 let controls = try current.surface.controls.compactMap { item -> CommunicationControlSnapshot? in
                     guard let element = item.path.last else { return nil }
-                    return try self.control(element, ancestors: item.ancestors, reader: &reader)
+                    return try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOMIdentifiers, reader: &reader)
                 }
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
@@ -408,11 +413,21 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         return [window]
     }
 
-    private func control(_ element: AXUIElement, ancestors: [String], reader: inout MeetingMuteControlLocator.Reader) throws -> CommunicationControlSnapshot {
+    static func identifier(readsDOMIdentifiers: Bool, attribute: (String) throws -> String?) rethrows -> String? {
+        if readsDOMIdentifiers, let identifier = try attribute("AXDOMIdentifier"), !identifier.isEmpty { return identifier }
+        return try attribute(kAXIdentifierAttribute as String)
+    }
+
+    private func control(
+        _ element: AXUIElement,
+        ancestors: [String],
+        readsDOMIdentifiers: Bool,
+        reader: inout MeetingMuteControlLocator.Reader
+    ) throws -> CommunicationControlSnapshot {
         let labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
             .compactMap { try reader.string(element, $0 as String) }.filter { $0.utf8.count <= 1024 }
         return .init(role: try reader.string(element, kAXRoleAttribute as String) ?? "",
-            identifier: try reader.string(element, kAXIdentifierAttribute as String), labels: labels,
+            identifier: try Self.identifier(readsDOMIdentifiers: readsDOMIdentifiers) { try reader.string(element, $0) }, labels: labels,
             value: MeetingCommunicationAXValue.string(try reader.value(element, kAXValueAttribute as String)), ancestorIdentifiers: ancestors)
     }
 
