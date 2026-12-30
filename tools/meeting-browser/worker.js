@@ -15,6 +15,46 @@ const maximumAge = 1500;
 const boundaryAge = 750;
 const retryDelays = [0, 30, 90];
 let port = null, timer, urgent, awaitingReply = false;
+let recheck;
+
+// Swift gives the native window two seconds to contradict an unconfirmed
+// page. A quick unmute otherwise waits another four seconds for a heartbeat.
+// Only one uncontested document can need this extra read.
+function cancelRecheck() {
+    if (recheck) clearTimeout(recheck.timer);
+    recheck = null;
+}
+
+function delivered(item) {
+    const check = recheck;
+    if (!check || check.room !== item.room) return;
+    const now = Date.now();
+    if (item.event.sequence === check.close) check.due = now + 2100;
+    if (item.event.mute !== 'unmuted' || !check.due) return;
+    if (now >= check.due) return cancelRecheck();
+    if (check.timer == null) check.timer = setTimeout(() => checkOpen(check), check.due - now);
+}
+
+async function checkOpen(check) {
+    const { room, tab } = check;
+    const sequence = room.sequence;
+    const valid = () => recheck === check && current(check) && room.sequence === sequence &&
+        room.mute === 'unmuted' && !room.pinned && !room.selecting && !otherRoom(room.session) &&
+        port && !pending.length;
+    try {
+        const requested = Date.now();
+        if (!valid() || requested < check.due || requested - check.due >= 600) return;
+        const sample = await bounded(chrome.tabs.sendMessage(tab, { recheck: { session: room.session, sequence } },
+            { frameId: 0, documentId: room.documentId }));
+        if (!valid() || sample?.mute !== 'unmuted' || sample.sampledAtMs < requested) return;
+        const checked = freshObservation(room, sample);
+        if (checked) enqueue(checked, tab, room.documentId, room.verifiedOrigin);
+    } catch {
+        // The normal heartbeat remains scheduled even if the tab disappeared.
+    } finally {
+        if (recheck === check) cancelRecheck();
+    }
+}
 
 async function tag(event, code) {
     const value = [event.session.toLowerCase(), event.provider, code].join('\n');
@@ -25,6 +65,7 @@ async function tag(event, code) {
 // Only one native frame can be in flight. A failed host cannot accumulate
 // stale unmute events to replay when the application becomes available again.
 function drop() {
+    cancelRecheck();
     clearTimeout(timer);
     clearTimeout(urgent);
     urgent = null;
@@ -89,6 +130,7 @@ function connect() {
             if (receipts.size >= 24) receipts.delete(receipts.keys().next().value);
             const { session, sequence, pinned } = item.event;
             receipts.set(item.tab, { session, sequence, pinned, seen: Date.now() });
+            delivered(item);
         }
         drain();
     });
@@ -210,7 +252,7 @@ function accept(message, sender, verifiedRoom) {
         const previous = rooms.get(sender?.tab?.id);
         if (previous && sender.id === chrome.runtime.id && sender.frameId === 0 &&
             sender.documentId === previous.documentId && PichiMeetingRoutes.room(sender.url) !== previous.code) {
-            rooms.delete(sender.tab.id);
+            forgetRoom(sender.tab.id);
         }
         return;
     }
@@ -236,11 +278,12 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
                 room.generation++;
                 room.retiredAt = room.generation;
                 room.pinned = false;
+                if (recheck?.tab === tab) cancelRecheck();
                 return;
             }
         } else {
-            rooms.delete(tab);
-            if (rooms.size >= 24) rooms.delete(rooms.keys().next().value);
+            forgetRoom(tab);
+            if (rooms.size >= 24) forgetRoom(rooms.keys().next().value);
             room = { code, session: event.session, provider: event.provider, documentId, verifiedOrigin,
                 generation: 0, choice: 0, pinned: false };
             rooms.set(tab, room);
@@ -248,6 +291,9 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
         if (event.phase !== 'connected' || (room.seen && started - room.seen > 10000)) room.pinned = false;
         if (event.phase !== 'connected') room.generation++;
         if (event.phase === 'lobby' || event.phase === 'ended' || room.code !== code) room.retiredAt = room.generation;
+        if (recheck?.room === room && (event.phase !== 'connected' || (event.mute === 'muted' && room.mute === 'unmuted'))) {
+            cancelRecheck();
+        }
         if (typeof room.documentId === 'string' && room.documentId && event.mute === 'muted' && age < boundaryAge) {
             boundary = room.mute === 'unmuted';
             initial = !room.mute;
@@ -261,7 +307,7 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
         room.phase = event.phase;
         event.pinned = room.pinned;
     } else {
-        rooms.delete(tab);
+        forgetRoom(tab);
     }
     if (event.phase === 'connected') {
         for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
@@ -273,6 +319,9 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
     if (pending.length >= 24) {
         failed();
         if (pending.length >= 24) return;
+    }
+    if ((initial || boundary) && !room.pinned && !room.selecting && !otherRoom(event.session)) {
+        recheck = { room, tab, generation: room.generation, close: event.sequence };
     }
     // A newer sample takes precedence over an initial mute waiting for a
     // retry. A true closing edge remains in the queue with its original time.
@@ -289,10 +338,15 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
     }
 }
 
+function forgetRoom(tab) {
+    if (recheck?.tab === tab) cancelRecheck();
+    rooms.delete(tab);
+}
+
 function forget(tab) {
     checks.delete(tab);
     receipts.delete(tab);
-    rooms.delete(tab);
+    forgetRoom(tab);
 }
 chrome.tabs.onRemoved.addListener(forget);
 chrome.tabs.onReplaced.addListener((added, removed) => forget(removed));
@@ -303,6 +357,7 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
 // A brief overlap also invalidates a selection in flight. Removing the
 // competitor must not silently reselect a tab on the next heartbeat.
 function revokeContestedChoices() {
+    if (recheck && otherRoom(recheck.room.session)) cancelRecheck();
     for (const room of rooms.values()) {
         if ((room.pinned || room.selecting) && otherRoom(room.session)) {
             room.choice++;
@@ -353,12 +408,20 @@ async function panel(message) {
     };
 }
 
+function freshObservation(room, sample) {
+    if (sample?.session !== room.session || sample.phase !== 'connected' || sample.sequence <= room.sequence) return;
+    const checked = PichiMeetingRoutes.observation(sample, room.provider, room.code);
+    const age = Date.now() - sample.sampledAtMs;
+    if (checked && age >= -2 && age < 600) return checked;
+}
+
 async function select(tab, expected) {
     const room = rooms.get(tab.id);
     if (!room || room.session !== expected || !room.documentId || room.phase !== 'connected' ||
         room.selecting || Date.now() - room.seen >= 10000 || otherRoom(expected)) return false;
     // Pin only this document/session. Ask it to sample again, never replay the
     // worker's previous observation or grant a pin to a future navigation.
+    cancelRecheck();
     room.selecting = true;
     const target = { frameId: 0, documentId: room.documentId };
     const generation = room.generation, choice = ++room.choice;
@@ -369,10 +432,9 @@ async function select(tab, expected) {
         const ready = await bounded(chrome.tabs.sendMessage(tab.id, { canSelect: expected }, target));
         if (ready !== true || !valid()) return false;
         const sample = await bounded(chrome.tabs.sendMessage(tab.id, { resample: expected }, target));
-        if (!valid() || sample?.session !== expected || sample.phase !== 'connected' ||
-            sample.sequence <= room.sequence) return false;
-        const checked = PichiMeetingRoutes.observation(sample, room.provider, room.code);
-        if (!checked || Date.now() - sample.sampledAtMs < -2 || Date.now() - sample.sampledAtMs >= 600) return false;
+        if (!valid()) return false;
+        const checked = freshObservation(room, sample);
+        if (!checked) return false;
         room.pinned = true;
         enqueue(checked, tab.id, room.documentId, room.verifiedOrigin);
     } catch {

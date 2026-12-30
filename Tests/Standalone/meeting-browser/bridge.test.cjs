@@ -765,6 +765,231 @@ test('a Web Crypto failure does not downgrade v2 or poison the next sample', asy
 
 const openMic = { ...call, mute: 'unmuted' };
 
+// Background page timers and the worker run in separate event loops.
+async function advanceBoth(page, ms) {
+    page.time.advance(ms);
+    page.host.time.advance(ms);
+    await settle(page);
+}
+
+async function briefMute(t, { initial = false, pinned = false, duration = 250 } = {}) {
+    const page = tab(t, { snapshot: initial ? call : openMic });
+    await settle(page);
+    if (pinned) assert.equal(await page.host.click(), true);
+    page.document.hidden = true;
+    page.host.show([{ ...sender.tab, id: 333 }]);
+    if (!initial) {
+        page.snapshot = call;
+        page.mutate(micChange('aria-label'));
+        await settle(page);
+    }
+    await advanceBoth(page, duration);
+    page.snapshot = openMic;
+    page.mutate(micChange('aria-label'));
+    await settle(page);
+    return page;
+}
+
+test('a short unpinned mute gets one fresh read after the Mac wait and keeps its normal heartbeat', async t => {
+    for (const initial of [false, true]) {
+        const page = await briefMute(t, { initial });
+        const { host } = page;
+        const open = host.sent.at(-1);
+        assert.equal(open.mute, 'unmuted');
+        await advanceBoth(page, 1849);
+        assert.equal(host.calls.length, 0);
+        assert.equal(host.sent.at(-1), open);
+        await advanceBoth(page, 1);
+        assert.equal(host.calls.length, 1);
+        assert.deepEqual(host.calls[0].target, { frameId: 0, documentId: sender.documentId });
+        assert.deepEqual(host.sent.at(-1), frame(packet(open.sequence + 1, openMic, session(1), 2100)));
+        await advanceBoth(page, 2150);
+        assert.deepEqual(host.sent.at(-1), frame(packet(open.sequence + 2, openMic, session(1), 4250)));
+        await advanceBoth(page, 4000);
+        assert.equal(host.calls.length, 1);
+    }
+});
+
+test('a selected call, a long mute and a call without a document never issue a quick recheck', async t => {
+    for (const page of [await briefMute(t, { pinned: true }), await briefMute(t, { duration: 3200 })]) {
+        const before = page.host.calls.length;
+        await advanceBoth(page, 3000);
+        assert.equal(page.host.calls.length, before);
+    }
+    const host = worker(t);
+    const anonymous = { ...sender, documentId: undefined };
+    host.deliver(packet(1), anonymous);
+    await host.flush();
+    host.deliver(packet(2, openMic), anonymous);
+    await host.flush();
+    host.time.advance(2100);
+    assert.equal(host.calls.length, 0);
+});
+
+test('a recheck stays with the original Telemost child and the verified Kontur session', async t => {
+    for (const replace of [false, true]) {
+        const stage = stageFixture(t);
+        const { page } = stage;
+        stage.sample();
+        await settle(page);
+        await advanceBoth(page, 250);
+        page.snapshot = openMic;
+        page.mutate(micChange('aria-label', { root: stage.child }));
+        await settle(page);
+        assert.equal(page.host.sent.length, 2);
+        if (replace) stage.mount(stage.iframe);
+        await advanceBoth(page, 1850);
+        assert.equal(page.host.sent.length, replace ? 2 : 3);
+        if (!replace) {
+            const sample = { ...packet(3, openMic, session(1), 2190), provider: 'yandex-telemost' };
+            assert.deepEqual(page.host.sent.at(-1), frame(sample, '12345678'));
+        }
+    }
+    const page = tab(t, { href: 'https://team.ktalk.ru/First' });
+    await settle(page);
+    page.snapshot = openMic;
+    page.mutate();
+    await advanceBoth(page, 90);
+    await advanceBoth(page, 2010);
+    const sample = { ...packet(3, openMic, session(1), 2100), provider: 'kontur-talk' };
+    assert.deepEqual(page.host.sent.at(-1), frame(sample, 'team/First'));
+});
+
+test('the Mac wait starts at the first mute ACK, never at sampling or a later muted roster update', async t => {
+    const host = worker(t, { autoReply: false });
+    host.deliver(packet(1));
+    await host.flush();
+    host.time.advance(100);
+    const ack = () => host.ports[0].onMessage.fire({ ok: true });
+    ack();
+    host.time.advance(120);
+    host.deliver(packet(2, { ...call, participants: 3 }, session(1), 220));
+    ack();
+    host.time.advance(30);
+    host.deliver(packet(3, openMic, session(1), 250));
+    ack();
+    host.time.advance(1949);
+    assert.equal(host.calls.length, 0);
+    host.time.advance(1);
+    assert.equal(host.calls.length, 1);
+    assert.deepEqual(host.calls[0].body, { recheck: { session: session(1), sequence: 3 } });
+    await host.flush();
+    assert.equal(host.sent.length, 3, 'a missing reply cannot produce a new unmute');
+});
+
+test('both deliveries need an ACK and a later explicit choice supersedes a pending recheck', async t => {
+    for (const missing of ['open', 'mute']) {
+        const host = worker(t, { autoReply: false });
+        host.deliver(packet(1));
+        await host.flush();
+        if (missing === 'open') host.ports[0].onMessage.fire({ ok: true });
+        host.deliver(packet(2, openMic));
+        host.time.advance(4000);
+        assert.equal(host.calls.length, 0);
+    }
+    const page = await briefMute(t);
+    assert.equal(await page.host.click(), true);
+    const selection = page.host.sent.at(-1);
+    assert.equal(selection.pinned, true);
+    await advanceBoth(page, 1850);
+    assert.equal(page.host.sent.at(-1), selection);
+    assert.equal(page.host.calls.some(call => call.body.recheck), false);
+});
+
+function brieflyCompete(host) {
+    const peer = { ...sender, url: 'https://teams.live.com/v2/', tab: { ...sender.tab, id: 991 } };
+    for (const [n, state] of [[1, call], [2, empty]]) {
+        host.deliver({ ...plain(n, state, session(3)), provider: 'microsoft-teams' }, peer);
+    }
+}
+
+test('retiring the active call or losing exclusive ownership cancels the scheduled check', async t => {
+    for (const retire of [
+        page => page.host.lifecycle.onRemoved.fire(sender.tab.id),
+        page => page.host.lifecycle.onReplaced.fire(999, sender.tab.id),
+        page => page.host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' }),
+        page => page.host.ports[0].disconnect(),
+        page => brieflyCompete(page.host),
+        page => page.fire('freeze'),
+        page => page.fire('pagehide'),
+        page => { page.location.pathname = '/settings'; page.fire('currententrychange'); },
+        page => { page.snapshot = { ...empty, phase: 'ended' }; page.mutate(); },
+        page => { page.snapshot = call; page.mutate(micChange('aria-label')); },
+        page => page.host.deliver(packet(4, openMic, session(1), 250), { ...sender, documentId: 'other' }),
+        page => page.host.deliver(packet(1, openMic, session(4), 250))
+    ]) {
+        const page = await briefMute(t);
+        retire(page);
+        await advanceBoth(page, 100);
+        await advanceBoth(page, 1750);
+        assert.equal(page.host.calls.length, 0, String(retire));
+        assert.equal(page.host.sent.filter(s => s.session === session(1) && s.mute === 'unmuted').length, 2);
+    }
+});
+
+test('an in-flight reply cannot erase a newer mute, session change, contention or port loss', async t => {
+    for (const reject of ['mute', 'remove', 'disconnect', 'competing', 'old', 'stale', 'timeout', 'wrong session', 'wrong provider']) {
+        const page = await briefMute(t);
+        let finish;
+        page.host.delay(new Promise(resolve => { finish = resolve; }));
+        await advanceBoth(page, 1850);
+        assert.equal(page.host.calls.length, 1);
+        let reply = packet(4, openMic, session(1), 2100);
+        if (reject === 'mute') {
+            page.snapshot = call;
+            page.mutate(micChange('aria-label'));
+            assert.equal(page.host.sent.at(-1).mute, 'muted');
+        }
+        if (reject === 'remove') page.host.lifecycle.onRemoved.fire(sender.tab.id);
+        if (reject === 'disconnect') page.host.ports[0].disconnect();
+        if (reject === 'competing') brieflyCompete(page.host);
+        if (reject === 'old') reply.sampledAtMs -= 100;
+        if (reject === 'stale') await advanceBoth(page, 600);
+        if (reject === 'timeout') await advanceBoth(page, 900);
+        if (reject === 'wrong session') reply.session = session(8);
+        if (reject === 'wrong provider') reply.provider = 'yandex-telemost';
+        const before = page.host.sent.length;
+        finish(reply);
+        await settle(page);
+        assert.equal(page.host.sent.length, before, reject);
+    }
+});
+
+test('a recheck reads the current button, including a missed mute, without granting a pin', async t => {
+    const page = await briefMute(t);
+    page.snapshot = call;
+    await advanceBoth(page, 1850);
+    assert.deepEqual(page.host.sent.at(-1), frame(packet(4, call, session(1), 2100)));
+    assert.equal(page.host.sent.length, 4);
+    await advanceBoth(page, 4000);
+    assert.equal(page.host.calls.length, 1);
+    assert.equal(page.host.sent.at(-1).mute, 'muted');
+});
+
+test('a dropped recheck leaves the normal heartbeat alone and a late wake cannot replay an old open', async t => {
+    for (const failure of ['failure', 'late wake', 'route changed', 'away and back']) {
+        const page = await briefMute(t);
+        if (failure === 'failure') {
+            const refused = Promise.reject(Error('document is gone'));
+            refused.catch(() => {});
+            page.host.delay(refused);
+        } else if (failure === 'route changed') {
+            page.location.pathname = '/xyz-abcd-xyz';
+        } else if (failure === 'away and back') {
+            page.location.pathname = '/xyz-abcd-xyz';
+            page.fire('currententrychange');
+            page.location.pathname = '/abc-defg-hij';
+            page.fire('currententrychange');
+        }
+        await advanceBoth(page, failure === 'late wake' ? 2600 : 1850);
+        assert.equal(page.host.sent.length, 3, failure);
+        if (failure !== 'route changed') {
+            await advanceBoth(page, 4250 - (page.time.Date.now() - epoch));
+            assert.deepEqual(page.host.sent.at(-1), frame(packet(4, openMic, session(1), 4250)), failure);
+        }
+    }
+});
+
 async function awaitingOpen(t) {
     const host = worker(t, { autoReply: false });
     host.deliver(packet(1, openMic));
