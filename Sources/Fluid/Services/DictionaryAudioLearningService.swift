@@ -540,6 +540,13 @@ final class DictionaryAudioLearningService {
     private func performUndo(_ receipt: SavedCorrection, isRevision: Bool) async throws -> Bool {
         while self.replacingSample == receipt.id, let work = self.task { await work.value }
         guard !receipt.ownership.ended else { return false }
+        // Another approval can renew the bare word, never this older event.
+        // An independent clip after a transfer has its own admission date.
+        if receipt.acousticEdit == nil, let word = self.wordOnlyCorrections[receipt.id],
+           word.receipt.ownership === receipt.ownership,
+           self.ownershipNow().timeIntervalSince(word.savedAt) >= Self.ownershipLifetime {
+            return false
+        }
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
