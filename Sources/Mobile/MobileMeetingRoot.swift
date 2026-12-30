@@ -350,7 +350,7 @@ struct MobileMeetingRoot: View {
         .task(id: isEnabled && !answersLink) {
             guard isEnabled, !answersLink else { return }
             await coordinator.ensureRestored()
-            await refreshHistory()
+            await refreshHistory(onEntry: true)
             await refreshMicrophones()
             await openRestoredRecovery()
         }
@@ -385,7 +385,18 @@ struct MobileMeetingRoot: View {
                 historyPath = [offer.id]
             }
             if Self.reloadsHistory(from: previous, to: state) {
-                Task { await refreshHistory() }
+                // A restored offer can reach onChange before or after the window's task.
+                // Both must see the completed recovery scan before sharing its first read.
+                switch (previous, state) {
+                case (.idle, .interrupted), (.idle, .failed), (.idle, .completed):
+                    let opening = isEnabled && !answersLink && !historySnapshot.hasLoaded
+                    Task {
+                        if opening { await coordinator.ensureRestored() }
+                        await refreshHistory(onEntry: opening)
+                    }
+                default:
+                    Task { await refreshHistory() }
+                }
             }
         }
         .onChange(of: destination) { previous, selected in
@@ -1559,11 +1570,23 @@ struct MobileMeetingRoot: View {
         guard canPresent(session) else { return }
         historySnapshot.applyCommitted(session)
     }
-    private func refreshHistory() async {
-        guard !answersLink else { return }
+    private func refreshHistory(onEntry: Bool = false) async {
+        guard !answersLink else {
+            // The link can start or stop a recording while the list is covered.
+            privatePresentation.initialHistory = nil
+            return
+        }
         let job = privatePresentation.publications.start(affectsBusy: false) { admission in
-            await historySnapshot.refresh()
+            let entry = onEntry && !historySnapshot.hasLoaded ? MobileHistoryEntry(coordinator) : nil
+            let joining = entry != nil && entry == privatePresentation.initialHistory
+            privatePresentation.initialHistory = entry
+            if joining {
+                await historySnapshot.refreshIfStale()
+            } else {
+                await historySnapshot.refresh()
+            }
             guard privatePresentation.publications.canPublish(admission) else { return }
+            privatePresentation.initialHistory = nil
             if let message = historySnapshot.errorMessage { error = message; showError = true; return }
             if let id = historyPath.last, !sessions.contains(where: { $0.id == id }),
                coordinator.currentSession?.id != id { historyPath.removeAll() }
@@ -1696,6 +1719,21 @@ struct MobileMeetingRoot: View {
 }
 
 
+/// Two entrances to the same window can share its first read only while the
+/// coordinator still describes the same recording and saved library.
+@MainActor
+private struct MobileHistoryEntry: Equatable {
+    let state: MeetingCoordinatorState
+    let recordings: Int
+    let revision: Int
+
+    init(_ coordinator: MeetingSessionCoordinator) {
+        state = coordinator.state
+        recordings = coordinator.recordingsBegun
+        revision = coordinator.retentionSweepRevision
+    }
+}
+
 /// Per-window private UI values and publication jobs. N2 owns profile selection;
 /// this participant only retires transient readers/payloads before replacement.
 @MainActor
@@ -1719,6 +1757,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var transcriptWords: MobileTranscriptWords?
     /// The restored recording has had its turn to open by itself.
     var offeredRecovery = false
+    var initialHistory: MobileHistoryEntry?
     let publications: MobilePrivatePublicationTasks
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.
@@ -1768,6 +1807,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
 
 
     private func clear() {
+        initialHistory = nil
         // Retain the safe account host during its own service-driven concealment.
         // Private settings/history routes and all private values are still retired.
         if destination != .settings || settingsPath.last != .account {
