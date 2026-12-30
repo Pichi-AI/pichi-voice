@@ -201,8 +201,27 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), [])
-        XCTAssertEqual(builtIn.registrations.flatMap(\.callPageVideoBrowsers), [])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet"])
+        for registration in builtIn.registrations {
+            XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
+        }
+    }
+
+    func testBuiltInCallsAreFoundOnlyInChrome() throws {
+        let calls = [("google-meet", "https://meet.google.com/abc-defg-hij")]
+        for (module, document) in calls {
+            for (bundle, isFound) in [("com.google.Chrome", true), ("com.apple.Safari", false), ("com.microsoft.edgemac", false)] {
+                let window = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: bundle), page = Fixture.page(window, document: document)
+                var selector = MeetingVideoWindowSelector(application: nil, modules: MeetingCommunicationModuleHost.snapshot)
+                selector.accept(.rows([Fixture.pageRow(.inCall, page, module: module)]))
+                XCTAssertEqual(selector.status, isFound ? .source(.page(page)) : .waiting, "\(module) \(bundle)")
+                XCTAssertEqual(selector.sharingSigns, isFound ? MeetingCallPageBrowser.chrome.sharing : nil)
+            }
+        }
+        var selector = MeetingVideoWindowSelector(application: nil, modules: MeetingCommunicationModuleHost.snapshot)
+        let zoom = Fixture.page(.init(windowID: 17, processID: 70, bundleIdentifier: "com.google.Chrome"), document: "https://app.zoom.us/wc/1/start")
+        selector.accept(.rows([Fixture.pageRow(.inCall, zoom, module: "zoom")]))
+        XCTAssertEqual(selector.status, .waiting, "Zoom in a browser stays out")
     }
 
     func testTwoCallsInWindowsOfTheBrowserWait() throws {
