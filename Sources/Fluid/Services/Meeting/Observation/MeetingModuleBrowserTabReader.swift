@@ -10,7 +10,7 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
     private let legacy: any BrowserTabReading
     private let probe: any MeetingCommunicationObservationReading
     private let budget: Duration
-    private var inFlight: Set<Int32> = []
+    private var inFlight: [Int32: Request] = [:]
 
     init(
         legacy: (any BrowserTabReading)? = nil,
@@ -36,6 +36,7 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         var waiter: CheckedContinuation<BrowserTabURL?, Never>?
         var operation: Task<Void, Never>?
         var timer: Task<Void, Never>?
+        var followUp: (() -> Void)?
 
         func finish(_ result: BrowserTabURL?) {
             guard let waiter = self.waiter else { return }
@@ -49,7 +50,13 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
     }
 
     private func boundedRead(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {
-        guard !Task.isCancelled, processID > 1, self.inFlight.count < 4, self.inFlight.insert(processID).inserted else { return nil }
+        guard !Task.isCancelled, processID > 1 else { return nil }
+        let previous = self.inFlight[processID]
+        // A user can press Record while a normal poll is running. Allow one
+        // follow-up inside its own budget. The poll cannot approve that click.
+        if let previous {
+            guard previous.waiter != nil, previous.followUp == nil else { return nil }
+        } else if self.inFlight.count >= 4 { return nil }
         let request = Request()
         let deadline = ContinuousClock.now.advanced(by: self.budget)
         let value = await withTaskCancellationHandler {
@@ -59,12 +66,21 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
                     do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
                     request.finish(nil)
                 }
-                request.operation = Task {
-                    defer { self.inFlight.remove(processID) }
-                    guard !Task.isCancelled, ContinuousClock.now < deadline else { return request.finish(nil) }
-                    let value = await self.read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: otherWindows)
-                    request.finish(ContinuousClock.now < deadline ? value : nil)
+                let launch = { @MainActor [weak self] in
+                    guard let self, request.waiter != nil, ContinuousClock.now < deadline else { return request.finish(nil) }
+                    self.inFlight[processID] = request
+                    request.operation = Task {
+                        defer {
+                            self.inFlight[processID] = nil
+                            request.followUp?()
+                            request.followUp = nil
+                        }
+                        guard !Task.isCancelled, ContinuousClock.now < deadline else { return request.finish(nil) }
+                        let value = await self.read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: otherWindows)
+                        request.finish(ContinuousClock.now < deadline ? value : nil)
+                    }
                 }
+                if let previous { previous.followUp = launch } else { launch() }
             }
         } onCancel: {
             Task { @MainActor in request.finish(nil) }

@@ -1,3 +1,4 @@
+import ApplicationServices
 @testable import FluidVoice_Debug
 import Foundation
 import os
@@ -30,6 +31,43 @@ private final class ReaderClock {
 @MainActor
 final class MeetingBrowserTabReaderTests: XCTestCase {
     private let meeting = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+
+    func testTimeoutOnALabelCannotCertifyTheEndOfTheCall() {
+        for failure in [AXError.cannotComplete, .invalidUIElement] {
+            var evidence = MeetingBrowserCallEvidence()
+            evidence.observe(role: "AXHeading", label: "You left the meeting")
+            evidence.observeControl(role: "AXButton") { $0 == kAXTitleAttribute ? (.noValue, nil) : (.success, "Rejoin") }
+            XCTAssertEqual(evidence.state, .ended)
+            evidence.observeControl(role: "AXButton") { $0 == kAXTitleAttribute ? (.attributeUnsupported, nil) : (failure, nil) }
+            XCTAssertEqual(evidence.state, .unknown)
+        }
+    }
+
+    func testRecordingCheckAfterAnOverlappingPollRequiresAFreshDocument() async {
+        let entered = expectation(description: "Routine AX poll started")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let focus = AXBrowserTabReader(read: { _ in
+            let n = calls.withLock { $0 += 1; return $0 }
+            if n == 1 {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 4), .success)
+            }
+            return .found(BrowserTabURL(host: "example.com", path: n == 1 ? "/first" : "/replacement"))
+        }, log: { _ in })
+        let reader = MeetingModuleBrowserTabReader(legacy: focus, budget: .seconds(2))
+        let first = Task { await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
+        await fulfillment(of: [entered], timeout: 2)
+        let next = Task { await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
+        await Task.yield()
+        release.signal()
+        let older = await first.value
+        let fresh = await next.value
+        XCTAssertEqual(older?.path, "/first")
+        XCTAssertEqual(fresh?.path, "/replacement")
+        XCTAssertEqual(calls.withLock { $0 }, 2)
+    }
 
     func testBlockedFocusReleasesTheCallerButKeepsTheSlotUntilTheReadDrains() async throws {
         let entered = expectation(description: "First lookup entered AX")

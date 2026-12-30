@@ -115,6 +115,9 @@ final class MeetingAutoDetector {
         var genericMatch: MeetingGenericCallMatch?
         var verifiedBrowserWindowID: UInt32?
         var pageRoom: MeetingBrowserSignal.Room?
+        // An AX timeout can retire the window key before the page goes away.
+        // Keep only the conflicting page's opaque visit ID, never its address.
+        var conflictedPage: UUID?
         var previewSource: Preview?
         var joinedFromPreview = false
     }
@@ -597,11 +600,16 @@ final class MeetingAutoDetector {
         }
         guard record.bundleIdentifier == "com.google.Chrome", let source = self.pageSignals else { return true }
         switch source.evidence(for: record.pid) {
-        case .absent: return true
+        case .absent:
+            self.records[record.pid]?.conflictedPage = nil
+            return true
         case .ambiguous: return false
         case let .connected(signal):
             // A known conflict suppresses the offer. An unknown room can still offer setup.
-            return self.matchesRoom(signal.room, record: record) != false
+            let match = self.matchesRoom(signal.room, record: record)
+            if match == true { self.records[record.pid]?.conflictedPage = nil }
+            if match == false { self.records[record.pid]?.conflictedPage = signal.session }
+            return self.records[record.pid]?.conflictedPage != signal.session
         }
     }
 
@@ -633,6 +641,7 @@ final class MeetingAutoDetector {
         let bound = record.windowEvidenceKey?.hasPrefix("page:") == true
         let source = self.isBrowserDetectionEnabled() ? self.pageSignals : nil
         let evidence = source?.evidence(for: pid) ?? .absent
+        if evidence == .absent { self.records[pid]?.conflictedPage = nil }
         let replacement: Bool
         if case let .connected(next) = evidence { replacement = next.key != record.windowEvidenceKey }
         else { replacement = false }
@@ -670,7 +679,8 @@ final class MeetingAutoDetector {
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
         if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
-        if !bound, self.matchesRoom(signal.room, record: record) == false {
+        if !bound, record.conflictedPage == signal.session || self.matchesRoom(signal.room, record: record) == false {
+            self.records[pid]?.conflictedPage = signal.session
             self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
             return true
         }
@@ -685,6 +695,7 @@ final class MeetingAutoDetector {
         current.windowEvidenceAt = now
         current.windowEvidenceKey = signal.key
         current.pageRoom = signal.room
+        current.conflictedPage = nil
         current.hasLiveWindow = true
         current.windowLostAt = nil
         current.previewSource = nil

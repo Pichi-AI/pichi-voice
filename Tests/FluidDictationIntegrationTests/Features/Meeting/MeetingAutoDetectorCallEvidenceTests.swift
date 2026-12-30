@@ -1063,16 +1063,20 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         // still cannot borrow this browser's audio for an offer.
         let conflictingRoom = h.browserReader.result
         h.browserReader.result = nil
-        h.advance(2)
-        await h.detector.pollTick()
-        XCTAssertTrue(h.prompts.isEmpty)
-        XCTAssertNil(h.detector.automaticTarget)
+        for sequence in 2...8 {
+            h.advance(2)
+            source.receive(8, data: room.event(sequence, "unmuted"))
+            await h.detector.pollTick()
+            XCTAssertTrue(h.prompts.isEmpty)
+            XCTAssertNil(h.detector.browserObservation(for: 8))
+            XCTAssertNil(h.detector.automaticTarget)
+        }
         h.browserReader.result = conflictingRoom
-        source.receive(8, data: room.event(2, "unknown", phase: "unknown"))
+        source.receive(8, data: room.event(9, "unknown", phase: "unknown"))
         await h.detector.pollTick()
         let offered = try XCTUnwrap(h.prompts.first)
         XCTAssertTrue(h.detector.canStart(episodeID: offered.episodeID))
-        source.receive(8, data: room.event(3, "unmuted"))
+        source.receive(8, data: room.event(10, "unmuted"))
         XCTAssertFalse(h.detector.canStart(episodeID: offered.episodeID))
         await h.detector.pollTick()
         XCTAssertNil(h.detector.automaticTarget)

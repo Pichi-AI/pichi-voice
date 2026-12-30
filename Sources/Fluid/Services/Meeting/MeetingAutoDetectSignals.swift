@@ -1628,7 +1628,12 @@ final class AXBrowserTabReader: BrowserTabReading {
             if let found = try self.findWebAreaURL(root: windowElement, depth: 0, budget: &budget, reader: &reader) {
                 return .found(found)
             }
-        } catch { return .timedOut }
+        } catch {
+            // A read-only website lookup may still use the focused window's
+            // own document, without any inferred call state.
+            if let documentURL { return .found(documentURL) }
+            return .timedOut
+        }
         if let documentURL { return .found(documentURL) }
         return .notFound("document=\(document == nil ? "nil" : "set") webarea=miss")
     }

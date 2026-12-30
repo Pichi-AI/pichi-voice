@@ -14,6 +14,7 @@ nonisolated struct MeetingBrowserCallEvidence {
     private var leftHeading = false
     private var rejoinButton = false
     private var leaveButton = false
+    private var missedControl = false
 
     static func supports(_ url: BrowserTabURL) -> Bool {
         url.host.lowercased() == "meet.google.com" && MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path)
@@ -26,7 +27,24 @@ nonisolated struct MeetingBrowserCallEvidence {
         if role == "AXButton", label == "Leave call" { self.leaveButton = true }
     }
 
+    mutating func observeControl(role: String, read: (String) -> (AXError, String?)) {
+        for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+            let (status, value) = read(attribute as String)
+            // A missing attribute is normal. A timeout could have hidden
+            // a contradictory control while the page was changing.
+            guard status != .cannotComplete, status != .invalidUIElement else {
+                self.missedControl = true
+                return
+            }
+            if status == .success, let value, !value.isEmpty {
+                self.observe(role: role, label: value)
+                return
+            }
+        }
+    }
+
     var state: MeetingBrowserCallState {
+        guard !self.missedControl else { return .unknown }
         if self.leftHeading, self.rejoinButton, !self.leaveButton { return .ended }
         if self.leaveButton, !self.leftHeading, !self.rejoinButton { return .inCall }
         return .unknown
@@ -54,12 +72,9 @@ nonisolated enum MeetingBrowserCallAXReader {
             // A timeout on the application is not inherited by these
             // descendants. Keep a stalled control inside the scan budget.
             _ = AXUIElementSetMessagingTimeout(element, 0.025)
-            guard let role = self.string(element, attribute: kAXRoleAttribute as String) else { return .unknown }
+            guard let role = self.string(element, attribute: kAXRoleAttribute as String).1 else { return .unknown }
             if role == "AXHeading" || role == "AXButton" {
-                let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
-                    .lazy.compactMap { self.string(element, attribute: $0 as String) }
-                    .first { !$0.isEmpty } ?? ""
-                evidence.observe(role: role, label: label)
+                evidence.observeControl(role: role) { self.string(element, attribute: $0) }
             }
             guard depth < Self.maxDepth, !Self.leafRoles.contains(role) else { continue }
             var childrenValue: CFTypeRef?
@@ -75,9 +90,9 @@ nonisolated enum MeetingBrowserCallAXReader {
         return evidence.state
     }
 
-    private static func string(_ element: AXUIElement, attribute: String) -> String? {
+    private static func string(_ element: AXUIElement, attribute: String) -> (AXError, String?) {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return (result, result == .success ? value as? String : nil)
     }
 }
