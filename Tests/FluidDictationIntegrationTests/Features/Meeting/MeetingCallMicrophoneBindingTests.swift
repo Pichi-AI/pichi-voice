@@ -25,6 +25,7 @@ private final class ReopenedCallFixture {
     var changes: [MeetingMicrophoneMuteState] {
         self.states.states.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
     }
+    var indications: [String] { self.states.indications }
 
     init(_ test: XCTestCase, selectsBrowser: Bool = true) {
         let clock = self.clock
@@ -55,6 +56,7 @@ private final class ReopenedCallFixture {
             probe: self.probe,
             runningOwners: { [.init(processID: 42, bundleIdentifier: BrowserMuteFixture.chrome, bundlePath: "")] },
             hostTime: host,
+            onStatus: self.states.report,
             handler: self.control.observe
         )
     }
@@ -179,6 +181,9 @@ private final nonisolated class TileBindingClock: @unchecked Sendable {
 private final nonisolated class BindingStates: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [MeetingMicrophoneMuteState] = []
+    private var status: [String] = []
+    func report(_ value: MeetingCallObservationStatus) { self.lock.withLock { self.status.append("\(value)") } }
+    var indications: [String] { self.lock.withLock { self.status } }
     let arrivals: [XCTestExpectation]
     init(_ arrivals: [XCTestExpectation]) { self.arrivals = arrivals }
     func append(_ value: MeetingMicrophoneMuteObservation) {
@@ -234,6 +239,57 @@ nonisolated struct BrowserMuteFixture {
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    @MainActor
+    func testBoundWindowNeedsAnActualMicrophoneReadingAndAnotherFrameCannotRenewIt() async {
+        let call = ReopenedCallFixture(self)
+        call.start(nil)
+        await call.poll("Other control")
+        await call.poll()
+        XCTAssertTrue(call.indications.isEmpty, "Kontur requires a complete toolbar even for binding")
+        call.clock.set(1)
+        await call.poll("Turn off microphone")
+        await call.poll()
+        call.clock.set(8)
+        await call.poll()
+        XCTAssertEqual(call.indications, ["bound", "synchronizationChanged(true)"])
+        call.clock.set(9)
+        await call.poll("Turn off microphone", frame: 2)
+        await call.poll()
+        call.clock.set(12)
+        call.probe.unavailablePID = 42
+        await call.poll()
+        XCTAssertEqual(call.indications.last, "synchronizationChanged(false)")
+        call.probe.unavailablePID = nil
+        await call.poll("Turn off microphone")
+        await call.finish()
+        XCTAssertEqual(call.indications, ["bound", "synchronizationChanged(true)",
+                                          "synchronizationChanged(false)", "synchronizationChanged(true)"])
+        XCTAssertEqual(call.changes, [.unmuted])
+    }
+
+    @MainActor
+    func testPinnedPageHeartbeatRenewsConfirmationWithoutPublishingAnotherMicrophoneChange() async {
+        let call = ReopenedCallFixture(self)
+        call.start(nil)
+        for (sequence, time) in [1.0, 7.0].enumerated() {
+            call.clock.set(time)
+            call.source.receive(42, data: call.page.event(sequence + 1, "unmuted", pinned: true))
+            await call.poll()
+        }
+        call.clock.set(13)
+        await call.poll()
+        XCTAssertEqual(call.indications, ["bound", "synchronizationChanged(true)"])
+        call.clock.set(18)
+        await call.poll()
+        XCTAssertEqual(call.indications.last, "synchronizationChanged(false)")
+        call.clock.set(19)
+        call.source.receive(42, data: call.page.event(3, "unmuted", pinned: true))
+        await call.poll()
+        await call.finish()
+        XCTAssertEqual(call.indications.last, "synchronizationChanged(true)")
+        XCTAssertEqual(call.changes, [.unmuted])
+    }
+
     @MainActor
     func testQueuedUnmuteUsesTheSelectedProcessScopeAndGlobalOverflowFence() throws {
         let now = mach_absolute_time()

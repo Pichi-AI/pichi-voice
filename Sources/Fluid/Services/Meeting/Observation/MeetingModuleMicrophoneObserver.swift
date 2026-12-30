@@ -13,6 +13,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private let handler: MeetingMicrophoneMuteMonitor.Handler
     private let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
     private var reportedMute = false
+    private var microphoneConfirmation = MeetingCallMicrophoneConfirmation()
     private let queue = DispatchQueue(label: "meeting.communication.microphone", qos: .utility)
     private var running = false
     private var stopped = false
@@ -220,6 +221,17 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         }
         let previous = self.boundPage
         self.boundPage = sample
+        // A bound heartbeat can confirm an unchanged state. A veto by an
+        // unverified page or an ambiguous unmute cannot establish synchronization.
+        defer {
+            if signal.phase == .ended {
+                self.microphoneConfirmation.clear(report: self.onStatus)
+            } else if signal.phase == .connected, sample.unique, sample.activity == nil || sample.currentPairRevision != nil,
+                      (signal.mute == .muted && self.transition.state == .muted) ||
+                      (signal.mute == .unmuted && self.transition.state == .unmuted && !self.pageMuted) {
+                self.microphoneConfirmation.confirm(at: sample.sampledAt, report: self.onStatus)
+            }
+        }
         // A new document can reuse the room URL. Neither an outstanding AX
         // read nor a resumed recorder may carry naming across that boundary.
         if signal.phase == .ended { self.speakers?.retire() }
@@ -263,6 +275,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         guard hidden != nil || (Self.continues(call, sample) && (call.moduleID != nil || old.signal.phase != .ended)) else { return }
         self.releasedPage = hidden == nil && old.signal.phase != .ended ? self.boundPage : nil
         self.boundPage = hidden
+        self.microphoneConfirmation.clear(report: self.onStatus)
         self.reopened = call
         self.unverifiedMute = nil
         self.pendingPage = nil
@@ -312,8 +325,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     func requestPoll() {
         self.queue.async {
-            guard self.running, !self.pageEnded else { return }
+            guard self.running else { return }
             if let rendered = self.rendered { rendered.requestPoll(); return }
+            self.microphoneConfirmation.expire(at: self.hostTime(), report: self.onStatus)
+            guard !self.pageEnded else { return }
             if self.transition.temporaryUnmute, let application = self.application, let window = self.windowID,
                !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) {
                 self.ownedChord = nil
@@ -500,6 +515,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
             if state == .unmuted { self.pageMuted = false }
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
+        }
+        if observation.evidence.callState == .ended {
+            self.microphoneConfirmation.clear(report: self.onStatus)
+        } else if observation.evidence.callState == .inCall, let state, state == self.transition.state {
+            self.microphoneConfirmation.confirm(at: observation.acquiredAtHostTime, report: self.onStatus)
         }
     }
 

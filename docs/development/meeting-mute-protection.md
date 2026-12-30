@@ -9,6 +9,15 @@ enables it here. Conference unmute and temporary PTT cannot clear a manual pause
 still respects a remembered conference mute. The indicator exposes the effective state, reason
 and local action through localized help and accessibility. A new recording resets local intent.
 
+The recording canvas warns when Pichi is recording a healthy microphone track and
+call mute synchronization is enabled but unconfirmed. Binding a window alone does
+not clear this warning. A readable microphone state in the bound call confirms
+it even when the state has not changed. Briefly hidden controls keep this
+confirmation for the existing ten-second browser heartbeat lifetime. The next
+observation tick after expiry restores the warning. A confirmed call end clears
+the indication immediately. These changes never grant or withdraw audio access.
+The recording report still records whether the observer ever bound to a call.
+
 ## Observation paths
 
 An unconfirmed tab can release only a mute that it applied to an open microphone.

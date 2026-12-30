@@ -195,10 +195,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     #if os(macOS)
     @Published private(set) var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     @Published private(set) var isMicrophoneControlPending = false
-    /// The initial bind is a one-way milestone. It never promises a currently
-    /// visible control and it must not change microphone admission.
+    /// Binding remains a historical fact. The live warning needs a recent
+    /// reading from the selected call and never changes microphone admission.
+    @Published private var callMicrophoneConfirmed = false
     var isWaitingForCallMicrophone: Bool {
-        self.isRecording && self.recordingMute.observation == .notBound
+        self.isRecording && self.recordingMute.followsCallMicrophone && !self.callMicrophoneConfirmed
     }
 
     /// Used by both native microphone buttons. The capture owner applies admission before
@@ -1330,6 +1331,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.waitingProcessing.passedFailureID = nil
         #if os(macOS)
         self.microphoneMuteState = configuration.mode.capturesComputerAudio ? .unmuted : .notApplicable
+        self.callMicrophoneConfirmed = false
         let followsCallMicrophone = configuration.mode.capturesComputerAudio && configuration.followCallMicrophone != false
         self.recordingMute = MeetingRecordingMuteFacts(
             followsCallMicrophone: followsCallMicrophone,
@@ -4457,6 +4459,11 @@ final class MeetingSessionCoordinator: ObservableObject {
                 return // Ephemeral status only; no polling observations are written into meeting history.
             case .callMicrophoneObservationBound:
                 if self.recordingMute.observation == .notBound { self.recordingMute.observation = .bound }
+                return
+            case let .callMicrophoneSynchronizationChanged(confirmed):
+                if self.recordingMute.followsCallMicrophone, self.callMicrophoneConfirmed != confirmed {
+                    self.callMicrophoneConfirmed = confirmed
+                }
                 return
             case .callMicrophoneMuteSeen:
                 if !self.recordingMute.callMuteSeen { self.recordingMute.callMuteSeen = true }
