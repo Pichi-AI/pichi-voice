@@ -46,7 +46,7 @@ final class RepeatedDictationTests: XCTestCase {
     func testAnotherProcessRemainsExternalEvenWithTheSameBundleID() {
         for bundleID in self.bundleIDs {
             let target = TypingService.RecordingTargetContext(
-                id: UUID(), pid: self.ownPID + 1, bundleIdentifier: bundleID, window: nil, element: nil
+                id: UUID(), pid: self.ownPID + 1, bundleIdentifier: bundleID, window: nil, element: AXUIElementCreateSystemWide()
             )
             let output = ContentView.routeRepeatedDictation(self.words, to: target) { _, _ in
                 XCTFail("Another process owns the field")
@@ -55,6 +55,18 @@ final class RepeatedDictationTests: XCTestCase {
             XCTAssertTrue(output.shouldTypeExternally)
             XCTAssertNil(output.failure)
         }
+    }
+
+    func testExternalPIDAloneDoesNotAuthorizeWritingToANewField() {
+        let target = TypingService.RecordingTargetContext(
+            id: UUID(), pid: self.ownPID + 1, bundleIdentifier: nil, window: nil, element: nil
+        )
+        let output = ContentView.routeRepeatedDictation(self.words, to: target) { _, _ in
+            XCTFail("A missing external field cannot become an internal one")
+            return nil
+        }
+        XCTAssertFalse(output.shouldTypeExternally)
+        XCTAssertEqual(output.failure, .targetUnavailable)
     }
 
     func testRepeatWithoutACapturedTargetCannotTypeIntoANewField() {
@@ -97,7 +109,16 @@ final class RepeatedDictationTests: XCTestCase {
             await view.reprocessForTesting { runs += 1 }
             XCTAssertEqual(runs, 0, "Both would type into the same field")
 
+            view.blockDictationModeSwitchForTesting(savingCancellation: true)
+            await view.reprocessForTesting { runs += 1 }
+            XCTAssertEqual(runs, 0)
+
             view.blockDictationModeSwitchForTesting()
+            asr.configureDictationModeSwitchForTesting(ownedLease: nil, starting: true)
+            await view.reprocessForTesting { runs += 1 }
+            asr.configureDictationModeSwitchForTesting(ownedLease: nil)
+            XCTAssertEqual(runs, 0, "A starting recording still owns the field")
+
             await view.reprocessForTesting { runs += 1 }
             await view.reprocessForTesting { runs += 1 }
             XCTAssertEqual(runs, 2, "A finished repeat releases the output")
