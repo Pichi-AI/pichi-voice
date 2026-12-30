@@ -447,6 +447,29 @@ final class PronunciationRollbackTests: XCTestCase {
         XCTAssertEqual(try self.files().count, 1)
     }
 
+    func testDeletingTheDestinationDuringItsFirstApprovalDoesNotMoveTheSource() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let approval = UUID(), accepted = UUID(), destination = UUID()
+        try await self.learn(store, evidenceID: approval, publicationID: accepted)
+        await store.commitOriginalAudio(evidenceID: approval, publicationID: accepted)
+        let before = try self.files()
+        do {
+            try await self.learn(store,
+                evidenceID: approval,
+                publicationID: UUID(),
+                entryID: destination,
+                label: "New",
+                replacing: (self.entry, approval)) { _ in
+                    try await store.delete(dictionaryEntryID: destination)
+                }
+            XCTFail("A deleted destination acquired the previous word's recording")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        let profiles = await self.reloaded()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry])
+        XCTAssertEqual(try self.files(), before)
+    }
+
     func testProfileRetirementRejectsPendingRollback() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()
