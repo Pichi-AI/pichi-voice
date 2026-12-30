@@ -273,8 +273,12 @@ final class PronunciationRollbackTests: XCTestCase {
         let originalPath = "pronunciation-audio/\(approval.uuidString).json"
         XCTAssertNotNil(before[originalPath])
         let replacement = UUID()
-        try await self.learn(store, evidenceID: approval, publicationID: replacement,
-                             entryID: first, label: "Replacement", replacing: (self.entry, approval))
+        try await self.learn(store,
+            evidenceID: approval,
+            publicationID: replacement,
+            entryID: first,
+            label: "Replacement",
+            replacing: (self.entry, approval))
         await store.commitOriginalAudio(evidenceID: approval, publicationID: replacement)
         let active = try self.files()
         XCTAssertNil(active[originalPath])
@@ -309,8 +313,12 @@ final class PronunciationRollbackTests: XCTestCase {
         try await self.learn(store, evidenceID: id, publicationID: initial)
         await store.commitOriginalAudio(evidenceID: id, publicationID: initial)
         let before = try self.files()
-        try await self.learn(store, evidenceID: id, publicationID: pending,
-                             entryID: other, label: "Other", replacing: (self.entry, id))
+        try await self.learn(store,
+            evidenceID: id,
+            publicationID: pending,
+            entryID: other,
+            label: "Other",
+            replacing: (self.entry, id))
         let active = try self.files()
         let blocker = self.directory.appendingPathComponent("pronunciation-audio/\(id.uuidString).json")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
@@ -337,8 +345,12 @@ final class PronunciationRollbackTests: XCTestCase {
         let stale = PronunciationDictionaryStore(fileURL: self.fileURL)
         _ = await stale.allProfiles()
         let other = UUID(), pending = UUID()
-        try await self.learn(store, evidenceID: old, publicationID: pending,
-                             entryID: other, label: "New", replacing: (self.entry, old))
+        try await self.learn(store,
+            evidenceID: old,
+            publicationID: pending,
+            entryID: other,
+            label: "New",
+            replacing: (self.entry, old))
         await store.commitOriginalAudio(evidenceID: old, publicationID: pending)
         let before = try self.files()
         do {
@@ -347,6 +359,38 @@ final class PronunciationRollbackTests: XCTestCase {
         } catch PronunciationDictionaryStoreError.staleEvidence {}
         let reloaded = await stale.allProfiles()
         XCTAssertEqual(reloaded.map(\.dictionaryEntryID), [other])
+        XCTAssertEqual(try self.files(), before)
+    }
+
+    func testEmptyStoreCannotOverwriteAnApprovalCreatedAfterItLoaded() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let stale = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let empty = await stale.allProfiles()
+        XCTAssertTrue(empty.isEmpty)
+        let other = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let id = UUID(), publication = UUID()
+        try await self.learn(other, evidenceID: id, publicationID: publication)
+        await other.commitOriginalAudio(evidenceID: id, publicationID: publication)
+        let before = try self.files()
+        do {
+            try await self.learn(stale, evidenceID: id, publicationID: UUID(), entryID: UUID())
+            XCTFail("A stale empty snapshot displaced a new audio file")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        let actual = await stale.allProfiles()
+        XCTAssertEqual(actual.map(\.dictionaryEntryID), [self.entry])
+        XCTAssertEqual(try self.files(), before)
+    }
+
+    func testUnrecognizedMetadataIsPreservedUntilItCanBeRead() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        try Data(#"{"version":2,"profiles":[]}"#.utf8).write(to: self.fileURL)
+        let before = try self.files()
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        do {
+            try await self.learn(store, evidenceID: UUID(), publicationID: UUID())
+            XCTFail("An unsupported file was replaced with an empty v1 dictionary")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
         XCTAssertEqual(try self.files(), before)
     }
 
