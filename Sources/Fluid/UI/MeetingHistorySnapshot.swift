@@ -31,6 +31,10 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     private let keepsConcealed: Bool
     private var refreshTask: Task<Void, Never>?
     private var refreshRequested = false
+    // A title or transcript saved in another iPad window need not change the
+    // coordinator's state. Share only a counter, never rows or tasks, between windows.
+    private static var editRevision = 0
+    private var readingEditRevision = 0
     private let profile = PrivateProfileStorage.current
     private let now: () -> Date
     private let pause: @Sendable (Duration) async throws -> Void
@@ -210,6 +214,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// can still reveal a guest meeting that had been shadowed by the deleted one.
     func didDelete(_ session: MeetingSession) {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        if self.recent != nil { Self.editRevision &+= 1 }
         if self.refreshTask != nil { self.refreshRequested = true }
         guard let index = self.saved.firstIndex(where: { $0.id == session.id }),
               (session.profileOwnership ?? .guest).matchesPersistedOwner(self.saved[index].profileOwnership) else { return }
@@ -222,6 +227,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// Corrections do not require decoding every other meeting before updating UI.
     func applyCommitted(_ session: MeetingSession) {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        if self.recent != nil { Self.editRevision &+= 1 }
         if self.openedRow?.id == session.id { self.openedRow = nil }
         let session = self.read == nil || self.keepsTranscript(of: session.id) ? session : session.listed
         // Editing one of the visible rows says nothing about missing pages.
@@ -407,6 +413,13 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// one per 30 seconds, as on the Meetings page. One asked for sooner runs when that time is
     /// over, so a meeting that finished in between still appears by itself.
     func refreshIfStale() async {
+        // A second visit needs the whole initial catalog, even with the preview visible.
+        // Joining leaves any explicit refresh or committed change pending.
+        if self.recent != nil, !self.hasLoaded, self.readingEditRevision == Self.editRevision, let refreshTask {
+            guard PrivateProfileStorage.isReadable(self.profile) else { return }
+            await refreshTask.value
+            return
+        }
         guard let loadedAt, case let wait = 30 - self.now().timeIntervalSince(loadedAt), wait > 0, wait <= 30 else {
             await self.refresh()
             return
@@ -438,6 +451,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             // A mutation during a disk read requests one follow-up, never a competing read.
             while self.refreshRequested {
                 self.refreshRequested = false
+                self.readingEditRevision = Self.editRevision
                 let startedAt = self.now()
                 do {
                     if let recent = self.recent, !self.hasLoaded, self.saved.isEmpty {
