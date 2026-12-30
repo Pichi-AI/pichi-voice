@@ -14,7 +14,7 @@ final class MeetingSavedAudioPassTests: XCTestCase {
     /// the live text. Without saved audio the live result stays and is marked partial. A
     /// route coverage gap is not a shed interval and keeps its live attempt.
     func testShedIntervalTakesOneSavedAudioPassAtStop() async throws {
-        enum Scenario: CaseIterable { case shedEvent, shedStopReceipt, failedPass, noSavedAudio, routeGap }
+        enum Scenario: CaseIterable { case shedEvent, shedStopReceipt, failedPass, noSavedAudio, memoryOnlyStop, routeGap }
         for scenario in Scenario.allCases {
             let suite = "ShedSavedAudioPass.\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -33,7 +33,7 @@ final class MeetingSavedAudioPassTests: XCTestCase {
                 audioArbiter: StubArbiter(), settings: settings, registeredModelsExistOnDisk: { _ in true })
             self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
             var configuration = self.makeConfiguration()
-            configuration.audioStorageMode = .retainedFiles
+            configuration.audioStorageMode = scenario == .memoryOnlyStop ? .memoryOnly : .retainedFiles
             configuration.speakerProcessingMode = .streaming
             configuration.languageCode = "en"
             let session = try await coordinator.startRecording(configuration: configuration)
@@ -45,7 +45,8 @@ final class MeetingSavedAudioPassTests: XCTestCase {
             func coverageReceipts(_ session: MeetingSession?) -> [MeetingSessionEvent] {
                 session?.events.filter { $0.kind == .transcriptCoverageIncomplete } ?? []
             }
-            if scenario != .shedStopReceipt {
+            let stopReportsShed = scenario == .shedStopReceipt || scenario == .memoryOnlyStop
+            if !stopReportsShed {
                 // Twice: one recording reports its coverage once, however many sources shed.
                 for _ in 0..<2 {
                     capture.emit(scenario == .routeGap
@@ -62,7 +63,7 @@ final class MeetingSavedAudioPassTests: XCTestCase {
                 XCTAssertEqual(processing.cancelCount, 0, "\(scenario): the live attempt is untouched while recording")
             }
             var finalized = track
-            if scenario != .noSavedAudio {
+            if scenario != .noSavedAudio && scenario != .memoryOnlyStop {
                 finalized.chunks = [self.makeFinalizedChunk()]
                 var withAudio = session
                 withAudio.audioTracks = [finalized]
@@ -70,7 +71,7 @@ final class MeetingSavedAudioPassTests: XCTestCase {
             }
             // The Stop receipt alone carries a shed interval the session owner has not seen yet.
             capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
-                liveCoverageIncomplete: scenario == .shedStopReceipt, liveAudioShed: scenario == .shedStopReceipt)
+                liveCoverageIncomplete: stopReportsShed, liveAudioShed: stopReportsShed)
             let result = try await coordinator.stopAndTranscribe()
             let readBack = try await store.load(id: session.id)
             XCTAssertEqual(result.transcriptSegments, [segment], "\(scenario): the live text is never lost")
@@ -97,7 +98,10 @@ final class MeetingSavedAudioPassTests: XCTestCase {
                 XCTAssertEqual(recovered.transcriptIsComplete, true, "\(scenario)")
                 XCTAssertTrue(coverageReceipts(recovered).isEmpty, "\(scenario)")
                 XCTAssertEqual(processing.processCount, 2, "\(scenario)")
-            case .noSavedAudio, .routeGap:
+            case .noSavedAudio, .memoryOnlyStop, .routeGap:
+                let message = scenario == .routeGap ? detail : AppLocalization.text("Some recorded audio was not transcribed.")
+                XCTAssertEqual(coverageReceipts(result).map(\.detail), [message], "\(scenario)")
+                XCTAssertEqual(coverageReceipts(readBack).map(\.detail), [message], "\(scenario)")
                 XCTAssertEqual(processing.cancelCount, 0, "\(scenario): the live attempt is the only source of this transcript")
                 XCTAssertEqual(result.state, .completed, "\(scenario)")
                 XCTAssertEqual(result.transcriptIsComplete, false, "\(scenario)")
