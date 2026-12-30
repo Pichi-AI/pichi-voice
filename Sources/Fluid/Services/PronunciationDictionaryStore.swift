@@ -174,6 +174,10 @@ actor PronunciationDictionaryStore {
     private var pendingLearning: PendingLearning?
     private let fileURL: URL
     private var document: Document?
+    private var loadedMetadataInode: UInt64?
+    // Separate workers may own different actors for the same profile. Only
+    // serialize the final compare and write, never callbacks or audio encoding.
+    private static let publicationLock = NSLock()
     private var revisions: [UUID: UUID] = [:]
     private var replacementGeneration = UUID()
 
@@ -537,6 +541,11 @@ actor PronunciationDictionaryStore {
     /// Actor serialization joins synchronous disk operations before retirement returns.
     func prepareForProfileTransition() {
         self.retired = true
+        self.discardSnapshot()
+    }
+
+    private func discardSnapshot() {
+        self.loadedMetadataInode = nil
         self.pendingLearning = nil
         self.document = nil
         self.revisions.removeAll()
@@ -881,6 +890,7 @@ actor PronunciationDictionaryStore {
         }) else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
         }
+        self.loadIfNeeded()
         try self.persist(Document(
             version: 1,
             profiles: profiles
@@ -961,6 +971,7 @@ actor PronunciationDictionaryStore {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         self.loadIfNeeded()
+        try self.requireCurrentSnapshot()
         guard capture.modelKey == evidence.modelKey, !capture.values.isEmpty,
               capture.values.allSatisfy(\.isFinite), capture.sourceFrameCount > 0,
               !evidence.samples.isEmpty, evidence.samples.count <= 238_080,
@@ -993,7 +1004,8 @@ actor PronunciationDictionaryStore {
         // A correction can keep its logical ID when moving between words.
         // Never overwrite a live file. One atomic profile write publishes the new
         // file and its metadata together, even to synchronous change observers.
-        let fileID = sample?.evidenceID == evidenceID ? UUID() : evidenceID
+        let occupied = try? self.audioURL(evidenceID).resourceValues(forKeys: [.isRegularFileKey])
+        let fileID = sample?.evidenceID == evidenceID || occupied?.isRegularFile == true ? UUID() : evidenceID
         let record = OriginalAudioRecord(
             version: 1,
             sampleRate: 16_000,
@@ -1014,7 +1026,7 @@ actor PronunciationDictionaryStore {
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try JSONEncoder().encode(record).write(to: url, options: .atomic)
+        try JSONEncoder().encode(record).write(to: url, options: .withoutOverwriting)
         var enrolled = capture
         enrolled.extractorVersion = capture.extractorVersion ?? "parakeet-encoder-mean-l2-v1"
         // History can reuse an approval ID after deletion. Date participates in
@@ -1047,6 +1059,19 @@ actor PronunciationDictionaryStore {
         return (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
     }
 
+    // The metadata is always replaced atomically. An absent file is a valid
+    // initial state, but unreadable or newer metadata must never become empty.
+    private func requireCurrentSnapshot() throws {
+        let current = self.metadataInode
+        if current != self.loadedMetadataInode || (current == nil && FileManager.default.fileExists(atPath: self.fileURL.path)) {
+            if (try? self.fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            self.discardSnapshot()
+            throw PronunciationDictionaryStoreError.staleEvidence
+        }
+    }
+
     private func displacedFiles(audio: Set<UUID>, inspections: Set<UUID>, limit: Int = 1) throws -> [URL: Data] {
         guard audio.count <= limit, inspections.count <= limit else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
         var files: [URL: Data] = [:]
@@ -1075,10 +1100,7 @@ actor PronunciationDictionaryStore {
         guard let pending = self.pendingLearning, pending.evidenceID == evidenceID,
               pending.publicationID == publicationID else { return }
         guard let inode = pending.metadataInode, inode == self.metadataInode else {
-            // Another store replaced the metadata. Discard stale in-memory state.
-            self.pendingLearning = nil
-            self.document = nil
-            self.replacementGeneration = UUID()
+            self.discardSnapshot()
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         var profiles = self.document?.profiles ?? []
@@ -1144,6 +1166,7 @@ actor PronunciationDictionaryStore {
     private func loadIfNeeded() {
         guard self.canAccess else { return }
         guard self.document == nil else { return }
+        let inode = self.metadataInode
         guard let data = try? Data(contentsOf: self.fileURL),
               let decoded = try? JSONDecoder().decode(
                   Document.self,
@@ -1157,7 +1180,9 @@ actor PronunciationDictionaryStore {
             )
             return
         }
+        self.loadedMetadataInode = inode
         self.document = decoded
+        guard inode != nil, inode == self.metadataInode else { return }
         self.removeOrphanedAudio()
         self.removeOrphanedInspections()
     }
@@ -1231,10 +1256,14 @@ actor PronunciationDictionaryStore {
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(updated)
         guard canPersist() else { throw CancellationError() }
-        try self.requireAccess()
-        try data.write(to: self.fileURL, options: .atomic)
+        try Self.publicationLock.withLock {
+            try self.requireAccess()
+            try self.requireCurrentSnapshot()
+            try data.write(to: self.fileURL, options: .atomic)
+            self.loadedMetadataInode = self.metadataInode
+        }
         // Only unchanged enrollments may carry a pending token across writes.
-        learning?.metadataInode = self.metadataInode
+        learning?.metadataInode = self.loadedMetadataInode
         self.pendingLearning = learning
         self.document = updated
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
