@@ -421,6 +421,24 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
 
     private func open(_ filter: SCContentFilter, _ config: SCStreamConfiguration, _ input: MeetingWindowVideoInput) async throws {
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try attach(stream, to: input)
+        let started = await MeetingSupervisedTimeout.run(seconds: 5) {
+            guard input.end == nil else { return false }
+            do {
+                try await stream.startCapture()
+                if input.end != nil { try? await stream.stopCapture() }
+                return true
+            } catch {
+                input.stop(MeetingScreenCaptureRecoveryPolicy.isPermissionFailure(error) ? .permission : .unavailable)
+                return false
+            }
+        }
+        guard started == true else { throw Status.unavailable }
+    }
+
+    /// Bind callbacks before the first picture. This step never starts a screen capture.
+    func attach(_ stream: SCStream, to input: MeetingWindowVideoInput) throws {
+        guard self.stream == nil else { throw Status.interrupted }
         self.stream = stream
         lock.withLock {
             self.input = input
@@ -437,18 +455,6 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             timer.resume()
         }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        let started = await MeetingSupervisedTimeout.run(seconds: 5) {
-            guard input.end == nil else { return false }
-            do {
-                try await stream.startCapture()
-                if input.end != nil { try? await stream.stopCapture() }
-                return true
-            } catch {
-                input.stop(MeetingScreenCaptureRecoveryPolicy.isPermissionFailure(error) ? .permission : .unavailable)
-                return false
-            }
-        }
-        guard started == true else { throw Status.unavailable }
     }
 
     private func input(of stream: SCStream) -> MeetingWindowVideoInput? {

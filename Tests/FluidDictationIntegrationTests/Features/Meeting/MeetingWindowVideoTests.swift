@@ -2,6 +2,7 @@
 @testable import FluidVoice_Debug
 import Foundation
 import os
+@preconcurrency import ScreenCaptureKit
 import XCTest
 
 @MainActor
@@ -478,6 +479,69 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertTrue(levels.contains { abs($0 - 40) < 12 })
         XCTAssertEqual(levels.contains { abs($0 - 110) < 12 }, !pause)
         XCTAssertFalse(levels.contains { $0 > 150 }, "A held frame reached the MOV")
+    }
+
+    /// No capture permission or real window is used. A timer must catch a missing
+    /// selection even when the stream has never supplied a picture.
+    func testWindowTitleMonitorAttachesBeforeInputAndRetiresWithEachStream() async throws {
+        for selection: MeetingVideoWindow.ScreenSelection? in [nil, .window(startedMicros: 1)] {
+            let window = MeetingVideoWindow(
+                id: .max,
+                processID: -1,
+                bundleID: "invalid.fixture",
+                application: "Fixture",
+                title: "Call",
+                generation: UUID(),
+                screenSelection: selection
+            )
+            let source = MeetingWindowScreenSource(window: window)
+            let old = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+            let first = MeetingWindowVideoInput()
+            try source.attach(old, to: first)
+            try await wait { first.holdRevision == 1 }
+            let next = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+            let replacement = MeetingWindowVideoInput()
+            XCTAssertThrowsError(try source.attach(next, to: replacement)) { error in
+                XCTAssertEqual(error as? Status, .interrupted)
+            }
+            await source.stop()
+            try source.attach(next, to: replacement)
+            try await wait { replacement.holdRevision == 1 }
+            source.stream(old, didStopWithError: Status.interrupted)
+            XCTAssertNil(replacement.end, "Only the new stream owns the recording")
+            XCTAssertNil(first.end)
+            await source.stop()
+            await source.stop()
+            first.stop(.completed)
+            replacement.stop(.completed)
+        }
+    }
+
+    func testDisplayRecordingDoesNotWaitForAWindowTitle() async throws {
+        let display = MeetingVideoWindow.Display(
+            id: 9,
+            bounds: .init(rect: CGRect(x: 0, y: 0, width: 1280, height: 720)),
+            rotation: 0,
+            serial: 1
+        )
+        let window = MeetingVideoWindow(
+            id: .max,
+            processID: -1,
+            bundleID: "",
+            application: "",
+            title: "",
+            generation: UUID(),
+            screenSelection: .display(display)
+        )
+        let source = MeetingWindowScreenSource(window: window)
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+        let input = MeetingWindowVideoInput()
+        try source.attach(stream, to: input)
+        try await Task.sleep(for: .milliseconds(100))
+        await source.stop()
+        XCTAssertEqual(input.holdRevision, 0)
+        XCTAssertNil(input.end)
+        input.stop(.completed)
     }
 
     func testWindowPicturesWaitForTwoSeparateReadingsAndKeepTheirOriginalTime() async throws {

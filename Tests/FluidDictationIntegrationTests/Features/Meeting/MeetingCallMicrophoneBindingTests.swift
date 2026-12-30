@@ -1118,6 +1118,31 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testSilentSelfRestoredPageStillAllowsNativeMuteAndRecovery() async {
+        for sameRoom in [true, false] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted])
+            // The positive expired. The original room can bind now. A new
+            // native room is eligible only after the browser has gone quiet.
+            let next = sameRoom ? "https://team.ktalk.ru/sample-room" : "https://other.ktalk.ru/second"
+            call.clock.set(sameRoom ? 4 : 14)
+            await call.poll("Turn on microphone", document: next)
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(sameRoom ? 5 : 15)
+            await call.poll("Turn off microphone", document: next)
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
     func testOtherRoomCannotDisplaceTheHiddenPagesNextMute() async {
         let call = ReopenedCallFixture(self)
         call.start(nil)
