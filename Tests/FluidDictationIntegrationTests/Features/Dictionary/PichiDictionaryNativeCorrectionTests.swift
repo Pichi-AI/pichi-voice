@@ -422,15 +422,6 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                             if ["repeated", "undoLeft"].contains(mode) { self.panel.setRepeated(receiptID: receipt.id) }
                             if mode == "undoLeft" { self.panel.presentedSessions.first?.undoSavedCorrection() }
                             if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(true, receiptID: receipt.id) }
-                            if mode == "expired" {
-                                let row = try XCTUnwrap(self.panel.presentedSessions.first)
-                                row.undoSavedCorrection()
-                                let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-                                while row.isUndoingSavedCorrection, ContinuousClock.now < deadline { await Task.yield() }
-                                XCTAssertTrue(row.isUndoExpired)
-                                XCTAssertFalse(row.canUndo)
-                                XCTAssertFalse(row.isSaveUndone)
-                            }
                             if mode == "archive" {
                                 self.panel.setArchiveWarning(AppLocalization.text("The correction is saved, but its audio example could not be stored.",
                                     locale: Locale(identifier: language)), receiptID: receipt.id)
@@ -448,10 +439,20 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                     window.isReleasedWhenClosed = false
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                     window.contentView = host
-                    // Do not make the nonactivating, off-screen test panel key.
-                    // SwiftUI can suspend display of a window that was never ordered.
-                    window.orderBack(nil)
                     defer { window.contentView = nil; window.close() }
+                    // Expiration happens after presentation, while the user can still see the row.
+                    if mode == "expired" {
+                        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+                        host.layoutSubtreeIfNeeded()
+                        window.setContentSize(host.fittingSize)
+                        _ = try await self.renderNotice(host)
+                        row.undoSavedCorrection()
+                        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                        while row.isUndoingSavedCorrection, ContinuousClock.now < deadline { await Task.yield() }
+                        XCTAssertTrue(row.isUndoExpired)
+                        XCTAssertFalse(row.canUndo)
+                        XCTAssertFalse(row.isSaveUndone)
+                    }
                     for _ in 0..<3 {
                         host.layoutSubtreeIfNeeded()
                         window.setContentSize(host.fittingSize)

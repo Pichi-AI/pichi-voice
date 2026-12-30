@@ -113,7 +113,6 @@ final class DictionaryAudioLearningService {
     private var replacingSample: UUID?
     // A committed edit may be reversed between publication and the store returning its receipt.
     private var publishingEdit: HistoryEdit?
-    // A replay can move the audio boundaries while the original approval still owns its own clip.
     private struct Occurrence: Hashable {
         let recordingID: UUID
         let modelKey: String
@@ -357,16 +356,16 @@ final class DictionaryAudioLearningService {
 
     func supersedeHistoryEdit(_ edit: HistoryEdit) async throws -> SavedCorrection? {
         self.observations = self.observations.filter { $0.value.history?.sameOccurrence(as: edit) != true }
-        guard let previous = self.historySave(edit, exactApproval: false)?.history,
+        guard let previous = self.historySave(edit, exactApproval: false, at: self.ownershipNow())?.history,
               previous.approvalID != edit.approvalID else { return nil }
         return try await self.retractHistoryApproval(previous)
     }
 
-    private func historySave(_ edit: HistoryEdit, exactApproval: Bool = true) -> (receipt: SavedCorrection, history: HistoryEdit)? {
+    private func historySave(_ edit: HistoryEdit, exactApproval: Bool = true,
+                             at now: Date) -> (receipt: SavedCorrection, history: HistoryEdit)? {
         func matches(_ history: HistoryEdit) -> Bool {
             history.sameOccurrence(as: edit) && (!exactApproval || history.approvalID == edit.approvalID)
         }
-        let now = self.ownershipNow()
         for (id, save) in self.wordOnlyCorrections where now.timeIntervalSince(save.savedAt) < Self.ownershipLifetime {
             if let history = save.history, matches(history) { return (save.receipt, history) }
             guard let (sample, confirmation) = self.confirmations[id]?.first(where: { matches($0.value.edit) }) else { continue }
@@ -410,12 +409,16 @@ final class DictionaryAudioLearningService {
     }
 
     func ownsHistoryApproval(_ edit: HistoryEdit) -> Bool {
-        self.historySave(edit) != nil
+        self.historySave(edit, at: self.ownershipNow()) != nil
     }
 
     func retractHistoryApproval(_ edit: HistoryEdit) async throws -> SavedCorrection? {
-        guard self.learningEnabled, let previous = self.historySave(edit), !edit.isConfirmed(as: previous.receipt.correctedText),
-              try await self.undoSavedCorrection(previous.receipt, isRevision: true) else { return nil }
+        // Select the word or its independent audio and admit its retraction together.
+        // Crossing the word deadline on the next actor turn must not strand a newer clip.
+        let admittedAt = self.ownershipNow()
+        guard self.learningEnabled, let previous = self.historySave(edit, at: admittedAt),
+              !edit.isConfirmed(as: previous.receipt.correctedText),
+              try await self.undoOutcome(previous.receipt, revisionAt: admittedAt) == .undone else { return nil }
         return previous.receipt
     }
 
@@ -528,18 +531,26 @@ final class DictionaryAudioLearningService {
     enum UndoOutcome { case undone, unavailable, expired }
 
     /// Revert only this event. Existing words, other examples and later edits survive.
-    func undoSavedCorrection(_ receipt: SavedCorrection, isRevision: Bool = false) async throws -> Bool {
-        try await self.undoOutcome(receipt, isRevision: isRevision) == .undone
+    func undoSavedCorrection(_ receipt: SavedCorrection) async throws -> Bool {
+        try await self.undoOutcome(receipt) == .undone
     }
 
-    func undoOutcome(_ receipt: SavedCorrection, isRevision: Bool = false) async throws -> UndoOutcome {
+    func undoOutcome(_ receipt: SavedCorrection) async throws -> UndoOutcome {
+        try await self.undoOutcome(receipt, revisionAt: nil)
+    }
+
+    private func undoOutcome(_ receipt: SavedCorrection, revisionAt: Date?) async throws -> UndoOutcome {
         guard !receipt.ownership.ended else { return .unavailable }
         if receipt.wasAlreadyPresent {
             self.observations.removeValue(forKey: receipt.id)
             return .unavailable
         }
         if let active = self.undoTasks[receipt.id] { return try await active.value }
-        let task = Task { @MainActor in try await self.performUndo(receipt, isRevision: isRevision) }
+        let admittedAt = revisionAt ?? self.ownershipNow()
+        guard admittedAt.timeIntervalSince(receipt.savedAt) < Self.ownershipLifetime else { return .expired }
+        let task = Task { @MainActor in
+            try await self.performUndo(receipt, isRevision: revisionAt != nil, admittedAt: admittedAt)
+        }
         self.undoTasks[receipt.id] = task
         defer { self.undoTasks.removeValue(forKey: receipt.id) }
         let outcome = try await task.value
@@ -547,13 +558,9 @@ final class DictionaryAudioLearningService {
         return outcome
     }
 
-    private func performUndo(_ receipt: SavedCorrection, isRevision: Bool) async throws -> UndoOutcome {
+    private func performUndo(_ receipt: SavedCorrection, isRevision: Bool, admittedAt: Date) async throws -> UndoOutcome {
         while self.replacingSample == receipt.id, let work = self.task { await work.value }
         guard !receipt.ownership.ended else { return .unavailable }
-        // One admission instant for this receipt, sibling approvals and the word.
-        // Loading or deleting a clip can straddle the deadline.
-        let admittedAt = self.ownershipNow()
-        guard admittedAt.timeIntervalSince(receipt.savedAt) < Self.ownershipLifetime else { return .expired }
         self.observations.removeValue(forKey: receipt.id)
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
@@ -565,10 +572,8 @@ final class DictionaryAudioLearningService {
         let matches = profiles.filter { $0.dictionaryEntryID == receipt.entry.id }.flatMap { profile in
             profile.enrollments.filter { $0.originalAudioID == receipt.id }.map { (profile, $0) }
         }
-        // The field tracker updates its own acknowledgement after saving audio. A history
-        // replay or a word-only receipt needs the actual owner, even if the IDs coincide.
-        let fieldAudio = receipt.historyRequestID == nil && receipt.audioWasSaved
-        if !matches.isEmpty, fieldAudio || self.sampleOwners.object(forKey: receipt.id as NSUUID) === receipt.ownership {
+        // Both the field and history now retain the exact published clip receipt.
+        if !matches.isEmpty, self.sampleOwners.object(forKey: receipt.id as NSUUID) === receipt.ownership {
             guard matches.count == 1, let (stored, capture) = matches.first else { return .unavailable }
             try Task.checkCancellation()
             guard receipt.isCurrent, !self.retired else { throw PronunciationDictionaryStoreError.staleEvidence }

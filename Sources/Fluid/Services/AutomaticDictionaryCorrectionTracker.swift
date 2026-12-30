@@ -1306,9 +1306,10 @@ final class AutomaticDictionaryCorrectionTracker {
                             SettingsStore.shared.automaticDictionaryLearningEnabled
                     }, didPersist: { [weak self] audio in
                         guard approval.isValid, !audio.wasAlreadyPresent else { return }
-                        var updated = receipt
-                        updated.wasAlreadyPresent = false
-                        updated.audioWasSaved = true
+                        // A known spelling can gain a new recording later. Keep the
+                        // committed sample's ownership and date, and the field's warning.
+                        var updated = audio
+                        updated.protectedSpelling = receipt.protectedSpelling
                         approval.saved = updated
                         self?.overlay.updateSavedCorrection(updated)
                     }, prepare: { evidence })
