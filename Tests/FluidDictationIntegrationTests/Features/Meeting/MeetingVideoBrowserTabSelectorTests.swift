@@ -8,206 +8,182 @@ final class MeetingVideoBrowserTabSelectorTests: XCTestCase {
     private typealias Bar = MeetingBrowserTab.Bar
     private var selector = MeetingVideoBrowserTabSelector()
     private var time = 0.0
-    private var current: MeetingCallPage?
     private let same = Fixture.tab(), other = Fixture.tab(18), third = Fixture.tab(element: 6)
 
     func testASharedTabInTheWindowOfTheCall() {
-        self.beginSharing()
-        XCTAssertNil(self.look([(self.call, .single)]), "The call is still open")
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same)
-        XCTAssertNil(self.look([(self.third, .other)]), "A third tab")
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same)
-        XCTAssertNil(self.look([(self.call, .single)]), "Back in the call")
-        for _ in 0..<5 { XCTAssertNil(self.look([(self.third, .other)])) }
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same)
+        self.choose()
+        XCTAssertEqual(self.look([(self.same, .ofSharing)]), self.same, "Without a bar seen above the call")
+        XCTAssertNil(self.look([(self.third, .other)]))
+        XCTAssertNil(self.look([(self.fourth, .ofSharing)]), "Another tab needs another choice")
+        XCTAssertEqual(self.look([(self.same, .ofSharing)]), self.same)
+        XCTAssertNil(self.look([(self.call, .ofSharing)]), "Back in the call")
+        XCTAssertEqual(self.look([(self.same, .ofSharing)]), self.same)
+        for _ in 0..<3 { XCTAssertNil(self.look([(self.same, .absent)])) }
+        XCTAssertNil(self.look([(self.same, .ofSharing)]), "The sharing was over")
     }
 
     func testASharedTabInAnotherWindow() {
-        self.beginSharing()
-        let call = (self.call, Bar.single)
-        XCTAssertEqual(self.look([call, (self.other, .single)]), self.other)
+        self.choose([(self.other, .absent)])
+        let call = (self.call, Bar.ofSharing)
+        XCTAssertEqual(self.look([call, (self.other, .ofSharing)]), self.other)
         XCTAssertNil(self.look([call, (Fixture.tab(18, element: 6), .other)]))
-        XCTAssertEqual(self.look([call, (self.other, .single), (Fixture.tab(19), .other)]), self.other)
-        XCTAssertNil(self.look([call, (self.other, .single)], onScreen: [17]), "Minimized or in another space")
-        XCTAssertNil(self.look([call, (self.other, .single), (Fixture.tab(19), .single)]), "Only one of them can be shared")
-        let opened = Fixture.tab(18, element: 12)
-        XCTAssertEqual(self.look([call, (opened, .single)]), opened, "Another page in the shared tab")
-        XCTAssertEqual(self.look([(self.third, .other), (opened, .single)]), opened, "The call is hidden behind another tab")
+        XCTAssertNil(self.look([call, (self.other, .ofSharing)], windows: [17]), "Minimized or in another space")
+        for _ in 0..<3 { XCTAssertEqual(self.look([call]), self.other, "The browser left its window out") }
+        XCTAssertNil(self.look([call]))
+        XCTAssertEqual(self.look([call, (self.other, .ofSharing), (Fixture.tab(19), .ofSharing)]), self.other)
+        XCTAssertNil(self.look([call, (self.other, .other), (Fixture.tab(19), .ofSharing)]), "The sharing was moved to another tab")
+        self.choose([(self.other, .other)], bar: .ofSharing)
+        XCTAssertEqual(self.look([call, (self.other, .other), (Fixture.tab(19), .ofSharing)]), Fixture.tab(19), "Another choice")
     }
 
-    func testTheBrowserCanLeaveTheWindowOutForAMoment() {
-        self.beginSharing()
-        XCTAssertEqual(self.look([(self.call, .single), (self.other, .single)]), self.other)
-        for _ in 0..<3 { XCTAssertEqual(self.look([(self.call, .single)]), self.other) }
-        XCTAssertNil(self.look([(self.call, .single)]))
-        XCTAssertEqual(self.look([(self.call, .single), (self.other, .single)]), self.other)
-        XCTAssertNil(self.look([(self.call, .single)], onScreen: [17]))
-    }
-
-    func testTheEndOfTheSharing() {
-        self.beginSharing()
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same)
-        for _ in 0..<3 { XCTAssertNil(self.look([(self.same, .absent)])) }
-        XCTAssertNil(self.look([(self.same, .single)]), "A later bar is of something else")
-        self.note(87)
-        XCTAssertFalse(self.selector.isExpected)
-        XCTAssertNil(self.look([(self.same, .single)]))
-
-        self.beginSharing()
-        XCTAssertEqual(self.look([(self.call, .single), (self.other, .single)]), self.other)
-        self.note(87)
-        XCTAssertNil(self.look([(self.call, .absent), (self.other, .single)]))
-    }
-
-    func testABarThatIsNotAboveTheCallIsNotSharing() {
-        self.note(87)
-        XCTAssertFalse(self.selector.isExpected)
-        for _ in 0..<3 {
-            XCTAssertNil(self.look([(self.same, .single)]))
-            XCTAssertNil(self.look([(self.call, .absent), (self.other, .single)]))
-        }
+    func testATabThatIsOpenedLaterIsFoundWhenTheCallHasItsBar() {
+        self.choose()
+        for _ in 0..<8 { XCTAssertNil(self.look([(self.call, .ofSharing)])) }
+        XCTAssertEqual(self.look([(self.same, .ofSharing)]), self.same)
         self.selector = .init()
-        self.beginSharing()
-        XCTAssertNil(self.look([(self.call, .other), (self.other, .single)]), "Another page shares, or two bars are there")
-        XCTAssertNil(self.look([(self.same, .single)]))
-
-        self.selector = .init()
-        self.beginSharing()
+        self.choose()
         self.time += 3
-        XCTAssertNil(self.look([(self.same, .single)]), "Nobody looked when the tab was opened")
-        self.note(143)
-        XCTAssertNil(self.look([(self.call, .single)]))
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same, "The bar was seen above the call later")
+        XCTAssertNil(self.look([(self.same, .ofSharing)]), "Nobody saw the bar in time")
     }
 
-    func testSomethingElseThatMovesThePageIsNotTheBar() {
-        for top in [120.0, 143, 200] {
-            self.selector = .init()
-            self.note(87)
-            XCTAssertTrue(self.note(top))
-            XCTAssertTrue(self.selector.isExpected)
-            for _ in 0..<2 { XCTAssertNil(self.look([(self.call, .absent), (self.other, .single)])) }
-            XCTAssertFalse(self.selector.isExpected, "\(top)")
+    func testACommonBarAboveAllTabsIsNotSharing() {
+        for tab in [self.same, self.other, self.third, self.fourth] {
+            XCTAssertNil(self.look([(self.call, .ofSharing), (tab, .ofSharing)]))
+            XCTAssertNil(self.look([(tab, .ofSharing)]))
         }
+        self.choose(bar: .ofSharing)
+        for tab in [self.same, self.third] { XCTAssertNil(self.look([(tab, .ofSharing)]), "It was there before the choice") }
         self.selector = .init()
-        self.note(87)
-        self.note(124)
-        XCTAssertNil(self.look([(self.same, .single)]), "The bar has not been seen whole")
+        self.choose([(self.other, .ofSharing)])
+        XCTAssertNil(self.look([(self.call, .ofSharing), (self.other, .ofSharing)]))
+        self.selector = .init()
+        self.choose()
+        XCTAssertNil(self.look([(self.other, .ofSharing), (Fixture.tab(19), .ofSharing)]), "Only one tab can be shared")
     }
 
-    func testSharingFromBeforeTheRecordingIsNotKnown() {
-        for _ in 0..<3 {
-            self.note(143)
-            XCTAssertFalse(self.selector.isExpected)
-            XCTAssertNil(self.look([(self.same, .single)]))
+    func testACancelledChoiceIsNotSharing() {
+        self.choose()
+        for _ in 0..<3 { XCTAssertNil(self.look([(self.call, .absent), (self.other, .ofSharing)])) }
+        XCTAssertFalse(self.selector.isUrgent)
+        XCTAssertNil(self.look([(self.same, .ofSharing)]))
+    }
+
+    func testOnlyNewWindowsAreReadAndNotWithoutEnd() {
+        XCTAssertTrue(self.selector.note([17], sharesWindow: false, Fixture.signs, at: 0))
+        self.selector.accept(.init(tabs: [.init(page: self.call, bar: .absent)]), call: Fixture.page, [17], Fixture.signs, at: 0)
+        XCTAssertFalse(self.selector.note([17], sharesWindow: false, Fixture.signs, at: 1))
+        for second in 2...4 {
+            XCTAssertTrue(self.selector.note([17, 50], sharesWindow: false, Fixture.signs, at: Double(second)))
+            self.selector.accept(nil, call: Fixture.page, [17, 50], Fixture.signs, at: Double(second))
         }
-        self.beginSharing()
-        XCTAssertEqual(self.look([(self.same, .single)]), self.same, "The next one is")
+        XCTAssertFalse(self.selector.note([17, 50], sharesWindow: false, Fixture.signs, at: 5))
     }
 
     private var call: MeetingCallPage { Fixture.tab(element: 1) }
+    private let fourth = Fixture.tab(element: 7)
 
-    private func beginSharing() {
-        self.note(87)
-        XCTAssertTrue(self.note(124))
-        XCTAssertTrue(self.note(143))
-        XCTAssertFalse(self.note(143))
-        XCTAssertTrue(self.selector.isExpected)
+    private func choose(_ others: [(MeetingCallPage, Bar)] = [], bar: Bar = .absent) {
+        self.look([(self.call, bar)] + others, picker: 50)
+        XCTAssertEqual(self.selector.isUrgent, bar == .absent || !others.isEmpty)
     }
 
     @discardableResult
-    private func note(_ top: CGFloat) -> Bool {
-        self.time += 0.1
-        return self.selector.noteCall(top: top, Fixture.signs, at: self.time)
-    }
-
-    private func look(_ tabs: [(MeetingCallPage, Bar)], onScreen: Set<UInt32> = [17, 18, 19]) -> MeetingCallPage? {
+    private func look(_ tabs: [(MeetingCallPage, Bar)], picker: UInt32? = nil, windows: Set<UInt32> = [17, 18, 19]) -> MeetingCallPage? {
         self.time += 0.75
-        self.current = self.selector.tab(
-            in: tabs.map { .init(page: $0.0, bar: $0.1) },
-            call: Fixture.page,
-            current: self.current,
-            onScreen: onScreen,
-            Fixture.signs,
-            at: self.time
-        )
-        return self.current
+        let read = MeetingBrowserWindows(tabs: tabs.map { .init(page: $0.0, bar: $0.1) }, pickers: picker.map { [$0] } ?? [])
+        let windows = windows.union(read.pickers)
+        guard self.selector.note(windows, sharesWindow: false, Fixture.signs, at: self.time) else { return nil }
+        self.selector.accept(read, call: Fixture.page, windows, Fixture.signs, at: self.time)
+        return self.selector.tab(in: read, windows, Fixture.signs, at: self.time)
     }
 }
 
 @MainActor
 final class MeetingBrowserTabTreeTests: XCTestCase {
-    /// Has no way to give a label, a title or an address: whoever asks for one fails.
+    /// Has no way to give a label, a title or an address.
     private struct Browser: MeetingBrowserTabElementReading {
-        struct Asked: Error {}
-        var links = ["window": ["tabs", "toolbar", "bar", "holder"], "bar": ["stop"], "holder": ["page"], "toolbar": ["reload"]]
-        var roles = ["window": "AXWindow", "tabs": "AXTabGroup", "toolbar": "AXToolbar", "page": "AXWebArea"]
-        var buttons = ["stop": "MdTextButton", "reload": "ReloadButton"]
+        struct Silent: Error {}
+        var links = ["window": ["tabs", "toolbar", "bar", "holder"], "bar": ["stop", "hidden"], "holder": ["page"], "toolbar": ["reload"]]
+        var roles = ["window": "AXWindow", "tabs": "AXTabGroup", "toolbar": "AXToolbar", "page": "AXWebArea", "toggle": "AXCheckBox"]
+        var classes = ["stop": "MdTextButton", "hidden": "MdTextButton", "reload": "ReloadButton", "toggle": "ToggleButton"]
         var frames = [
             "window": CGRect(x: 100, y: 50, width: 1400, height: 900), "toolbar": CGRect(x: 100, y: 96, width: 1400, height: 41),
             "bar": CGRect(x: 100, y: 137, width: 1400, height: 56), "page": CGRect(x: 100, y: 193, width: 1400, height: 757),
             "stop": CGRect(x: 1000, y: 149, width: 120, height: 32),
         ]
+        var silent: Set<String> = []
         var read: [String] = []
 
-        mutating func role(_ node: String) -> String {
+        mutating func tabRole(_ node: String) throws -> String {
             self.read.append(node)
-            return self.roles[node] ?? (self.buttons[node] == nil ? "AXGroup" : "AXButton")
+            return self.roles[node] ?? (self.classes[node] == nil ? "AXGroup" : "AXButton")
         }
 
-        func children(_ node: String) -> [String] { self.links[node] ?? [] }
-        func classes(_ node: String) -> [String] { [self.buttons[node] ?? ""] }
-        func frame(_ node: String) -> CGRect? { self.frames[node] }
-        func documentURL(_ node: String) throws -> String? { throw Asked() }
-        func identifier(_ node: String) throws -> String? { throw Asked() }
-        func windowDocument(_ window: String) throws -> String? { throw Asked() }
+        func tabChildren(_ node: String) throws -> [String] {
+            if self.silent.contains(node) { throw Silent() }
+            return self.links[node] ?? []
+        }
+
+        func tabClasses(_ node: String) -> [String] { [self.classes[node] ?? ""] }
+        func tabFrame(_ node: String) -> CGRect? { self.frames[node] }
 
         mutating func add(_ button: String, at frame: CGRect?, to parent: String = "bar") {
             self.links[parent, default: []].append(button)
-            self.buttons[button] = "MdTextButton"
+            self.classes[button] = "MdTextButton"
             self.frames[button] = frame
         }
     }
 
     private let signs = MeetingVideoWindowFixture.signs
 
-    func testTheBarOfASharedTabHasOneButton() throws {
+    func testTheBarOfASharedTabHasTwoButtonsAndOfOthersMore() throws {
         var browser = Browser()
-        XCTAssertEqual(try self.bar(&browser), .single)
+        XCTAssertEqual(try self.bar(&browser), .ofSharing)
         XCTAssertFalse(browser.read.contains("reload"), "The toolbar can hold many bookmarks")
+        browser.frames["hidden"] = CGRect(x: 1130, y: 149, width: 30, height: 32)
+        XCTAssertEqual(try self.bar(&browser), .ofSharing)
         browser.roles["bar"] = "AXToolbar"
-        XCTAssertEqual(try self.bar(&browser), .single)
-        let second = CGRect(x: 1130, y: 149, width: 200, height: 32)
-        browser.add("switch", at: second)
+        XCTAssertEqual(try self.bar(&browser), .ofSharing)
+        browser.add("dialog", at: .init(x: 800, y: 700, width: 100, height: 32), to: "window")
+        XCTAssertEqual(try self.bar(&browser), .ofSharing, "A dialog lies over the page")
+        browser.add("switch", at: .init(x: 1170, y: 149, width: 200, height: 32))
+        browser.add("view", at: nil)
         XCTAssertEqual(try self.bar(&browser), .other)
-        browser.buttons["switch"] = "CloseImageButton"
-        XCTAssertEqual(try self.bar(&browser), .single)
+        browser.links["bar"] = ["stop"]
+        XCTAssertEqual(try self.bar(&browser), .other, "A common bar with one button")
         browser.links["bar"] = []
         XCTAssertEqual(try self.bar(&browser), .absent)
+        browser.links["bar"] = ["stop", "hidden"]
+        browser.frames["stop"]?.origin.y = 93
+        XCTAssertEqual(try self.bar(&browser), .other, "Not right above the page")
     }
 
-    func testOnlyAButtonRightAboveThePageCounts() throws {
-        var browser = Browser()
-        browser.add("dialog", at: .init(x: 800, y: 700, width: 100, height: 32), to: "window")
-        XCTAssertEqual(try self.bar(&browser), .single, "A dialog lies over the page")
-        browser.add("higher", at: .init(x: 1000, y: 93, width: 120, height: 32), to: "window")
-        XCTAssertEqual(try self.bar(&browser), .other, "Two bars, one above another")
-        browser.links["bar"] = []
-        XCTAssertEqual(try self.bar(&browser), .other)
+    func testTheWindowOfAChoiceIsKnownByItsControls() throws {
+        for parent in ["window", "tabs"] {
+            var browser = Browser()
+            browser.links = ["window": ["stop", "hidden", "tabs"]]
+            browser.links[parent, default: []].append("toggle")
+            guard case .picker = try MeetingBrowserTabTree.read("window", self.signs, reader: &browser) else { return XCTFail(parent) }
+            browser.links["window"] = ["stop", "tabs"]
+            browser.links["tabs"] = ["toggle"]
+            guard case .other = try MeetingBrowserTabTree.read("window", self.signs, reader: &browser) else { return XCTFail(parent) }
+            browser.links = ["window": ["stop", "hidden"]]
+            guard case .other = try MeetingBrowserTabTree.read("window", self.signs, reader: &browser) else { return XCTFail(parent) }
+        }
     }
 
-    func testADoubtIsNotAnAnswer() throws {
+    func testAnIncompleteTreeIsNotAnAnswer() throws {
+        for node in ["window", "bar", "holder"] {
+            var browser = Browser()
+            browser.silent = [node]
+            XCTAssertThrowsError(try self.bar(&browser), node)
+        }
         var browser = Browser()
-        browser.frames["stop"] = nil
-        XCTAssertThrowsError(try self.bar(&browser))
-        browser = Browser()
+        browser.links["holder"] = []
+        XCTAssertThrowsError(try self.bar(&browser), "A browser window without its page")
         browser.links["holder"] = ["page", "panel"]
         browser.roles["panel"] = "AXWebArea"
         XCTAssertThrowsError(try self.bar(&browser), "Two pages in one window")
-        browser = Browser()
-        browser.links["holder"] = []
-        XCTAssertNil(try self.bar(&browser))
-        XCTAssertEqual(try self.reading(&browser), .unanswered)
     }
 
     func testThePageAndItsBarAreConfirmedTogether() throws {
@@ -221,14 +197,15 @@ final class MeetingBrowserTabTreeTests: XCTestCase {
         browser = Browser()
         browser.links["bar"] = []
         XCTAssertEqual(try self.reading(&browser), .elsewhere, "The sharing is over")
-        browser = Browser()
+        browser.links["bar"] = ["stop", "hidden"]
         browser.add("switch", at: .init(x: 1130, y: 149, width: 200, height: 32))
         XCTAssertEqual(try self.reading(&browser), .elsewhere, "Another tab is shared now")
     }
 
     private func bar(_ browser: inout Browser) throws -> MeetingBrowserTab.Bar? {
         browser.read = []
-        return try MeetingBrowserTabTree.read("window", self.signs, reader: &browser)?.bar
+        guard case let .page(page) = try MeetingBrowserTabTree.read("window", self.signs, reader: &browser) else { return nil }
+        return page.bar
     }
 
     private func reading(_ browser: inout Browser) throws -> MeetingCallPageReading {

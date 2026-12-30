@@ -1042,56 +1042,54 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
 
     func testASharedTabGoesBeforeTheCallWhileItIsOpen() async throws {
         let world = self.pageWorld(), service = self.service(), user = TestPageUser()
-        let call = Fixture.tab(element: 1), same = Fixture.tab(), third = Fixture.tab(element: 6)
+        let call = Fixture.tab(element: 1), same = Fixture.tab(), third = Fixture.tab(element: 6), look = Fixture.tab(element: 7)
         let (observation, changes) = try self.observe(world, service)
         observation.pageUser = user
         world.open([(call, .absent)])
         await self.run(service, from: 0, through: 5, step: 1)
-        XCTAssertEqual(world.tabSearches, 0, "Without a bar above the call nothing more is read")
+        XCTAssertEqual(world.tabSearches, 1, "Without a new window nothing more is read")
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 1_000_000_000)
         let page = MeetingVideoWindowStatus.source(.page(Fixture.page)), tab = MeetingVideoWindowStatus.sharedFromPage(.page(same))
+        world.open([(call, .absent)], picker: 50)
+        await self.run(service, from: 6, through: 6)
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 250_000_000)
         XCTAssertEqual(changes.values, [page])
 
-        world.open([(call, .single)])
-        world.watch.send(kAXTitleChangedNotification as String)
-        while let check = observation.pageChecks.first { await check.value }
-        XCTAssertGreaterThan(world.tabSearches, 0, "At once: the browser opens the shared tab right after its bar")
         world.pages = []
-        world.open([(same, .single)])
-        await self.run(service, from: 6, through: 8, step: 1)
-        XCTAssertEqual(changes.values, [page, tab])
-        XCTAssertEqual(user.sharingChecks.last, Fixture.pageUnderBar)
+        world.open([(same, .ofSharing)])
+        await self.run(service, from: 6.25, through: 6.5, step: 0.25)
+        XCTAssertEqual(changes.values, [page, tab], "The bar was never seen above the call")
         XCTAssertEqual(world.tabWatch.watched, [70])
+        await self.run(service, from: 7.5, through: 7.5)
+        XCTAssertEqual(user.sharingChecks.last, Fixture.pageUnderBar)
         world.tabWatch.send(kAXTitleChangedNotification as String)
         XCTAssertEqual(user.sharingChanges, [true])
 
-        let opened = Fixture.tab(element: 12)
-        world.open([(opened, .single)])
-        await self.run(service, from: 9, through: 10, step: 1)
-        XCTAssertEqual(changes.values.last, .sharedFromPage(.page(opened)), "Another page in the shared tab")
-        world.open([(third, .other)])
-        world.tabReading = .elsewhere
-        await self.run(service, from: 11, through: 12, step: 1)
-        XCTAssertEqual(changes.values.last, page)
-        XCTAssertEqual(user.checks.last, .elsewhere, "So the last picture stays")
-        world.open([(call, .single)])
-        world.tabReading = Fixture.pageUnderBar
-        await self.run(service, from: 13, through: 14, step: 1)
+        for (other, bar, start) in [(third, MeetingBrowserTab.Bar.other, 9.0), (look, .ofSharing, 15)] {
+            world.open([(other, bar)])
+            await self.run(service, from: start, through: start + 3, step: 1)
+            XCTAssertEqual(changes.values.last, page, "\(bar)")
+            XCTAssertEqual(user.checks.last, .elsewhere, "So the last picture stays")
+            world.open([(same, .ofSharing)])
+            await self.run(service, from: start + 4, through: start + 5, step: 1)
+            XCTAssertEqual(changes.values.last, tab)
+        }
+        world.open([(call, .ofSharing)])
+        await self.run(service, from: 25, through: 26, step: 1)
         XCTAssertEqual(changes.values.last, page)
         XCTAssertEqual(user.checks.last, Fixture.pageUnderBar)
-        world.open([(same, .single)])
-        await self.run(service, from: 15, through: 16, step: 1)
-        XCTAssertEqual(changes.values.last, tab)
-        world.tabs = nil
-        await self.run(service, from: 17, through: 18, step: 1)
+        world.open([(same, .ofSharing)])
+        await self.run(service, from: 27, through: 28, step: 1)
+        world.silenceBrowser()
+        await self.run(service, from: 29, through: 30, step: 1)
         XCTAssertEqual(changes.values.last, tab, "Without an answer the checks of the tab decide")
+        XCTAssertEqual(user.sharingChecks.last, .unanswered)
 
-        let stops = world.tabWatch.stops
         world.open([(call, .absent)])
-        await self.run(service, from: 19, through: 19)
+        await self.run(service, from: 31, through: 32, step: 1)
         XCTAssertEqual(changes.values.last, page)
-        XCTAssertEqual(world.tabWatch.stops, stops + 1)
         let searches = world.tabSearches
-        await self.run(service, from: 20, through: 23, step: 1)
+        await self.run(service, from: 33, through: 36, step: 1)
         XCTAssertEqual(world.tabSearches, searches)
         observation.stop()
     }
@@ -1101,21 +1099,17 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         for hasWindowBar in [false, true] {
             let world = self.pageWorld(), service = self.service()
             let (observation, changes) = try self.observe(world, service)
-            world.open([(call, .absent), (other, .absent)])
+            world.open([(call, .absent), (other, .absent)], picker: 50)
             await self.run(service, from: 0, through: 1, step: 1)
-            world.open([(call, .single), (other, .single)])
+            world.open([(call, .ofSharing), (other, .ofSharing)])
             if hasWindowBar { world.windows?.append(Fixture.sharingBar()) } else { world.tabWatch.answer = false }
             await self.run(service, from: 2, through: 5, step: 1)
             XCTAssertEqual(changes.values, [.source(.page(Fixture.page))])
-            XCTAssertEqual(world.tabSearches == 0, hasWindowBar)
-            world.tabWatch.answer = true
-            world.windows = [Fixture.listed(Fixture.browserWindow), Fixture.listed(other.window)]
-            world.tabWatch.install(true)
+            world.windows = [Fixture.listed(call.window), Fixture.listed(other.window)]
+            if !hasWindowBar { world.tabWatch.install(true) }
             await self.run(service, from: 6, through: 7, step: 1)
-            XCTAssertEqual(changes.values.last, .sharedFromPage(.page(other)))
-            XCTAssertEqual(service.pollingIntervalNanoseconds, 1_000_000_000)
+            XCTAssertEqual(changes.values.last, hasWindowBar ? .source(.page(Fixture.page)) : .sharedFromPage(.page(other)))
             observation.stop()
-            XCTAssertGreaterThan(world.tabWatch.stops, 0)
         }
     }
 
@@ -1369,8 +1363,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         var pageReading = MeetingVideoWindowFixture.shownPage
         var pageReads: [MeetingCallPage] = []
         var pageSearches = 0
-        var tabs: [MeetingBrowserTab]? = []
-        var tabReading = MeetingVideoWindowFixture.pageUnderBar
+        var browser: MeetingBrowserWindows? = .init()
         var tabSearches = 0, tabReads = 0
         var now: @Sendable () -> CMTime = { .zero }
     }
@@ -1464,14 +1457,6 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         set { self.lock.withLock { self.state.pageReading = newValue } }
     }
     var pageReads: [MeetingCallPage] { self.lock.withLock { self.state.pageReads } }
-    var tabs: [MeetingBrowserTab]? {
-        get { self.lock.withLock { self.state.tabs } }
-        set { self.lock.withLock { self.state.tabs = newValue } }
-    }
-    var tabReading: MeetingCallPageReading {
-        get { self.lock.withLock { self.state.tabReading } }
-        set { self.lock.withLock { self.state.tabReading = newValue } }
-    }
     var tabSearches: Int { self.lock.withLock { self.state.tabSearches } }
     var tabReads: Int { self.lock.withLock { self.state.tabReads } }
     var pageSearches: Int { self.lock.withLock { self.state.pageSearches } }
@@ -1566,7 +1551,9 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         let reading = self.lock.withLock { () -> MeetingCallPageReading in
             if page.tabSigns != nil {
                 self.state.tabReads += 1
-                return self.state.tabReading
+                // The checks of a tab tell the truth about that tab alone.
+                let isShared = self.state.browser?.tabs.contains { $0.page.isSamePage(as: page) && $0.bar == .ofSharing }
+                return isShared.map { $0 ? MeetingVideoWindowFixture.pageUnderBar : .elsewhere } ?? .unanswered
             }
             self.state.pageReads.append(page)
             return self.state.pageReading
@@ -1574,16 +1561,19 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         completion(.init(reading: reading, begunAt: now(), endedAt: now()))
     }
 
-    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
-        completion(self.lock.withLock { self.state.tabSearches += 1; return self.state.tabs })
+    func readWindows(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable (MeetingBrowserWindows?) -> Void) {
+        completion(self.lock.withLock { self.state.tabSearches += 1; return self.state.browser })
     }
 
+    func silenceBrowser() { self.lock.withLock { self.state.browser = nil } }
+
     /// What the browser shows in its windows, by the page and the bar above it. The call is in the window of its page.
-    func open(_ tabs: [(MeetingCallPage, MeetingBrowserTab.Bar)]) {
+    func open(_ tabs: [(MeetingCallPage, MeetingBrowserTab.Bar)], picker: UInt32? = nil) {
         let call = MeetingVideoWindowFixture.tab(element: 1), shown = tabs.first { $0.0.isSamePage(as: call) }
         self.lock.withLock {
-            self.state.tabs = tabs.map { .init(page: $0.0, bar: $0.1) }
-            self.state.windows = tabs.map { MeetingVideoWindowFixture.listed($0.0.window) }
+            self.state.browser = .init(tabs: tabs.map { .init(page: $0.0, bar: $0.1) }, pickers: picker.map { [$0] } ?? [])
+            let windows = tabs.map(\.0.window) + (picker.map { [.init(windowID: $0, processID: 70, bundleIdentifier: call.window.bundleIdentifier)] } ?? [])
+            self.state.windows = windows.map(MeetingVideoWindowFixture.listed)
             self.state.pageReading = switch shown?.1 {
             case nil: .elsewhere
             case .absent?: MeetingVideoWindowFixture.shownPage

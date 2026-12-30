@@ -56,9 +56,7 @@ final class MeetingVideoWindowObservation {
     private var lastPageSharingPoll = -Double.infinity
     private var tabs = MeetingVideoBrowserTabSelector()
     private var tab: MeetingVideoPageFollower?
-    private var tabCheck: Task<Void, Never>?
-    private var areTabsCheckedAgain = false
-    private var lastTabPoll = -Double.infinity
+    private var isTabInDoubt = false
     weak var pageUser: (any MeetingCallPageUser)?
 
     init(
@@ -80,12 +78,15 @@ final class MeetingVideoWindowObservation {
         return self.selector.page != nil && self.page?.isWatched != true ? .waiting : self.selector.status
     }
 
-    var pageChecks: [Task<Void, Never>] { [self.page?.check, self.sharingCheck, self.tab?.check, self.tabCheck].compactMap(\.self) }
+    var pageChecks: [Task<Void, Never>] { [self.page?.check, self.sharingCheck, self.tab?.check].compactMap(\.self) }
 
     var pageInterval: TimeInterval? {
         guard self.page?.isWatched == true else { return nil }
-        return (self.selector.isPageShown || self.isSharing) && self.pageUser?.needsPageChecks == true ? 0.25 : 1
+        return self.doPicturesWait || self.isTabUrgent ? 0.25 : 1
     }
+
+    private var doPicturesWait: Bool { (self.selector.isPageShown || self.isSharing) && self.pageUser?.needsPageChecks == true }
+    private var isTabUrgent: Bool { self.isTabInDoubt || self.tabs.isUrgent }
 
     private var isSharing: Bool { self.sharedSource != nil || self.tab?.isWatched == true }
 
@@ -109,25 +110,20 @@ final class MeetingVideoWindowObservation {
 
     /// The microphone sets a faster schedule, so a page whose pictures do not wait is checked less often than it ticks.
     func pollPage(at uptime: TimeInterval) {
-        guard let interval = self.pageInterval else { return }
-        let isOften = interval < 1
-        if isOften && !self.isSharing || uptime - self.lastPagePoll >= 1 {
+        guard self.page?.isWatched == true else { return }
+        let isOften = self.doPicturesWait, isPageDue = uptime - self.lastPagePoll >= 1
+        if isOften || isPageDue { self.tab?.checkNow() }
+        if isOften && !self.isSharing || isPageDue {
             self.lastPagePoll = uptime
             self.page?.checkNow()
         }
-        if isOften && self.sharedSource != nil || uptime - self.lastPageSharingPoll >= 1, self.sharingCheck == nil,
+        if isOften && self.sharedSource != nil || self.isTabUrgent || uptime - self.lastPageSharingPoll >= 1, self.sharingCheck == nil,
            let page = self.selector.page, let signs = self.selector.sharingSigns {
             self.lastPageSharingPoll = uptime
             self.sharingCheck = Task { [weak self] in
                 await self?.checkSharing(from: page, signs, at: uptime)
                 self?.sharingCheck = nil
             }
-        }
-        let areTabsDue = uptime - self.lastTabPoll >= 1
-        if isOften || areTabsDue { self.tab?.checkNow() }
-        if areTabsDue {
-            self.lastTabPoll = uptime
-            self.checkTabs()
         }
     }
 
@@ -203,43 +199,30 @@ final class MeetingVideoWindowObservation {
         if let moment {
             self.update { self.sharedSource = self.browserSharing.source(page: page, signs: signs, current: self.sharedSource, at: moment) }
         }
-        guard self.sharedSource != nil else { return }
-        self.pageUser?.sharingChecked(.init(reading: moment == nil ? .unanswered : .stillShared, begunAt: begunAt, endedAt: endedAt))
-        self.service.videoPageIntervalChanged(of: self)
+        if self.sharedSource != nil {
+            self.pageUser?.sharingChecked(.init(reading: moment == nil ? .unanswered : .stillShared, begunAt: begunAt, endedAt: endedAt))
+            self.service.videoPageIntervalChanged(of: self)
+        }
+        if let moment { await self.checkTabs(from: page, signs, moment.windows, at: uptime) }
     }
 
     /// A shared tab is a page like the one of the call, and its follower alone can let its pictures out.
-    private func checkTabs() {
-        guard !self.stopped, self.tabs.isExpected, let page = self.selector.page, let signs = self.selector.sharingSigns else { return }
-        guard self.tabCheck == nil else {
-            self.areTabsCheckedAgain = true
+    private func checkTabs(from page: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, _ windows: [MeetingVideoListedWindow], at uptime: TimeInterval) async {
+        let own = windows.filter { $0.isOnScreen && $0.window.processID == page.window.processID }
+        // Smaller ones are bubbles and hints, which come and go all the time.
+        let large = own.filter { $0.layer == 0 && $0.frame.width >= 200 && $0.frame.height >= 150 }, shown = Set(large.map(\.window.windowID))
+        self.isTabInDoubt = false
+        guard self.tabs.note(shown, sharesWindow: own.contains { $0.layer == signs.barLayer }, signs, at: uptime) else {
+            self.follow(tab: nil)
             return
         }
-        self.tabCheck = Task { [weak self, sources] in
-            let windows = await Task.detached(priority: .userInitiated) { sources.listWindows()?.filter(\.isOnScreen) }.value
-            let sharesWindow = windows?.contains { $0.window.processID == page.window.processID && $0.layer == signs.barLayer }
-            var tabs: [MeetingBrowserTab]?
-            if sharesWindow == false {
-                tabs = await withCheckedContinuation { continuation in
-                    sources.reader.readTabs(of: page, signs) { continuation.resume(returning: $0) }
-                }
-            }
-            if sharesWindow == true { self?.follow(tab: nil) }
-            self?.finishTabs(tabs, onScreen: Set(windows?.map(\.window.windowID) ?? []), page, signs)
+        let reader = self.sources.reader
+        let read = await withCheckedContinuation { continuation in
+            reader.readWindows(of: page, signs) { continuation.resume(returning: $0) }
         }
-    }
-
-    private func finishTabs(_ tabs: [MeetingBrowserTab]?, onScreen: Set<UInt32>, _ page: MeetingCallPage, _ signs: MeetingBrowserSharingSigns) {
-        self.tabCheck = nil
-        guard !self.stopped else { return }
-        if let tabs, self.selector.page == page, self.tabs.isExpected {
-            let time = self.sources.now().seconds, current = self.tab?.page
-            self.follow(tab: self.tabs.tab(in: tabs, call: page, current: current, onScreen: onScreen, signs, at: time))
-        }
-        if self.areTabsCheckedAgain {
-            self.areTabsCheckedAgain = false
-            self.checkTabs()
-        }
+        guard !self.stopped, self.selector.page == page else { return }
+        self.tabs.accept(read, call: page, shown, signs, at: uptime)
+        if let read { self.follow(tab: self.tabs.tab(in: read, shown, signs, at: uptime)) }
     }
 
     private func follow(tab: MeetingCallPage?) {
@@ -264,24 +247,18 @@ final class MeetingVideoWindowObservation {
             onChange: { [weak self] in self?.pageUser?.sharingChanged(at: $0, isTitle: $1) },
             onCheck: { [weak self] check in
                 self?.pageUser?.sharingChecked(check)
-                if check.reading == .elsewhere { self?.checkTabs() }
+                guard check.reading == .elsewhere, let self else { return }
+                self.isTabInDoubt = true
+                self.service.videoPageIntervalChanged(of: self)
             }
         )
-    }
-
-    private func noteCall(_ check: MeetingCallPageCheck) {
-        guard case let .shown(_, area) = check.reading, let signs = self.selector.sharingSigns else { return }
-        let hasMoved = self.tabs.noteCall(top: area.minY, signs, at: check.begunAt.seconds)
-        if !self.tabs.isExpected, self.tab != nil { self.follow(tab: nil) }
-        guard hasMoved else { return }
-        self.page?.checkNow()
-        self.checkTabs()
     }
 
     private func update(_ change: () -> Void) {
         change()
         if self.selector.page != self.page?.page {
             self.tabs = .init()
+            self.isTabInDoubt = false
             self.tab?.stop()
             self.tab = nil
             self.page?.stop()
@@ -318,7 +295,6 @@ final class MeetingVideoWindowObservation {
                 guard let self else { return }
                 if check.reading != .unanswered { self.selector.notePage(isShown: check.reading != .elsewhere) }
                 self.pageUser?.pageChecked(check)
-                self.noteCall(check)
                 self.service.videoPageIntervalChanged(of: self)
             }
         )

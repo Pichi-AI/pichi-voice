@@ -874,31 +874,41 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.openPage(at: 1)
         try await call.showPage(.red, at: 2)
         try await call.wait { call.states.last == .recording }
-        call.world.open([(page, .single)])
+        call.world.open([(page, .absent)], picker: 50)
         try await call.checkPage(at: 4)
         call.world.pages = []
-        call.world.open([(tab, .single)])
+        call.world.open([(tab, .ofSharing)])
         try await call.show(.blue, at: 4.2)
-        try await call.checkPage(at: 5)
-        for time in [5.3, 5.6, 5.9] { try await call.checkPage(at: time) }
+        for time in [4.5, 4.75, 5, 5.3, 5.6, 5.9] { try await call.checkPage(at: time) }
         try await call.showPage(.green, at: 6.5)
         try await call.tick(at: 7.5)
+        call.pause(true, at: 7.6)
+        try await call.checkPage(at: 7.7)
+        call.pause(false, at: 7.8)
+        let opened = call.system.opened.count
+        for time in [7.9, 8.2, 8.5, 8.8] { try await call.checkPage(at: time) }
+        XCTAssertEqual(call.system.opened.count, opened + 1, "The tab goes on after a pause")
+        try await call.showPage(.green, at: 9)
+        try await call.tick(at: 10)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 11)
 
-        try await call.show(.blue, at: 8)
+        try await call.show(.blue, at: 11.2)
         call.world.open([(third, .other)])
-        call.world.tabReading = .elsewhere
-        for time in [8.1, 8.4, 8.7, 9, 9.6, 10.2] { try await call.checkPage(at: time) }
-        try await call.tick(at: 10.5)
-        call.world.open([(page, .single)])
-        for time in [11.0, 11.3, 11.6, 11.9] { try await call.checkPage(at: time) }
-        try await call.showPage(.red, at: 12.5)
-        try await call.tick(at: 13.5)
-        let status = await call.finish(at: 14)
+        for time in [11.3, 11.6, 11.9, 12.2, 12.8] { try await call.checkPage(at: time) }
+        try await call.tick(at: 13)
+        call.world.open([(page, .ofSharing)])
+        for time in [13.2, 13.5, 13.8, 14.1, 14.4, 14.7] { try await call.checkPage(at: time) }
+        try await call.showPage(.red, at: 15)
+        try await call.tick(at: 16)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 17.5)
+        let status = await call.finish(at: 18)
         XCTAssertEqual(status, .completed)
         let pictures = try await call.assertShown([.red, .green, .red])
         let green = try XCTUnwrap(pictures.firstIndex { $0.color == .green })
         let back = try XCTUnwrap(pictures[green...].first { $0.color == .red })
-        XCTAssertGreaterThan(back.time, 11, "The last picture stays on a third tab")
+        XCTAssertGreaterThan(back.time, 12, "The last picture stays on a third tab")
         XCTAssertEqual(lines.all.filter { $0.message.contains("example.com") || $0.message.contains("AXWebArea") }.map(\.message), [])
     }
 

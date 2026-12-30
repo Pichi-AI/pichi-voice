@@ -18,7 +18,7 @@ extension MeetingCommunicationObservationReading {
         completion(.init(reading: .unanswered, begunAt: time, endedAt: time))
     }
 
-    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
+    func readWindows(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable (MeetingBrowserWindows?) -> Void) {
         completion(nil)
     }
 }
@@ -31,7 +31,7 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "meeting.call-page.ax", qos: .userInitiated)
     private var pinned: (page: MeetingCallPage, elements: Elements)?
-    private var tabs: [(tab: MeetingBrowserTab, window: AXUIElement)] = []
+    private var tabs: [(page: MeetingCallPage, window: AXUIElement)] = []
     /// Stays while the browser leaves its window out of the list.
     private var pinnedTab: (page: MeetingCallPage, window: AXUIElement)?
 
@@ -47,11 +47,11 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
         }
     }
 
-    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
+    func readWindows(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable (MeetingBrowserWindows?) -> Void) {
         self.queue.async {
-            let tabs = MeetingBrowserTabTree.tabs(of: call, signs)
-            if let tabs { self.tabs = tabs }
-            completion(tabs?.map(\.tab))
+            let found = MeetingBrowserTabTree.windows(of: call, signs)
+            if let found { self.tabs = found.elements }
+            completion(found?.windows)
         }
     }
 
@@ -69,7 +69,7 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
 
     private func window(ofTab page: MeetingCallPage) -> AXUIElement? {
         if let pinnedTab, pinnedTab.page.isSamePage(as: page) { return pinnedTab.window }
-        guard let window = self.tabs.first(where: { $0.tab.page.isSamePage(as: page) })?.window else { return nil }
+        guard let window = self.tabs.first(where: { $0.page.isSamePage(as: page) })?.window else { return nil }
         self.pinnedTab = (page, window)
         return window
     }
