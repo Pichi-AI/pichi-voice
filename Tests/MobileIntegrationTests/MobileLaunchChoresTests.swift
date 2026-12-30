@@ -117,7 +117,9 @@ final class MobileLaunchChoresTests: XCTestCase {
         #endif
     }
 
-    func testIdlePreparationSkipsOnlyLiveTextNotifications() async throws {
+    private func makeIdleFixture(
+        configure: (SettingsStore) -> Void = { _ in }
+    ) throws -> (ObservedDefaults, SettingsStore, AppServices) {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Synthetic resource observation requires an owned simulator")
         #else
@@ -125,6 +127,7 @@ final class MobileLaunchChoresTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let defaults = try XCTUnwrap(ObservedDefaults(suiteName: name))
         let settings = SettingsStore(defaults: defaults)
+        configure(settings)
         let account = AccountSessionService(
             configuration: nil,
             browser: ColdHistoryBrowser(),
@@ -142,17 +145,66 @@ final class MobileLaunchChoresTests: XCTestCase {
             defaults.removePersistentDomain(forName: name)
             try? FileManager.default.removeItem(at: root)
         }
+        return (defaults, settings, services)
+        #endif
+    }
 
+    // The observer tasks inherit the batch until the last one exits.
+    private func observeIdleUpdates(during send: @MainActor () async throws -> Void) async throws {
+        weak var outstanding: ObservedDefaults.Batch?
+        try await ObservedDefaults.$batch.withValue(ObservedDefaults.Batch(SettingsStore.Keys.meetingRecordingDefaults)) {
+            outstanding = ObservedDefaults.batch
+            try await send()
+        }
+        try await wait { outstanding == nil }
+    }
+
+    func testIdlePreparationRefreshesOnceForLanguageOnlyChange() async throws {
+        let original = MeetingRecordingDefaults(
+            isConfigured: true, mode: .inRoom, applicationBundleIdentifier: nil,
+            microphoneCaptureDeviceID: nil, microphoneCoreAudioUID: nil, microphoneRole: .shared, languageCode: "ru")
+        let (defaults, settings, _) = try makeIdleFixture { settings in
+            settings.selectedSpeechModel = .whisperTiny
+            settings.meetingRecordingDefaults = original
+        }
+        let languages = try XCTUnwrap(PichiMeetingProviderFactory.registeredLanguageCodes(for: settings.selectedSpeechModel.rawValue))
+        XCTAssertTrue(languages.isSuperset(of: ["ru", "en"]))
+        XCTAssertEqual(settings.meetingRecordingDefaults, original)
+        let backend = settings.meetingTranscriptionBackendID
+        var updated = original
+        updated.languageCode = "en"
+        var changes: [MeetingRecordingDefaults] = []
+        let observer = settings.objectWillChange.sink { changes.append(settings.meetingRecordingDefaults) }
+        defer { observer.cancel() }
+
+        @MainActor func saveAndCountIdleReads() async throws -> Int {
+            var afterWrite = 0
+            try await observeIdleUpdates {
+                settings.meetingRecordingDefaults = updated
+                // Exclude synchronous reads of the previous value by the setter and our observer.
+                afterWrite = defaults.readCount
+            }
+            return defaults.readCount - afterWrite
+        }
+
+        let changed = try await saveAndCountIdleReads()
+        XCTAssertEqual(changes, [original])
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(settings.meetingRecordingDefaults, updated)
+        let repeated = try await saveAndCountIdleReads()
+        XCTAssertEqual(changes, [original])
+        XCTAssertEqual(repeated, 0)
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperTiny)
+        XCTAssertEqual(settings.meetingTranscriptionBackendID, backend)
+    }
+
+    func testIdlePreparationSkipsOnlyLiveTextNotifications() async throws {
+        let (defaults, settings, services) = try makeIdleFixture()
         // Each idle decision reads the recording language once, even when the inactive scene
-        // precludes preparation. The observer tasks inherit the batch until the last one exits.
+        // precludes preparation.
         @MainActor func configurationReads(during send: @MainActor () async throws -> Void) async throws -> Int {
             let before = defaults.readCount
-            weak var outstanding: ObservedDefaults.Batch?
-            try await ObservedDefaults.$batch.withValue(ObservedDefaults.Batch(SettingsStore.Keys.meetingRecordingDefaults)) {
-                outstanding = ObservedDefaults.batch
-                try await send()
-            }
-            try await wait { outstanding == nil }
+            try await observeIdleUpdates(during: send)
             return defaults.readCount - before
         }
 
@@ -182,10 +234,9 @@ final class MobileLaunchChoresTests: XCTestCase {
         XCTAssertGreaterThan(all, words + pending)
         print("[IDLE_PREPARATION] signals=\(all) liveTranscript=\(words) pendingSpeech=\(pending) configurationReads=\(reads) controlReads=\(controls)")
         XCTAssertEqual(reads, all - words - pending, "Only non-text coordinator notifications should rebuild the idle configuration")
-        #endif
     }
 
-    private nonisolated final class ObservedDefaults: UserDefaults, @unchecked Sendable {
+    private nonisolated final class ObservedDefaults: UserDefaults {
         final class Batch: Sendable {
             let key: String
             init(_ key: String) { self.key = key }

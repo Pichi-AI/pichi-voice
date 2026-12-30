@@ -2252,6 +2252,12 @@ final class SettingsStore: ObservableObject {
                 return
             }
             let oldValue = self.meetingRecordingDefaults
+            #if os(iOS)
+            // Mobile idle preparation observes the language independently of the recording source.
+            if oldValue.languageCode != newValue.languageCode {
+                objectWillChange.send()
+            }
+            #endif
             self.defaults.set(data, forKey: Keys.meetingRecordingDefaults)
             if oldValue.mode != newValue.mode || oldValue.applicationBundleIdentifier != newValue.applicationBundleIdentifier {
                 NotificationCenter.default.post(name: .meetingRecordingSourceChoiceDidChange, object: nil)
