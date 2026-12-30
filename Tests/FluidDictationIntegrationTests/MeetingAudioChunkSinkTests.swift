@@ -1715,6 +1715,88 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
     }
 
+    @MainActor
+    func testUnverifiedPageCannotWriteMicrophonePCMWhileTheOriginalWindowIsMuted() async throws {
+        let fixture = try Fixture()
+        defer { fixture.gate.close(); fixture.removeDirectory() }
+        let gate = fixture.gate, clock = fixture.clock, writer = fixture.writer
+        let host: @Sendable () -> UInt64 = { clock.now() }
+        let source = MeetingBrowserSignals(transport: nil, hostTime: host, now: { CMClockMakeHostTimeFromSystemUnits(host()).seconds })
+        let page = BrowserMuteFixture(konturRoom: "team/sample-room")
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome")
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://team.ktalk.ru/sample-room", leave: "Leave meeting", hostTime: host)
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host) { _ in }
+        let observer = MeetingModuleMicrophoneObserver(
+            application: chrome,
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            hostTime: host,
+            handler: control.observe
+        )
+        let id = UUID()
+        source.start {}
+        let current = source.observeMicrophone(id: id, application: chrome) { observer.receiveBrowser($0) }
+        observer.start(browser: current)
+        func poll(_ label: String? = nil) async {
+            let read = expectation(description: "Synthetic microphone observation")
+            probe.configure(label.map { [42: ($0, 1)] } ?? [:])
+            probe.onRead = { _ in read.fulfill() }
+            observer.requestPoll()
+            await fulfillment(of: [read], timeout: 2)
+            probe.onRead = nil
+        }
+        clock.set(1_000.1)
+        await poll("Turn on microphone")
+        await poll()
+        clock.set(1_000.5)
+        source.receive(42, data: page.event(1, "muted"))
+        await poll()
+        clock.set(1_003)
+        source.receive(42, data: page.event(2, "unmuted"))
+        await poll()
+        clock.set(1_003.1)
+        let privateAudio = try self.sample(marker: 0.95, at: 1_003.05)
+        XCTAssertFalse(gate.submit(privateAudio, deliveryQueue: fixture.deliveryQueue) { writer.enqueue($0) })
+        clock.set(1_003.2)
+        await poll("Turn off microphone")
+        await poll()
+        clock.set(1_003.4)
+        let permitted = try self.sample(marker: 0.25, at: 1_003.35)
+        XCTAssertTrue(gate.submit(permitted, deliveryQueue: fixture.deliveryQueue) { writer.enqueue($0) })
+        clock.set(1_004.6)
+        gate.checkFreshnessAndDrain()
+        fixture.deliveryQueue.sync {}
+        await observer.stop()
+        source.removeMicrophone(id: id)
+        source.stop()
+        control.finish()
+        await gate.stop()
+        let saved = try self.readSamples(await writer.stop(), in: fixture.directory)
+        XCTAssertEqual(saved.count, 480)
+        XCTAssertEqual(fixture.observations.markers, [0.25])
+        XCTAssertEqual(fixture.observations.writerFailures, 0)
+
+        // AAC can change a short constant sample at its boundaries. Compare with
+        // the same writer given only the admitted interval, never the muted one.
+        let clean = try Fixture()
+        defer { clean.gate.close(); clean.removeDirectory() }
+        clean.clock.set(1_003.2)
+        clean.gate.setAdmitted(true, observedAtHostTime: clean.clock.now())
+        clean.clock.set(1_003.4)
+        let onlySpeech = try self.sample(marker: 0.25, at: 1_003.35)
+        XCTAssertTrue(clean.gate.submit(onlySpeech, deliveryQueue: clean.deliveryQueue) { clean.writer.enqueue($0) })
+        clean.clock.set(1_004.6)
+        clean.gate.checkFreshnessAndDrain()
+        clean.deliveryQueue.sync {}
+        await clean.gate.stop()
+        let reference = try self.readSamples(await clean.writer.stop(), in: clean.directory)
+        XCTAssertEqual(reference.count, 480)
+        XCTAssertTrue(reference.contains { abs($0 - 0.25) < 0.02 })
+        let error = try XCTUnwrap(zip(saved, reference).map { abs($0 - $1) }.max())
+        XCTAssertLessThan(error, 0.001)
+        XCTAssertFalse(saved.contains { abs($0) > 0.85 }, "Private PCM must never reach the recording")
+    }
+
     /// Only the Chrome envelope and audio samples are fixtures. Run the actual
     /// service, observation queue, admission fence, file writer and decoder.
     @MainActor

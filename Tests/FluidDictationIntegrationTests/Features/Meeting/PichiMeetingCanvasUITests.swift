@@ -471,7 +471,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
         defer { host.close() }
         await host.settle()
-        try host.type("Budget call", into: try await self.openTitleField(showing: session.displayTitle, in: host))
+        try await self.openTitleField(showing: session.displayTitle, in: host, replacingWith: "Budget call")
         host.pressReturn()
         await host.settle(timeout: 1) { !renamed.isEmpty }
         XCTAssertEqual(renamed, ["Budget call"])
@@ -594,7 +594,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        try host.type("Plan for A", into: try await self.openTitleField(showing: "Call", in: host))
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "Plan for A")
         await host.settle(timeout: 0.2)
 
         page.state = .processing(session: session, stage: .transcribing)
@@ -631,7 +631,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
             defer { host.close() }
             await host.settle()
-            try host.type("Private name", into: try await self.openTitleField(showing: "Call", in: host))
+            try await self.openTitleField(showing: "Call", in: host, replacingWith: "Private name")
             await host.settle(timeout: 0.2)
             page.state = state
             await host.settle(timeout: 0.4)
@@ -646,7 +646,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        try host.type("Left behind", into: try await self.openTitleField(showing: "Call", in: host))
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "Left behind")
         await host.settle(timeout: 0.2)
         host.window.makeFirstResponder(nil)
         await host.settle(timeout: 0.4)
@@ -670,7 +670,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: shown, in: host)
+        try await self.openTitleField(showing: shown, in: host)
 
         page.state = .processing(session: session, stage: .transcribing)
         let waits = await host.settle(timeout: 2) {
@@ -708,7 +708,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
             defer { host.close() }
             await host.settle()
-            try host.type("Plan", into: try await self.openTitleField(showing: "Meeting", in: host))
+            try await self.openTitleField(showing: "Meeting", in: host, replacingWith: "Plan")
             await host.settle(timeout: 0.2)
 
             if locksTheField {
@@ -735,7 +735,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: "Meeting", in: host)
+        try await self.openTitleField(showing: "Meeting", in: host)
 
         XCTAssertTrue(session.applyGeneratedTitle("Budget review"))
         page.state = .result(session)
@@ -798,12 +798,25 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     /// Rename in the title's context menu, which every page of a meeting offers.
-    private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
+    private func openTitleField(showing title: String, in host: PichiMeetingUIHost, replacingWith text: String? = nil) async throws {
         let menu = try XCTUnwrap(self.titlePlace(in: host)?.menu, "The title offers Rename in a context menu\n\(host.dump())")
         XCTAssertTrue(menu.items[0].isEnabled)
         menu.performActionForItem(at: 0)
-        await host.settle(timeout: 2) { host.textView(showing: title, editable: true) != nil }
-        return try XCTUnwrap(host.textView(showing: title, editable: true), host.dump())
+        // SwiftUI asks for focus after mounting the field. Starting another
+        // field-editor session here can race AppKit when the page goes away.
+        func currentEditor() -> NSTextView? {
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable,
+                  editor.string == title, let field = host.textView(showing: title, editable: true),
+                  field === editor || (field as? NSTextField)?.currentEditor() === editor else { return nil }
+            return editor
+        }
+        await host.settle(timeout: 2) { currentEditor() != nil }
+        let editor = try XCTUnwrap(currentEditor(), "Rename must focus its own editor\n\(host.dump())")
+        guard let text else { return }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        XCTAssertTrue(host.window.firstResponder === editor)
+        XCTAssertEqual(editor.string, text)
     }
 
     /// Goes on typing where the cursor is, as the keyboard does after the page changed under the hands.

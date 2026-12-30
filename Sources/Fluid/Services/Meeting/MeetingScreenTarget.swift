@@ -67,17 +67,12 @@ nonisolated extension MeetingVideoWindow {
     }
 
     func matchesWindow(id: UInt32, pid: Int32, title: String?) -> Bool {
-        guard self.id == id, processID == pid else { return false }
+        guard self.id == id, processID == pid, let title,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         switch screenSelection {
-        // The unified picker never grants permission to follow another browser tab.
-        case nil, .window: return self.title == title || (Self.showsMeetCall(self.title) && Self.showsMeetCall(title))
+        // A service name or prefix cannot distinguish two calls in one browser window.
+        case nil, .window: return self.title == title
         default: return false
         }
-    }
-
-    /// Google Meet renames its page when the call starts and when the call gets a name.
-    private static func showsMeetCall(_ title: String?) -> Bool {
-        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        return title == "Google Meet" || ["Meet - ", "Meet \u{2013} ", "Meet: "].contains { title.hasPrefix($0) }
     }
 }

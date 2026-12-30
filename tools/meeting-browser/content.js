@@ -3,7 +3,7 @@
     if (window !== window.top || chrome.extension.inIncognitoContext) return;
     let session, route, provider, last, tick, heartbeat, sequence = 0, opened = false;
     let stage = null, frame = null, frameListeners, confirmedFrame, awaitingLoad = false;
-    let hadCall = false, timed = false;
+    let hadCall = false, timed = false, canRecheck = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
     const initialPath = location.pathname;
     function observation(snapshot, sampledAtMs) {
@@ -14,6 +14,7 @@
     function emit(snapshot, sampledAtMs = Date.now()) {
         try {
             const message = observation(snapshot, sampledAtMs);
+            canRecheck = timed && snapshot.mute === 'unmuted';
             // The original Chrome sender can already name a different room by
             // document_idle. Bind the first workspace event to the live document.
             const navigated = timed && (provider === 'kontur-talk' || route !== initialPath);
@@ -128,7 +129,7 @@
         watchStage(null, roots[0] || null);
         return stage || (confirmedFrame ? null : document);
     }
-    function refresh(renew = false, selecting = false) {
+    function refresh(renew = false, request) {
         if (!opened) return;
         clearTimeout(tick);
         tick = null;
@@ -149,6 +150,7 @@
             session = crypto.randomUUID();
             sequence = 0;
         }
+        const previous = request === 'recheck' ? { session, frame, stage } : null;
         const root = meetingRoot();
         const sampledAtMs = Date.now();
         const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
@@ -156,9 +158,15 @@
         if (connected && frame && stage && !confirmedFrame) confirmedFrame = new WeakRef(stage);
         hadCall ||= connected;
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
+        // Keep the ordinary heartbeat on its original deadline. If the controls
+        // now say muted, the regular channel must deliver that change immediately.
+        // meetingRoot can retire a Telemost stage and its heartbeat during this
+        // read. Its replacement needs the ordinary initial update and timer.
+        if (previous && previous.session === session && previous.frame === frame && previous.stage === stage &&
+            connected && snapshot.mute === 'unmuted') return observation(snapshot, sampledAtMs);
         // A selection response goes back to its requesting worker, never to the
         // normal delivery queue before the worker rechecks the active choice.
-        if (selecting && connected) {
+        if (request === 'select' && connected) {
             // A delayed or abandoned click must not consume a newly observed
             // mute. The ordinary channel always carries that boundary first.
             if (changed && snapshot.mute === 'muted') emit(snapshot, sampledAtMs);
@@ -278,16 +286,25 @@
             reply(location.pathname === route && last?.phase === 'connected');
             return;
         }
+        if (request.recheck && timed && session && request.recheck.session === session) {
+            if (!canRecheck || request.recheck.sequence !== sequence || location.pathname !== route ||
+                last?.phase !== 'connected' || last.mute !== 'unmuted' ||
+                (frame && telemostDocument(frame) !== stage)) return;
+            const sample = refresh(false, 'recheck');
+            reply(session === request.recheck.session ? sample : null);
+            return;
+        }
         // Only the extension worker may ask for a fresh observation of this exact
         // session. The page cannot request a pin or issue a command.
         if (!timed || request.resample !== session ||
             !session || location.pathname !== route || last?.phase !== 'connected') return;
-        const sample = refresh(true, true);
+        const sample = refresh(true, 'select');
         reply(session === request.resample ? sample : null);
     });
     addEventListener('pagehide', close);
     addEventListener('pageshow', event => { if (event.persisted) open(); });
     function navigationChanged() {
+        if (location.pathname !== route) canRecheck = false;
         // A -> B -> A within the batching interval is still a new visit.
         if (opened && provider === 'kontur-talk' && location.pathname !== route) retire();
         schedule();

@@ -166,6 +166,189 @@ final class MeetingLibraryReadsTests: XCTestCase {
     }
 
     @MainActor
+    func testConcurrentVisitsWaitForOneFirstPageAndOneCompleteCatalog() async {
+        let rows = (0..<17).map { self.meeting("Visit \($0)", hoursLater: -Double($0)) }
+        let preview = Array(rows.prefix(16))
+        let page = AsyncStream.makeStream(of: Void.self)
+        let catalog = AsyncStream.makeStream(of: Void.self)
+        let readingPage = expectation(description: "First page requested")
+        let readingCatalog = expectation(description: "Complete catalog requested")
+        var pages = 0, catalogs = 0
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                catalogs += 1
+                if catalogs == 1 {
+                    readingCatalog.fulfill()
+                    for await _ in catalog.stream {}
+                }
+                return rows
+            },
+            recent: { @MainActor in
+                pages += 1
+                if pages == 1 {
+                    readingPage.fulfill()
+                    for await _ in page.stream {}
+                }
+                return preview
+            }
+        )
+        let initial = Task { await snapshot.refreshIfStale() }
+        await fulfillment(of: [readingPage], timeout: 5)
+        let entering = expectation(description: "Return during the preview")
+        let duringPage = Task {
+            entering.fulfill()
+            await snapshot.refreshIfStale()
+            XCTAssertEqual(snapshot.sessions, rows, "A returning window must wait before checking its open route")
+        }
+        await fulfillment(of: [entering], timeout: 5)
+        page.continuation.finish()
+        await fulfillment(of: [readingCatalog], timeout: 5)
+        XCTAssertEqual(snapshot.sessions, preview)
+        XCTAssertFalse(snapshot.hasLoaded)
+        let returning = expectation(description: "Return during the complete read")
+        let duringCatalog = Task {
+            returning.fulfill()
+            await snapshot.refreshIfStale()
+            XCTAssertTrue(snapshot.hasLoaded)
+        }
+        await fulfillment(of: [returning], timeout: 5)
+        catalog.continuation.finish()
+        await initial.value
+        await duringPage.value
+        await duringCatalog.value
+        XCTAssertEqual(pages, 1)
+        XCTAssertEqual(catalogs, 1)
+        XCTAssertEqual(snapshot.sessions, rows)
+    }
+
+    @MainActor
+    func testExplicitRefreshDiscardsAnOlderFirstPageEvenWithAnotherVisitWaiting() async {
+        let deleted = self.meeting("Deleted")
+        let current = self.meeting("Current")
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let reading = expectation(description: "Reading a page that will become stale")
+        var pages = 0
+        var catalogs = 0
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                catalogs += 1
+                if catalogs == 1 { throw MeetingSessionStoreError.historyUnavailable }
+                return [current]
+            },
+            recent: { @MainActor in
+                pages += 1
+                if pages == 1 {
+                    reading.fulfill()
+                    for await _ in gate.stream {}
+                    return [deleted]
+                }
+                return [current]
+            }
+        )
+        let initial = Task { await snapshot.refreshIfStale() }
+        await fulfillment(of: [reading], timeout: 5)
+        let requested = expectation(description: "Explicit refresh and passive return")
+        requested.expectedFulfillmentCount = 2
+        let refresh = Task { requested.fulfill(); await snapshot.refresh() }
+        let visit = Task { requested.fulfill(); await snapshot.refreshIfStale() }
+        await fulfillment(of: [requested], timeout: 5)
+        gate.continuation.finish()
+        await initial.value
+        await refresh.value
+        await visit.value
+        XCTAssertEqual(pages, 2, "The explicit request still invalidates the first read")
+        XCTAssertNotNil(snapshot.errorMessage)
+        XCTAssertEqual(snapshot.sessions, [current], "A failed catalog leaves only the new preview")
+        await snapshot.refresh()
+        XCTAssertNil(snapshot.errorMessage)
+        XCTAssertEqual(snapshot.sessions, [current])
+    }
+
+    @MainActor
+    func testVisitAfterAnEditInAnotherWindowCannotJoinTheOlderCatalog() async {
+        await self.checkVisitWhileAnotherWindowEdits(afterJoin: false)
+    }
+
+    @MainActor
+    func testAnEditAfterJoiningAReadStillInvalidatesTheResult() async {
+        await self.checkVisitWhileAnotherWindowEdits(afterJoin: true)
+    }
+
+    @MainActor
+    private func checkVisitWhileAnotherWindowEdits(afterJoin: Bool) async {
+        let original = self.meeting("Before")
+        var edited = original
+        edited.title = "Another window saved this"
+        let saved = edited
+        let gate = AsyncStream.makeStream(of: Void.self)
+        let reading = expectation(description: "First window is reading the original catalog")
+        var catalogs = 0
+        let snapshot = MeetingHistorySnapshot(
+            load: { @MainActor in
+                catalogs += 1
+                if catalogs == 1 {
+                    reading.fulfill()
+                    for await _ in gate.stream {}
+                    return [original]
+                }
+                return [saved]
+            },
+            recent: { [original] }
+        )
+        let first = Task { await snapshot.refreshIfStale() }
+        await fulfillment(of: [reading], timeout: 5)
+        let otherWindow = MeetingHistorySnapshot(load: { [original] }, recent: { [original] })
+        if !afterJoin { otherWindow.applyCommitted(saved) }
+        XCTAssertEqual(snapshot.sessions, [original], "Windows have separate projections")
+        let entering = expectation(description: "Returning while the catalog is being read")
+        let visit = Task { entering.fulfill(); await snapshot.refreshIfStale() }
+        await fulfillment(of: [entering], timeout: 5)
+        if afterJoin { otherWindow.applyCommitted(saved) }
+        gate.continuation.finish()
+        await first.value
+        await visit.value
+        XCTAssertEqual(catalogs, 2)
+        XCTAssertEqual(snapshot.sessions, [saved])
+    }
+
+    @MainActor
+    func testProfileTransitionCancelsTheInitialReadAndItsWaitingVisit() async throws {
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory))
+        let old = self.meeting("Previous profile")
+        let gate = AsyncStream.makeStream(of: Void.self)
+        defer { gate.continuation.finish() }
+        let reading = expectation(description: "The old profile shows a preview")
+        let snapshot = MeetingHistorySnapshot(
+            load: {
+                reading.fulfill()
+                for await _ in gate.stream {}
+                return [old]
+            },
+            recent: { [old] }
+        )
+        let initial = Task { await snapshot.refreshIfStale() }
+        await fulfillment(of: [reading], timeout: 5)
+        XCTAssertEqual(snapshot.sessions, [old])
+        let joining = expectation(description: "Another visit waits for the same profile")
+        let visit = Task { joining.fulfill(); await snapshot.refreshIfStale() }
+        await fulfillment(of: [joining], timeout: 5)
+        try await snapshot.prepareForPrivateProfileTransition()
+        await initial.value
+        await visit.value
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory))
+        await snapshot.refreshIfStale()
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+        XCTAssertFalse(snapshot.hasLoaded)
+        XCTAssertNil(snapshot.errorMessage)
+        let current = self.meeting("Next profile")
+        let next = MeetingHistorySnapshot(load: { [current] }, recent: { [current] })
+        await next.refreshIfStale()
+        XCTAssertEqual(next.sessions, [current])
+    }
+
+    @MainActor
     func testLocalRenameCannotHideFailureToReadTheWholeList() async {
         let first = self.meeting("Preview")
         var succeeds = false
