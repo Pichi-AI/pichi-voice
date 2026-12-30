@@ -70,8 +70,11 @@ final class MeetingSavedAudioPassTests: XCTestCase {
                 try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
             }
             // The Stop receipt alone carries a shed interval the session owner has not seen yet.
-            capture.stopResult = .init(tracks: [finalized], stoppedAt: session.startedAt.addingTimeInterval(2),
-                liveCoverageIncomplete: stopReportsShed, liveAudioShed: stopReportsShed)
+            capture.stopResult = .init(
+                tracks: [finalized],
+                stoppedAt: session.startedAt.addingTimeInterval(2),
+                liveCoverageIncomplete: stopReportsShed,
+                liveAudioShed: stopReportsShed)
             let result = try await coordinator.stopAndTranscribe()
             let readBack = try await store.load(id: session.id)
             XCTAssertEqual(result.transcriptSegments, [segment], "\(scenario): the live text is never lost")
