@@ -1,6 +1,6 @@
 {
   "description": {
-    "message": "Проверяйте состояние микрофона и встречи в Chrome и передавайте изменения в Pichi Voice на Mac."
+    "message": "Проверяйте микрофон встречи в Chrome, в том числе из другой вкладки, и передавайте изменения в Pichi Voice на Mac."
   },
   "actionTitle": {
     "message": "Pichi Voice"
@@ -25,6 +25,27 @@
   },
   "idleHint": {
     "message": "Откройте звонок в Google Meet, Яндекс Телемосте, Контур.Толке, Microsoft Teams или Zoom и снова проверьте вкладку."
+  },
+  "otherTab": {
+    "message": "В другой вкладке"
+  },
+  "backgroundChooseHint": {
+    "message": "Откройте вкладку звонка и нажмите там значок Pichi Voice, чтобы выбрать встречу."
+  },
+  "backgroundSelectedHint": {
+    "message": "Вкладка встречи выбрана. Проверьте синхронизацию микрофона в Pichi Voice на Mac."
+  },
+  "backgroundMultipleTitle": {
+    "message": "Найдено несколько встреч"
+  },
+  "backgroundMultipleHint": {
+    "message": "Откройте вкладку нужной встречи. Чтобы выбрать её, завершите остальные звонки."
+  },
+  "backgroundUnknownTitle": {
+    "message": "Статус встречи не подтверждён"
+  },
+  "backgroundUnknownHint": {
+    "message": "Откройте вкладку встречи и проверьте связь с Pichi Voice на Mac."
   },
   "lobbyTitle": {
     "message": "Ожидаем входа"

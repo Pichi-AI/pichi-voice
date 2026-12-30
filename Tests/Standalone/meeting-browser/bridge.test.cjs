@@ -1582,6 +1582,147 @@ test('the panel only reports delivery for the matching acknowledged sequence', a
     assert.equal(expired.selectable, null);
 });
 
+const unrelatedTab = { id: 941, incognito: false, active: true };
+const uncertainBackground = { background: true, phase: 'unconfirmed' };
+
+test('an unrelated tab gets only the acknowledged service and mute, never a choice or a background refresh', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    host.deliver(packet(1));
+    await host.flush();
+    host.delay(Promise.reject(Error('no content script')));
+    const state = await host.panel({ panel: 'refresh' });
+    assert.deepEqual(state, {
+        background: true, provider: 'google-meet', phase: 'connected', mute: 'muted',
+        delivered: true, supportsSelection: true, selected: false
+    });
+    assert.equal(await host.panel({ select: session(1) }), false);
+    assert.deepEqual(host.calls, [{ id: unrelatedTab.id, target: { frameId: 0 }, body: { panel: 'refresh' } }]);
+    assert.deepEqual(host.sent, [frame(packet(1))]);
+});
+
+test('a background status needs the latest ACK and expires from the original observation', async t => {
+    const host = worker(t, { autoReply: false });
+    host.show([unrelatedTab]);
+    const read = () => host.panel({ panel: 'read' });
+    host.time.advance(200);
+    host.deliver(packet(1));
+    await host.flush();
+    assert.deepEqual(await read(), uncertainBackground);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).mute, 'muted');
+    host.deliver(packet(2, openMic));
+    assert.deepEqual(await read(), uncertainBackground);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).mute, 'unmuted');
+    host.time.advance(9800);
+    assert.deepEqual(await read(), uncertainBackground);
+    host.time.advance(200);
+    assert.equal(await read(), null);
+});
+
+test('a pending document, conflicting room or lost connector hides status without changing the active choice', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    host.show([unrelatedTab]);
+    const read = () => host.panel({ panel: 'read' });
+    host.holdConfirmation(new Promise(() => {}));
+    host.deliver({ navigated: { ...telemost(1), session: session(2) } },
+        { ...homeSender, tab: { ...sender.tab, id: 433 } });
+    assert.deepEqual(await read(), uncertainBackground);
+    host.time.advance(600);
+    assert.equal((await read()).provider, 'google-meet');
+    const peer = { ...sender, url: 'https://teams.live.com/v2/', tab: { ...sender.tab, id: 822 } };
+    host.deliver({ ...plain(1, call, session(3)), provider: 'microsoft-teams' }, peer);
+    assert.deepEqual(await read(), { background: true, phase: 'multiple' });
+    host.deliver({ ...plain(2, empty, session(3)), provider: 'microsoft-teams' }, peer);
+    assert.equal((await read()).mute, 'muted');
+    host.ports[0].disconnect();
+    assert.deepEqual(await read(), uncertainBackground);
+    host.show([{ ...unrelatedTab, incognito: true }]);
+    assert.equal(await read(), null);
+});
+
+test('neither a late ACK nor a retained session can restore a closed or replaced tab', async t => {
+    for (const basic of [false, true]) {
+        for (const invalidate of [
+            host => host.lifecycle.onRemoved.fire(sender.tab.id),
+            host => host.lifecycle.onReplaced.fire(889, sender.tab.id),
+            host => host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' })
+        ]) {
+            const host = worker(t, { autoReply: false });
+            host.show([unrelatedTab]);
+            if (basic) host.deliver({ ...plain(1), provider: 'microsoft-teams' }, { ...sender, url: 'https://teams.live.com/v2/' });
+            else host.deliver(packet(1));
+            await host.flush();
+            invalidate(host);
+            host.ports[0].onMessage.fire({ ok: true });
+            assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+        }
+    }
+});
+
+test('a missing script on the call tab does not turn that tab into a background meeting', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    assert.equal(await host.panel({ panel: 'read' }), null);
+    host.show([unrelatedTab]);
+    host.deliver(packet(2, openMic), { ...sender, documentId: 'different-document' });
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    assert.equal(host.sent.length, 1);
+});
+
+test('a late v1 event may reach the port but cannot replace the newer background status', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    const from = { ...sender, url: 'https://teams.live.com/v2/' };
+    host.deliver({ ...plain(2), provider: 'microsoft-teams' }, from);
+    assert.equal((await host.panel({ panel: 'read' })).mute, 'muted');
+    host.deliver({ ...plain(1, openMic), provider: 'microsoft-teams' }, from);
+    assert.deepEqual(host.sent.map(event => event.sequence), [2, 1]);
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    host.deliver({ ...plain(3, openMic), provider: 'microsoft-teams' }, from);
+    assert.equal((await host.panel({ panel: 'read' })).mute, 'unmuted');
+});
+
+test('no background status crosses an active tab change during the foreground read', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    host.show([unrelatedTab]);
+    let finish;
+    host.delay(new Promise(resolve => { finish = resolve; }));
+    const request = host.panel({ panel: 'read' });
+    await new Promise(setImmediate);
+    host.show([{ ...sender.tab, active: true }]);
+    finish(undefined);
+    assert.equal(await request, null);
+});
+
+test('background status distinguishes selectable rooms from basic calls and requires a known document', async t => {
+    for (const [provider, url, timed] of [
+        ['google-meet', meet, true],
+        ['yandex-telemost', 'https://telemost.yandex.ru/j/12345678', true],
+        ['kontur-talk', 'https://team.ktalk.ru/First', true],
+        ['microsoft-teams', 'https://teams.live.com/v2/', false],
+        ['zoom', 'https://zoom.us/wc/12345678/join', false]
+    ]) {
+        for (const documentId of [undefined, 'current']) {
+            const host = worker(t);
+            host.show([unrelatedTab]);
+            host.deliver({ ...(timed ? packet(1) : plain(1)), provider }, { ...sender, url, documentId });
+            await host.flush();
+            const result = await host.panel({ panel: 'read' });
+            assert.deepEqual(result, documentId ? {
+                background: true, phase: 'connected', provider, mute: 'muted',
+                delivered: true, selected: false, supportsSelection: timed
+            } : uncertainBackground, provider);
+        }
+    }
+});
+
 function popup(t, page, locale = 'en', send = request => page.host.panel(structuredClone(request))) {
     const contents = load('popup.html');
     const messages = JSON.parse(load('_locales/' + locale + '/messages.json'));
@@ -1629,6 +1770,103 @@ function popup(t, page, locale = 'en', send = request => page.host.panel(structu
     return { node: byID, requests, time, close: () => events.pagehide(),
         click: () => byID('action').click(), text: id => byID(id).textContent };
 }
+
+test('the background popup follows only delivered mic changes and clears its view after expiry in both languages', async t => {
+    for (const [locale, service, mic, unmuted, hint] of [
+        ['ru', 'Google Meet · В другой вкладке', 'Микрофон выключен', 'Микрофон включён', /Откройте вкладку звонка/],
+        ['en', 'Google Meet · In another tab', 'Microphone off', 'Microphone on', /Open the meeting tab/]
+    ]) {
+        const host = worker(t);
+        host.show([unrelatedTab]);
+        host.deliver(packet(1));
+        await host.flush();
+        const ui = popup(t, { host }, locale);
+        await settle({ host });
+        assert.equal(ui.text('service'), service);
+        assert.equal(ui.text('headline'), mic);
+        assert.match(ui.text('hint'), hint);
+        assert.equal(ui.node('connection').dataset.state, 'online');
+        assert.equal(ui.node('roster').hidden, true);
+        assert.equal(ui.node('activity').hidden, true);
+        assert.equal(ui.node('action').disabled, true);
+        assert.equal(ui.node('action').hidden, true);
+        ui.click();
+        assert.equal(ui.requests.length, 1);
+        host.deliver(packet(2, openMic));
+        ui.time.advance(1500);
+        await settle({ host });
+        assert.equal(ui.text('headline'), unmuted);
+        assert.equal(host.sent.length, 2);
+        assert.ok(host.calls.every(row => row.id === unrelatedTab.id && !row.body.select));
+        host.time.advance(10000);
+        ui.time.advance(1500);
+        await settle({ host });
+        assert.equal(ui.node('service').hidden, true);
+        assert.equal(ui.node('metrics').hidden, true);
+        assert.equal(ui.node('action').hidden, false);
+        assert.equal(ui.time.pending(), 0);
+        ui.close();
+    }
+});
+
+test('returning to the actual tab restores selection and switching away never reselects a meeting', async t => {
+    const page = tab(t);
+    await settle(page);
+    const { host } = page;
+    function switchToOtherTab() {
+        host.show([unrelatedTab]);
+        host.delay(Promise.resolve(undefined));
+    }
+    switchToOtherTab();
+    const ui = popup(t, page);
+    await settle(page);
+    assert.equal(ui.node('action').hidden, true);
+    host.show([{ ...sender.tab, active: true }]);
+    host.delay(null);
+    ui.time.advance(1500);
+    await settle(page);
+    assert.equal(ui.node('action').hidden, false);
+    assert.equal(ui.node('action').dataset.state, 'choose');
+    ui.click();
+    await settle(page);
+    assert.equal(host.sent.at(-1).pinned, true);
+    const sent = host.sent.length;
+    switchToOtherTab();
+    ui.time.advance(1500);
+    await settle(page);
+    assert.match(ui.text('hint'), /Meeting tab selected/);
+    assert.equal(ui.node('action').hidden, true);
+    ui.click();
+    assert.equal(host.sent.length, sent);
+    assert.equal(ui.requests.filter(r => r.select).length, 1);
+    ui.close();
+});
+
+test('the popup never suggests choosing a basic provider or shows a microphone in an ambiguous call', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    host.deliver({ ...plain(1), provider: 'microsoft-teams' }, { ...sender, url: 'https://teams.live.com/v2/' });
+    const ui = popup(t, { host });
+    await settle({ host });
+    assert.equal(ui.text('service'), 'Microsoft Teams · In another tab');
+    assert.match(ui.text('hint'), /microphone control/);
+    assert.equal(ui.node('action').hidden, true);
+    host.deliver(packet(1, openMic, session(2)), { ...sender, tab: { ...sender.tab, id: 922 } });
+    await host.flush();
+    ui.time.advance(1500);
+    await settle({ host });
+    assert.equal(ui.text('headline'), 'Several meetings detected');
+    assert.equal(ui.node('service').hidden, true);
+    assert.equal(ui.node('metrics').hidden, true);
+    assert.equal(ui.node('action').hidden, true);
+    host.ports[0].disconnect();
+    ui.time.advance(1500);
+    await settle({ host });
+    assert.equal(ui.text('headline'), 'Meeting status unconfirmed');
+    assert.equal(ui.node('action').disabled, true);
+    ui.close();
+    assert.equal(ui.time.pending(), 0);
+});
 
 test('the actual RU and EN popup selects the current page, follows mute and releases timers on close', async t => {
     for (const [locale, mic, selected, on] of [

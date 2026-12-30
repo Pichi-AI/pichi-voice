@@ -18,7 +18,8 @@
     let choice, timer, serial = 0, running = true;
 
     function display(state, checking, stale) {
-        const provider = names[state?.provider];
+        const background = state?.background === true;
+        const provider = background && !state.delivered ? null : names[state?.provider];
         const connected = !!provider && state.phase === 'connected' && ['muted', 'unmuted'].includes(state.mute);
         const lobby = !!provider && state.phase === 'lobby';
         const timed = provider === 'googleMeet' || provider === 'yandexTelemost' ||
@@ -27,9 +28,15 @@
         const selected = confirmed && state.selected;
         const status = connected ? state.mute : 'idle';
         const link = confirmed ? 'online' : checking ? 'pending' : 'offline';
-        const label = connected ? status : lobby ? 'lobbyTitle' : provider ? 'unclearTitle' : 'idleTitle';
+        let label = connected ? status : lobby ? 'lobbyTitle' : provider ? 'unclearTitle' : 'idleTitle';
         let hint;
-        if (stale) hint = 'staleHint';
+        if (background && !confirmed) {
+            const multiple = state.phase === 'multiple';
+            label = multiple ? 'backgroundMultipleTitle' : 'backgroundUnknownTitle';
+            hint = multiple ? 'backgroundMultipleHint' : 'backgroundUnknownHint';
+        } else if (background) {
+            hint = selected ? 'backgroundSelectedHint' : state.supportsSelection ? 'backgroundChooseHint' : 'basicHint';
+        } else if (stale) hint = 'staleHint';
         else if (!connected) hint = lobby ? 'lobbyHint' : provider ? 'unclearHint' : 'idleHint';
         else if (state.multiple) hint = 'multipleHint';
         else if (!confirmed) hint = checking ? 'checking' : 'offlineHint';
@@ -41,7 +48,7 @@
         element('status').dataset.state = status;
         element('glyph').setAttribute('d', symbols[status]);
         element('service').hidden = !provider;
-        element('service').textContent = provider ? text(provider) : '';
+        element('service').textContent = provider ? text(provider) + (background ? ' · ' + text('otherTab') : '') : '';
         const headline = text(label);
         if (element('headline').textContent !== headline) element('headline').textContent = headline;
         element('metrics').hidden = !connected;
@@ -55,11 +62,12 @@
         connection.dataset.state = link;
         if (connection.textContent !== text(link)) connection.textContent = text(link);
         element('hint').textContent = text(hint);
-        choice = timed && confirmed && !selected && !state.multiple && !stale ? state.selectable : null;
+        choice = !background && timed && confirmed && !selected && !state.multiple && !stale ? state.selectable : null;
         const action = selected ? 'selected' : choice ? 'choose' : provider ? 'retry' : 'check';
         button.dataset.state = action;
         button.textContent = text(action);
-        button.disabled = selected || checking;
+        button.hidden = background;
+        button.disabled = background || selected || checking;
     }
 
     // Never poll the page DOM from the panel. Read the isolated observer's
