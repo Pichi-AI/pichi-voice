@@ -540,6 +540,13 @@ final class DictionaryAudioLearningService {
     private func performUndo(_ receipt: SavedCorrection, isRevision: Bool) async throws -> Bool {
         while self.replacingSample == receipt.id, let work = self.task { await work.value }
         guard !receipt.ownership.ended else { return false }
+        // Another approval can renew the bare word, never this older event.
+        // An independent clip after a transfer has its own admission date.
+        if receipt.acousticEdit == nil, let word = self.wordOnlyCorrections[receipt.id],
+           word.receipt.ownership === receipt.ownership,
+           self.ownershipNow().timeIntervalSince(word.savedAt) >= Self.ownershipLifetime {
+            return false
+        }
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
@@ -628,13 +635,16 @@ final class DictionaryAudioLearningService {
         var entries = self.settings.customDictionaryEntries
         if let index = entries.firstIndex(where: { $0.id == id }) {
             let current = entries[index]
+            let now = self.ownershipNow()
             let ownsCurrent = self.createdEntries[id].map {
-                $0.entry == current && self.ownershipNow().timeIntervalSince($0.savedAt) < Self.ownershipLifetime
+                $0.entry == current && now.timeIntervalSince($0.savedAt) < Self.ownershipLifetime
             } ?? false
             if receipt.createdEntry, ownsCurrent,
                !remaining.contains(where: { $0.dictionaryEntryID == id }),
                !self.queue.contains(where: { $0.entry.id == id }),
-               !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == id }) {
+               !self.wordOnlyCorrections.values.contains(where: {
+                   $0.entry.id == id && now.timeIntervalSince($0.savedAt) < Self.ownershipLifetime
+               }) {
                 entries.remove(at: index)
                 self.createdEntries.removeValue(forKey: id)
                 self.editedEntries.removeValue(forKey: id)

@@ -416,6 +416,50 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }
 
+    func testExpiredApprovalCannotDeleteAWordAfterNewerConfirmationIsUndone() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        func confirm() throws -> Worker.SavedCorrection {
+            try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        }
+        let first = try confirm()
+        self.now.addTimeInterval(1)
+        _ = try confirm()
+        self.now.addTimeInterval(598)
+        let latest = try confirm()
+        let retired = try await self.worker.undoSavedCorrection(latest)
+        XCTAssertTrue(retired)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+        self.now.addTimeInterval(2)
+        let stale = try await self.worker.undoSavedCorrection(first)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+    }
+
+    func testNextBareWordCanBeUndoneAtExpiryWithoutAnUnrelatedSave() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        let first = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        self.now.addTimeInterval(599)
+        let current = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        XCTAssertNotEqual(first.id, current.id)
+        XCTAssertTrue(current.createdEntry)
+        XCTAssertTrue(current.entry.triggers.isEmpty)
+        self.now.addTimeInterval(1)
+        let reverted = try await self.worker.undoSavedCorrection(current)
+        XCTAssertTrue(reverted)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+
+    func testDuplicateRequestDoesNotReopenTheDeletionWindow() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        let request = UUID()
+        let first = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: request, isValid: { true }))
+        self.now.addTimeInterval(599)
+        let repeated = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: request, isValid: { true }))
+        self.now.addTimeInterval(1)
+        _ = try await self.worker.undoSavedCorrection(repeated)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+    }
+
     func testWordOnlyConfirmationCannotExtendDeletionOfAnEarlierSpelling() async throws {
         await Worker.prepareSpellingLookup()
         let first = try self.field("пиччи", "Pichi")
