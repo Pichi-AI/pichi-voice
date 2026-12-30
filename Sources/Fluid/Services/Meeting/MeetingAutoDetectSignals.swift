@@ -75,10 +75,13 @@ protocol MeetingProcessInputObserving: AnyObject {
 protocol AudioProcessActivityProviding: AnyObject {
     var inputEvents: (any MeetingProcessInputObserving)? { get }
     func snapshot() async -> AudioProcessActivitySnapshot
+    /// One replaceable wakeup. A released slot never supplies the result of the old read.
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?)
 }
 
 extension AudioProcessActivityProviding {
     var inputEvents: (any MeetingProcessInputObserving)? { nil }
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) { wake?() }
 }
 
 nonisolated struct AudioProcessDescriptor: Equatable {
@@ -890,6 +893,10 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private let timeout: Duration
     private let timing: (@MainActor (String, Double) -> Void)?
     private var inFlight = false
+    private var retry: (@MainActor () -> Void)?
+    private var busyReads = 0
+    private var lastDelayReport: ContinuousClock.Instant?
+    private let reportDelay: @MainActor (String) -> Void
     private static let unknown = AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
 
     init(
@@ -897,6 +904,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
         resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)? = nil,
         timeout: Duration = .milliseconds(250),
+        reportDelay: @escaping @MainActor (String) -> Void = { DebugLogger.shared.warning($0, source: "MeetingAutoDetector") },
         timing: (@MainActor (String, Double) -> Void)? = nil
     ) {
         self.readOwners = readOwners
@@ -904,15 +912,22 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         self.resolveOwners = resolveOwners
         self.timeout = timeout
         self.timing = timing
+        self.reportDelay = reportDelay
+    }
+
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) {
+        if self.inFlight { self.retry = wake } else { wake?() }
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
         guard !Task.isCancelled else { return Self.unknown }
         guard !self.inFlight else {
+            self.busyReads += 1
             self.timing?("total.busy", 0)
             return Self.unknown
         }
         self.inFlight = true
+        self.busyReads = 0
         let request = Read(timeout: self.timeout, timing: self.timing)
         // A synchronous macOS query cannot be interrupted. Release only the caller
         // on expiry. Keep the single slot until the native work really drains.
@@ -926,8 +941,16 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 Task {
                     let value = await self.read(request)
                     self.inFlight = false
+                    let wake = self.retry
+                    self.retry = nil
                     timer.cancel()
                     request.finish(value)
+                    if let detail = request.delay, !request.cancelled.withLock({ $0 }),
+                       self.lastDelayReport.map({ $0.duration(to: .now) >= .seconds(30) }) ?? true {
+                        self.lastDelayReport = .now
+                        self.reportDelay("audio-read-delayed " + detail + " busy=" + String(self.busyReads))
+                    }
+                    wake?()
                 }
             }
         } onCancel: {
@@ -979,6 +1002,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         var waiter: CheckedContinuation<AudioProcessActivitySnapshot, Never>?
         private let timing: (@MainActor (String, Double) -> Void)?
         private var stage = "owners"
+        private(set) var delay: String?
 
         init(timeout: Duration, timing: (@MainActor (String, Double) -> Void)?) {
             self.deadline = self.start.advanced(by: timeout)
@@ -1021,6 +1045,14 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 }
             }
             let resumed = ContinuousClock.now
+            if resumed >= deadline {
+                // Constant stage names and durations only. Never log applications, PIDs,
+                // device names, call links or microphone state.
+                let queue = Int(Self.milliseconds(queued, sample.0))
+                let work = Int(Self.milliseconds(sample.0, sample.2))
+                let resume = Int(Self.milliseconds(sample.2, resumed))
+                self.delay = "stage=\(name) queue_ms=\(queue) work_ms=\(work) resume_ms=\(resume)"
+            }
             self.timing?(name + ".queue", Self.milliseconds(queued, sample.0))
             self.timing?(name + ".work", Self.milliseconds(sample.0, sample.2))
             self.timing?(name + ".resume", Self.milliseconds(sample.2, resumed))

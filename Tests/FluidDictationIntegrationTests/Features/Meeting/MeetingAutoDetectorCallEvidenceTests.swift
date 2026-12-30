@@ -53,6 +53,14 @@ private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
     var reading: AudioProcessActivitySnapshot?
     var snapshots = 0
     var duringRead: (() -> Void)?
+    var waitForDrain = false
+    var recovery: (@MainActor () -> Void)?
+    var requests = 0
+
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) {
+        if wake != nil { self.requests += 1 }
+        if self.waitForDrain { self.recovery = wake } else { wake?() }
+    }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
         snapshots += 1
@@ -625,6 +633,61 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         {"version":1,"provider":"\(provider)","session":"\(session)","sequence":\(sequence),"phase":"\(phase)",
          "mute":"\(state)","sharing":"unknown","participants":null,"activeSpeakers":null}
         """.utf8)
+    }
+
+    func testRecoveryRechecksTheCurrentRoomAndNeverReusesOldApproval() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        let first = UUID(), next = UUID()
+        source.receive(8, data: page(first, 1))
+        await h.detector.pollTick()
+        let retired = try XCTUnwrap(h.audioProcessActivity.recovery)
+        source.receive(8, data: page(first, 2, "ended"))
+        source.receive(8, data: page(next, 1))
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(h.audioProcessActivity.recovery)
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        var wakes = 0
+        h.detector.onDetectionWakeup = { wakes += 1 }
+        retired()
+        XCTAssertEqual(wakes, 0)
+        current()
+        XCTAssertEqual(wakes, 1)
+        XCTAssertTrue(h.prompts.isEmpty, "A free slot does not prove audio ownership")
+        h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, next)
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNil(h.audioProcessActivity.recovery)
+        XCTAssertNil(h.detector.resolvedTarget(for: try XCTUnwrap(h.prompts.first).episodeID))
+    }
+
+    func testRepeatedUnavailableReadsDoNotCreateARetryLoopOrSurviveStop() async throws {
+        let h = DetectorHarness()
+        _ = prepare(h)
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        for _ in 0..<25 { await h.detector.pollTick() }
+        XCTAssertEqual(h.audioProcessActivity.requests, 1)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        await h.detector.pollTick()
+        let retired = try XCTUnwrap(h.audioProcessActivity.recovery)
+        XCTAssertEqual(h.audioProcessActivity.requests, 2)
+        h.detector.stop()
+        XCTAssertNil(h.audioProcessActivity.recovery)
+        var late = 0
+        h.detector.onDetectionWakeup = { late += 1 }
+        retired()
+        XCTAssertEqual(late, 0)
     }
 
     func testBackgroundPagePlusVerifiedInputOffersOnlySetupEvenAfterUnmute() async throws {

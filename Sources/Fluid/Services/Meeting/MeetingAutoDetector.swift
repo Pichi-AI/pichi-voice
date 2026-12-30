@@ -209,6 +209,7 @@ final class MeetingAutoDetector {
     private var titleEnrichmentInFlight: Set<Int32> = []
     private var lastHealth: Health?
     private var audioQueryUnknown = false
+    private var recoveryRevision: UInt64?
     private var lastEndWatchStatus: String?
     private var inputListening = false
     private var disarmed = false
@@ -350,6 +351,7 @@ final class MeetingAutoDetector {
     }
 
     private func stopInputListener() {
+        self.cancelAudioRecovery()
         self.pageSignals?.stop()
         self.pageSignals = nil
         self.observePendingJoin(nil)
@@ -380,6 +382,27 @@ final class MeetingAutoDetector {
                 self.wakeForInput()
             }
         }
+    }
+
+    /// One retry per input change or failure episode. The ordinary two-second
+    /// tick remains the backstop for persistent failures. A wakeup is never proof.
+    private func requestAudioRecovery() {
+        let revision = self.inputRevision
+        guard self.inputListening, self.recoveryRevision != revision else { return }
+        self.recoveryRevision = revision
+        let generation = self.runGeneration
+        self.audioProcessActivity.retryWhenAvailable { [weak self] in
+            guard let self, self.inputListening, !self.disarmed, self.audioQueryUnknown,
+                  self.runGeneration == generation, self.inputRevision == revision,
+                  self.recoveryRevision == revision else { return }
+            self.wakeForInput()
+        }
+    }
+
+    private func cancelAudioRecovery() {
+        guard self.recoveryRevision != nil else { return }
+        self.recoveryRevision = nil
+        self.audioProcessActivity.retryWhenAvailable(nil)
     }
 
     private func wakeForInput() {
@@ -855,6 +878,7 @@ final class MeetingAutoDetector {
                 DebugLogger.shared.warning("audio-query-unavailable native confirmation paused", source: "MeetingAutoDetector")
             }
             self.audioQueryUnknown = true
+            self.requestAudioRecovery()
             for (pid, incarnation) in incarnations where self.records[pid]?.incarnation == incarnation {
                 self.records[pid]?.processAudioInactiveAt = nil
                 if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
@@ -862,6 +886,7 @@ final class MeetingAutoDetector {
             return
         }
         if self.audioQueryUnknown {
+            self.cancelAudioRecovery()
             DebugLogger.shared.info("audio-query-recovered native activity reconciliation resumed", source: "MeetingAutoDetector")
         }
         self.audioQueryUnknown = false
