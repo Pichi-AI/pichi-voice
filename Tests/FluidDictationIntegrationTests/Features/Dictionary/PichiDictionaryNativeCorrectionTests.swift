@@ -448,6 +448,9 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                     window.isReleasedWhenClosed = false
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                     window.contentView = host
+                    // Do not make the nonactivating, off-screen test panel key.
+                    // SwiftUI can suspend display of a window that was never ordered.
+                    window.orderBack(nil)
                     defer { window.contentView = nil; window.close() }
                     for _ in 0..<3 {
                         host.layoutSubtreeIfNeeded()
