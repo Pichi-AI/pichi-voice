@@ -79,27 +79,7 @@ final class MobileLinkScreenTests: XCTestCase {
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
         // The guest store offers a preview only when there are more rows than fit on it.
-        for index in 1...16 {
-            let start = Date(timeIntervalSince1970: 1_700_000_000 - Double(index))
-            var row = MeetingSession(
-                configuration: fixture.configuration,
-                startedAt: start,
-                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
-            )
-            row.audioTracks = [MeetingAudioTrack(
-                id: UUID(),
-                kind: .microphone,
-                sourceIdentifier: "synthetic-kiosk-input",
-                sourceDisplayName: "Synthetic input",
-                format: nil,
-                timebase: row.timebase,
-                health: .waiting,
-                chunks: []
-            )]
-            row.state = .completed
-            row.endedAt = start.addingTimeInterval(1)
-            try await fixture.store.create(row)
-        }
+        for index in 1...16 { _ = try await saveCompletedRecording(index, in: fixture) }
         try await saveUnfinishedRecording(in: fixture.store)
         let gate = AsyncStream.makeStream(of: Void.self)
         defer { gate.continuation.finish() }
@@ -125,15 +105,55 @@ final class MobileLinkScreenTests: XCTestCase {
         #endif
     }
 
+    #if targetEnvironment(simulator)
+    private func saveCompletedRecording(_ index: Int, in fixture: MobileKioskRecordingTests.Fixture) async throws -> MeetingSessionID {
+        let start = Date(timeIntervalSince1970: 1_700_000_000 - Double(index))
+        var row = MeetingSession(
+            configuration: fixture.configuration,
+            startedAt: start,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+        row.audioTracks = [MeetingAudioTrack(
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "synthetic-kiosk-input",
+            sourceDisplayName: "Synthetic input",
+            format: nil,
+            timebase: row.timebase,
+            health: .waiting,
+            chunks: []
+        )]
+        row.state = .completed
+        row.endedAt = start.addingTimeInterval(1)
+        try await fixture.store.create(row)
+        return row.id
+    }
+    #endif
+
     func testDeletionBehindALinkStillInvalidatesTheBlockedCatalogOnReturn() async throws {
+        try await self.checkDeletionBehindLink(active: true)
+    }
+
+    func testDeletingAnOlderRecordingBehindALinkRefreshesTheListWithoutAStateChange() async throws {
+        try await self.checkDeletionBehindLink(active: false)
+    }
+
+    private func checkDeletionBehindLink(active: Bool) async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
-        try await saveUnfinishedRecording(in: fixture.store)
-        await fixture.coordinator.ensureRestored()
-        let deleted = try XCTUnwrap(fixture.coordinator.activeSession?.id)
+        let deleted: MeetingSessionID
+        if active {
+            try await saveUnfinishedRecording(in: fixture.store)
+            await fixture.coordinator.ensureRestored()
+            deleted = try XCTUnwrap(fixture.coordinator.activeSession?.id)
+        } else {
+            deleted = try await saveCompletedRecording(1, in: fixture)
+            await fixture.coordinator.ensureRestored()
+            XCTAssertEqual(fixture.coordinator.state, .idle)
+        }
         let gate = AsyncStream.makeStream(of: Void.self)
         defer { gate.continuation.finish() }
         let store = CountingStore(inner: fixture.store, firstCatalog: gate.stream)
@@ -144,8 +164,14 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The old catalog is waiting to return") { await store.lastRead?.id == deleted }
         model.answersLink = true
         try await until("The link covers the mounted list") { model.shown }
+        let revision = fixture.coordinator.retentionSweepRevision
         try await fixture.coordinator.deleteSession(id: deleted)
-        try await until("The covered window observes the deletion") { model.shownState == .idle }
+        XCTAssertNotEqual(fixture.coordinator.retentionSweepRevision, revision)
+        if active {
+            try await until("The covered window observes the deletion") { model.shownState == .idle }
+        } else {
+            XCTAssertEqual(fixture.coordinator.state, .idle)
+        }
         model.answersLink = false
         try await until("The list is visible again") { !model.shown }
         gate.continuation.finish()

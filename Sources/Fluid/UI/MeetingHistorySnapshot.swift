@@ -35,6 +35,15 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     // coordinator's state. Share only a counter, never rows or tasks, between windows.
     private static var editRevision = 0
     private var readingEditRevision = 0
+
+    /// A write can also finish after another visit has joined the current read.
+    /// Retry once for all edits since that read began, including during recovery.
+    private func canPublishRead() -> Bool {
+        if self.recent != nil, !self.hasLoaded, self.readingEditRevision != Self.editRevision {
+            self.refreshRequested = true
+        }
+        return !self.refreshRequested
+    }
     private let profile = PrivateProfileStorage.current
     private let now: () -> Date
     private let pause: @Sendable (Duration) async throws -> Void
@@ -458,7 +467,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                         let page = try? await recent()
                         guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile),
                               PrivateProfileStorage.acceptsNewWork else { break }
-                        guard !self.refreshRequested else { continue }
+                        guard self.canPublishRead() else { continue }
                         if let page, !page.isEmpty, !self.hasLoaded, self.saved.isEmpty {
                             // Only the complete load can dismiss an open route, report no
                             // search result or mark the library fresh.
@@ -466,14 +475,15 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                             self.readOpened()
                             await Task.yield()
                             guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
+                            guard self.canPublishRead() else { continue }
                         }
                     }
                     let sessions = try await self.load()
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
-                    guard !self.refreshRequested else { continue }
+                    guard self.canPublishRead() else { continue }
                     let shown = await self.withKeptTranscripts(self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed })
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
-                    guard !self.refreshRequested else { continue }
+                    guard self.canPublishRead() else { continue }
                     if let row = self.openedRow, !sessions.contains(row) { self.openedRow = nil }
                     self.saved = shown
                     self.loadedAt = startedAt
@@ -484,7 +494,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                     self.readOpened()
                 } catch {
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
-                    guard !self.refreshRequested else { continue }
+                    guard self.canPublishRead() else { continue }
                     self.errorMessage = AppLocalization.text("Meeting history could not be loaded.")
                     self.hasLoaded = true
                 }
