@@ -139,8 +139,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост", "Контур.Толк"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост", "Контур.Толк"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост", "Контур.Толк", "МТС Линк"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
@@ -204,7 +204,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost", "kontur-talk"])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost", "kontur-talk", "mts-link"])
         for registration in builtIn.registrations {
             XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
         }
@@ -239,6 +239,12 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
                 "https://team.ktalk.ru/room",
                 [button("Покинуть комнату"), microphone],
                 [[button("Присоединиться"), microphone], [button("Присоединиться"), button("Покинуть комнату"), microphone], [button("Покинуть комнату")]]
+            ),
+            (
+                "mts-link",
+                "https://my.mts-link.ru/room",
+                [button("Покинуть встречу"), button("Завершить встречу"), microphone],
+                [[button("Завершить встречу"), microphone], [button("Присоединиться к встрече"), button("Завершить встречу"), microphone], [button("Проверить звук"), button("Покинуть встречу"), microphone]]
             ),
             // calls end
         ]
