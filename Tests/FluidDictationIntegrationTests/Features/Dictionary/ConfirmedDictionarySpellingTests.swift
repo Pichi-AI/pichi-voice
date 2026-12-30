@@ -574,6 +574,7 @@ extension ConfirmedDictionarySpellingTests {
             focalSampleRange: 1..<3,
             samples: [0, 0.25, -0.25])
         var visited = false
+        var persisted = false
         XCTAssertTrue(self.worker.enqueue(entry: entry,
             evidenceID: request,
             acousticEdit: edit,
@@ -581,6 +582,13 @@ extension ConfirmedDictionarySpellingTests {
             publishTarget: {
                 // The UI can reverse the correction while the admission still owns the disk write.
                 visited = true
+                // A stale range must not occupy the slot for the real retraction.
+                let other = Worker.HistoryEdit(entryID: rowID,
+                    original: NSRange(location: 0, length: 4),
+                    approvalID: approval,
+                    requestID: nil,
+                    history: self.history)
+                self.worker.enqueueRetraction(other) { XCTFail("A neighbour cannot retract this approval") }
                 XCTAssertTrue(self.history.applyWordCorrection(entryID: rowID,
                     expectedText: "Open Pichhii",
                     range: range,
@@ -588,13 +596,53 @@ extension ConfirmedDictionarySpellingTests {
                     profile: profile,
                     isOriginal: true))
                 self.service.retractReplacedApproval(previous: approved, range: range, profile: profile)
+                self.worker.enqueueRetraction(edit) { XCTFail("Do not retract the same approval twice") }
                 return .unchanged
             },
+            didPersist: { _ in persisted = true },
             prepare: { evidence }))
         _ = try await self.samples()
         await self.worker.finishHistoryEdits()
         let kept = try await self.samples()
         XCTAssertTrue(visited)
+        XCTAssertTrue(persisted)
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testPublicationFailureHasNoAcousticApprovalToRetract() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        self.settings.customDictionaryEntries = [entry]
+        let row = self.add("Open Zarbina")
+        let request = UUID()
+        let edit = Worker.HistoryEdit(entryID: row,
+            original: NSRange(location: 5, length: 7),
+            approvalID: UUID(),
+            requestID: request,
+            history: self.history)
+        let evidence = DictionaryLearningAudioEvidence(recordingID: row,
+            modelKey: "synthetic",
+            observedText: "Zarbina",
+            sourceWordRange: 1..<2,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.25, -0.25])
+        var visited = false
+        XCTAssertTrue(self.worker.enqueue(entry: entry,
+            evidenceID: request,
+            acousticEdit: edit,
+            isValid: { true },
+            publishTarget: {
+                visited = true
+                self.worker.enqueueRetraction(edit) { XCTFail("A rejected save cannot own an acoustic receipt") }
+                return .rejected
+            },
+            didPersist: { _ in XCTFail("The target was rejected") },
+            prepare: { evidence }))
+        let kept = try await self.samples()
+        await self.worker.finishHistoryEdits()
+        XCTAssertTrue(visited)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(edit))
         XCTAssertTrue(kept.isEmpty)
         XCTAssertEqual(self.worker.dictionaryEntries, [entry])
     }
