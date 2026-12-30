@@ -169,6 +169,10 @@ final class MeetingAutoDetector {
         var browserMicResumedAfterRelease = false
         var browserMicUnknown = false
         var browserCallEvidenceKey: String?
+        /// Chrome can release its input on mute. The watch outlives the discovery
+        /// episode and a page heartbeat, including when both are silent for minutes.
+        var needsBrowserEndProof = false
+        var watchedPage: MeetingBrowserSignal.Room?
         var browserCallEndedAt: Date?
         var asked = false
         /// The user waved the question away. It stays away for the rest of this recording.
@@ -645,11 +649,9 @@ final class MeetingAutoDetector {
         let replacement: Bool
         if case let .connected(next) = evidence { replacement = next.key != record.windowEvidenceKey }
         else { replacement = false }
-        if bound, let key = record.windowEvidenceKey, replacement || source?.ended(key, pid: pid) == true {
-            // A new document invalidates the old setup offer, not a recording.
-            // Only a positive post-call state can arm the end confirmation.
-            let ended = source?.ended(key, pid: pid) == true
-            if ended { self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
+        let ended = record.pageRoom.map { source?.ended($0, pid: pid) == true } ?? false
+        if bound, let key = record.windowEvidenceKey, replacement || ended {
+            // Retire the offer. The recording checks its own page identity independently.
             let episodeKey = "pid:\(pid)|\(key)"
             if let episode = self.episodesByKey.removeValue(forKey: episodeKey), !episode.consumed {
                 self.onEpisodeInvalidated?(episode.id)
@@ -1442,7 +1444,20 @@ final class MeetingAutoDetector {
               watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
         else { return }
         let joinedReplacementCall = state == .inCall && watched.browserCallEvidenceKey != key
-        if state == .inCall,
+        if watched.needsBrowserEndProof, let previous = watched.browserCallEvidenceKey, previous != key {
+            // Releasing and reacquiring the browser input does not identify a room.
+            // A post-call screen may be the first readable AX result after a page-only join.
+            guard state != .unknown, key.hasPrefix("url:"), let page = watched.watchedPage,
+                  page.matches(document: "https://" + String(key.dropFirst(4))) == true else {
+                if state == .inCall {
+                    watched.browserCallEndedAt = nil
+                    watched.watchedPage = nil
+                    self.watchedRecording = watched
+                }
+                return
+            }
+            watched.browserCallEvidenceKey = key
+        } else if state == .inCall,
            watched.browserCallEvidenceKey == nil || watched.browserCallEndedAt != nil || watched.browserMicReleasedAt != nil || watched.browserMicResumedAfterRelease
         {
             watched.browserCallEvidenceKey = key
@@ -1693,6 +1708,7 @@ final class MeetingAutoDetector {
             sawProcessAudio: record?.processAudioWasActive == true,
             browserCallEvidenceKey: record?.windowEvidenceKey
         )
+        if let record { self.observeChromeEnd(record, at: self.clock.now()) }
         self.lastEndWatchStatus = nil
         DebugLogger.shared.log("end-of-meeting-watch-started path=prompt bundle=\(episode.bundleIdentifier)", source: "MeetingAutoDetector")
     }
@@ -1755,6 +1771,7 @@ final class MeetingAutoDetector {
             self.lastEndWatchStatus = nil
         }
         DebugLogger.shared.log("end-of-meeting-watch-started bundle=\(application.bundleIdentifier)", source: "MeetingAutoDetector")
+        self.observeChromeEnd(record, at: self.clock.now())
         self.reportRecordingCommunicationModule()
     }
 
@@ -1938,9 +1955,44 @@ final class MeetingAutoDetector {
         }
     }
 
-    /// Asks "Meeting ended?" once the app behind our recording looks done: it quit, it let go of
-    /// its audio, or its meeting window has been gone for a while. It only ever asks.
+    /// An expired page is neither an end nor permission to follow a different tab.
+    /// Retain only the identity of a connected page that belongs to this recording.
+    private func observeChromeEnd(_ record: CandidateRecord, at now: Date) {
+        guard var watched = self.watchedRecording, watched.bundleIdentifier == "com.google.Chrome",
+              watched.pid == record.pid, watched.incarnation == record.incarnation else { return }
+        if record.conflictedPage != nil || (record.communicationModuleID == "google-meet" && record.communicationCallState == .inCall) {
+            watched.needsBrowserEndProof = true
+        }
+        switch self.pageSignals?.evidence(for: record.pid) ?? .absent {
+        case .connected(let signal):
+            watched.needsBrowserEndProof = true
+            watched.browserCallEndedAt = nil
+            if watched.browserCallEvidenceKey == nil, record.hasLiveWindow, record.windowEvidenceKey == signal.key {
+                watched.browserCallEvidenceKey = signal.key
+            }
+            let key = watched.browserCallEvidenceKey ?? ""
+            let samePage = key == signal.key && (watched.watchedPage == nil || watched.watchedPage == signal.room)
+            let sameRoom = key.hasPrefix("url:") && signal.room.matches(document: "https://" + String(key.dropFirst(4))) == true
+            // A competing document cancels the countdown. Do not let its departure
+            // revive the old page's cached end or attach its own end by PID alone.
+            watched.watchedPage = samePage || sameRoom ? signal.room : nil
+        case .ambiguous:
+            watched.needsBrowserEndProof = true
+            watched.browserCallEndedAt = nil
+            watched.watchedPage = nil
+        case .absent:
+            if let page = watched.watchedPage, self.pageSignals?.ended(page, pid: record.pid) == true,
+               watched.browserCallEndedAt == nil {
+                watched.browserCallEndedAt = now
+            }
+        }
+        self.watchedRecording = watched
+    }
+
+    /// The question starts a countdown. Loss of a Chrome page, focus or microphone
+    /// must not authorize stopping a recording of a known room.
     private func evaluateEndOfMeeting(at now: Date) {
+        if let pid = self.watchedRecording?.pid, let record = self.records[pid] { self.observeChromeEnd(record, at: now) }
         guard var watched = self.watchedRecording, !watched.silenced else { return }
         if watched.tier == .nativeTier1, !self.isStillRunning(watched) {
             self.follow(&watched, to: self.records.values.filter {
@@ -1963,10 +2015,9 @@ final class MeetingAutoDetector {
             }
             if let ended = record.explicitCallEndedAt { moments.append(ended.addingTimeInterval(Self.browserPostCallGraceSeconds)) }
             if record.tier == .browserTier2 {
-                // We only ever read the front tab, so a meeting tab that is no longer in front says
-                // nothing: the call may be running behind another tab. The microphone decides.
+                // Keep the upstream audio fallback for browsers without a page identity.
                 audioUnknown = watched.browserMicUnknown
-                if let releasedAt = watched.browserMicReleasedAt {
+                if !watched.needsBrowserEndProof, let releasedAt = watched.browserMicReleasedAt {
                     moments.append(releasedAt.addingTimeInterval(Self.endSignalGraceSeconds))
                 }
                 if let endedAt = watched.browserCallEndedAt {

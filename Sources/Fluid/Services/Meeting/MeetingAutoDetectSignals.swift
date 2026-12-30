@@ -338,7 +338,7 @@ nonisolated struct MeetingBrowserSignal: Decodable, Equatable {
     var key: String { "page:" + self.session.uuidString }
 
     /// A short-lived comparison key. No URL, controls, or roster are kept by the episode.
-    nonisolated struct Room {
+    nonisolated struct Room: Equatable {
         let session: UUID
         let provider: String
         let tag: String?
@@ -357,7 +357,7 @@ protocol MeetingBrowserSignalListening: AnyObject {
     func stop()
     func forget(_ pid: Int32)
     func evidence(for pid: Int32) -> MeetingBrowserEvidence
-    func ended(_ key: String, pid: Int32) -> Bool
+    func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool
     func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool?
 }
 

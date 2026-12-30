@@ -44,6 +44,12 @@ One `MeetingCallObservationService` schedules discovery and active mute observat
 
 Discovery is bounded and cached. Control geometry follows movement and resizing without fixed screen coordinates or user calibration. Zoom can use its rendered self-audio status even when its toolbar is hidden; a small owned HUD provides temporary-unmute evidence. The existing utility polling cadence remains bounded. Microphone icon fallback samples only a 48 by 48 crop, classified locally at 24 by 24. No OCR, image persistence, image upload or inference model is used. Chrome's native AX role is read through the bounded reader; full screen-reader mode is not enabled.
 
+## Chrome call end and recording
+
+Chrome can release its microphone during mute. Once the recording has observed a connected extension page, a Google Meet call in its window or conflicting pages, microphone release alone cannot start the automatic stop countdown. This also applies to a manual recording. A tab switch, removal, freeze or missing heartbeat is inconclusive. If no positive end arrives, use Stop in Pichi.
+
+The recording checks its own page identity even after the discovery prompt expires. A verified matching room can also report an exit through Accessibility. A new or competing connected page cancels a pending countdown. Sharing a browser process does not transfer the right to end the recording. The existing grace after the browser itself quits and the audio fallback for other browsers remain in effect.
+
 ## Identifying speakers from call tiles on Mac
 
 **Use names from call tiles** is off by default. It is available with **Sync microphone with call**. The recording freezes both preferences at admission. Switching off automatic detection does not prevent manual recording. In-room, memory-only, voice-masked, PII-redacted and speaker-label-disabled recordings do not start the tile reader. An observer for microphone control can still run without reading names.
