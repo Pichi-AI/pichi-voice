@@ -201,14 +201,14 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet"])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost"])
         for registration in builtIn.registrations {
             XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
         }
     }
 
     func testBuiltInCallsAreFoundOnlyInChrome() throws {
-        let calls = [("google-meet", "https://meet.google.com/abc-defg-hij")]
+        let calls = [("google-meet", "https://meet.google.com/abc-defg-hij"), ("yandex-telemost", "https://telemost.yandex.ru/j/12345678901234")]
         for (module, document) in calls {
             for (bundle, isFound) in [("com.google.Chrome", true), ("com.apple.Safari", false), ("com.microsoft.edgemac", false)] {
                 let window = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: bundle), page = Fixture.page(window, document: document)
