@@ -96075,6 +96075,23 @@
         }
       }
     },
+    "When you share your screen or a window, the video includes it too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you share your screen or a window, the video includes it too."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда вы показываете экран или окно, в видео попадает и оно."
+          }
+        }
+      }
+    },
     "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.": {
       "extractionState": "manual",
       "localizations": {

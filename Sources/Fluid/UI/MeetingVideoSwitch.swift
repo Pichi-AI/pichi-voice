@@ -66,7 +66,7 @@ enum MeetingCallVideoText {
         AppLocalization.format(
             "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
             self.applications
-        )
+        ) + " " + AppLocalization.text("When you share your screen or a window, the video includes it too.")
     }
 
     /// No application means the sound of the whole computer.
