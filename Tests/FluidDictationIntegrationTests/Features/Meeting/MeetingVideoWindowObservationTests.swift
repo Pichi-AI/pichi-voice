@@ -288,6 +288,39 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         observation.stop()
     }
 
+    func testATeamsCallIsRecordedThroughSharingAWindowAndTheScreen() async throws {
+        let teams = "com.microsoft.teams2", title = "Sharing Indicator", area = CGRect(x: 361, y: 95, width: 1086, height: 750)
+        func leave(_ role: String) -> CommunicationControlSnapshot { .init(role: role, identifier: "hangup-button", labels: ["Выйти"]) }
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.owners = [Fixture.owner(teams, 42)]
+        world.controls = [.init(role: "AXButton", identifier: "prejoin-join-button", labels: ["Присоединиться"])]
+        let (observation, changes) = try self.observe(world, service, modules: MeetingCommunicationModuleHost.snapshot)
+        await self.run(service, from: 0, through: 4)
+        XCTAssertEqual(changes.values, [])
+
+        world.controls = [leave("AXButton")]
+        await self.run(service, from: 6, through: 6)
+        let call = MeetingVideoWindowStatus.source(.window(.init(windowID: 7, processID: 42, bundleIdentifier: teams)))
+        XCTAssertEqual(changes.values, [call])
+        world.controls = []
+        await self.run(service, from: 8, through: 30)
+        XCTAssertEqual(changes.values, [call], "The choice of what to share hides the button")
+
+        world.controls = [leave("AXPopUpButton")]
+        world.share([Fixture.frame(area, title: title, layer: 0), Fixture.sharedRow(area)])
+        await self.run(service, from: 32, through: 44)
+        world.share([Fixture.frame(title: title)])
+        await self.run(service, from: 46, through: 58)
+        let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: teams))
+        XCTAssertEqual(changes.values, [call, .shared(.window(Fixture.shared)), .shared(display)])
+
+        world.isOnScreen = true
+        await self.run(service, from: 60, through: 60)
+        XCTAssertEqual(changes.values.last, call, "The frame outlives the sharing")
+        XCTAssertEqual(changes.values.count, 4)
+        observation.stop()
+    }
+
     func testAModuleWithoutAFrameTitleNeverAsksAboutSharing() async throws {
         let world = VideoWindowTestWorld(), service = self.service()
         world.show(["Leave"])
@@ -635,10 +668,13 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     private func observe(
         _ world: VideoWindowTestWorld,
         _ service: MeetingCallObservationService,
-        application: MeetingApplicationIdentity? = nil
+        application: MeetingApplicationIdentity? = nil,
+        modules: MeetingCommunicationModuleSnapshot? = nil
     ) throws -> (MeetingVideoWindowObservation, VideoWindowTestChanges) {
         let changes = VideoWindowTestChanges()
-        let observation = try MeetingVideoWindowObservation(service: service, application: application, sources: world.sources()) { changes.values.append($0) }
+        var sources = try world.sources()
+        if let modules { sources.modules = modules }
+        let observation = MeetingVideoWindowObservation(service: service, application: application, sources: sources) { changes.values.append($0) }
         observation.start()
         return (observation, changes)
     }
@@ -689,6 +725,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     private struct State {
         var owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.calls, 42)]
         var buttons: [Int32: [String]?] = [42: []]
+        var controls: [CommunicationControlSnapshot]?
         var windowExists: Bool? = true
         var sharingFrameTitle: String?
         var isOnScreen: Bool? = true
@@ -717,6 +754,11 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     var owners: [MeetingProcessOwner] {
         get { self.lock.withLock { self.state.owners } }
         set { self.lock.withLock { self.state.owners = newValue } }
+    }
+    /// Replaces the buttons of every program.
+    var controls: [CommunicationControlSnapshot]? {
+        get { self.lock.withLock { self.state.controls } }
+        set { self.lock.withLock { self.state.controls = newValue } }
     }
     var windowExists: Bool? {
         get { self.lock.withLock { self.state.windowExists } }
@@ -823,7 +865,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             let omitsWindow = self.state.accessibilityOmitsHiddenWindow && self.state.isOnScreen != true
             return (self.state.buttons[processID] ?? nil, omitsWindow, self.state.onRequest)
         }
-        let windowID = self.windowID, windowTitle = self.windowTitle
+        let windowID = self.windowID, windowTitle = self.windowTitle, controls = self.controls
         let rows = labels.map { labels -> [MeetingCommunicationObservation] in
             if omitsWindow { return [] }
             let snapshot = CommunicationObservationSnapshot(
@@ -831,7 +873,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
                 processID: processID,
                 windowID: windowID,
                 windowTitle: windowTitle,
-                controls: labels.map { .init(role: "AXButton", labels: [$0]) }
+                controls: controls ?? labels.map { .init(role: "AXButton", labels: [$0]) }
             )
             return modules.resolve(snapshot).map { [.init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: 0)] } ?? []
         }

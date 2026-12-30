@@ -37,6 +37,7 @@ nonisolated enum TeamsCommunicationModule {
         )
         do {
             return .init(module: try TeamsSurfaces(enterprise: enterprise, consumer: consumer, native: native),
+                allowsCallWindowVideo: true, sharingFrameTitle: "Sharing Indicator",
                 allowsLegacyURLDetection: true, nativeControlDepth: 16, readsNativeDOMIdentifiers: true, legacyWindowMatcher: { _ in true })
         } catch { return nil }
     }

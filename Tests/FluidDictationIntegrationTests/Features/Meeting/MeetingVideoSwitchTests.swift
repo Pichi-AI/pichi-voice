@@ -148,7 +148,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
             "Tell the participants about the video recording.",
             "The call window is found only in apps, not in a browser: %@. Choose another source in Video.",
             "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
-            "When you share your screen or a window, the video includes it too.",
+            "When you share your screen or a window in %@, the video includes it too.",
             "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected.",
             "Applies to the next recording of a source you choose. The automatic call window has its own quality.",
         ] {
@@ -186,7 +186,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
         XCTAssertEqual(label(microphoneOff: true), off)
         XCTAssertEqual(label(application: "us.zoom.xos"), on)
         XCTAssertEqual(label(application: "com.google.Chrome"), choose)
-        XCTAssertEqual(label(application: "com.microsoft.teams2"), choose)
+        XCTAssertEqual(label(application: "com.microsoft.teams2"), on)
         settings.meetingPIIRedactionEnabled = true
         XCTAssertEqual(label(), off)
     }
@@ -235,7 +235,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
         for application in MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications {
             XCTAssertTrue(self.says(application, in: host), host.dump())
         }
-        XCTAssertTrue(self.says(AppLocalization.text("When you share your screen or a window, the video includes it too."), in: host), host.dump())
+        XCTAssertTrue(self.says(MeetingCallVideoText.sharing, in: host), host.dump())
         XCTAssertEqual(access.checks, 0)
         access.allow(screen: true, accessibility: false)
         try self.press(self.general, in: host)

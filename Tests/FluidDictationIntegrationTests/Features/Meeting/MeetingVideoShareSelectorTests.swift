@@ -80,6 +80,17 @@ final class MeetingVideoShareSelectorTests: XCTestCase {
         XCTAssertEqual(self.source([frame, self.foreign(self.windowArea)] + others), .window(self.sharedWindow))
     }
 
+    func testAFrameInTheLayerOfOrdinaryWindowsLeadsToTheForeignWindow() {
+        let rows = [
+            self.own(8484, self.windowArea, title: self.frameTitle),
+            self.own(8638, self.windowArea, title: "Chats"),
+            self.own(8665, CGRect(x: 1698, y: 669, width: 192, height: 286), title: "Compact view", layer: 19),
+            self.foreign(self.windowArea),
+        ]
+        XCTAssertEqual(self.source(rows), .window(self.sharedWindow))
+        XCTAssertEqual(self.source(Array(rows.dropLast())), .window(self.callWindow))
+    }
+
     func testTheWholeScreenIsFoundAmongTheOtherWindowsOfTheCallProgram() {
         let rows = [
             self.own(5673, CGRect(x: 395, y: 30, width: 1280, height: 956), title: "Home"),

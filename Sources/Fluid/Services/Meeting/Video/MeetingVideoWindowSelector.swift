@@ -15,6 +15,10 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
         self.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor)
             .filter { !$0.nativeBundleIdentifiers.isEmpty }.map(\.displayName)
     }
+
+    var sharingVideoApplications: [String] {
+        self.registrations.filter { $0.allowsCallWindowVideo && $0.sharingFrameTitle != nil }.map(\.module.descriptor.displayName)
+    }
 }
 
 nonisolated enum MeetingVideoWindowStatus: Equatable {
