@@ -198,6 +198,38 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
     }
 
+    func testManualRemovalFindsAnOlderReceiptWhenTheSameWordHasAnotherAudioRange() async throws {
+        let key = "parakeet-v3"
+        let first = try await self.savedSample(key)
+        // These clips share the recording and word range but are separate store enrollments.
+        let shifted = DictionaryLearningAudioEvidence(recordingID: self.recording,
+            modelKey: key,
+            observedText: "synthetik",
+            sourceWordRange: 0..<1,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 0..<2,
+            samples: [0, 0.25, -0.25])
+        let saved = expectation(description: "Second audio range saved")
+        var second: Receipt?
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            didPersist: { second = $0; saved.fulfill() },
+            prepare: { shifted }))
+        await fulfillment(of: [saved], timeout: 3)
+        let other = try XCTUnwrap(second)
+        XCTAssertFalse(other.wasAlreadyPresent)
+        try await self.worker.removeSavedSample(first.capture, dictionaryEntryID: self.entry.id, expectedProfileLabel: self.entry.replacement)
+        let fresh = try await self.savedSample(key)
+        XCTAssertEqual(first.receipt.id, fresh.receipt.id)
+        let stale = try await self.worker.undoSavedCorrection(first.receipt)
+        XCTAssertFalse(stale)
+        let otherUndone = try await self.worker.undoSavedCorrection(other)
+        XCTAssertTrue(otherUndone)
+        let remaining = await self.store.allProfiles()
+        XCTAssertEqual(remaining.flatMap(\.enrollments), [fresh.capture])
+    }
+
     func testUndoAfterManualRemovalCannotDiscardALaterPendingReplay() async throws {
         let first = try await self.savedSample("parakeet-v3")
         try await self.worker.removeSavedSample(first.capture, dictionaryEntryID: self.entry.id, expectedProfileLabel: self.entry.replacement)
