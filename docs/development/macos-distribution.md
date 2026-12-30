@@ -153,6 +153,11 @@ xcodebuild -project Fluid.xcodeproj -scheme Fluid -configuration Release \
   -allowProvisioningUpdates archive
 ```
 
+For a Mac installation with direct calendar connections, follow the
+[calendar build and verification steps](direct-calendars.md#preserve-approved-connections-across-mac-updates).
+If analytics is enabled as well, use the combined configuration from those steps.
+Passing only the analytics configuration leaves calendar client identifiers empty.
+
 For an analytics-enabled Pichi distribution, prepare the trusted configuration
 using [Distribution analytics](analytics.md) before this archive. Include
 `-xcconfig "$PWD/.build/private/pichi-posthog.xcconfig"` in the archive
