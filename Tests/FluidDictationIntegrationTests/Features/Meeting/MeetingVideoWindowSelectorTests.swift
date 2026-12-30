@@ -147,8 +147,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
     }
 
     func testOnlyWindowsWithTheirOwnFramesAreReadOneByOne() {
-        func window(_ id: UInt32, _ frame: CGRect, layer: Int = 0) -> MeetingVideoListedWindow {
-            .init(window: .init(windowID: id, processID: 42, bundleIdentifier: ""), layer: layer, frame: frame, title: nil, isOnScreen: id != 2)
+        func window(_ id: UInt32, _ frame: CGRect, layer: Int = 0, title: String? = nil) -> MeetingVideoListedWindow {
+            .init(window: .init(windowID: id, processID: 42, bundleIdentifier: ""), layer: layer, frame: frame, title: title, isOnScreen: id != 2)
         }
         func separate(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? { MeetingVideoWindowSelector.separateWindows(windows) }
         let area = CGRect(x: 604, y: 135, width: 1222, height: 764)
@@ -157,6 +157,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertNil(separate([main, call, window(3, area.offsetBy(dx: 4, dy: -4))]))
         XCTAssertEqual(separate([main, call, window(3, area.offsetBy(dx: 5, dy: 0))]), [1, 2, 3])
         XCTAssertNil(separate([]))
+        XCTAssertEqual(separate([window(1, area, title: "Chats"), window(2, area, title: "Call")]), [1, 2])
+        for title in [nil, "", "Call"] { XCTAssertNil(separate([window(1, area, title: title), window(2, area, title: "Call")])) }
         let many = (0..<17).map { window(UInt32($0), area.offsetBy(dx: CGFloat($0) * 10, dy: 0)) }
         XCTAssertEqual(separate(Array(many.dropLast()))?.count, 16)
         XCTAssertNil(separate(many))
@@ -253,6 +255,9 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         selector.accept(.rows([Fixture.pageRow(.inCall, moved)]))
         XCTAssertEqual(selector.page, moved)
         XCTAssertTrue(selector.isPageShown)
+        let another = Fixture.page(.init(windowID: 19, processID: 70, bundleIdentifier: Fixture.browser))
+        selector.accept(.rows([Fixture.pageRow(.indeterminate, moved), Fixture.pageRow(.inCall, another)]))
+        XCTAssertEqual(selector.page, moved, "A page without its buttons is not given up for another one")
         selector.accept(.rows([Fixture.pageRow(.ended, moved)]))
         XCTAssertEqual(selector.status, .waiting)
     }

@@ -72,8 +72,10 @@ the window is found. If the recorded application has no such module, the search 
 the recording says so. The window is identified by number, process and bundle, never by title,
 because a call renames its window. When the recording began from a detected call, the window of that call
 is read first and must show the call buttons like any other. The windows of a program are read one by one, so a heavy window
-cannot use up the reading limits of the others. A window that gives no answer is skipped. Two windows with the
-same frame need one reading of the whole program. Ambiguous calls are not recorded.
+cannot use up the reading limits of the others. A window that gives no answer is skipped; for a detected window
+the search waits twice before it takes another one. Windows with the same frame are told apart by their titles,
+and without them the whole program is read at once. The chosen window is left for another one of the program
+only when it was read without call buttons and the other one shows the call. Ambiguous calls are not recorded.
 
 While the person shares and the call window is hidden or not found yet, the source captures what is
 shared. The module's optional `sharingFrameTitle` names the frame that the call program draws around it.

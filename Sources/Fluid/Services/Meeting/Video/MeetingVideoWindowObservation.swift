@@ -5,7 +5,7 @@ import PichiCallObservation
 
 nonisolated extension MeetingCommunicationAXProbe {
     /// The shared reader refuses a third request. Video must never take a place from the microphone there.
-    static let callWindow = MeetingCommunicationAXProbe()
+    static let callWindow = MeetingCommunicationAXProbe(comparesAllWindows: true)
 }
 
 nonisolated struct MeetingVideoWindowSources: Sendable {
@@ -258,28 +258,43 @@ final class MeetingVideoWindowObservation {
 
     /// While the call window is unknown, each window is a reading of its own: a heavy one must not use up the limits of the others.
     private func rows(of application: MeetingApplicationIdentity, window: MeetingCallWindow?) async -> [MeetingCommunicationObservation]? {
-        if let window { return await self.rows(of: application, windowID: window.windowID) }
+        if let window {
+            guard let found = await self.rows(of: application, windowID: window.windowID) else { return nil }
+            guard self.selector.lostCall(in: found), let others = await self.separateWindows(of: application) else { return found }
+            return await self.rows(of: application, windowIDs: others.filter { $0 != window.windowID }).map { found + $0 } ?? found
+        }
         if self.selector.allowsPage(application.bundleIdentifier) { return await self.rows(of: application, windowID: nil) }
-        let list = self.sources.listProgramWindows, processID = application.processID
-        let separate = await Task.detached(priority: .utility) {
-            processID.flatMap(list).flatMap(MeetingVideoWindowSelector.separateWindows)
-        }.value
+        let separate = await self.separateWindows(of: application)
         guard !self.stopped else { return nil }
         guard var windowIDs = separate else { return await self.rows(of: application, windowID: nil) }
-        let hint = self.selector.hint(in: application)
-        if let hint {
+        var answered: [MeetingCommunicationObservation]?
+        if let hint = self.selector.hint(in: application) {
             if let index = windowIDs.firstIndex(of: hint) {
-                windowIDs.insert(windowIDs.remove(at: index), at: 0)
+                windowIDs.remove(at: index)
+                answered = await self.rows(of: application, windowID: hint)
+                if answered == nil, self.selector.waitsForHint() { return nil }
+                if let answered, self.selector.confirmsHint(answered) { return answered }
             } else {
                 _ = self.selector.confirmsHint([])
             }
         }
+        guard let others = await self.rows(of: application, windowIDs: windowIDs) else { return answered }
+        return (answered ?? []) + others
+    }
+
+    private func separateWindows(of application: MeetingApplicationIdentity) async -> [UInt32]? {
+        let list = self.sources.listProgramWindows, processID = application.processID
+        return await Task.detached(priority: .utility) {
+            processID.flatMap(list).flatMap(MeetingVideoWindowSelector.separateWindows)
+        }.value
+    }
+
+    /// Nil when none of the windows gives an answer.
+    private func rows(of application: MeetingApplicationIdentity, windowIDs: [UInt32]) async -> [MeetingCommunicationObservation]? {
         var answered: [MeetingCommunicationObservation]?
         for windowID in windowIDs {
             guard !self.stopped else { return nil }
-            guard let found = await self.rows(of: application, windowID: windowID) else { continue }
-            if windowID == hint, self.selector.confirmsHint(found) { return found }
-            answered = (answered ?? []) + found
+            if let found = await self.rows(of: application, windowID: windowID) { answered = (answered ?? []) + found }
         }
         return answered
     }

@@ -422,16 +422,55 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     }
 
     func testAWindowThatGivesNoAnswerDoesNotHideTheCall() async throws {
-        for application in [nil, self.detected(6)] {
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.windowButtons = [6: ["Chat"], 7: ["Leave"]]
+        world.silentWindows = [6]
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        XCTAssertEqual(world.requests, [6, 7])
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+        await self.run(service, from: 2, through: 10)
+        XCTAssertEqual(world.requests, [6, 7, 7], "The found window is only checked by its number")
+        observation.stop()
+    }
+
+    func testASilentDetectedWindowIsAwaitedTwiceBeforeAnotherOneIsTaken() async throws {
+        let detected = MeetingVideoWindowStatus.source(.window(.init(windowID: 6, processID: 42, bundleIdentifier: Fixture.calls)))
+        for answers in [false, true] {
             let world = VideoWindowTestWorld(), service = self.service()
-            world.windowButtons = [6: ["Chat"], 7: ["Leave"]]
+            world.windowButtons = [6: ["Leave"], 7: ["Leave"]]
             world.silentWindows = [6]
-            let (observation, changes) = try self.observe(world, service, application: application)
+            let (observation, changes) = try self.observe(world, service, application: self.detected(6))
+            await self.run(service, from: 0, through: 2)
+            XCTAssertEqual(world.requests, [6, 6])
+            XCTAssertEqual(changes.values, [])
+            if answers { world.silentWindows = [] }
+            await self.run(service, from: 4, through: 4)
+            XCTAssertEqual(world.requests, answers ? [6, 6, 6] : [6, 6, 6, 7])
+            XCTAssertEqual(changes.values, [answers ? detected : .source(.window(Fixture.window))])
+            observation.stop()
+        }
+    }
+
+    func testTheChosenWindowIsLeftOnlyForACallInAnotherWindow() async throws {
+        let call = MeetingVideoWindowStatus.source(.window(Fixture.window))
+        let moved = MeetingVideoWindowStatus.source(.window(.init(windowID: 8, processID: 42, bundleIdentifier: Fixture.calls)))
+        let cases: [(name: String, buttons: [UInt32: [String]], silent: Set<UInt32>, expected: [MeetingVideoWindowStatus])] = [
+            ("no buttons anywhere", [6: [], 7: [], 8: []], [], [call]),
+            ("still the call", [6: [], 7: ["Leave"], 8: ["Leave"]], [], [call]),
+            ("no answer", [6: [], 7: [], 8: ["Leave"]], [7], [call]),
+            ("two other calls", [6: ["Leave"], 7: [], 8: ["Leave"]], [], [call]),
+            ("the call moved", [6: [], 7: [], 8: ["Leave"]], [], [call, moved]),
+        ]
+        for (name, buttons, silent, expected) in cases {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = [6: [], 7: ["Leave"], 8: []]
+            let (observation, changes) = try self.observe(world, service)
             await self.run(service, from: 0, through: 0)
-            XCTAssertEqual(world.requests, [6, 7])
-            XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+            world.windowButtons = buttons
+            world.silentWindows = silent
             await self.run(service, from: 2, through: 10)
-            XCTAssertEqual(world.requests, [6, 7, 7], "The found window is only checked by its number")
+            XCTAssertEqual(changes.values, expected, name)
             observation.stop()
         }
     }
