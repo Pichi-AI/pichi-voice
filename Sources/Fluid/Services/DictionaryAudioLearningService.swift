@@ -771,6 +771,7 @@ final class DictionaryAudioLearningService {
             var retry = false
             var notifyPublication = false
             var addedProvisionalWord = false
+            var revoked = false
             var persisted: SavedCorrection?
             var warmModelKey: String?
             defer {
@@ -793,7 +794,7 @@ final class DictionaryAudioLearningService {
                     self.queue.removeAll { $0.admission == request.admission }
                     if let persisted {
                         self.reportSuccess(request, receipt: persisted, createdTarget: notifyPublication, warmModelKey: warmModelKey)
-                    } else {
+                    } else if !revoked {
                         self.reportFailure(request)
                     }
                 }
@@ -911,12 +912,19 @@ final class DictionaryAudioLearningService {
                     source: "DictionaryLearning"
                 )
             } catch is CancellationError {
-                retry = Task.isCancelled && request.expiresAt > Date()
+                // A missing word is allowed only before its first approval. After
+                // publishing, neither a retry nor a spelling fallback may recreate it.
+                if didConfirm, Task.isCancelled, let preparedRevision {
+                    let current = await self.store.revision(for: request.entry.id)
+                    revoked = current != preparedRevision || !request.isPublished()
+                }
+                retry = !revoked && Task.isCancelled && request.expiresAt > Date()
             } catch PronunciationDictionaryStoreError.staleEvidence {
                 // Removing another example changes this word's store revision.
                 // Retry the still-admitted event with a fresh snapshot; renamed,
                 // removed or concealed targets remain rejected by their guards.
                 // An intervening deletion after confirmation must not recreate the target.
+                revoked = didConfirm
                 if !didConfirm, let preparedRevision, request.expiresAt > Date(), request.isValid(),
                    request.isCurrentBeforePreparation(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
                     let currentRevision = await self.store.revision(for: request.entry.id)
