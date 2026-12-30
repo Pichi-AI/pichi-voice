@@ -167,6 +167,20 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
         self.lock.withLock { self.finalTailHandler = handler }
     }
 
+    /// Called under the transport lock. If next() has already taken the EOF delta,
+    /// ordinary delivery wins. Otherwise share its storage and leave it charged.
+    func finalTailOffer(windowStart: Int, end: Int) -> (@Sendable () async -> Void)? {
+        self.lock.withLock { () -> (@Sendable () async -> Void)? in
+            guard self.terminalError == nil, self.sealed, self.endsRecording, self.speechBoundarySample == nil,
+                  self.deliveredAny, !self.deliveredFinal, self.waiter == nil, let handler = self.finalTailHandler,
+                  !self.pending.isEmpty, self.acceptedFrames - self.deliveredFrames == self.pending.count,
+                  windowStart >= 0, end >= windowStart, end - windowStart == self.acceptedFrames else { return nil }
+            let samples = self.pending
+            let start = windowStart + self.deliveredFrames
+            return { await handler(samples, start) }
+        }
+    }
+
     /// Called under the transport lock. Share the sealed array without consuming a
     /// delta or releasing its pending charge. Invoke the handler outside both locks.
     func finalTailOffer(for successor: MeetingPCMProgressiveWindow, start: Int, end: Int) -> (@Sendable () async -> Void)? {
@@ -346,7 +360,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     private var openProgressiveWindow: MeetingPCMProgressiveWindow?
     private var openProgressiveStart: TimeInterval = 0
     private var openProgressiveScheduled = false
-    private var activeProgressiveWindow: MeetingPCMProgressiveWindow?
+    private var activeProgressiveJob: (window: MeetingPCMProgressiveWindow, offset: TimeInterval)?
     private let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void
     private let didProcessWindow: (@Sendable (MeetingPCMWindowProcessingFeedback) async throws -> Void)?
     private let finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)?
@@ -664,14 +678,18 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         }
     }
 
-    /// Only the immediate successor of a measured pause can be lent to the active
-    /// recognizer. The worker still takes that job through the usual checkpoint path.
+    /// Stop may lend the active window's unread suffix or the immediate successor
+    /// of a measured pause. Both still take the ordinary recognition and checkpoint path.
     private func offerFinalTail() async {
         let offer = self.lock.withLock { () -> (@Sendable () async -> Void)? in
-            guard self.terminalError == nil, self.shed.episodes == 0, let activeProgressiveWindow, self.jobs.count == 1,
-                  case let .progressive(window, offset) = self.jobs[0] else { return nil }
+            guard self.terminalError == nil, self.shed.episodes == 0, let active = self.activeProgressiveJob else { return nil }
+            if self.jobs.isEmpty {
+                guard let start = Int(exactly: (active.offset * 16_000).rounded()) else { return nil }
+                return active.window.finalTailOffer(windowStart: start, end: self.acceptedSourceFrames)
+            }
+            guard self.jobs.count == 1, case let .progressive(window, offset) = self.jobs[0] else { return nil }
             let start = Int((offset * 16_000).rounded())
-            return activeProgressiveWindow.finalTailOffer(for: window, start: start, end: self.acceptedSourceFrames)
+            return active.window.finalTailOffer(for: window, start: start, end: self.acceptedSourceFrames)
         }
         await offer?()
     }
@@ -748,7 +766,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                 return nil
             }
             let job = self.jobs.removeFirst()
-            self.activeProgressiveWindow = job.progressiveWindow
+            self.activeProgressiveJob = job.progressiveWindow.map { ($0, job.start) }
             return job
         }) else { return nil }
         let started = ProcessInfo.processInfo.systemUptime
@@ -771,7 +789,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             while let result = try await self.recognizeNextJob() {
                 self.lock.withLock {
                     self.pendingFrames = max(0, self.pendingFrames - result.frames)
-                    self.activeProgressiveWindow = nil
+                    self.activeProgressiveJob = nil
                 }
                 try Task.checkCancellation()
                 let recognized = ProcessInfo.processInfo.systemUptime
@@ -787,7 +805,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             }
         } catch {
             self.fail(error)
-            self.lock.withLock { self.activeProgressiveWindow = nil; self.worker = nil }
+            self.lock.withLock { self.activeProgressiveJob = nil; self.worker = nil }
         }
     }
 
@@ -801,7 +819,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             self.idleWatch = nil
             self.tail.removeAll(keepingCapacity: false)
             self.openProgressiveWindow?.cancel(error)
-            self.activeProgressiveWindow?.cancel(error)
+            self.activeProgressiveJob?.window.cancel(error)
             self.jobs.forEach { $0.progressiveWindow?.cancel(error) }
             self.openProgressiveWindow = nil
             self.jobs.removeAll(keepingCapacity: false)
