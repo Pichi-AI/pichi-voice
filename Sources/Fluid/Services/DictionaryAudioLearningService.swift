@@ -628,13 +628,16 @@ final class DictionaryAudioLearningService {
         var entries = self.settings.customDictionaryEntries
         if let index = entries.firstIndex(where: { $0.id == id }) {
             let current = entries[index]
+            let now = self.ownershipNow()
             let ownsCurrent = self.createdEntries[id].map {
-                $0.entry == current && self.ownershipNow().timeIntervalSince($0.savedAt) < Self.ownershipLifetime
+                $0.entry == current && now.timeIntervalSince($0.savedAt) < Self.ownershipLifetime
             } ?? false
             if receipt.createdEntry, ownsCurrent,
                !remaining.contains(where: { $0.dictionaryEntryID == id }),
                !self.queue.contains(where: { $0.entry.id == id }),
-               !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == id }) {
+               !self.wordOnlyCorrections.values.contains(where: {
+                   $0.entry.id == id && now.timeIntervalSince($0.savedAt) < Self.ownershipLifetime
+               }) {
                 entries.remove(at: index)
                 self.createdEntries.removeValue(forKey: id)
                 self.editedEntries.removeValue(forKey: id)
