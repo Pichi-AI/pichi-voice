@@ -19,6 +19,7 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
 
 nonisolated enum MeetingVideoWindowStatus: Equatable {
     case source(MeetingVideoSource)
+    case shared(MeetingVideoSource)
     case waiting
     case accessibilityDenied
 }

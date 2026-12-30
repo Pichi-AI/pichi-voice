@@ -289,7 +289,7 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         let steps: [(shared: [MeetingVideoListedWindow]?, reason: MeetingCallVideoReason, color: CallVideo.Color, late: CallVideo.Color)] = [
             ([Fixture.frame()], .starting, .green, .blue),
             (nil, .windowHidden, .red, .blue),
-            ([Fixture.frame(area), Fixture.sharedRow(area)], .windowHidden, .blue, .green),
+            ([Fixture.frame(area), Fixture.sharedRow(area)], .starting, .blue, .green),
             (nil, .windowHidden, .red, .green),
         ]
         for (index, step) in steps.enumerated() {
@@ -409,6 +409,30 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.assertShown([.red, .green])
     }
 
+    func testASharedWindowThatIsGoneIsAskedForAgain() async throws {
+        let call = try CallVideo(self, sharingFrameTitle: Fixture.frameTitle)
+        let area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+        call.system.show([Fixture.window])
+        try await call.record(.red, at: 1)
+        call.world.share([Fixture.frame(area), Fixture.sharedRow(area)])
+        try await call.search(at: 3)
+        XCTAssertEqual(call.system.opened, [Fixture.window])
+        XCTAssertEqual(call.source.reason, .failed)
+        XCTAssertEqual(call.reasons.values.last, .failed)
+        call.system.show([Fixture.window, Fixture.shared])
+        try await call.tick(at: 5)
+        XCTAssertEqual(call.system.opened, [Fixture.window, Fixture.shared], "After two seconds")
+        XCTAssertEqual(call.source.reason, .starting)
+        try await call.show(.blue, at: 6)
+        try await call.wait { call.states.last == .recording }
+
+        call.system.end(SCStreamError(.noCaptureSource))
+        XCTAssertEqual(call.source.reason, .failed)
+        let status = await call.finish(at: 7)
+        XCTAssertEqual(status, .completed)
+        try await call.assertShown([.red, .blue])
+    }
+
     func testFailuresOfTheMonitorDoNotDelayTheCallWindow() async throws {
         let call = try CallVideo(self, isStarted: false, sharingFrameTitle: Fixture.frameTitle)
         call.world.show(["Leave"])
@@ -460,16 +484,20 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await recording.search(at: 2)
         try await waits()
         try await recording.show(.green)
+        recording.clock.hold()
         recording.system.end(NSError(domain: "Private", code: 5, userInfo: [NSLocalizedDescriptionKey: "Private"]))
         recording.world.share([Fixture.frame(area), Fixture.sharedRow(area)])
         try await recording.search(at: 4)
+        recording.clock.release()
         try await waits()
         try await recording.show(.blue)
         let status = await capture.finish()
         XCTAssertEqual(status, .completed)
 
-        let reasons = lines.all.filter { $0.contains("reason=") }, states = lines.all.filter { !$0.contains("reason=") }
-        XCTAssertEqual(reasons, ["windowHidden", "starting", "failed", "windowHidden"].map { "Meeting window_video target=callWindow reason=\($0)" })
+        XCTAssertEqual(lines.all.filter { $0.message.contains("Private") }.map(\.source), [])
+        let video = lines.all.filter { $0.source == "MeetingWindowVideoCapture" }.map(\.message)
+        let reasons = video.filter { $0.contains("reason=") }, states = video.filter { !$0.contains("reason=") }
+        XCTAssertEqual(reasons, ["windowHidden", "starting", "failed", "starting"].map { "Meeting window_video target=callWindow reason=\($0)" })
         XCTAssertEqual(
             states,
             ["starting", "waiting", "recording", "waiting", "recording", "waiting", "recording", "completed"]
@@ -523,10 +551,13 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await recording.search(at: 2)
         XCTAssertEqual(recording.system.openedDisplays, [1], "The end of the capture before is not waited for")
         recording.system.answersStart = false
+        recording.clock.hold()
         recording.system.end(SCStreamError(.internalError))
         try await recording.wait { indicator.session == started.id && indicator.reason == .failed }
         XCTAssertTrue(coordinator.isRecording)
         XCTAssertEqual(coordinator.activeSession?.failures, [])
+        XCTAssertEqual(recording.system.starts, 2)
+        recording.clock.advance(by: 2)
         try await recording.wait { recording.system.starts == 3 }
         XCTAssertEqual(recording.system.openedDisplays, [1, 1])
 
@@ -1145,13 +1176,13 @@ private final class CallVideo {
 
 private final nonisolated class LogLines: @unchecked Sendable {
     private let lock = NSLock()
-    private var stored: [String] = []
-    var all: [String] { self.lock.withLock { self.stored } }
+    private var stored: [(source: String, message: String)] = []
+    var all: [(source: String, message: String)] { self.lock.withLock { self.stored } }
 
     init(_ test: XCTestCase) {
         DebugLogger.setTestLogObserver { [weak self] message, _, source, _ in
-            guard let self, source == "MeetingWindowVideoCapture" else { return }
-            self.lock.withLock { self.stored.append(message) }
+            guard let self else { return }
+            self.lock.withLock { self.stored.append((source, message)) }
         }
         test.addTeardownBlock { DebugLogger.setTestLogObserver(nil) }
     }
@@ -1186,6 +1217,17 @@ private final nonisolated class Captures: @unchecked Sendable {
 /// The place where a recording decides about its video, with the storage of a guest's own meeting.
 @MainActor
 private final class Recording {
+    /// Real time, because the loop of a recording has no other. The source's waits stand still while it is held.
+    final nonisolated class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: CMTime?
+        var now: CMTime { self.lock.withLock { self.held } ?? CMClockGetTime(CMClockGetHostTimeClock()) }
+        func hold() { self.lock.withLock { self.held = CMClockGetTime(CMClockGetHostTimeClock()) } }
+        func advance(by seconds: Int64) { self.lock.withLock { self.held = self.held.map { $0 + CMTime(value: seconds, timescale: 1) } } }
+        func release() { self.lock.withLock { self.held = nil } }
+    }
+
+    let clock = Clock()
     let world = VideoWindowTestWorld()
     let service = MeetingCallObservationService(automaticScheduling: false)
     let system = VideoTestSystem(
@@ -1258,7 +1300,7 @@ private final class Recording {
             self.session.profileOwnership = MeetingProfileOwnership(profile: PrivateProfileStorage.current)
         }
         try FileManager.default.createDirectory(at: self.directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
-        let isEnabled = self.isEnabled, service = self.service
+        let isEnabled = self.isEnabled, service = self.service, clock = self.clock
         return MeetingWindowVideoCapture.begin(
             session: self.session,
             configuration: self.configuration,
@@ -1269,7 +1311,8 @@ private final class Recording {
                 windows: try self.world.sources(),
                 service: { service },
                 hasScreenAccess: { true },
-                open: MeetingVideoSystemCapture.open(among: self.system.find, longestStart: 600)
+                open: MeetingVideoSystemCapture.open(among: self.system.find, longestStart: 600),
+                now: { clock.now }
             )
         )
     }

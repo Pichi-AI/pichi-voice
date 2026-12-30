@@ -78,8 +78,8 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
         switch self.found {
         case .accessibilityDenied: return .accessibilityDenied
         case .waiting: return .windowNotFound
-        case .source(.window): return self.failure ?? .windowHidden
-        case .source(.display): return self.failure ?? .starting
+        case .source: return self.failure ?? .windowHidden
+        case .shared: return self.failure ?? .starting
         }
     }
 
@@ -168,9 +168,14 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             self.openedAt = nil
             self.retryAt = nil
             if self.failure != .stoppedInSystem { self.failure = nil }
-            guard !self.isOver, !self.isPaused, case let .source(source) = self.found else { return (old, nil) }
-            self.openedAt = self.now()
-            return (old, (source, self.attempt))
+            guard !self.isOver, !self.isPaused else { return (old, nil) }
+            switch self.found {
+            case let .source(source), let .shared(source):
+                self.openedAt = self.now()
+                return (old, (source, self.attempt))
+            case .waiting, .accessibilityDenied:
+                return (old, nil)
+            }
         }
         old?.stop()
         if let next { self.open(next.source, attempt: next.attempt) }
@@ -222,7 +227,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             case .userDeclined:
                 return (self.input, .permission)
             case .noCaptureSource:
-                if case .source(.display) = self.found { self.failure = .failed } else { self.failure = .windowNotFound }
+                if case .shared = self.found { self.failure = .failed } else { self.failure = .windowNotFound }
             default:
                 self.failure = .failed
             }
@@ -253,6 +258,7 @@ nonisolated struct MeetingCallVideoParts: Sendable {
     var service: @MainActor @Sendable () -> MeetingCallObservationService = { .shared }
     var hasScreenAccess: @Sendable () -> Bool = { CGPreflightScreenCaptureAccess() }
     var open: MeetingVideoCapture.Open = MeetingVideoCapture.system
+    var now: @Sendable () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) }
 
     func isWanted(for configuration: MeetingCaptureConfiguration) -> Bool {
         configuration.applicationAudioSource != nil && (configuration.recordsCallWindow ?? self.nextChoice.value ?? self.isEnabled())
@@ -280,6 +286,7 @@ nonisolated struct MeetingCallVideoParts: Sendable {
             },
             hasScreenAccess: self.hasScreenAccess,
             open: self.open,
+            now: self.now,
             onReason: { reason in
                 DebugLogger.shared.info("Meeting window_video target=callWindow reason=\(reason.rawValue)", source: "MeetingWindowVideoCapture")
                 Task { @MainActor in MeetingWindowVideoIndicator.shared.explain(session: id) }

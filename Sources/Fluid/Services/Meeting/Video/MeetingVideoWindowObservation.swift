@@ -54,7 +54,7 @@ final class MeetingVideoWindowObservation {
         self.selector = .init(application: application, modules: sources.modules)
     }
 
-    var status: MeetingVideoWindowStatus { self.sharedSource.map(MeetingVideoWindowStatus.source) ?? self.selector.status }
+    var status: MeetingVideoWindowStatus { self.sharedSource.map(MeetingVideoWindowStatus.shared) ?? self.selector.status }
 
     func start() {
         guard !self.stopped, self.selector.canFindWindow else { return }

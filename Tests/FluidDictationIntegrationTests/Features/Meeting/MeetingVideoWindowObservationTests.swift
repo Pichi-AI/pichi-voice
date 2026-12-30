@@ -273,18 +273,18 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         world.isOnScreen = false
         world.windows = [Fixture.frame()]
         await self.run(service, from: 6, through: 12)
-        XCTAssertEqual(changes.values, [call, .source(Fixture.display)])
-        XCTAssertEqual(observation.status, .source(Fixture.display))
+        XCTAssertEqual(changes.values, [call, .shared(Fixture.display)])
+        XCTAssertEqual(observation.status, .shared(Fixture.display))
 
         world.windows = [Fixture.frame(area), Fixture.sharedRow(area)]
         await self.run(service, from: 14, through: 16)
         world.windows = [Fixture.frame(area), Fixture.sharedRow(area.offsetBy(dx: 90, dy: 0))]
         await self.run(service, from: 18, through: 22)
-        XCTAssertEqual(changes.values, [call, .source(Fixture.display), .source(.window(Fixture.shared))])
+        XCTAssertEqual(changes.values, [call, .shared(Fixture.display), .shared(.window(Fixture.shared))])
 
         world.isOnScreen = true
         await self.run(service, from: 24, through: 32)
-        XCTAssertEqual(changes.values, [call, .source(Fixture.display), .source(.window(Fixture.shared)), call])
+        XCTAssertEqual(changes.values, [call, .shared(Fixture.display), .shared(.window(Fixture.shared)), call])
         observation.stop()
     }
 
@@ -338,12 +338,12 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             let (observation, changes) = try await self.share(world, service)
             silence(world)
             await self.run(service, from: 4, through: 4)
-            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), .source(.window(Fixture.window))], name)
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .shared(Fixture.display), .source(.window(Fixture.window))], name)
             world.isOnScreen = false
             world.windows = [Fixture.frame()]
             world.monitors = [Fixture.monitor]
             await self.run(service, from: 6, through: 6)
-            XCTAssertEqual(observation.status, .source(Fixture.display), name)
+            XCTAssertEqual(observation.status, .shared(Fixture.display), name)
             observation.stop()
         }
     }
@@ -359,7 +359,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             let (observation, changes) = try await self.share(world, service)
             end(world)
             await self.run(service, from: 4, through: 10)
-            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), status], name)
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .shared(Fixture.display), status], name)
             let asked = world.screenRequests
             world.windows = [Fixture.sharedRow(Fixture.monitor.frame)]
             await self.run(service, from: 12, through: 20)
@@ -371,7 +371,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
                 XCTAssertEqual(world.screenRequests, asked, name)
                 XCTAssertEqual(observation.status, status, name)
             } else {
-                XCTAssertEqual(Array(changes.values.dropFirst(3)), [.source(Fixture.display)], name)
+                XCTAssertEqual(Array(changes.values.dropFirst(3)), [.shared(Fixture.display)], name)
             }
             observation.stop()
         }
@@ -387,15 +387,15 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             let world = self.hiddenWorld(windows), service = self.service()
             let (observation, changes) = try self.observe(world, service)
             await self.run(service, from: 0, through: 0)
-            XCTAssertEqual(changes.values, [.source(source)])
+            XCTAssertEqual(changes.values, [.shared(source)])
             await self.run(service, from: 2, through: 62)
-            XCTAssertEqual(changes.values, [.source(source)], "Searches that find nothing change nothing")
+            XCTAssertEqual(changes.values, [.shared(source)], "Searches that find nothing change nothing")
             XCTAssertEqual(world.requests.count, 19)
 
             world.isOnScreen = true
             world.windows = [Fixture.sharedRow(area)]
             await self.run(service, from: 64, through: 64)
-            XCTAssertEqual(changes.values, [.source(source), .waiting, .source(.window(Fixture.window))])
+            XCTAssertEqual(changes.values, [.shared(source), .waiting, .source(.window(Fixture.window))])
             XCTAssertEqual(world.requests.count, 20)
             observation.stop()
         }
@@ -407,10 +407,10 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         await self.run(service, from: 0, through: 62)
         world.windows = []
         await self.run(service, from: 64, through: 64)
-        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display), .waiting])
         world.isOnScreen = true
         await self.run(service, from: 66, through: 66)
-        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting, .source(.window(Fixture.window))])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display), .waiting, .source(.window(Fixture.window))])
         observation.stop()
     }
 
@@ -420,7 +420,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         await self.run(service, from: 0, through: 4)
         world.show(nil)
         await self.run(service, from: 6, through: 40)
-        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display)])
         observation.stop()
     }
 
@@ -429,13 +429,13 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         world.show(nil)
         let (observation, changes) = try self.observe(world, service)
         await self.run(service, from: 0, through: 0)
-        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display)])
         XCTAssertEqual(world.requests.count, 1)
         await self.run(service, from: 0.25, through: 29.75, step: 0.25)
         XCTAssertEqual(world.requests.count, 15)
         await self.run(service, from: 30, through: 60, step: 0.25)
         XCTAssertEqual(world.requests.count, 19)
-        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display)])
         observation.stop()
     }
 
@@ -445,7 +445,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             let (observation, _) = try self.observe(world, service)
             var reads: [Double] = []
             for uptime in stride(from: 0, through: 60, by: step) {
-                world.windows = observation.status == .source(Fixture.display) ? [] : [Fixture.frame()]
+                world.windows = observation.status == .shared(Fixture.display) ? [] : [Fixture.frame()]
                 let before = world.requests.count
                 await self.run(service, from: uptime, through: uptime)
                 reads += Array(repeating: uptime, count: world.requests.count - before)
@@ -463,10 +463,10 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         world.accessibilityOmitsHiddenWindow = false
         await self.run(service, from: 6, through: 30)
         XCTAssertEqual(world.requests.last, 7)
-        XCTAssertEqual(changes.values, [.source(Fixture.display)])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display)])
         world.isOnScreen = true
         await self.run(service, from: 32, through: 32)
-        XCTAssertEqual(changes.values, [.source(Fixture.display), .source(.window(Fixture.window))])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display), .source(.window(Fixture.window))])
         observation.stop()
     }
 
@@ -543,7 +543,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         let asked = world.screenRequests
         world.accessibilityTrusted = false
         await self.run(service, from: 64, through: 80)
-        XCTAssertEqual(changes.values, [.source(Fixture.display), .waiting, .accessibilityDenied])
+        XCTAssertEqual(changes.values, [.shared(Fixture.display), .waiting, .accessibilityDenied])
         XCTAssertEqual(world.screenRequests, asked)
         observation.stop()
     }
@@ -555,7 +555,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
             world.windows = [Fixture.frame(area), Fixture.sharedRow(area, bundle: bundle)]
             await self.run(service, from: uptime, through: uptime)
         }
-        XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display), .source(.window(Fixture.shared))])
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .shared(Fixture.display), .shared(.window(Fixture.shared))])
         observation.stop()
     }
 
@@ -571,7 +571,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         world.holdAnswers { asked.fulfill() }
         service.pollOnce(at: 10)
         await self.fulfillment(of: [asked], timeout: 5)
-        XCTAssertEqual(changes.values.last, .source(Fixture.display))
+        XCTAssertEqual(changes.values.last, .shared(Fixture.display))
         let pending = service.videoWindowPoll, requests = world.screenRequests
         service.pollOnce(at: 12)
         XCTAssertEqual(service.videoWindowPoll, pending)
@@ -653,7 +653,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         world.windows = [Fixture.frame()]
         let (observation, changes) = try self.observe(world, service)
         await self.run(service, from: 0, through: 2)
-        XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .source(Fixture.display)])
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window)), .shared(Fixture.display)])
         return (observation, changes)
     }
 
