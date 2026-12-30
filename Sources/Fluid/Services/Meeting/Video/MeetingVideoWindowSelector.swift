@@ -17,8 +17,14 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
             .filter { !$0.nativeBundleIdentifiers.isEmpty }.map(\.displayName)
     }
 
+    var callPageVideoServices: [String] {
+        self.registrations.filter { $0.allowsCallPageVideo && !$0.callPageVideoBrowsers.isEmpty }.map(\.module.descriptor.displayName)
+    }
+
     var sharingVideoApplications: [String] {
-        self.registrations.filter { $0.allowsCallWindowVideo && $0.sharingFrameTitle != nil }.map(\.module.descriptor.displayName)
+        self.registrations.filter {
+            $0.allowsCallWindowVideo && $0.sharingFrameTitle != nil || $0.allowsCallPageVideo && $0.callPageVideoBrowsers.contains { $0.sharing != nil }
+        }.map(\.module.descriptor.displayName)
     }
 }
 

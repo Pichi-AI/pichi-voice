@@ -139,7 +139,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Microsoft Teams"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])

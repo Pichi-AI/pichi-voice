@@ -22,8 +22,9 @@ enum MeetingVideoHint: String, CaseIterable {
         case .protected: AppLocalization.text("Protected meetings are recorded without video.")
         case .application:
             AppLocalization.format(
-                "The call window is found only in apps, not in a browser: %@. Choose another source in Video.",
-                MeetingCallVideoText.applications
+                "The call window is found in apps: %@. In a browser, only in Chrome: %@. Choose another source in Video.",
+                MeetingCallVideoText.applications,
+                MeetingCallVideoText.pages
             )
         case .screenAccess: AppLocalization.text("Video needs Screen Recording access.")
         case .accessibility: AppLocalization.text("Video needs Accessibility access.")
@@ -60,6 +61,8 @@ enum MeetingCallVideoText {
         self.list(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications)
     }
 
+    static var pages: String { self.list(MeetingCommunicationModuleHost.snapshot.callPageVideoServices) }
+
     static var sharing: String {
         AppLocalization.format(
             "When you share your screen or a window in %@, the video includes it too.",
@@ -67,12 +70,16 @@ enum MeetingCallVideoText {
         )
     }
 
-    static var source: String { AppLocalization.format("Call window, auto (%@)", self.applications) }
+    static var source: String {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        return AppLocalization.format("Call window, auto (%@)", self.list(modules.callWindowVideoApplications + modules.callPageVideoServices))
+    }
 
     static var explanation: String {
         AppLocalization.format(
-            "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
-            self.applications
+            "Finds the call window in apps: %@. In a browser, records only the call page and only in Chrome: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
+            self.applications,
+            self.pages
         ) + " " + self.sharing
     }
 

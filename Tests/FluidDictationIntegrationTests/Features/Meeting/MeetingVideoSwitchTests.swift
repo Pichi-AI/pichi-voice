@@ -133,7 +133,8 @@ final class MeetingVideoSwitchTests: XCTestCase {
         defer { host.close() }
         await self.wait(for: .application, in: host)
         XCTAssertFalse(self.isShown(self.allowScreen, in: host), "An access that changes nothing is not asked for")
-        for application in MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for application in modules.callWindowVideoApplications + modules.callPageVideoServices {
             XCTAssertTrue(self.says(application, in: host), host.dump())
             XCTAssertTrue(MeetingCallVideoReason.windowNotFound.message.contains(application))
         }
@@ -146,10 +147,10 @@ final class MeetingVideoSwitchTests: XCTestCase {
             "Record video", "Record the call window automatically", "Call window, auto (%@)", "Choose a source…",
             "Protected meetings are recorded without video.", "Video needs Screen Recording access.", "Video needs Accessibility access.",
             "Tell the participants about the video recording.",
-            "The call window is found only in apps, not in a browser: %@. Choose another source in Video.",
-            "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
+            "The call window is found in apps: %@. In a browser, only in Chrome: %@. Choose another source in Video.",
+            "Finds the call window in apps: %@. In a browser, records only the call page and only in Chrome: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
             "When you share your screen or a window in %@, the video includes it too.",
-            "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected.",
+            "No video yet: the call window has not been found. It is found in apps: %@. In a browser, only in Chrome: %@. The sound is not affected.",
             "Applies to the next recording of a source you choose. The automatic call window has its own quality.",
         ] {
             XCTAssertNotEqual(AppBrand.text(line, locale: PichiInterfaceLanguage.russian.locale), line)
@@ -234,7 +235,8 @@ final class MeetingVideoSwitchTests: XCTestCase {
         let host = PichiMeetingUIHost(view, size: NSSize(width: 460, height: 300))
         defer { host.close() }
         await self.wait(for: self.general, in: host)
-        for application in MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for application in modules.callWindowVideoApplications + modules.callPageVideoServices {
             XCTAssertTrue(self.says(application, in: host), host.dump())
         }
         XCTAssertTrue(self.says(MeetingCallVideoText.sharing, in: host), host.dump())
@@ -528,7 +530,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
 
     func testThePromptPromisesNoCallWindowThatCannotBeFound() async throws {
         let settings = try self.makeSettings(isOn: true)
-        let browser = self.showPicker(settings, SetupState(), application: MeetingVideoWindowFixture.selection("com.google.Chrome"))
+        let browser = self.showPicker(settings, SetupState(), application: MeetingVideoWindowFixture.selection("com.apple.Safari"))
         defer { browser.close() }
         await self.wait(for: self.promptSwitch, in: browser)
         XCTAssertFalse(try self.isOn(self.promptSwitch, in: browser))
@@ -560,7 +562,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
         }
     }
 
-    private let browser = MeetingApplicationOption(identity: MeetingVideoWindowFixture.selection("com.google.Chrome", processID: 70))
+    private let browser = MeetingApplicationOption(identity: MeetingVideoWindowFixture.selection("com.apple.Safari", processID: 70))
     private let window = MeetingVideoWindow(
         id: 4,
         processID: 33,

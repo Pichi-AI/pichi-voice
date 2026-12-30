@@ -96075,19 +96075,19 @@
         }
       }
     },
-    "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected.": {
+    "No video yet: the call window has not been found. It is found in apps: %@. In a browser, only in Chrome: %@. The sound is not affected.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected."
+            "value": "No video yet: the call window has not been found. It is found in apps: %1$@. In a browser, only in Chrome: %2$@. The sound is not affected."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео пока нет: окно звонка не найдено. Оно находится только в приложениях, но не в браузере: %@. На звук это не влияет."
+            "value": "Видео пока нет: окно звонка не найдено. Оно находится в приложениях: %1$@. В браузере только в Chrome: %2$@. На звук это не влияет."
           }
         }
       }
@@ -96177,19 +96177,19 @@
         }
       }
     },
-    "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.": {
+    "Finds the call window in apps: %@. In a browser, records only the call page and only in Chrome: %@. Works when computer audio is recorded. You can choose otherwise for each recording.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording."
+            "value": "Finds the call window in apps: %1$@. In a browser, records only the call page and only in Chrome: %2$@. Works when computer audio is recorded. You can choose otherwise for each recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Находит окно звонка в приложениях, но не в браузере: %@. Работает, когда записывается звук компьютера. Для каждой записи можно выбрать иначе."
+            "value": "Находит окно звонка в приложениях: %1$@. В браузере записывает только страницу звонка и только в Chrome: %2$@. Работает, когда записывается звук компьютера. Для каждой записи можно выбрать иначе."
           }
         }
       }
@@ -96313,19 +96313,19 @@
         }
       }
     },
-    "The call window is found only in apps, not in a browser: %@. Choose another source in Video.": {
+    "The call window is found in apps: %@. In a browser, only in Chrome: %@. Choose another source in Video.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The call window is found only in apps, not in a browser: %@. Choose another source in Video."
+            "value": "The call window is found in apps: %1$@. In a browser, only in Chrome: %2$@. Choose another source in Video."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Окно звонка находится только в приложениях, но не в браузере: %@. Выберите другой источник в строке «Видео»."
+            "value": "Окно звонка находится в приложениях: %1$@. В браузере только в Chrome: %2$@. Выберите другой источник в строке «Видео»."
           }
         }
       }

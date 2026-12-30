@@ -286,8 +286,9 @@ extension MeetingCallVideoReason {
             AppLocalization.text("No video: the call window of this app cannot be found automatically. You can choose a window before the next recording.")
         case .windowNotFound:
             AppLocalization.format(
-                "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected.",
-                MeetingCallVideoText.applications
+                "No video yet: the call window has not been found. It is found in apps: %@. In a browser, only in Chrome: %@. The sound is not affected.",
+                MeetingCallVideoText.applications,
+                MeetingCallVideoText.pages
             )
         case .windowHidden:
             AppLocalization.text("Video is on hold: the call window has no picture yet. It may be minimized. The sound is not affected.")
