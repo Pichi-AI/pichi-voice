@@ -69,6 +69,78 @@ final class MeetingProcessSnapshotDeadlineTests: XCTestCase {
         }
     }
 
+    func testOnlyLatestRetryWakesWhenStalledOwnerActuallyFinishes() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let entered = expectation(description: "Owner read started")
+        let drained = expectation(description: "Latest caller may request a fresh measurement")
+        var reports: [String] = []
+        let provider = CoreAudioProcessActivityProvider(
+            readOwners: {
+                let n = reads.withLock { $0 += 1; return $0 }
+                if n == 1 {
+                    entered.fulfill()
+                    XCTAssertEqual(release.wait(timeout: .now() + 4), .success)
+                }
+                return [.init(processID: Int32(n), bundleIdentifier: "private.identifier", bundlePath: "/Private.app")]
+            },
+            readActivity: { Self.sample($0) },
+            timeout: .milliseconds(150),
+            reportDelay: { reports.append($0) }
+        )
+        let first = Task { await provider.snapshot() }
+        await fulfillment(of: [entered], timeout: 1)
+        let expired = await first.value
+        XCTAssertEqual(expired.queryState, .unknown)
+        for _ in 0..<50 {
+            provider.retryWhenAvailable { XCTFail("A superseded caller woke up") }
+            let busy = await provider.snapshot()
+            XCTAssertEqual(busy.queryState, .unknown)
+        }
+        var wakes = 0
+        provider.retryWhenAvailable { wakes += 1; drained.fulfill() }
+        XCTAssertEqual(wakes, 0)
+        XCTAssertEqual(reads.withLock { $0 }, 1)
+        release.signal()
+        await fulfillment(of: [drained], timeout: 2)
+        let fresh = await provider.snapshot()
+        XCTAssertEqual(fresh.owners.first?.processID, 2)
+        XCTAssertEqual(wakes, 1)
+        XCTAssertEqual(reports.count, 1)
+        let line = try XCTUnwrap(reports.first)
+        XCTAssertTrue(line.contains("stage=owners"))
+        XCTAssertTrue(line.contains("busy=50"))
+        XCTAssertFalse(line.lowercased().contains("private"))
+        XCTAssertFalse(line.contains("/"))
+        provider.retryWhenAvailable { wakes += 1 }
+        XCTAssertEqual(wakes, 2, "No outstanding work means no extra delay")
+    }
+
+    func testStoppedCallerCanRemoveRecoveryBeforeDrain() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let once = OSAllocatedUnfairLock(initialState: true)
+        let provider = CoreAudioProcessActivityProvider(
+            readOwners: { [] },
+            readActivity: { Self.sample($0) },
+            resolveOwners: { value in
+                if once.withLock({ flag in defer { flag = false }; return flag }) {
+                    XCTAssertEqual(release.wait(timeout: .now() + 3), .success)
+                }
+                return value
+            },
+            timeout: .milliseconds(150)
+        )
+        let blocked = await provider.snapshot()
+        XCTAssertEqual(blocked.queryState, .unknown)
+        provider.retryWhenAvailable { XCTFail("A retired read cannot wake its former detector") }
+        provider.retryWhenAvailable(nil)
+        release.signal()
+        let fresh = try await self.afterDrain(provider)
+        XCTAssertEqual(fresh.queryState, .valid)
+    }
+
     func testCancellationReturnsBeforeUninterruptibleWorkAndSkipsQueuedRead() async {
         let release = DispatchSemaphore(value: 0)
         let entered = expectation(description: "Native lookup holds the queue")
