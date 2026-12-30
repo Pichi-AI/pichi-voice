@@ -287,7 +287,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// A readable window answers within two seconds, so it goes first. A page that was silent in between has to
     /// report once more. Its next heartbeat comes four seconds later.
     private func liftOwnMute(_ veto: MeetingBrowserMuteSample, with sample: MeetingBrowserMuteSample, now: UInt64) {
-        guard let ownMuteSince, self.pageMuted, self.reopened == nil, sample.unique, sample.canUnmute(at: now),
+        guard let ownMuteSince, self.pageMuted, !self.disputedWindowMute, self.reopened == nil, sample.unique, sample.canUnmute(at: now),
               MeetingMicrophoneMuteMonitor.elapsed(since: ownMuteSince, until: now) >= 2,
               MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoHeard, until: now) < MeetingBrowserSignals.lifetime,
               sample.signal.sequence > veto.signal.sequence,
@@ -370,15 +370,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// Run before storing the AX document. A late answer for another tab must
     /// not become permanent just because that tab left while AX was reading.
     private func canBindWindow(_ observation: MeetingCommunicationObservation, application: MeetingApplicationIdentity) -> Bool {
-        guard self.restoredWithoutWindow, let followed = self.followedPage, self.unverifiedMute == nil else { return true }
-        if let pendingPage {
-            if pendingPage.samePage(as: followed), !self.disputedWindowMute { return true }
-            return Self.agrees(observation, with: pendingPage)
-                && MeetingMicrophoneMuteMonitor.elapsed(since: pendingPage.sampledAt, until: self.hostTime()) < MeetingBrowserSignals.lifetime
+        // A disputed window mute outlives the page that introduced the conflict.
+        // Page departure, silence and explicit selection do not resolve it.
+        if !self.disputedWindowMute {
+            guard self.restoredWithoutWindow, let followed = self.followedPage, self.unverifiedMute == nil else { return true }
+            guard let pendingPage else {
+                guard !self.pageMuted else { return false }
+                return followed.matches(application, moduleID: observation.evidence.moduleID, document: observation.snapshot.documentURL)
+                    || followed.activity?.isQuiet(at: observation.acquiredAtHostTime) == true
+            }
+            if pendingPage.samePage(as: followed) { return true }
         }
-        guard !self.pageMuted, !self.disputedWindowMute else { return false }
-        return followed.matches(application, moduleID: observation.evidence.moduleID, document: observation.snapshot.documentURL)
-            || followed.activity?.isQuiet(at: observation.acquiredAtHostTime) == true
+        guard let pendingPage else { return false }
+        return Self.agrees(observation, with: pendingPage)
+            && MeetingMicrophoneMuteMonitor.elapsed(since: pendingPage.sampledAt, until: self.hostTime()) < MeetingBrowserSignals.lifetime
     }
 
     private func consume(_ allPositive: [MeetingCommunicationObservation]) {
@@ -484,6 +489,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.pageConfirmedByWindow = true
         }
         if state == .muted { self.ownMuteSince = nil }
+        if state == .unmuted, self.disputedWindowMute { return }
         if state == .unmuted, self.pageMuted {
             guard let page = self.boundPage, self.pageConfirmedByWindow,
                   page.signal.phase != .ended,
