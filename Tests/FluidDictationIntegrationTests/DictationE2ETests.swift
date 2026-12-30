@@ -2051,6 +2051,12 @@ extension DictationE2ETests {
         let training = try await provider.transcribeDictionaryTraining(Array(minute.prefix(32_000)))
         let capture = try XCTUnwrap(training.pronunciationEnrollment)
         try await store.upsert(dictionaryEntryID: id, label: entry.replacement, modelKey: capture.modelKey, enrollments: [capture, capture, capture])
+        // Mirror a saved pronunciation before comparing two inference paths.
+        // The first preview must not be the only one with prepared references.
+        provider.prepareSavedPronunciations()
+        let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
+        await preparation.value
+        XCTAssertTrue(provider.pronunciationReferencesReady)
         var fullTimes: [Double] = []
         var stopTimes: [Double] = []
         for run in 0..<4 {

@@ -37,10 +37,9 @@ final class DictionaryAudioLearningService {
         var historyRequestID: UUID? = nil
         /// Only a fresh edit of an existing term can own a sample without owning a spelling.
         private(set) var acousticEdit: HistoryEdit? = nil
-        /// A later save of the same speech can reuse both the ID and the word. Copies of one receipt share this.
-        // An open notice can outlive the bounded lookup tables. A transferred spelling
-        // and a later clip can share ownership while retaining different deadlines.
+        /// A transferred spelling and a later clip can share ownership with different deadlines.
         private(set) var savedAt = Date()
+        /// A later save of the same speech can reuse both the ID and the word. Copies of one receipt share this.
         private(set) var ownership = Ownership()
 
         var isCurrent: Bool {
