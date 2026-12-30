@@ -175,6 +175,7 @@ actor PronunciationDictionaryStore {
     private let fileURL: URL
     private var document: Document?
     private var loadedMetadataInode: UInt64?
+    private var metadataReadFailed = false
     // Separate workers may own different actors for the same profile. Only
     // serialize the final compare and write, never callbacks or audio encoding.
     private static let publicationLock = NSLock()
@@ -546,6 +547,7 @@ actor PronunciationDictionaryStore {
 
     private func discardSnapshot() {
         self.loadedMetadataInode = nil
+        self.metadataReadFailed = false
         self.pendingLearning = nil
         self.document = nil
         self.revisions.removeAll()
@@ -1062,14 +1064,29 @@ actor PronunciationDictionaryStore {
     // The metadata is always replaced atomically. An absent file is a valid
     // initial state, but unreadable or newer metadata must never become empty.
     private func requireCurrentSnapshot() throws {
-        let current = self.metadataInode
-        if current != self.loadedMetadataInode || (current == nil && FileManager.default.fileExists(atPath: self.fileURL.path)) {
-            if (try? self.fileURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            self.discardSnapshot()
-            throw PronunciationDictionaryStoreError.staleEvidence
+        if self.metadataReadFailed {
+            // A corrupt or newer document is not a stale training request. Changing
+            // the revision here would keep the worker extracting the same audio.
+            self.document = nil
+            self.metadataReadFailed = false
+            throw CocoaError(.fileReadCorruptFile)
         }
+        let current = self.metadataInode
+        guard current != self.loadedMetadataInode || (current == nil && FileManager.default.fileExists(atPath: self.fileURL.path)) else { return }
+        var directory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: self.fileURL.path, isDirectory: &directory), directory.boolValue {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        // A failed save can be repaired by restoring the identical file at a
+        // different inode. Keep the outstanding Undo only for an exact match.
+        if let current, self.loadedMetadataInode != nil, let document = self.document,
+           let data = try? Data(contentsOf: self.fileURL), data == (try? Self.encode(document)),
+           self.metadataInode == current {
+            self.loadedMetadataInode = current
+            return
+        }
+        self.discardSnapshot()
+        throw PronunciationDictionaryStoreError.staleEvidence
     }
 
     private func displacedFiles(audio: Set<UUID>, inspections: Set<UUID>, limit: Int = 1) throws -> [URL: Data] {
@@ -1174,10 +1191,8 @@ actor PronunciationDictionaryStore {
               ),
               decoded.version == 1
         else {
-            self.document = Document(
-                version: 1,
-                profiles: []
-            )
+            self.metadataReadFailed = inode != nil || FileManager.default.fileExists(atPath: self.fileURL.path)
+            self.document = Document(version: 1, profiles: [])
             return
         }
         self.loadedMetadataInode = inode
@@ -1219,6 +1234,12 @@ actor PronunciationDictionaryStore {
         }
     }
 
+    private static func encode(_ document: Document) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(document)
+    }
+
     private func persist(_ updated: Document, pending: PendingLearning? = nil, canPersist: @Sendable () -> Bool = { true }) throws {
         try self.requireAccess()
         let old = (self.document?.profiles ?? []).flatMap(\.enrollments)
@@ -1252,9 +1273,7 @@ actor PronunciationDictionaryStore {
             at: self.fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(updated)
+        let data = try Self.encode(updated)
         guard canPersist() else { throw CancellationError() }
         try Self.publicationLock.withLock {
             try self.requireAccess()

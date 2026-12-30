@@ -390,7 +390,7 @@ final class PronunciationRollbackTests: XCTestCase {
         do {
             try await self.learn(store, evidenceID: UUID(), publicationID: UUID())
             XCTFail("An unsupported file was replaced with an empty v1 dictionary")
-        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileReadCorruptFile) }
         XCTAssertEqual(try self.files(), before)
     }
 
