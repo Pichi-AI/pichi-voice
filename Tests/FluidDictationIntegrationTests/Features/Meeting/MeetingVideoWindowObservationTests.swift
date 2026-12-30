@@ -324,6 +324,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     func testAppsWithoutAKnownFrameRecordTheirCallWindowAndNeverTheScreen() async throws {
         let apps = [
             ("Cisco-Systems.Spark", "Leave meeting"),
+            ("com.tinyspeck.slackmacgap", "Leave huddle"),
         ]
         for (bundle, label) in apps {
             let world = VideoWindowTestWorld(), service = self.service()
