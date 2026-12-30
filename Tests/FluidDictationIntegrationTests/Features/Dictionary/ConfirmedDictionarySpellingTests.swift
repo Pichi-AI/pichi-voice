@@ -11,6 +11,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var settings: SettingsStore!
     private var rejections: DictionaryTextRejectionStore!
     private var history: TranscriptionHistoryStore!
+    private weak var writer: TranscriptionHistoryWriter?
     private var store: PronunciationDictionaryStore!
     private var worker: Worker!
     private var panel: DictionaryCorrectionOverlayController!
@@ -29,12 +30,18 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
             await self.worker?.prepareForPrivateProfileTransition()
             self.restoreRecognizer?()
             self.panel?.concealPrivatePresentation()
+            defer {
+                PrivateProfileStorage.select(previous.0)
+                if !previous.1 { PrivateProfileStorage.closeAdmission() }
+            }
             await self.history?.finishPendingWrites()
-            // Release the writer and its SQLite handles before removing the fixture.
+            try await self.history?.prepareForProfileTransition()
             self.service = nil
             self.history = nil
-            PrivateProfileStorage.select(previous.0)
-            if !previous.1 { PrivateProfileStorage.closeAdmission() }
+            // The writer's queue may still be returning from its last completion.
+            let cutoff = ContinuousClock.now.advanced(by: .seconds(2))
+            while self.writer != nil, ContinuousClock.now < cutoff { try await Task.sleep(for: .milliseconds(5)) }
+            guard self.writer == nil else { return XCTFail("History writer retained after fixture teardown") }
             if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
         }
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
@@ -42,7 +49,9 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         self.settings = SettingsStore(defaults: defaults, initializeDesktop: false)
         self.settings.automaticDictionaryLearningEnabled = true
         self.rejections = DictionaryTextRejectionStore(defaults: defaults)
-        self.history = TranscriptionHistoryStore(writer: TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3")))
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
+        self.writer = writer
+        self.history = TranscriptionHistoryStore(writer: writer)
         try await self.history.waitUntilLoaded()
         self.store = PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("audio.json"))
         self.worker = Worker(store: self.store,

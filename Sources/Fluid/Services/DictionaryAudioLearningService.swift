@@ -277,7 +277,10 @@ final class DictionaryAudioLearningService {
         // confirmation still owns its clip when the original spelling expires.
         let receipt: SavedCorrection
         let savedAt: Date
-        if let word = self.wordOnlyCorrections[id], word.entry == request.entry, now.timeIntervalSince(word.savedAt) < Self.ownershipLifetime {
+        let word = self.wordOnlyCorrections[id].flatMap {
+            $0.entry == request.entry && now.timeIntervalSince($0.savedAt) < Self.ownershipLifetime ? $0 : nil
+        }
+        if let word, request.acousticEdit == nil {
             var saved = word.receipt
             saved.audioWasSaved = true
             receipt = saved
@@ -298,7 +301,9 @@ final class DictionaryAudioLearningService {
                 createdEntry: edit == nil && self.createdEntries[request.entry.id]?.entry == request.entry,
                 historyRequestID: request.explicitHistory ? request.evidenceID : nil,
                 acousticEdit: edit,
-                ownership: parent?.value[id]?.ownership ?? Ownership()
+                // A transferred confirmation shares the live Undo token, but
+                // its audio never inherits or renews the earlier text rule.
+                ownership: word?.receipt.ownership ?? parent?.value[id]?.ownership ?? Ownership()
             )
         }
         self.sampleOwners.setObject(receipt.ownership, forKey: id as NSUUID)
@@ -494,8 +499,11 @@ final class DictionaryAudioLearningService {
             }
             self.editedEntries[entry.id] = entry
         }
-        if created || self.createdEntries[entry.id]?.entry == target.previous {
+        if created {
             self.createdEntries[entry.id] = (entry, ownershipDate)
+        } else if self.createdEntries[entry.id]?.entry == target.previous {
+            // A later spelling can extend the entry, never its deletion window.
+            self.createdEntries[entry.id]?.entry = entry
         }
         let receipt = SavedCorrection(id: evidenceID,
             entry: entry,
@@ -616,7 +624,9 @@ final class DictionaryAudioLearningService {
         var entries = self.settings.customDictionaryEntries
         if let index = entries.firstIndex(where: { $0.id == id }) {
             let current = entries[index]
-            let ownsCurrent = self.createdEntries[id]?.entry == current
+            let ownsCurrent = self.createdEntries[id].map {
+                $0.entry == current && self.ownershipNow().timeIntervalSince($0.savedAt) < Self.ownershipLifetime
+            } ?? false
             if receipt.createdEntry, ownsCurrent,
                !remaining.contains(where: { $0.dictionaryEntryID == id }),
                !self.queue.contains(where: { $0.entry.id == id }),
