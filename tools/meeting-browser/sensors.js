@@ -297,7 +297,17 @@
         }
     }
 
-    const api = Object.freeze({ inspect });
+    // A scheduling hint only. The actual reading must still validate the
+    // current toolbar, visibility, competitors and the local leave button.
+    function isToolbarMicrophone(node, provider) {
+        if ((provider !== 'microsoft-teams' && provider !== 'zoom') ||
+            !node?.matches?.('button,[role=button],[role=switch]') ||
+            node.closest(excluded) || node.closest('aside') || !node.closest(toolbar)) return false;
+        const profile = providers[provider];
+        return captions(node).some(value => profile.muted.has(value) || profile.unmuted.has(value));
+    }
+
+    const api = Object.freeze({ inspect, isToolbarMicrophone });
     globalThis.PichiMeetingSensors = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
