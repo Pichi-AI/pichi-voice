@@ -2,8 +2,13 @@
     'use strict';
     if (window !== window.top || chrome.extension.inIncognitoContext) return;
     let session, route, provider, last, tick, heartbeat, sequence = 0, opened = false;
-    let stage = null, frame = null, frameListeners, confirmedFrame, awaitingLoad = false;
-    let hadCall = false, timed = false;
+    let stage = null, frame = null, frameListeners, confirmedFrame;
+    // A freeze or a temporary second frame can detach our listeners. Neither
+    // makes controls from a departed document trustworthy again.
+    const awaitingLoad = new WeakSet();
+    let pendingChild = null;
+    const initialBlank = Symbol('initial blank document');
+    let hadCall = false, timed = false, canRecheck = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
     const initialPath = location.pathname;
     function observation(snapshot, sampledAtMs) {
@@ -14,6 +19,7 @@
     function emit(snapshot, sampledAtMs = Date.now()) {
         try {
             const message = observation(snapshot, sampledAtMs);
+            canRecheck = timed && snapshot.mute === 'unmuted';
             // The original Chrome sender can already name a different room by
             // document_idle. Bind the first workspace event to the live document.
             const navigated = timed && (provider === 'kontur-talk' || route !== initialPath);
@@ -37,8 +43,8 @@
         }
         watchStage(null, null);
     }
-    function watchStage(nextFrame, nextStage) {
-        if (frame === nextFrame && stage === nextStage) return;
+    function watchStage(nextFrame, nextStage, pending = null) {
+        if (frame === nextFrame && stage === nextStage && pendingChild === pending) return;
         if ((frame || nextFrame) && stage && last?.phase === 'connected') {
             // A new child document may show identical controls. Retire the old
             // evidence before sampling any replacement, even in the same room.
@@ -57,9 +63,9 @@
         }
         frameListeners?.abort();
         frameListeners = null;
-        if (nextFrame !== frame) awaitingLoad = false;
         frame = nextFrame;
         stage = nextStage;
+        pendingChild = pending;
         observer.disconnect();
         if (!opened) return;
         observer.observe(document, options);
@@ -69,19 +75,37 @@
         frameListeners = new AbortController();
         const { signal } = frameListeners;
         frame.addEventListener('load', () => {
-            awaitingLoad = false;
+            awaitingLoad.delete(nextFrame);
             refresh();
         }, { signal });
-        if (stage) {
-            const view = stage.defaultView;
+        if (pending === initialBlank) {
+            // A newly mounted iframe may still have no room document to
+            // subscribe to. One retry per blank stage, then rely on load.
+            const retry = setTimeout(() => {
+                if (!signal.aborted && location.pathname === route && !awaitingLoad.has(nextFrame)) refresh();
+            }, 250);
+            signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
+            return;
+        }
+        if (pending) {
+            // Interactive can precede frame load by seconds. Only wake the
+            // normal reader for the same document. It rechecks all owners.
+            const ready = () => {
+                if (!signal.aborted && location.pathname === route && telemostDocument(nextFrame) === pending) refresh();
+            };
+            pending.addEventListener('readystatechange', ready, { signal });
+            pending.addEventListener('DOMContentLoaded', ready, { signal });
+        }
+        if (stage || pending) {
+            const view = (stage || pending).defaultView;
             view.addEventListener('pagehide', () => {
-                awaitingLoad = true;
-                watchStage(frame, null);
+                awaitingLoad.add(nextFrame);
+                watchStage(nextFrame, null);
             }, { signal });
             view.navigation?.addEventListener('currententrychange', () => refresh(), { signal });
         }
     }
-    function telemostDocument(candidate) {
+    function telemostDocument(candidate, includePending = false) {
         // Inspect only the ordinary same-origin document of this direct child.
         // Neither an iframe src nor the outer call widget proves which room loaded.
         try {
@@ -89,7 +113,7 @@
             const containers = document.querySelectorAll('.yamb-windowed-meeting');
             if (containers.length !== 1 || candidate.closest('.yamb-windowed-meeting') !== containers[0]) return null;
             if (!code || !candidate.isConnected || candidate.ownerDocument !== document ||
-                candidate.hasAttribute('srcdoc') || (frame === candidate && awaitingLoad)) return null;
+                candidate.hasAttribute('srcdoc') || awaitingLoad.has(candidate)) return null;
             const matches = raw => {
                 const url = new URL(raw);
                 return !url.username && !url.password && url.origin === location.origin &&
@@ -97,38 +121,51 @@
             };
             if (!matches(candidate.src)) return null;
             const child = candidate.contentDocument;
-            if (!child || child.readyState === 'loading') return null;
+            if (!child) return null;
             const view = child.defaultView;
             if (!view || view.parent !== window || view.top !== window || view.frameElement !== candidate ||
-                candidate.contentWindow !== view || view.document !== child ||
-                !matches(child.URL) || !matches(view.location.href)) return null;
+                candidate.contentWindow !== view || view.document !== child) return null;
+            if (includePending && !confirmedFrame && child.URL === 'about:blank' &&
+                view.location.href === 'about:blank') return initialBlank;
+            if (!matches(child.URL) || !matches(view.location.href) ||
+                (!includePending && child.readyState === 'loading')) return null;
             return child;
         } catch {
             // A cross-origin redirect or a detached document is unavailable.
             return null;
         }
     }
-    function meetingRoot() {
-        if (provider !== 'yandex-telemost') return document;
+    // The worker can ask after the first sample but before the next DOM
+    // notification. Recheck ownership without changing observers or emitting.
+    function telemostSource() {
         const hosts = document.querySelectorAll('.yamb-windowed-meeting > div > div > div');
         const frames = document.querySelectorAll('.yamb-windowed-meeting iframe');
-        const roots = [];
-        if (hosts.length <= 32) {
-            for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
+        if (hosts.length > 32 || frames.length > 1) return null;
+        let root = null;
+        for (const host of hosts) {
+            if (!host.shadowRoot) continue;
+            if (root || frames.length) return null;
+            root = host.shadowRoot;
         }
-        if (hosts.length > 32 || roots.length + frames.length > 1) {
+        return { frame: frames[0], root };
+    }
+    function meetingRoot() {
+        if (provider !== 'yandex-telemost') return document;
+        const source = telemostSource();
+        if (!source) {
             watchStage(null, null);
             return null;
         }
-        if (frames.length) {
-            const child = telemostDocument(frames[0]);
-            watchStage(frames[0], child);
-            return child;
+        if (source.frame) {
+            const child = telemostDocument(source.frame, true);
+            const pending = child === initialBlank || child?.readyState === 'loading';
+            watchStage(source.frame, pending ? null : child, pending ? child : null);
+            return stage;
         }
-        watchStage(null, roots[0] || null);
+        watchStage(null, source.root);
         return stage || (confirmedFrame ? null : document);
     }
-    function refresh(renew = false, selecting = false) {
+    function refresh(renew = false, request) {
         if (!opened) return;
         clearTimeout(tick);
         tick = null;
@@ -149,6 +186,7 @@
             session = crypto.randomUUID();
             sequence = 0;
         }
+        const previous = request === 'recheck' ? { session, frame, stage } : null;
         const root = meetingRoot();
         const sampledAtMs = Date.now();
         const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
@@ -156,9 +194,15 @@
         if (connected && frame && stage && !confirmedFrame) confirmedFrame = new WeakRef(stage);
         hadCall ||= connected;
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
+        // Keep the ordinary heartbeat on its original deadline. If the controls
+        // now say muted, the regular channel must deliver that change immediately.
+        // meetingRoot can retire a Telemost stage and its heartbeat during this
+        // read. Its replacement needs the ordinary initial update and timer.
+        if (previous && previous.session === session && previous.frame === frame && previous.stage === stage &&
+            connected && snapshot.mute === 'unmuted') return observation(snapshot, sampledAtMs);
         // A selection response goes back to its requesting worker, never to the
         // normal delivery queue before the worker rechecks the active choice.
-        if (selecting && connected) {
+        if (request === 'select' && connected) {
             // A delayed or abandoned click must not consume a newly observed
             // mute. The ordinary channel always carries that boundary first.
             if (changed && snapshot.mute === 'muted') emit(snapshot, sampledAtMs);
@@ -269,7 +313,7 @@
             // additionally needs a verified child. No address is sent to the Mac.
             if (location.pathname !== route || last?.phase !== 'connected') return;
             if (provider === 'google-meet' || provider === 'kontur-talk' || (provider === 'yandex-telemost' && stage && frame &&
-                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage)) {
+                confirmedFrame?.deref() === stage && telemostSource()?.frame === frame && telemostDocument(frame) === stage)) {
                 reply(PichiMeetingRoutes.room(location.href));
             }
             return;
@@ -278,16 +322,25 @@
             reply(location.pathname === route && last?.phase === 'connected');
             return;
         }
+        if (request.recheck && timed && session && request.recheck.session === session) {
+            if (!canRecheck || request.recheck.sequence !== sequence || location.pathname !== route ||
+                last?.phase !== 'connected' || last.mute !== 'unmuted' ||
+                (frame && telemostDocument(frame) !== stage)) return;
+            const sample = refresh(false, 'recheck');
+            reply(session === request.recheck.session ? sample : null);
+            return;
+        }
         // Only the extension worker may ask for a fresh observation of this exact
         // session. The page cannot request a pin or issue a command.
         if (!timed || request.resample !== session ||
             !session || location.pathname !== route || last?.phase !== 'connected') return;
-        const sample = refresh(true, true);
+        const sample = refresh(true, 'select');
         reply(session === request.resample ? sample : null);
     });
     addEventListener('pagehide', close);
     addEventListener('pageshow', event => { if (event.persisted) open(); });
     function navigationChanged() {
+        if (location.pathname !== route) canRecheck = false;
         // A -> B -> A within the batching interval is still a new visit.
         if (opened && provider === 'kontur-talk' && location.pathname !== route) retire();
         schedule();
@@ -297,6 +350,9 @@
     // document. A captured load also wakes the sensor if History events were
     // missed. Never attach an idle mutation observer to the chat page.
     addEventListener('load', event => {
+        // A real load may arrive while two competing frames prevent direct
+        // observation. It only clears the barrier for that exact element.
+        awaitingLoad.delete(event.target);
         if (opened && !provider && route !== location.pathname &&
             event.target?.matches?.('.yamb-windowed-meeting iframe') &&
             PichiMeetingRoutes.provider(location.href) === 'yandex-telemost') schedule();

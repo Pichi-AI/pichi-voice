@@ -102,20 +102,30 @@ final class MeetingScreenTargetTests: XCTestCase {
         XCTAssertTrue(window(1).matchesWindow(id: 1, pid: 33, title: "Private slide"))
     }
 
-    func testAMeetCallKeepsItsWindowWhenThePageRenamesItself() {
-        func call(_ title: String) -> MeetingVideoWindow {
-            MeetingVideoWindow(id: 1, processID: 33, bundleID: "example.browser", application: "Example", title: title,
-                               generation: UUID(), screenSelection: .window(startedMicros: 8))
-        }
-        let names = ["Google Meet", "Meet - abc-defg-hij", "Meet \u{2013} Weekly", "Meet: Weekly"]
-        for before in names {
-            for after in names { XCTAssertTrue(call(before).matchesWindow(id: 1, pid: 33, title: after), "\(before) to \(after)") }
-            for other in ["Inbox", "Meeting notes", "Meet the team", "", nil] as [String?] {
-                XCTAssertFalse(call(before).matchesWindow(id: 1, pid: 33, title: other))
+    func testMeetingTitlesDoNotProveRoomIdentityInEitherWindowPicker() {
+        let names = ["Google Meet", "Meet - abc-defg-hij", "Meet - xyz-abcd-efg", "Meet \u{2013} Weekly", "Meet: Weekly"]
+        for bundle in ["com.google.Chrome", "example.editor"] {
+            for before in names {
+                var selection = MeetingVideoWindow(
+                    id: 1,
+                    processID: 33,
+                    bundleID: bundle,
+                    application: "Example",
+                    title: before,
+                    generation: UUID()
+                )
+                for explicit in [false, true] {
+                    if explicit { selection.screenSelection = .window(startedMicros: 8) }
+                    for after in names {
+                        XCTAssertEqual(selection.matchesWindow(id: 1, pid: 33, title: after), before == after)
+                    }
+                    for other in ["Inbox", "Meeting notes", "Meet the team", "", " ", nil] as [String?] {
+                        XCTAssertFalse(selection.matchesWindow(id: 1, pid: 33, title: other))
+                    }
+                    XCTAssertFalse(selection.matchesWindow(id: 2, pid: 33, title: before))
+                }
             }
-            XCTAssertFalse(call(before).matchesWindow(id: 2, pid: 33, title: before))
         }
-        XCTAssertFalse(call("Inbox").matchesWindow(id: 1, pid: 33, title: "Google Meet"))
     }
 
     func testSeparateScreenConsentStillRequiresRetainedUnencryptedFiles() {

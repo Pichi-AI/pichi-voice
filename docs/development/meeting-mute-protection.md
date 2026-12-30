@@ -11,6 +11,23 @@ and local action through localized help and accessibility. A new recording reset
 
 ## Observation paths
 
+An unconfirmed tab can release only a mute that it applied to an open microphone.
+A mute already seen in the call window, a later independent window mute or a temporary
+push-to-talk grant rules out that fallback. Selecting the same room or repeating a
+muted heartbeat cannot transfer ownership of the window's mute to the tab. A fresh
+matching observation from the original window and the page can restore normal tracking.
+Rechecking a pending sample against a window never counts as another page report.
+When the window has identified a room, a different room cannot displace its hidden
+tab as the source of the next mute.
+If a tab has already lifted its own mute without a window, it retains that duty
+even while its controls are hidden. A different unconfirmed tab may close the
+microphone. It cannot resume it on its own until the previous page ends or the
+new one is independently confirmed or explicitly selected.
+If the second page closes while macOS is reading it, or the controls and the page
+disagree, that window cannot claim the call. An independent mute still stops
+capture of the microphone track. After a disputed window mute, a fresh matching
+page and window must agree before the track can resume.
+
 Chrome integration is optional. Without a registered host the app still uses the ordinary native observer, recording and video pipeline. During a call, loss of an extension heartbeat is never an unmute or a hangup. A fresh positive from the same bound native window may resume a previously page-muted microphone after the page evidence has expired only if both sources agreed while live. A different document with the same URL, another active room, an explicit page end or a manual pause cannot grant access. A background tab can hide changes from macOS. For sensitive speech use Pichi's microphone pause.
 
 | Source | Transition evidence | No new usable observation |

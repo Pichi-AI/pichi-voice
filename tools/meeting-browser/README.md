@@ -10,6 +10,10 @@ The optional Mac integration requires a Pichi Voice release with the Chrome conn
 
 Keep one call open. On Google Meet, Yandex Telemost or a supported Kontur Talk workspace, choose **Select this meeting** in the panel when the connector is available. This lets Pichi Voice associate microphone changes in that tab with the meeting on your Mac. After a reload, tab replacement or room change, select again. Start recording in Pichi Voice. Confirm the microphone indicator there. Kontur Talk requires extension 0.3.4 or later and a Mac app with Kontur microphone support. A workspace address and room name must both match. **Delivered** means the local connector received the status. It does not establish that a recording exists or that its audio follows the meeting. Use the app's own pause for private speech.
 
+Starting with 0.3.6, opening the panel on another tab can show the meeting service and microphone status. This read-only view needs one recent call and confirmation that the Mac received its latest update. It shows no meeting link, title or participant details. To select a supported meeting, open its tab and click the Pichi Voice icon there.
+
+If you briefly mute and unmute before selecting the meeting, the Mac may wait for the call window to confirm the change. Starting with 0.3.5 the extension can ask that same tab to check its microphone once more after about two seconds. The tab must still be in the same call. If the page is asleep or the signals disagree, the microphone can stay paused longer.
+
 ## Как пользоваться
 
 Откройте расширение Pichi Voice на странице звонка. Поддерживаются веб-версии Google Meet, Яндекс Телемоста, Контур.Толка, Microsoft Teams и Zoom. Панель показывает состояние микрофона, а при наличии надёжных индикаторов также число участников, говорящих и состояние показа экрана. Панель работает без аккаунта Pichi. Некоторые языки, варианты интерфейса и встроенные клиенты могут не поддерживаться.
@@ -20,6 +24,10 @@ Keep one call open. On Google Meet, Yandex Telemost or a supported Kontur Talk w
 2. Оставьте открытым один звонок. В Google Meet, Яндекс Телемосте или поддерживаемой комнате Контур.Толка откройте расширение и нажмите **«Выбрать эту встречу»**. Если панель не видит звонок, покажите элементы управления и повторите проверку. Если сигнал не удаётся подтвердить, сначала приостановите запись и только затем обновите страницу встречи. Обновление страницы может потребовать повторного входа в звонок.
 3. Запустите запись в Pichi Voice. Проверяйте индикатор приложения. Для Толка нужны расширение 0.3.4 или новее и версия Mac с поддержкой микрофона Толка. При сверке комнаты учитываются и адрес организации, и регистр имени комнаты. **«Доставлено»** подтверждает доставку локальному компоненту. Изменение разметки, несколько звонков, смена документа, заморозка вкладки или сбой соединения могут привести к пропуску события. Для приватного разговора вручную приостановите запись микрофона в самом Pichi Voice. Автоматическое включение не снимает ручную паузу.
 4. После смены комнаты или перезагрузки выберите встречу заново. Для записи видео вынесите вкладку в отдельное окно и выберите его в приложении. Звук Chrome может включать воспроизведение других вкладок. Расширение не захватывает экран, звук или видео.
+
+С версии 0.3.6 на другой вкладке можно увидеть сервис и состояние микрофона. Панель показывает их, если идёт один звонок и Mac подтвердил получение последнего сигнала. Ссылка, название встречи и сведения об участниках здесь скрыты. Чтобы выбрать встречу, откройте вкладку звонка и нажмите там значок Pichi Voice.
+
+Если вы ненадолго выключили и снова включили микрофон до выбора встречи, приложение может ждать подтверждения от окна звонка. Начиная с версии 0.3.5 расширение может через две секунды ещё раз проверить микрофон в той же вкладке и комнате. Если браузер приостановил вкладку или сигналы расходятся, пауза может продлиться дольше.
 
 ## Протокол
 

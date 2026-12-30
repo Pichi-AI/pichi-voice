@@ -2,6 +2,7 @@
 @testable import FluidVoice_Debug
 import Foundation
 import os
+@preconcurrency import ScreenCaptureKit
 import XCTest
 
 @MainActor
@@ -381,6 +382,12 @@ final class MeetingWindowVideoTests: XCTestCase {
         input.stop(.completed, at: at(11))
         let final = await capture.finish()
         XCTAssertEqual(final, .completed)
+        let pictures = try await decodeLevels(in: folder)
+        XCTAssertGreaterThanOrEqual(pictures.count, 2)
+        for level in pictures { XCTAssertEqual(level, 40, accuracy: 10) }
+    }
+
+    private func decodeLevels(in folder: URL) async throws -> [Int] {
         let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
         let video = try await asset.loadTracks(withMediaType: .video)
         let reader = try AVAssetReader(asset: asset)
@@ -388,16 +395,406 @@ final class MeetingWindowVideoTests: XCTestCase {
         let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
         reader.add(output)
         XCTAssertTrue(reader.startReading())
-        var pictures = 0
+        var pictures: [Int] = []
         while let sample = output.copyNextSampleBuffer() {
             guard let frame = sample.imageBuffer else { continue }
-            pictures += 1
             CVPixelBufferLockBaseAddress(frame, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
-            XCTAssertEqual(Int(base[CVPixelBufferGetBytesPerRow(frame) * 360 + 4 * 640]), 40, accuracy: 10)
+            pictures.append(Int(base[CVPixelBufferGetBytesPerRow(frame) * 360 + 4 * 640]))
         }
-        XCTAssertGreaterThanOrEqual(pictures, 2)
+        XCTAssertEqual(reader.status, .completed)
+        return pictures
+    }
+
+    func testFrameFromAnotherPageCannotEnterTheMovieDuringStorageWait() async throws {
+        try await checkStorageWait(otherPageAtArrival: true)
+    }
+
+    func testReplacingThePendingFrameCannotEraseAWindowChange() async throws {
+        try await checkStorageWait(otherPageAtArrival: false)
+    }
+
+    func testPauseDuringStorageWaitPreventsRestartOrNewPictures() async throws {
+        try await checkStorageWait(otherPageAtArrival: true, pause: true)
+    }
+
+    private func checkStorageWait(otherPageAtArrival: Bool, pause: Bool = false) async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ seconds: Double) -> CMTime { origin + CMTime(seconds: seconds, preferredTimescale: 600) }
+        let clock = Clock(at(1))
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        let delay = AsyncStream<Void>.makeStream()
+        defer { delay.continuation.finish() }
+        var states: [Status] = []
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: {
+                let index = checks.withLock { value in value += 1; return value }
+                if index == 2 { for await _ in delay.stream { break } }
+                return false
+            },
+            now: { clock.now },
+            progress: { state, _ in states.append(state) }
+        )
+        input.offer(try image(), at: at(1), from: source)
+        try await wait { states.last == .recording }
+        // Delay the consumer while a different page is visible, either at the
+        // first callback or only in a later frame replaced before the read.
+        if otherPageAtArrival { source.refuse(.waiting) }
+        clock.set(at(7))
+        input.offer(try image(otherPageAtArrival ? 210 : 40), at: at(7), from: source)
+        try await wait { checks.withLock { $0 >= 2 } }
+        if !otherPageAtArrival {
+            source.refuse(.waiting)
+            input.offer(try image(210), at: at(7.1), from: source)
+        }
+        source.allow()
+        // A stale frame may arrive after the title returns but before the stream restarts.
+        input.offer(try image(210), at: at(7.5), from: source)
+        clock.set(at(8))
+        if pause { input.stop(.paused, at: at(8)) }
+        delay.continuation.finish()
+        if !pause {
+            try await wait { states.contains(.waiting) && states.last == .recording && source.restarted == 1 }
+            // Two distinct checkpoints ensure the writer consumed the new picture before Stop.
+            clock.set(at(14))
+            input.offer(try image(110), at: at(14), from: source)
+            try await wait { checks.withLock { $0 >= 3 } }
+            clock.set(at(20))
+            input.offer(nil, at: at(20))
+            try await wait { checks.withLock { $0 >= 4 } }
+            input.stop(.completed, at: at(21))
+        }
+        let final = await capture.finish()
+        XCTAssertEqual(final, pause ? .paused : .completed)
+        XCTAssertEqual(source.restarted, pause ? 0 : 1)
+        XCTAssertTrue(source.joined)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 40) < 12 })
+        XCTAssertEqual(levels.contains { abs($0 - 110) < 12 }, !pause)
+        XCTAssertFalse(levels.contains { $0 > 150 }, "A held frame reached the MOV")
+    }
+
+    /// No capture permission or real window is used. A timer must catch a missing
+    /// selection even when the stream has never supplied a picture.
+    func testWindowTitleMonitorAttachesBeforeInputAndRetiresWithEachStream() async throws {
+        for selection: MeetingVideoWindow.ScreenSelection? in [nil, .window(startedMicros: 1)] {
+            let window = MeetingVideoWindow(
+                id: .max,
+                processID: -1,
+                bundleID: "invalid.fixture",
+                application: "Fixture",
+                title: "Call",
+                generation: UUID(),
+                screenSelection: selection
+            )
+            let source = MeetingWindowScreenSource(window: window)
+            addTeardownBlock { await source.stop() }
+            let old = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+            let first = MeetingWindowVideoInput()
+            try source.attach(old, to: first)
+            try await wait { first.holdRevision == 1 }
+            let next = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+            let replacement = MeetingWindowVideoInput()
+            XCTAssertThrowsError(try source.attach(next, to: replacement)) { error in
+                XCTAssertEqual(error as? Status, .interrupted)
+            }
+            await source.stop()
+            try source.attach(next, to: replacement)
+            try await wait { replacement.holdRevision == 1 }
+            source.stream(old, didStopWithError: Status.interrupted)
+            XCTAssertNil(replacement.end, "Only the new stream owns the recording")
+            XCTAssertNil(first.end)
+            await source.stop()
+            await source.stop()
+            first.stop(.completed)
+            replacement.stop(.completed)
+        }
+    }
+
+    func testDisplayRecordingDoesNotWaitForAWindowTitle() async throws {
+        let display = MeetingVideoWindow.Display(
+            id: 9,
+            bounds: .init(rect: CGRect(x: 0, y: 0, width: 1280, height: 720)),
+            rotation: 0,
+            serial: 1
+        )
+        let window = MeetingVideoWindow(
+            id: .max,
+            processID: -1,
+            bundleID: "",
+            application: "",
+            title: "",
+            generation: UUID(),
+            screenSelection: .display(display)
+        )
+        let source = MeetingWindowScreenSource(window: window)
+        addTeardownBlock { await source.stop() }
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+        let input = MeetingWindowVideoInput()
+        try source.attach(stream, to: input)
+        try await Task.sleep(for: .milliseconds(100))
+        await source.stop()
+        XCTAssertEqual(input.holdRevision, 0)
+        XCTAssertNil(input.end)
+        input.stop(.completed)
+    }
+
+    func testWindowPicturesWaitForTwoSeparateReadingsAndKeepTheirOriginalTime() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        var check = MeetingWindowFrameCheck()
+        let first = try image(40), second = try image(80)
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        check.observe(allowed: true, at: at(5), input: input, source: source, pixels: first, pts: at(3))
+        check.observe(allowed: true, at: at(20), input: input, source: source)
+        check.observe(allowed: true, at: at(23), input: input, source: source, pixels: second, pts: at(19))
+        check.observe(allowed: true, at: at(24), input: input, source: source)
+        check.observe(allowed: true, at: at(40), input: input, source: source)
+        XCTAssertEqual(source.verified, 0)
+        check.observe(allowed: true, at: at(60), input: input, source: source)
+        XCTAssertEqual(source.verified, 1)
+        input.stop(.completed)
+        var frames = input.frames.makeAsyncIterator()
+        let received = await frames.next()
+        XCTAssertTrue(received?.pixels === second)
+        XCTAssertEqual(received?.time, at(19))
+    }
+
+    func testMissedTitleReadOrChangeEvictsAnOfferedSlideAndTheUnconfirmedPicture() async throws {
+        for missed in [false, true] {
+            let source = Source(), input = MeetingWindowVideoInput()
+            var check = MeetingWindowFrameCheck()
+            func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+            input.offer(try image(), at: origin)
+            check.observe(allowed: true, at: at(10), input: input, source: source, pixels: try image(210), pts: at(8))
+            check.observe(allowed: missed, at: at(missed ? 75 : 30), input: input, source: source)
+            XCTAssertEqual(input.holdRevision, missed ? 0 : 1)
+            check.observe(allowed: true, at: at(90), input: input, source: source, pixels: try image(210), pts: at(18))
+            check.observe(allowed: true, at: at(110), input: input, source: source)
+            check.observe(allowed: true, at: at(130), input: input, source: source)
+            if missed {
+                for time in stride(from: Int64(150), through: 450, by: 20) {
+                    check.observe(allowed: true, at: at(time), input: input, source: source)
+                }
+                XCTAssertEqual(input.holdRevision, 1, "Request a fresh picture when the missing one was a still slide")
+            }
+            input.stop(.completed)
+            var iterator = input.frames.makeAsyncIterator()
+            let received = await iterator.next()
+            XCTAssertNotNil(received)
+            XCTAssertNil(received?.pixels)
+            XCTAssertEqual(source.verified, 0)
+        }
+    }
+
+    func testAReadingGapWhileReturningFromAnotherTitleRestartsTheStabilityInterval() {
+        let input = MeetingWindowVideoInput(), source = Source()
+        var check = MeetingWindowFrameCheck()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        check.observe(allowed: false, at: origin, input: input, source: source)
+        check.observe(allowed: true, at: at(20), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 1)
+        check.observe(allowed: true, at: at(250), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 2)
+        check.observe(allowed: true, at: at(270), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 2)
+        input.stop(.completed)
+    }
+
+    func testSlowWindowCheckDropsOnlyUnverifiedPicturesWhenFreshOnesFollow() async throws {
+        let input = MeetingWindowVideoInput(), source = Source()
+        var check = MeetingWindowFrameCheck()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let approved = try image(110)
+        check.observe(allowed: true, at: at(0), input: input, source: source)
+        check.observe(allowed: true, at: at(90), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 0, "A slow query alone must not stall a stable window")
+        check.observe(allowed: true, at: at(110), input: input, source: source, pixels: try image(210), pts: at(80))
+        check.observe(allowed: true, at: at(130), input: input, source: source)
+        check.observe(allowed: true, at: at(150), input: input, source: source)
+        XCTAssertEqual(source.verified, 0, "Never admit a late callback from a blind interval")
+        check.observe(allowed: true, at: at(170), input: input, source: source, pixels: approved, pts: at(155))
+        check.observe(allowed: true, at: at(190), input: input, source: source)
+        check.observe(allowed: true, at: at(210), input: input, source: source)
+        check.observe(allowed: true, at: at(700), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 0)
+        input.stop(.completed)
+        var reader = input.frames.makeAsyncIterator()
+        let actual = await reader.next()
+        XCTAssertTrue(actual?.pixels === approved)
+        XCTAssertEqual(actual?.time, at(155))
+    }
+
+    func testHeartbeatCannotMoveTheMoviePastTheOnlyPictureAwaitingConfirmation() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let clock = Clock(origin)
+        var recording = false
+        var checked = 0
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { await MainActor.run { checked += 1 }; return false },
+            now: { clock.now },
+            progress: { state, _ in recording = state == .recording }
+        )
+        input.offer(try image(40), at: origin, from: source)
+        try await wait { recording }
+        var check = MeetingWindowFrameCheck()
+        check.observe(allowed: true, at: at(1990), input: input, source: source, pixels: try image(110), pts: at(1990))
+        // If this heartbeat reaches the writer, it repeats the first slide at
+        // 2 seconds. The only new picture then has a timestamp in the past.
+        clock.set(at(2000))
+        input.offer(nil, at: at(2000))
+        try await Task.sleep(for: .milliseconds(50))
+        check.observe(allowed: true, at: at(2010), input: input, source: source)
+        check.observe(allowed: true, at: at(2030), input: input, source: source)
+        clock.set(at(7000))
+        input.offer(nil, at: at(7000))
+        try await wait { checked >= 2 }
+        clock.set(at(13000))
+        input.offer(nil, at: at(13000))
+        try await wait { checked >= 3 }
+        input.stop(.completed, at: at(13100))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 40) < 12 })
+        XCTAssertTrue(levels.contains { abs($0 - 110) < 12 }, "A still slide can arrive only once")
+    }
+
+    func testRetiredOrStoppedWindowCheckDropsItsUnconfirmedTail() throws {
+        for stopped in [false, true] {
+            let source = Source(), input = MeetingWindowVideoInput()
+            var check = MeetingWindowFrameCheck()
+            func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+            check.observe(allowed: true, at: origin, input: input, source: source, pixels: try image(210), pts: origin)
+            check.observe(allowed: true, at: at(20), input: input, source: source)
+            if stopped { input.stop(.completed) }
+            check.observe(allowed: true, at: at(40), input: input, source: source) { stopped }
+            check.observe(allowed: false, at: at(45), input: input, source: source) { stopped }
+            XCTAssertEqual(input.holdRevision, 0)
+            XCTAssertEqual(source.verified, 0)
+            input.stop(.completed)
+        }
+    }
+
+    func testARepeatAlreadyWaitingForStorageCannotOvertakeALateSingleSlide() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let clock = Clock(origin)
+        let delay = AsyncStream<Void>.makeStream()
+        defer { delay.continuation.finish() }
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        var recording = false
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: {
+                let index = checks.withLock { value in value += 1; return value }
+                if index == 2 { for await _ in delay.stream { break } }
+                return false
+            },
+            now: { clock.now },
+            progress: { state, _ in recording = state == .recording }
+        )
+        input.offer(try image(40), at: origin, from: source)
+        try await wait { recording }
+        clock.set(at(6000))
+        input.offer(nil, at: at(6000))
+        try await wait { checks.withLock { $0 >= 2 } }
+        var check = MeetingWindowFrameCheck()
+        check.observe(allowed: true, at: at(6010), input: input, source: source, pixels: try image(110), pts: at(5990))
+        check.observe(allowed: true, at: at(6030), input: input, source: source)
+        check.observe(allowed: true, at: at(6050), input: input, source: source)
+        clock.set(at(12000))
+        delay.continuation.finish()
+        try await wait { checks.withLock { $0 >= 3 } }
+        clock.set(at(18000))
+        input.offer(nil, at: at(18000))
+        try await wait { checks.withLock { $0 >= 4 } }
+        input.stop(.completed, at: at(18100))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 110) < 12 }, "The late slide was the last picture")
+    }
+
+    func testSwitchBetweenFramesAndDelayedPictureStayOutOfTheSavedMovie() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let clock = Clock(at(100))
+        var status: Status?
+        var checked = 0
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { await MainActor.run { checked += 1 }; return false },
+            now: { clock.now },
+            progress: { state, _ in status = state }
+        )
+        var check = MeetingWindowFrameCheck()
+        func post(_ value: Int32, _ ms: Int64) throws {
+            check.observe(allowed: true, at: at(ms), input: input, source: source, pixels: try image(value), pts: at(ms))
+            for offset: Int64 in [20, 40] { check.observe(allowed: true, at: at(ms + offset), input: input, source: source) }
+        }
+        try post(40, 100)
+        try await wait { status == .recording }
+        clock.set(at(170))
+        check.observe(allowed: false, at: at(160), input: input, source: source)
+        try await wait { status == .waiting }
+        // The other tab has already gone by the time its first callback arrives.
+        clock.set(at(300))
+        try post(210, 300)
+        try await wait { status == .recording && source.restarted == 1 }
+        check = MeetingWindowFrameCheck()
+        clock.set(at(6100))
+        try post(110, 6100)
+        try await wait { checked >= 2 }
+        clock.set(at(12100))
+        input.offer(nil, at: at(12100))
+        try await wait { checked >= 3 }
+        input.stop(.completed, at: at(13000))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 40) < 12 })
+        XCTAssertTrue(levels.contains { abs($0 - 110) < 12 })
+        XCTAssertFalse(levels.contains { $0 > 150 })
+    }
+
+    func testRetiredStreamCannotHoldTheCurrentPageOrStopItsInput() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        let first = try image()
+        input.offer(first, at: origin, from: source)
+        for reason in [Status.waiting, .windowChanged, .permission] {
+            source.refuse(reason)
+            input.offer(try image(210), at: origin, from: source) { false }
+        }
+        XCTAssertNil(input.end)
+        XCTAssertEqual(input.holdRevision, 0)
+        var stream = input.frames.makeAsyncIterator()
+        let result = await stream.next()
+        XCTAssertTrue(result?.pixels === first)
+        input.stop(.completed)
     }
 
     func testAcceptedTitleCountsOnlyForExactlyThatPage() {
@@ -411,6 +808,11 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertTrue(source.permits(title: "Call (2)"))
         XCTAssertTrue(source.permits(title: "Call"))
         XCTAssertFalse(source.permits(title: "Mail"))
+        for unavailable in ["", " \t\n"] {
+            source.accept(title: unavailable)
+            XCTAssertFalse(source.permits(title: unavailable))
+            XCTAssertTrue(source.permits(title: "Call (2)"))
+        }
     }
 
     func testDiagnosticsNameTheStateOnceAndNeverTheWindow() {
