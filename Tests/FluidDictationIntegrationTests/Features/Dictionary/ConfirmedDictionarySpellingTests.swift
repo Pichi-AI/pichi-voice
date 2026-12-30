@@ -254,10 +254,10 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         return (edit, receipt)
     }
 
-    private func saveAudio(_ edit: Worker.HistoryEdit) async throws -> Worker.SavedCorrection {
+    private func saveAudio(_ edit: Worker.HistoryEdit, target: Entry? = nil, acoustic: Bool = false) async throws -> Worker.SavedCorrection {
         let request = try XCTUnwrap(edit.requestID)
         let sample = HistoryDictionaryAudioLearningService.sampleID(for: request, modelKey: "synthetic")
-        let target = try XCTUnwrap(self.worker.dictionaryEntries.first)
+        let target = try XCTUnwrap(target ?? self.worker.dictionaryEntries.first)
         let evidence = DictionaryLearningAudioEvidence(recordingID: edit.entryID,
             modelKey: "synthetic",
             observedText: "Zarbina",
@@ -269,6 +269,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         var saved: Worker.SavedCorrection?
         XCTAssertTrue(self.worker.enqueue(entry: target,
             evidenceID: request,
+            acousticEdit: acoustic ? edit : nil,
             isValid: { true },
             didPersist: { saved = $0; done.fulfill() },
             didFail: { done.fulfill() },
@@ -279,6 +280,45 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertFalse(receipt.wasAlreadyPresent)
         XCTAssertEqual(receipt.id, sample)
         return receipt
+    }
+
+    func testLateAudioDoesNotRestartTheLifetimeOfTheTextRule() async throws {
+        await Worker.prepareSpellingLookup()
+        let original = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(original.word)
+        self.now.addTimeInterval(10)
+        let first = try await self.saveAudio(original.edit)
+        XCTAssertEqual(first.id, word.id)
+        self.now.addTimeInterval(591)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(original.edit))
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        self.settings.customDictionaryEntries.append(other)
+        let next = Worker.HistoryEdit(entryID: original.edit.entryID, original: original.edit.original, approvalID: UUID(), requestID: UUID())
+        let second = try await self.saveAudio(next, target: other)
+        let clips = try await self.samples()
+        XCTAssertEqual(Set(clips.compactMap(\.originalAudioID)), [first.id, second.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, other])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testLateConfirmationMayRemoveOnlyItsOwnAudioAfterTheRuleExpires() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let repeated = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(repeated.word)
+        self.now.addTimeInterval(2)
+        let added = try await self.saveAudio(repeated.edit, acoustic: true)
+        XCTAssertNil(added.addedTrigger)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(repeated.edit))
+        _ = try self.edit(repeated.edit.entryID, "Zorbina", "")
+        let remaining = try await self.samples()
+        XCTAssertEqual(remaining.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }
 
     func testManualRemovalOfBothSamplesDoesNotGiveTheReplayTheTransferredSpelling() async throws {
