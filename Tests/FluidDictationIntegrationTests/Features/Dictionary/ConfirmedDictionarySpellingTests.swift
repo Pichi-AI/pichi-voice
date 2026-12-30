@@ -377,6 +377,48 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }
 
+    func testVoiceConfirmationAfterTransferKeepsItsOwnClipClockOnly() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        _ = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(590)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        self.now.addTimeInterval(2)
+        _ = try self.edit(first.edit.entryID, "Zorbina", "")
+        let before = try await self.samples()
+        XCTAssertTrue(before.isEmpty)
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        self.now.addTimeInterval(3)
+        let audio = try await self.saveAudio(second.edit, acoustic: true)
+        self.now.addTimeInterval(5)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        XCTAssertNil(audio.addedTrigger)
+        _ = try self.edit(second.edit.entryID, "Zorbina", "")
+        let clips = try await self.samples()
+        XCTAssertTrue(clips.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testNewSpellingDoesNotExtendTheOriginalEntryDeletionRight() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.field("пиччи", "Pichi")
+        XCTAssertTrue(first.createdEntry)
+        self.now.addTimeInterval(599)
+        let second = try self.field("Pichhii", "Pichi")
+        XCTAssertEqual(second.addedTrigger, "Pichhii")
+        XCTAssertEqual(first.entry.id, second.entry.id)
+        self.now.addTimeInterval(1)
+        let another = try self.field("Zarbina", "Zorbina")
+        let reverted = try await self.worker.undoSavedCorrection(second)
+        XCTAssertTrue(reverted)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry, another.entry])
+        XCTAssertEqual(self.replay("пиччи Pichhii"), "Pichi Pichhii")
+    }
+
     func testManualRemovalOfBothSamplesDoesNotGiveTheReplayTheTransferredSpelling() async throws {
         try await self.removeBothSamples(firstOwnerFirst: true)
     }
