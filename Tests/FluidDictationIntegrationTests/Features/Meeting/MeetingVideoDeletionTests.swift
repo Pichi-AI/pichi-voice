@@ -13,6 +13,7 @@ final class MeetingVideoDeletionTests: XCTestCase {
     private final class Shown: ObservableObject {
         @Published var meeting: MeetingSession
         @Published var isWaiting = false
+        @Published var isQuiescent = true
         init(_ meeting: MeetingSession) { self.meeting = meeting }
     }
 
@@ -23,7 +24,7 @@ final class MeetingVideoDeletionTests: XCTestCase {
         var body: some View {
             MeetingResultCanvas(
                 session: self.shown.meeting,
-                isQuiescent: true,
+                isQuiescent: self.shown.isQuiescent,
                 canUndo: false,
                 notes: self.notes,
                 isWaiting: self.shown.isWaiting,
@@ -82,7 +83,7 @@ final class MeetingVideoDeletionTests: XCTestCase {
 
     private func storage(
         _ store: (any MeetingSessionStoring)? = nil,
-        canRemove: @escaping @MainActor (UUID) -> Bool = { _ in true }
+        canRemove: @escaping @MainActor @Sendable (UUID) -> Bool = { _ in true }
     ) -> MeetingVideoStorage {
         MeetingVideoStorage(
             store: store ?? self.store,
@@ -239,17 +240,19 @@ final class MeetingVideoDeletionTests: XCTestCase {
         XCTAssertEqual(saved?.transcriptSegments.map(\.text), recording.session.transcriptSegments.map(\.text))
     }
 
-    func testTheButtonOfAMeetingThatWaitsForItsTranscriptIsOff() async throws {
+    func testTheButtonOfAMeetingThatIsBusyOrWaitsForItsTranscriptIsOff() async throws {
         let (_, shown, host) = try await self.open()
         defer { host.close() }
         func isEnabled() -> Bool? { AccessibilityTree.element("meeting.video.delete", under: host.view).flatMap(AccessibilityTree.isEnabled) }
         XCTAssertEqual(isEnabled(), true)
-        shown.isWaiting = true
-        await host.settle(timeout: 3) { isEnabled() == false }
-        XCTAssertEqual(isEnabled(), false)
-        shown.isWaiting = false
-        await host.settle(timeout: 3) { isEnabled() == true }
-        XCTAssertEqual(isEnabled(), true)
+        for flag in [(\Shown.isWaiting, true), (\Shown.isQuiescent, false)] {
+            shown[keyPath: flag.0] = flag.1
+            await host.settle(timeout: 3) { isEnabled() == false }
+            XCTAssertEqual(isEnabled(), false)
+            shown[keyPath: flag.0] = !flag.1
+            await host.settle(timeout: 3) { isEnabled() == true }
+            XCTAssertEqual(isEnabled(), true)
+        }
     }
 
     func testAnIndexLeftWithoutItsMovieCanBeDeletedOnThePage() async throws {
