@@ -321,6 +321,25 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         observation.stop()
     }
 
+    func testAppsWithoutAKnownFrameRecordTheirCallWindowAndNeverTheScreen() async throws {
+        let apps = [
+            ("Cisco-Systems.Spark", "Leave meeting"),
+        ]
+        for (bundle, label) in apps {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.owners = [Fixture.owner(bundle, 42)]
+            world.share([Fixture.frame(title: "Sharing Indicator"), Fixture.frame(title: "Annotation - Zoom")])
+            let (observation, changes) = try self.observe(world, service, modules: MeetingCommunicationModuleHost.snapshot)
+            await self.run(service, from: 0, through: 10)
+            XCTAssertEqual(changes.values, [], bundle)
+            world.show([label])
+            await self.run(service, from: 12, through: 40)
+            let call = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: bundle)
+            XCTAssertEqual(changes.values, [.source(.window(call))], bundle)
+            observation.stop()
+        }
+    }
+
     func testAModuleWithoutAFrameTitleNeverAsksAboutSharing() async throws {
         let world = VideoWindowTestWorld(), service = self.service()
         world.show(["Leave"])
