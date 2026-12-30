@@ -96160,19 +96160,19 @@
         }
       }
     },
-    "For calls in Chrome, begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor.": {
+    "For calls in Chrome, a shared tab is included too. Begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For calls in Chrome, begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor."
+            "value": "For calls in Chrome, a shared tab is included too. Begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "При звонке в Chrome начинайте показ во время записи. Для показа экрана нужны ещё macOS 27 или новее и только один монитор."
+            "value": "При звонке в Chrome в видео попадает и показанная вкладка. Начинайте показ во время записи. Для показа экрана нужны ещё macOS 27 или новее и только один монитор."
           }
         }
       }

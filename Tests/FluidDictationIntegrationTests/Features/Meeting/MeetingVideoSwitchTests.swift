@@ -150,7 +150,7 @@ final class MeetingVideoSwitchTests: XCTestCase {
             "The call window is found in apps: %@. In a browser, only in Chrome: %@. Choose another source in Video.",
             "Finds the call window in apps: %@. In a browser, records only the call page and only in Chrome: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
             "When you share your screen or a window in %@, the video includes it too.",
-            "For calls in Chrome, begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor.",
+            "For calls in Chrome, a shared tab is included too. Begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor.",
             "No video yet: the call window has not been found. It is found in apps: %@. In a browser, only in Chrome: %@. The sound is not affected.",
             "Applies to the next recording of a source you choose. The automatic call window has its own quality.",
         ] {

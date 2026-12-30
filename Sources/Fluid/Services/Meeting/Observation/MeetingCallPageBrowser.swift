@@ -18,6 +18,9 @@ nonisolated struct MeetingBrowserSharingSigns: Sendable, Equatable {
     let markDelay: TimeInterval
     /// The signs of a shared screen are known from here on.
     let firstSystemWithPicker: Int
+    /// While a tab is shared, a bar of this height is above every page, with buttons of this class.
+    let tabBarHeight: CGFloat
+    let tabButtonClass: String
 }
 
 nonisolated struct MeetingCallPageBrowser: Sendable, Equatable {
@@ -36,7 +39,9 @@ nonisolated struct MeetingCallPageBrowser: Sendable, Equatable {
             pickerLayer: 498,
             longestGap: 2,
             markDelay: 0.5,
-            firstSystemWithPicker: 27
+            firstSystemWithPicker: 27,
+            tabBarHeight: 56,
+            tabButtonClass: "MdTextButton"
         )
     )
 }

@@ -9,6 +9,8 @@ nonisolated struct MeetingCallPage: Equatable {
     let version: MeetingAXDocumentVersion
     var windowSize = CGSize.zero
     var area = CGRect.zero
+    /// Set for a tab that the call shares. Its address is not read, so it has none here.
+    var tabSigns: MeetingBrowserSharingSigns?
 
     func isSamePage(as other: Self) -> Bool {
         self.window.isSameWindow(as: other.window) && self.document == other.document && self.version == other.version

@@ -105,6 +105,15 @@ that is already there in the first list, so sharing that began before the record
 what is shared pass the same gate, with a check that it is still shared. These signs were observed in Chrome 159 on
 macOS 27 with one monitor.
 
+`MeetingVideoBrowserTabSelector` finds a shared tab. Chrome then puts a bar 56 points high above every page: with one
+button above the shared tab and the call, with two above any other tab. The class of the button and the height are data of
+the browser. The windows are read only after the call page has moved down in its window, and only while there is no bar of a
+shared window or screen. The bar must appear above the call page first, and exactly one other visible page must have a
+single button. The tab is known by its page element. Its address is never read, and the title of a window only tells two windows with one
+frame apart. Its pictures pass the
+same gate, with a check that the same element still has a bar with a single button. Another bar with one button that Chrome
+puts above all pages at once cannot be told from sharing while exactly two pages are visible.
+
 The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
 failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
 are ignored. `verify` throws `waiting` until the current stream has a picture. The movie keeps

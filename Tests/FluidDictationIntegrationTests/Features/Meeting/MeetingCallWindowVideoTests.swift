@@ -868,6 +868,40 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.assertShown([.red, .green, .red])
     }
 
+    func testASharedTabIsRecordedOnlyWhileItIsOpen() async throws {
+        let lines = LogLines(self), call = try CallVideo(self, isPage: true), page = Fixture.tab(element: 1), tab = Fixture.tab(), third = Fixture.tab(element: 6)
+        call.world.open([(page, .absent)])
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        call.world.open([(page, .single)])
+        try await call.checkPage(at: 4)
+        call.world.pages = []
+        call.world.open([(tab, .single)])
+        try await call.show(.blue, at: 4.2)
+        try await call.checkPage(at: 5)
+        for time in [5.3, 5.6, 5.9] { try await call.checkPage(at: time) }
+        try await call.showPage(.green, at: 6.5)
+        try await call.tick(at: 7.5)
+
+        try await call.show(.blue, at: 8)
+        call.world.open([(third, .other)])
+        call.world.tabReading = .elsewhere
+        for time in [8.1, 8.4, 8.7, 9, 9.6, 10.2] { try await call.checkPage(at: time) }
+        try await call.tick(at: 10.5)
+        call.world.open([(page, .single)])
+        for time in [11.0, 11.3, 11.6, 11.9] { try await call.checkPage(at: time) }
+        try await call.showPage(.red, at: 12.5)
+        try await call.tick(at: 13.5)
+        let status = await call.finish(at: 14)
+        XCTAssertEqual(status, .completed)
+        let pictures = try await call.assertShown([.red, .green, .red])
+        let green = try XCTUnwrap(pictures.firstIndex { $0.color == .green })
+        let back = try XCTUnwrap(pictures[green...].first { $0.color == .red })
+        XCTAssertGreaterThan(back.time, 11, "The last picture stays on a third tab")
+        XCTAssertEqual(lines.all.filter { $0.message.contains("example.com") || $0.message.contains("AXWebArea") }.map(\.message), [])
+    }
+
     func testAFailedCaptureDropsThePictureThatWaits() async throws {
         let call = try CallVideo(self, isPage: true)
         try await call.openPage(at: 1)
