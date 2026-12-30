@@ -614,8 +614,9 @@ actor PronunciationDictionaryStore {
         expectedExistingEnrollments: [PronunciationEnrollmentCapture]? = nil,
         publication: (evidenceID: UUID, id: UUID?)? = nil,
         replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
+        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) throws -> Void)? = nil,
         canPersist: @Sendable () -> Bool = { true }
-    ) throws {
+    ) async throws {
         try self.requireAccess()
         guard canPersist() else { throw CancellationError() }
         guard let first = enrollments.first, !first.values.isEmpty else { return }
@@ -695,7 +696,20 @@ actor PronunciationDictionaryStore {
             }
             return PendingLearning(evidenceID: publication.evidenceID, publicationID: publication.id, previous: previous, replaced: replaced)
         }
-        try self.persist(Document(version: 1, profiles: profiles), pending: pending, canPersist: canPersist)
+        // The worker decides on the spelling while all new files are still private.
+        // A rejected edit must never need to recreate a displaced file or a manifest.
+        if let confirmPublication {
+            try self.requireCurrentSnapshot()
+            let generation = self.replacementGeneration
+            let inode = self.loadedMetadataInode
+            try await confirmPublication(replaced != nil)
+            try Task.checkCancellation()
+            try self.requireAccess()
+            guard generation == self.replacementGeneration, inode == self.loadedMetadataInode else {
+                throw PronunciationDictionaryStoreError.staleEvidence
+            }
+        }
+        try self.persist(Document(version: 1, profiles: profiles), pending: confirmPublication == nil ? pending : nil, canPersist: canPersist)
         didPersist = true
         if let replaced { self.revisions[replaced.profile.dictionaryEntryID] = UUID() }
         let retained = Set(profile.enrollments.compactMap(\.inspectionID))
@@ -965,8 +979,9 @@ actor PronunciationDictionaryStore {
         expectedRevision: Revision,
         publicationID: UUID? = nil,
         replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
+        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) throws -> Void)? = nil,
         canPersist: @Sendable () -> Bool = { true }
-    ) throws -> Bool {
+    ) async throws -> Bool {
         try self.requireAccess()
         guard canPersist() else { throw CancellationError() }
         guard self.revision(for: entryID) == expectedRevision else {
@@ -1040,13 +1055,14 @@ actor PronunciationDictionaryStore {
         enrolled.sourceRecordingID = evidence.recordingID
         enrolled.sourceFocalRange = focalRange
         do {
-            try self.upsert(
+            try await self.upsert(
                 dictionaryEntryID: entryID,
                 label: label,
                 modelKey: capture.modelKey,
                 enrollments: [enrolled],
                 publication: (evidenceID, publicationID),
                 replacing: sample,
+                confirmPublication: confirmPublication,
                 canPersist: canPersist
             )
         } catch {

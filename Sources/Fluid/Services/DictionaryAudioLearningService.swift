@@ -770,9 +770,16 @@ final class DictionaryAudioLearningService {
             guard let self else { return }
             var retry = false
             var notifyPublication = false
+            var rollbackEntry: [SettingsStore.CustomDictionaryEntry]?
             var persisted: SavedCorrection?
             var warmModelKey: String?
             defer {
+                // Clean up only the exact append made by this publication. A later
+                // manual edit, profile change or retraction must win.
+                if let rollbackEntry, !self.retired, PrivateProfileStorage.isReadable(self.profile),
+                   self.dictionaryEntries == rollbackEntry {
+                    self.settings.customDictionaryEntries = Array(rollbackEntry.dropLast())
+                }
                 // A retraction can replace this admission while the store is suspended.
                 // Release only our slot before a callback can enqueue the same ID again.
                 let completed = !retry && !self.retired && self.activeRequest?.admission == request.admission
@@ -792,7 +799,7 @@ final class DictionaryAudioLearningService {
             }
             guard self.activeRequest?.admission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
                   request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
-            @MainActor func canPersistRequest() -> Bool {
+            @MainActor @Sendable func canPersistRequest() -> Bool {
                 request.expiresAt > Date() && request.isCurrentForPersistence() && request.isValid() &&
                     request.pronunciationGeneration == DictionaryMatcherExperiment.generation
             }
@@ -813,7 +820,25 @@ final class DictionaryAudioLearningService {
                 try Task.checkCancellation()
                 guard canPersistRequest() else { return }
                 let sampleID = request.sampleID(for: evidence.modelKey)
-                let publicationID = UUID()
+                var replaced = false
+                let confirm: @MainActor @Sendable (Bool) throws -> Void = { didReplace in
+                    try Task.checkCancellation()
+                    guard !self.retired, self.activeRequest?.admission == request.admission,
+                          PrivateProfileStorage.isReadable(self.profile), canPersistRequest() else {
+                        throw CancellationError()
+                    }
+                    let entries = self.dictionaryEntries
+                    switch request.publishTarget?() {
+                    case .rejected: throw CancellationError()
+                    case .created:
+                        notifyPublication = true
+                        if !entries.contains(where: { $0.id == request.entry.id }) {
+                            rollbackEntry = entries + [request.entry]
+                        }
+                    case .unchanged, nil: break
+                    }
+                    replaced = didReplace
+                }
                 self.replacingSample = previous?.id
                 defer { self.replacingSample = nil }
                 let inserted = try await self.store.learnOriginalAudio(
@@ -823,27 +848,14 @@ final class DictionaryAudioLearningService {
                     evidence: evidence,
                     capture: capture,
                     expectedRevision: revision,
-                    publicationID: publicationID,
                     replacing: previous.map { ($0.entry.id, $0.id) },
+                    confirmPublication: confirm,
                     canPersist: { DictionaryMatcherExperiment.sharedFeaturesEnabled && request.pronunciationGeneration == DictionaryMatcherExperiment.generation }
                 )
-                // An edit can happen while awaiting the store actor. Roll back only this event.
-                if Task.isCancelled || request.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate || !request.isValid() ||
-                    request.pronunciationGeneration != DictionaryMatcherExperiment.generation ||
-                    !request.isCurrentForPersistence() {
-                    if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID, publicationID: publicationID) }
-                    retry = Task.isCancelled && request.expiresAt > Date()
-                    return
-                }
-                if let publish = request.publishTarget {
-                    switch publish() {
-                    case .rejected:
-                        if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID, publicationID: publicationID) }
-                        return
-                    case .unchanged: break
-                    case .created: notifyPublication = true
-                    }
-                }
+                // Existing evidence has no new files to stage. It still needs the
+                // same decision before it can be acknowledged or replace a word.
+                if !inserted { try confirm(false) }
+                rollbackEntry = nil
                 if inserted {
                     let ownershipDate = self.ownershipNow()
                     self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
@@ -863,7 +875,6 @@ final class DictionaryAudioLearningService {
                         self.recentCorrections.removeValue(forKey: oldest)
                     }
                     self.recentCorrections[occurrence] = (receipt, Date())
-                    let replaced = await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
                     if let previous { await self.finishReplacement(of: previous, sampleWasReplaced: replaced) }
                     persisted = receipt
                     warmModelKey = evidence.modelKey
