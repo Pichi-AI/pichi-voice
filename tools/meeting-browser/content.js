@@ -135,25 +135,34 @@
             return null;
         }
     }
-    function meetingRoot() {
-        if (provider !== 'yandex-telemost') return document;
+    // The worker can ask after the first sample but before the next DOM
+    // notification. Recheck ownership without changing observers or emitting.
+    function telemostSource() {
         const hosts = document.querySelectorAll('.yamb-windowed-meeting > div > div > div');
         const frames = document.querySelectorAll('.yamb-windowed-meeting iframe');
-        const roots = [];
-        if (hosts.length <= 32) {
-            for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
+        if (hosts.length > 32 || frames.length > 1) return null;
+        let root = null;
+        for (const host of hosts) {
+            if (!host.shadowRoot) continue;
+            if (root || frames.length) return null;
+            root = host.shadowRoot;
         }
-        if (hosts.length > 32 || roots.length + frames.length > 1) {
+        return { frame: frames[0], root };
+    }
+    function meetingRoot() {
+        if (provider !== 'yandex-telemost') return document;
+        const source = telemostSource();
+        if (!source) {
             watchStage(null, null);
             return null;
         }
-        if (frames.length) {
-            const child = telemostDocument(frames[0], true);
+        if (source.frame) {
+            const child = telemostDocument(source.frame, true);
             const pending = child === initialBlank || child?.readyState === 'loading';
-            watchStage(frames[0], pending ? null : child, pending ? child : null);
+            watchStage(source.frame, pending ? null : child, pending ? child : null);
             return stage;
         }
-        watchStage(null, roots[0] || null);
+        watchStage(null, source.root);
         return stage || (confirmedFrame ? null : document);
     }
     function refresh(renew = false, request) {
@@ -304,7 +313,7 @@
             // additionally needs a verified child. No address is sent to the Mac.
             if (location.pathname !== route || last?.phase !== 'connected') return;
             if (provider === 'google-meet' || provider === 'kontur-talk' || (provider === 'yandex-telemost' && stage && frame &&
-                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage)) {
+                confirmedFrame?.deref() === stage && telemostSource()?.frame === frame && telemostDocument(frame) === stage)) {
                 reply(PichiMeetingRoutes.room(location.href));
             }
             return;

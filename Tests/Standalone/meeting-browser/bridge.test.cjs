@@ -1494,6 +1494,58 @@ test('Telemost joins from home as soon as the verified child is interactive, bef
     }
 });
 
+test('an early Telemost read cannot confirm or pin a room that becomes ambiguous before the worker asks', async t => {
+    for (const event of ['readystatechange', 'DOMContentLoaded']) {
+        for (const introduce of [
+            s => { s.frames.push(s.makeFrame()); },
+            s => { s.hosts.push({ shadowRoot: {} }); }
+        ]) {
+            const fixture = stageFixture(t, { href: home, initialURL: true });
+            const { page, child } = fixture;
+            child.readyState = 'loading';
+            page.location.pathname = '/j/12345678';
+            page.fire('currententrychange');
+            page.time.advance(90);
+            child.readyState = 'interactive';
+            child.dispatchEvent(new Event(event));
+            introduce(fixture);
+            await settle(page);
+            assert.equal(page.host.calls.length, 1);
+            assert.equal(page.scans.length, 1, 'confirmation does not scan or publish a new state');
+            assert.equal(page.messages.length, 1);
+            assert.deepEqual(page.host.sent, []);
+            assert.equal(await page.host.click(), false);
+            assert.equal(page.host.hosts.length, 0);
+        }
+    }
+});
+
+test('a second Telemost source blocks selection even after the first frame was confirmed', async t => {
+    for (const readiness of ['load', 'interactive']) {
+        for (const introduce of [
+            s => { s.frames.push(s.makeFrame()); },
+            s => { s.hosts.push({ shadowRoot: {} }); }
+        ]) {
+            const fixture = stageFixture(t, { href: home, initialURL: true });
+            const { page, child } = fixture;
+            child.readyState = 'loading';
+            page.location.pathname = '/j/12345678';
+            page.fire('currententrychange');
+            page.time.advance(90);
+            child.readyState = readiness === 'load' ? 'complete' : 'interactive';
+            if (readiness === 'load') fixture.load();
+            else child.dispatchEvent(new Event('readystatechange'));
+            await settle(page);
+            assert.equal(page.host.sent.length, 1);
+            introduce(fixture);
+            assert.equal(await page.host.click(), false);
+            await settle(page);
+            assert.ok(page.host.sent.every(message => !message.pinned));
+            assert.equal(page.host.sent.filter(message => message.phase === 'connected').length, 1);
+        }
+    }
+});
+
 test('a loading Telemost document must pass the same room and unique direct child checks again when ready', async t => {
     for (const invalidate of [
         s => { s.child.URL = 'https://telemost.yandex.ru/private-join/87654321'; },
@@ -1739,6 +1791,8 @@ test('no bare host, settings, other origin, detached frame, forged session or st
     }
     for (const change of [
         s => { s.iframe.isConnected = false; },
+        s => { s.frames.push(s.makeFrame()); },
+        s => { s.hosts.push({ shadowRoot: {} }); },
         s => { s.page.location.pathname = '/j/87654321'; },
         s => { s.child.defaultView.location.pathname = '/private-join/12345679'; },
         s => { s.page.fire('freeze'); },
