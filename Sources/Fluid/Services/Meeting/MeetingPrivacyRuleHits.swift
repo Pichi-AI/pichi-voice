@@ -38,7 +38,8 @@ nonisolated struct MeetingPrivacyRuleHit: Sendable, Equatable {
         let label: String
     }
 
-    let entryID: UUID
+    /// Nil marks a protected extent only. It can never produce a replacement.
+    let entryID: UUID?
     /// The match starts in the first piece and ends in the last one.
     let pieces: [Piece]
     /// UTF-16 offset in the first piece's protected text.
@@ -110,17 +111,17 @@ nonisolated final class MeetingPrivacyRuleHitLedger: @unchecked Sendable, Custom
     }
 }
 
-/// Stop-time replay inside the existing normalization worker, before the unchanged
-/// normalizer and final privacy pass. A hit applies only when every touched segment still
-/// has exactly the protected text it was recorded against, inside one reading turn.
+/// Stop-time replay inside one reading turn. Replacements and vetoes require the exact
+/// protected segments they were recorded against. Return UTF-16 offsets after splicing
+/// so the normalizer cannot edit a visible part of a refused, partly hidden spelling.
 nonisolated enum MeetingPrivacyRuleHitReplay {
     static func splicing(_ text: String, members: [MeetingTranscriptSegment],
                          hits: [MeetingPrivacyRuleHit],
-                         entries: [SettingsStore.CustomDictionaryEntry]) -> String {
+                         entries: [SettingsStore.CustomDictionaryEntry]) -> (text: String, protected: IndexSet) {
         guard !hits.isEmpty, let first = members.first,
               // The normalizer leaves such a turn untouched, so canonical rules never run there.
               first.status == .final, !text.contains("\0"),
-              text.utf8.count <= FluidTextNormalizer.maximumUTF8Length else { return text }
+              text.utf8.count <= FluidTextNormalizer.maximumUTF8Length else { return (text, []) }
         var offsets: [Int] = []
         var position: [MeetingTranscriptSegmentID: Int] = [:]
         var cursor = 0
@@ -131,11 +132,12 @@ nonisolated enum MeetingPrivacyRuleHitReplay {
             position[member.id] = position[member.id] ?? index
             cursor += member.text.utf16.count
         }
-        guard cursor == text.utf16.count else { return text }
+        guard cursor == text.utf16.count else { return (text, []) }
         let replacements = Dictionary(entries.map { ($0.id, $0.replacement) }, uniquingKeysWith: { first, _ in first })
         var edits: [(range: NSRange, replacement: String)] = []
+        var protected = IndexSet()
         for hit in hits {
-            guard let replacement = replacements[hit.entryID], let firstPiece = hit.pieces.first,
+            guard let firstPiece = hit.pieces.first,
                   let base = position[firstPiece.segmentID], base + hit.pieces.count <= members.count else { continue }
             let valid = hit.pieces.enumerated().allSatisfy { index, piece in
                 let member = members[base + index]
@@ -154,7 +156,12 @@ nonisolated enum MeetingPrivacyRuleHitReplay {
             let start = offsets[base] + hit.start
             let end = offsets[last] + hit.end
             guard start < end else { continue }
-            edits.append((NSRange(location: start, length: end - start), replacement))
+            if let id = hit.entryID {
+                guard let replacement = replacements[id] else { continue }
+                edits.append((NSRange(location: start, length: end - start), replacement))
+            } else {
+                protected.insert(integersIn: start..<end)
+            }
         }
         edits.sort { $0.range.location < $1.range.location }
         // Overlapping hits have no single canonical order here. Keep both placeholders.
@@ -174,9 +181,13 @@ nonisolated enum MeetingPrivacyRuleHitReplay {
                 accepted.append(group[0])
             }
         }
-        guard !accepted.isEmpty else { return text }
+        guard !accepted.isEmpty else { return (text, protected) }
         let output = NSMutableString(string: text)
-        for edit in accepted.reversed() { output.replaceCharacters(in: edit.range, with: edit.replacement) }
-        return output as String
+        for edit in accepted.reversed() {
+            guard !protected.intersects(integersIn: edit.range.location..<NSMaxRange(edit.range)) else { continue }
+            protected.shift(startingAt: NSMaxRange(edit.range), by: edit.replacement.utf16.count - edit.range.length)
+            output.replaceCharacters(in: edit.range, with: edit.replacement)
+        }
+        return (output as String, protected)
     }
 }

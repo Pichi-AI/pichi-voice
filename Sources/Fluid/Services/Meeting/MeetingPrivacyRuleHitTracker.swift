@@ -140,7 +140,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         // replaced range is no longer the original trigger text. Claim ranges the same way.
         var interior = DictionaryReplacementRule.protectedInterior(in: joined, rules: rules, checkCancellation: {})
         var claimed: [NSRange] = []
-        var matches: [(range: NSRange, entryID: UUID)] = []
+        var matches: [(range: NSRange, entryID: UUID?)] = []
         for rule in rules {
             var accepted: [NSRange] = []
             _ = DictionaryReplacementProtection.replacingMatches(in: joined, regex: rule.regex,
@@ -149,10 +149,11 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
                 shouldReplace: { range, heard, replacement in
                     guard !interior.contains(range.location), !interior.contains(NSMaxRange(range)),
                           !claimed.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { return false }
-                    // Only here is the exact spelling still available. A refused compound protects
-                    // its interior just as it does in the final text, without recording a hit.
+                    // A hidden part makes the compound unrecognizable at Stop. Preserve only
+                    // its protected extent so a shorter visible trigger cannot take its place.
                     guard !isRejected(rule.entryID, replacement, heard) else {
                         if range.length > 1 { interior.insert(integersIn: (range.location + 1)..<NSMaxRange(range)) }
+                        matches.append((range, nil))
                         return false
                     }
                     return true
@@ -162,6 +163,8 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         }
         var hits: [MeetingPrivacyRuleHit] = []
         for match in matches.sorted(by: { $0.range.location < $1.range.location }) {
+            // An independent rule for the same complete spelling can still be accepted.
+            if match.entryID == nil, claimed.contains(match.range) { continue }
             if let hit = self.hit(for: match.range, entryID: match.entryID, fragments: fragments,
                                   starts: starts, phrases: phrases) {
                 hits.append(hit)
@@ -170,7 +173,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         return hits
     }
 
-    private static func hit(for range: NSRange, entryID: UUID, fragments: [Fragment],
+    private static func hit(for range: NSRange, entryID: UUID?, fragments: [Fragment],
                             starts: [Int], phrases: [Phrase]) -> MeetingPrivacyRuleHit? {
         let matchEnd = NSMaxRange(range)
         var touched: [(fragment: Int, span: TranscriptRedactedSpan)] = []
@@ -184,7 +187,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         }
         // Text the user's own sensitive dictionary hid is never rewritten (owner decision).
         guard !touched.isEmpty, touched.count <= Self.maximumPlaceholdersPerHit,
-              !touched.contains(where: { $0.span.replacement == TranscriptSensitiveDictionarySnapshot.replacement }),
+              entryID == nil || !touched.contains(where: { $0.span.replacement == TranscriptSensitiveDictionarySnapshot.replacement }),
               let first = fragments.indices.first(where: {
                   starts[$0] <= range.location && range.location < starts[$0] + fragments[$0].raw.utf16.count
               }),

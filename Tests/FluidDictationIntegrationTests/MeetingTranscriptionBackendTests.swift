@@ -2523,7 +2523,8 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
             let strict = try await captureStrictAttempt(pipeline: pipeline, runtime: runtime)
             let attempt = try XCTUnwrap(pipeline.memoryAttempts[strict.session.id])
             XCTAssertEqual(attempt.recordingConsumer?.requiresSpeechReplay, replay)
-            XCTAssertEqual(attempt.privacyRuleHits?.count, 0)
+            let ledger = try XCTUnwrap(attempt.privacyRuleHits)
+            XCTAssertTrue(ledger.recordedHits().allSatisfy { $0.entryID == nil }, "No refused name can be replayed")
             XCTAssertTrue(store.confirm(entry, spellings: ["Иван Тестов", "продолжим"]))
             redactor.recover()
             let result = try await pipeline.process(

@@ -1976,20 +1976,28 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             context.transcriptCoverageGaps = coverageGaps.isEmpty ? nil : coverageGaps
             let groups = try Self.normalizationGroups(segments, in: context)
             let hitsByFirstSegment = Dictionary(grouping: privacyRuleHits) { $0.pieces.first?.segmentID }
+            var protectedOffsets: [MeetingTranscriptSegmentID: IndexSet] = [:]
             let turns = groups.map { members -> MeetingTranscriptSegment in
                 var turn = members[0]
                 turn.text = MeetingTranscriptExporter.DisplayParagraph(segments: members).text
                 // Live privacy hid a saved rule's trigger: place the rule's replacement where
                 // canonical processing would, before the same normalizer and final privacy pass.
                 let hits = members.flatMap { hitsByFirstSegment[$0.id] ?? [] }
-                turn.text = MeetingPrivacyRuleHitReplay.splicing(turn.text, members: members, hits: hits,
-                                                                 entries: configuration.customDictionaryEntries)
+                let replay = MeetingPrivacyRuleHitReplay.splicing(
+                    turn.text,
+                    members: members,
+                    hits: hits,
+                    entries: configuration.customDictionaryEntries
+                )
+                turn.text = replay.text
+                if !replay.protected.isEmpty { protectedOffsets[turn.id] = replay.protected }
                 return turn
             }
             let formatted = try await MeetingTranscriptNormalizer.normalize(
                 turns, languageCode: configuration.languageCode,
                 dictionaryEntries: configuration.customDictionaryEntries,
-                isRejected: isRejected
+                isRejected: isRejected,
+                protectedOffsets: protectedOffsets
             )
             var replacements: [MeetingTranscriptSegmentID: String] = [:]
             for (members, turn) in zip(groups, formatted) {

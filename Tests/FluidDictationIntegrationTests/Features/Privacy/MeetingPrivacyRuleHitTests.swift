@@ -96,16 +96,23 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
 
     func testRefusedHiddenPhraseAndShorterTriggerLeaveThePlaceholderOnBothPaths() async throws {
         let rule = SettingsStore.CustomDictionaryEntry(triggers: ["обсудим Иван Тестов", "участник"], replacement: "Synthetic")
-        let entries = [rule, self.rule]
+        let prefix = SettingsStore.CustomDictionaryEntry(triggers: ["обсудим"], replacement: "Discuss")
+        let earlier = SettingsStore.CustomDictionaryEntry(triggers: ["Олег"], replacement: "Other person")
+        let entries = [rule, self.rule, prefix, earlier]
         let rejected: MeetingDictionaryRuleSnapshot.RejectionCheck = { id, label, heard in
             id == rule.id && label == rule.replacement && heard == "обсудим Иван Тестов"
         }
-        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
-        let raw = self.words(["участник,", "обсудим", "Иван Тестов"])
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person), ("Олег", Self.person)])
+        // The earlier hidden replacement and the visible alias both shift the refused compound.
+        let raw = self.words(["Олег участник,", "обсудим", "Иван Тестов", "обсудим"])
         let snapshot = MeetingDictionaryRuleSnapshot(entries: entries, isRejected: rejected)
         let ledger = try XCTUnwrap(MeetingPrivacyRuleHitLedger(snapshot: snapshot))
         let protected = try await self.capture(raw, redactor: redactor, ledger: ledger)
-        XCTAssertTrue(ledger.recordedHits().isEmpty, "A shorter trigger cannot reclaim a refused compound")
+        let hits = ledger.recordedHits()
+        XCTAssertEqual(hits.compactMap(\.entryID), [earlier.id])
+        let protection = try XCTUnwrap(hits.first { $0.entryID == nil })
+        XCTAssertEqual(protection.pieces.map(\.segmentID), [raw[1].id, raw[2].id])
+        XCTAssertFalse(String(reflecting: protection).contains("Иван"))
         for rows in [raw, protected] {
             let result = try await MeetingProcessingPipeline.normalizedPublicationSegments(
                 rows,
@@ -115,13 +122,45 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
                 configuration: .init(customDictionaryRewritingEnabled: true, customDictionaryEntries: entries),
                 redactor: redactor,
                 privacyIdentity: nil,
-                privacyRuleHits: ledger.recordedHits(),
+                privacyRuleHits: hits,
                 isRejected: rejected
             )
             let text = MeetingTranscriptExporter.DisplayParagraph(segments: result).text
-            XCTAssertEqual(text, "Synthetic, обсудим [ИМЯ]")
+            XCTAssertEqual(text, "Other person Synthetic, обсудим [ИМЯ] Discuss")
             XCTAssertFalse(text.contains("Иван") || text.contains("Тестов"))
         }
+    }
+
+    func testProtectedExtentDoesNotFollowAnEditedSegmentOfTheSameLength() async throws {
+        let compound = self.entry("обсудим Иван Тестов", "Synthetic")
+        let entries = [compound, self.entry("обсудим", "Discuss")]
+        let snapshot = MeetingDictionaryRuleSnapshot(entries: entries) { id, _, _ in id == compound.id }
+        let ledger = try XCTUnwrap(MeetingPrivacyRuleHitLedger(snapshot: snapshot))
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let raw = self.words(["сегодня обсудим Иван Тестов, обсудим"])
+        var masked = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        let hits = ledger.recordedHits()
+        XCTAssertEqual(hits.count, 1)
+        let original = try await self.stop(masked, entries: entries, redactor: redactor, hits: hits)
+        XCTAssertEqual(original, "сегодня обсудим [ИМЯ], Discuss")
+        masked[0].text = "завтра! обсудим [ИМЯ], обсудим"
+        XCTAssertEqual(masked[0].text.utf16.count, hits.first?.pieces.first?.protectedUTF16)
+        let changed = try await self.stop(masked, entries: entries, redactor: redactor, hits: hits)
+        XCTAssertEqual(changed, "завтра! Discuss [ИМЯ], Discuss")
+    }
+
+    func testARefusalDoesNotVetoAnotherRuleForTheEntireHiddenSpelling() async throws {
+        let other = self.entry("Иван Тестов", "Alternative")
+        let refused = self.rule.id
+        let entries = [self.rule, other]
+        let snapshot = MeetingDictionaryRuleSnapshot(entries: entries) { id, _, _ in id == refused }
+        let ledger = try XCTUnwrap(MeetingPrivacyRuleHitLedger(snapshot: snapshot))
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let raw = self.words(["обсудим Иван Тестов завтра"])
+        let masked = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        XCTAssertEqual(ledger.recordedHits().map(\.entryID), [other.id])
+        let text = try await self.stop(masked, entries: entries, redactor: redactor, hits: ledger.recordedHits())
+        XCTAssertEqual(text, "обсудим Alternative завтра")
     }
 
     func testOneHiddenPhraseReceivesSavedReplacementAtStop() async throws {
