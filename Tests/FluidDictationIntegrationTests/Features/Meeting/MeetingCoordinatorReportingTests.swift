@@ -603,13 +603,16 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         XCTAssertTrue(coordinator.isWaitingForCallMicrophone)
         capture.emit(.callMicrophoneObservationBound)
         capture.emit(.callMicrophoneSynchronizationChanged(true))
+        await self.drainCaptureEvents()
+        XCTAssertFalse(coordinator.isWaitingForCallMicrophone, "A readable microphone confirms live synchronization")
         capture.emit(.callMicrophoneSynchronizationChanged(false))
         if callMuteSeen { capture.emit(.callMicrophoneMuteSeen) }
         capture.emit(.microphoneMuteStateChanged(.muted))
         capture.emit(.microphoneMuteStateChanged(.unmuted))
         capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
         await self.drainCaptureEvents()
-        XCTAssertFalse(coordinator.isWaitingForCallMicrophone)
+        XCTAssertTrue(coordinator.isWaitingForCallMicrophone, "The report keeps the earlier binding even after live confirmation expires")
+        XCTAssertEqual(coordinator.microphoneMuteState, .manuallyMuted, "Losing confirmation never opens the microphone")
         XCTAssertEqual(reports, [], "Nothing is reported while recording")
 
         capture.stopError = NSError(domain: "MeetingProbe", code: 11)
