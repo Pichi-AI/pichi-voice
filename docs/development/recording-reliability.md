@@ -22,7 +22,7 @@ select the first item automatically. The video countdown defaults to three
 seconds, with five seconds or no delay available. Cancelling, leaving the page,
 losing admission or changing a source during countdown must not start capture.
 
-Audio may follow a call across windows and processes. Video uses a fixed
+Audio may follow a call across windows and processes. A source chosen by hand uses a fixed
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
 start and title even if either sound input is off. A closed window or another
@@ -50,10 +50,60 @@ Use a dedicated window when only one tab should be visible. When computer sound 
 call mute does not control the room microphone. Warn before recording it with video.
 Memory-only and encrypted recordings never create video files.
 
+### Automatic call window
+
+When it is on, a recording that captures computer audio and has no source chosen by hand gets
+`MeetingCallWindowVideoSource`. `SettingsStore.meetingVideoEnabled` is the general setting, off
+by default. The switch on the recording page is a choice for the next recording of a call, wherever
+it starts. `MeetingNextVideoChoice` keeps it in memory for the current profile until that
+recording begins or the setting is changed. `MeetingCaptureConfiguration.recordsCallWindow` is the
+choice made in the prompt that offers the sources, for its recording alone. The prompt wins over
+the page and the page over the setting, and neither changes the setting. All are read
+once when the recording begins. While the video is off there is no video status and no
+Accessibility request.
+
+A chosen source always wins, and its behavior does not change. Privacy, storage, profile and
+permission checks are the same for both. `verify` checks Screen Recording access every time and
+ends the video with `permission` once it is taken away.
+
+A communication module opts in with `allowsCallWindowVideo`. `MeetingCallObservationService`
+owns the search schedule: every two seconds, and every ten seconds after half a minute or once
+the window is found. If the recorded application has no such module, the search never starts and
+the recording says so. The window is identified by number, process and bundle, never by title,
+because a call renames its window. Ambiguous calls are not recorded.
+
+While the person shares and the call window is hidden or not found yet, the source captures what is
+shared. The module's optional `sharingFrameTitle` names the frame that the call program draws around it.
+Without that title, sharing is not recorded. The check runs on the same schedule, at most once a
+second. A frame that matches one window gives that window alone. Otherwise a frame that
+matches one display gives the display with the pointer, without the windows of the call program and
+Notification Center. Anything else is not captured, and the last picture stays.
+A window already shared stays the source while it is visible, because the frame lags behind a moved
+window. The frame cannot tell a window that fills the display from the display itself.
+[Privacy](../product/privacy.md#call-video-on-mac) says what can get into the picture.
+
+The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
+failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
+are ignored. `verify` throws `waiting` until the current stream has a picture. The movie keeps
+the last admitted picture meanwhile, and `restart` gives it the first one of the new stream. The
+times given to the loop always rise, so a picture taken just before a restart is not lost. One
+file therefore holds several windows and displays. A minimized window keeps its last picture. A failed
+stream is tried again after 2, 4, 8 and at most 60 seconds. Stopping screen recording in macOS
+ends the video. Otherwise it ends with the recording, not with the call: the next call goes into
+the same file.
+
+Pause closes the stream synchronously, before the coordinator pauses the sound. Pictures with
+a time before the resume are refused, also when the pause is shorter than one check of the loop.
+The automatic video continues after a pause because its consent covers the meeting. A
+source chosen by hand ends at a pause.
+
 Stop closes video input before joining audio. The last accepted image can be
 repeated once a second. The stream has a queue depth of three and the encoder
 receives only the newest queued image. Explicit screen sources use up to 10 fps
 at 720p or 15 fps at 1080p. The call-window prompt uses up to five fps.
+The automatic call window is always fitted into 1920 x 1080 at up to five fps and
+200 kbit/s, with a key frame at least every 20 seconds. Its stream has a queue depth of eight.
+The quality setting does not apply to it.
 
 For a transcribed recording, `tracks/window.mov` is a fragmented HEVC movie without sound.
 `tracks/window.json` version 1 maps the first frame to `startSeconds` on the

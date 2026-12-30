@@ -418,6 +418,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var mayAskForLocationAccess: Bool? = nil
     #if os(macOS)
     var windowVideo: MeetingVideoWindow?
+    /// The choice for this recording alone. Nil follows the general setting.
+    var recordsCallWindow: Bool?
     #endif
 
     init(

@@ -409,19 +409,19 @@
         }
       }
     },
-    "Applies to the next recording. Video stays off until you choose a source.": {
+    "Applies to the next recording of a source you choose. The automatic call window has its own quality.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Applies to the next recording. Video stays off until you choose a source."
+            "value": "Applies to the next recording of a source you choose. The automatic call window has its own quality."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Для следующей записи. Видео выключено, пока вы не выберете источник."
+            "value": "Для следующей записи источника, который вы выберете. У автоматической записи окна звонка своё качество."
           }
         }
       }
@@ -2755,19 +2755,19 @@
         }
       }
     },
-    "Record window video": {
+    "Record video": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Record window video"
+            "value": "Record video"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записать видео окна"
+            "value": "Записывать видео"
           }
         }
       }
@@ -95901,6 +95901,346 @@
           "stringUnit": {
             "state": "translated",
             "value": "Скрыть панель. Запись на паузе."
+          }
+        }
+      }
+    },
+    "Protected meetings are recorded without video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protected meetings are recorded without video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Защищённые встречи пишутся без видео."
+          }
+        }
+      }
+    },
+    "Video needs Accessibility access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video needs Accessibility access."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для видео нужен Универсальный доступ."
+          }
+        }
+      }
+    },
+    "Tell the participants about the video recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tell the participants about the video recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предупредите участников о записи видео."
+          }
+        }
+      }
+    },
+    "Click to turn off video until the end of the meeting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click to turn off video until the end of the meeting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите, чтобы выключить видео до конца встречи."
+          }
+        }
+      }
+    },
+    "No video: Accessibility access is off. Turn it on in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: Accessibility access is off. Turn it on in System Settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: выключен Универсальный доступ. Включите его в Системных настройках."
+          }
+        }
+      }
+    },
+    "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video yet: the call window has not been found. It is found only in apps, not in a browser: %@. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео пока нет: окно звонка не найдено. Оно находится только в приложениях, но не в браузере: %@. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "No video because of an error. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video because of an error. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет из-за ошибки. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Screen recording was stopped in macOS. There is no more video in this meeting. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen recording was stopped in macOS. There is no more video in this meeting. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись экрана остановлена в macOS. До конца встречи видео не будет. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Video is off until the end of the meeting. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is off until the end of the meeting. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео выключено до конца встречи. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Record the call window automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record the call window automatically"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывать окно звонка автоматически"
+          }
+        }
+      }
+    },
+    "When you share your screen or a window, the video includes it too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you share your screen or a window, the video includes it too."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда вы показываете экран или окно, в видео попадает и оно."
+          }
+        }
+      }
+    },
+    "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Находит окно звонка в приложениях, но не в браузере: %@. Работает, когда записывается звук компьютера. Для каждой записи можно выбрать иначе."
+          }
+        }
+      }
+    },
+    "Call window, auto (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call window, auto (%@)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Окно звонка, авто (%@)"
+          }
+        }
+      }
+    },
+    "No video: the meeting is encrypted, hides saved voices or sensitive data, or does not save audio.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: the meeting is encrypted, hides saved voices or sensitive data, or does not save audio."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: для встречи включено шифрование, скрытие сохранённых голосов или чувствительных данных либо аудио не сохраняется."
+          }
+        }
+      }
+    },
+    "No video: the call window of this app cannot be found automatically. You can choose a window before the next recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: the call window of this app cannot be found automatically. You can choose a window before the next recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: окно звонка этого приложения не определяется автоматически. Перед следующей записью можно выбрать окно вручную."
+          }
+        }
+      }
+    },
+    "Video is on hold: the call window has no picture yet. It may be minimized. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is on hold: the call window has no picture yet. It may be minimized. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео ждёт: от окна звонка пока нет изображения. Возможно, оно свёрнуто. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Video is on hold while the recording is paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is on hold while the recording is paused."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео ждёт, пока запись на паузе."
+          }
+        }
+      }
+    },
+    "Choose a source…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a source…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать источник…"
+          }
+        }
+      }
+    },
+    "Video needs Screen Recording access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video needs Screen Recording access."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для видео нужен доступ к записи экрана."
+          }
+        }
+      }
+    },
+    "The call window is found only in apps, not in a browser: %@. Choose another source in Video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The call window is found only in apps, not in a browser: %@. Choose another source in Video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Окно звонка находится только в приложениях, но не в браузере: %@. Выберите другой источник в строке «Видео»."
           }
         }
       }

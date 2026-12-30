@@ -712,9 +712,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     func setPaused(_ paused: Bool) {
         guard self.isRecording, !self.hasBlockingActivityTaskExceptStart, self.captureStopHandoff == nil,
               self.isPauseRequested != paused else { return }
-        // The window was approved once. Resume only the audio and speaker
-        // observation. Continue tracking the call's mute while paused.
-        if paused { MeetingWindowVideoIndicator.shared.pause(session: self.activeSession?.id) }
+        // A window chosen by hand was approved once and its video ends. The automatic call window
+        // resumes with the audio and speaker observation. Continue tracking the call's mute while paused.
+        MeetingWindowVideoIndicator.shared.setPaused(paused, session: self.activeSession?.id)
         self.capture.setPaused(paused)
         MeetingCallObservationService.shared.setSpeakerObservationPaused(paused, sessionID: self.activeSession?.id)
         self.isPauseRequested = paused

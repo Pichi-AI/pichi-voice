@@ -201,7 +201,7 @@ final class Coordinator { var isQuiescent = true; var activeLanguage = "en" }
 @MainActor final class MeetingRecordingSourcePromptController {
     static let shared = MeetingRecordingSourcePromptController()
     var pageMicrophone: PageMicrophone?
-    func handleShortcut(microphoneID: String?, pageMicrophone: PageMicrophone?) {}
+    func handleShortcut(microphoneID: String?, pageMicrophone: PageMicrophone?, windowVideo: UInt32?) {}
     func rememberPageMicrophone(_ microphone: MeetingMicrophoneIdentity) { pageMicrophone = PageMicrophone(microphone: microphone) }
 ''' + declaration(prompt, "nonisolated struct PageMicrophone:") + '\n' + declaration(prompt, "func startFromPage(") + r'''
 }
