@@ -50,6 +50,8 @@ Chrome can release its microphone during mute. Once the recording has observed a
 
 The recording checks its own page identity even after the discovery prompt expires. A verified matching room can also report an exit through Accessibility. A new or competing connected page cancels a pending countdown. Sharing a browser process does not transfer the right to end the recording. The existing grace after the browser itself quits and the audio fallback for other browsers remain in effect.
 
+When recording all Chrome windows or system sound, a connected page seen before the first audio owner can only restrict a later match. It cannot arm the countdown on its own. The owner must subsequently match the original page or its independently verified room. Without a connected page, recording can still follow a call that starts later. If the initial pages conflict, stop the recording manually.
+
 ## Identifying speakers from call tiles on Mac
 
 **Use names from call tiles** is off by default. It is available with **Sync microphone with call**. The recording freezes both preferences at admission. Switching off automatic detection does not prevent manual recording. In-room, memory-only, voice-masked, PII-redacted and speaker-label-disabled recordings do not start the tile reader. An observer for microphone control can still run without reading names.

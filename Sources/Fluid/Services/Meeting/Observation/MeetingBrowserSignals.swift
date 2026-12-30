@@ -151,6 +151,17 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         return found.map(MeetingBrowserEvidence.connected) ?? .absent
     }
 
+    func endRestriction() -> MeetingBrowserEndRestriction? {
+        let now = self.now()
+        guard now >= self.saturatedUntil else { return .ambiguous }
+        var found: MeetingBrowserEndRestriction?
+        for entry in self.entries.values where entry.expires > now && entry.signal.phase == .connected {
+            guard found == nil else { return .ambiguous }
+            found = .page(pid: entry.pid, room: entry.signal.room)
+        }
+        return found
+    }
+
     func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool {
         guard let entry = self.entries[room.session] else { return false }
         return entry.pid == pid && entry.expires > self.now() && entry.signal.room == room && entry.signal.phase == .ended

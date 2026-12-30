@@ -204,7 +204,13 @@ final class MeetingAutoDetector {
 
     private var activeConsumedEpisodeKey: String?
     private var watchedRecording: WatchedRecording?
-    private var recordingAwaitingCall: (sessionID: MeetingSessionID, bundleIdentifier: String?)?
+    private struct AwaitingCall {
+        let sessionID: MeetingSessionID
+        let bundleIdentifier: String?
+        var restriction: MeetingBrowserEndRestriction?
+    }
+
+    private var recordingAwaitingCall: AwaitingCall?
     private var dismissedBundleUntil: [String: Date] = [:]
     private var dismissalTimestamps: [Date] = []
     private var pollTask: Task<Void, Never>?
@@ -335,6 +341,7 @@ final class MeetingAutoDetector {
                     guard let self, generation == self.runGeneration, self.inputListening,
                           self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
                     self.inputRevision &+= 1
+                    self.restrictPendingEndWatch()
                     // The menu uses the published target before the async poll
                     // can finish. Withdraw it immediately on new page evidence.
                     if self.automaticTarget?.bundleIdentifier == "com.google.Chrome" {
@@ -342,6 +349,9 @@ final class MeetingAutoDetector {
                     }
                     self.wakeForInput()
                 }
+                // A manual recording can start the shared page transport before
+                // the detector is materialized. No new page event is guaranteed.
+                self.restrictPendingEndWatch()
             }
         } else {
             self.pageSignals?.stop()
@@ -1725,7 +1735,8 @@ final class MeetingAutoDetector {
            waiting.sessionID == sessionID, waiting.bundleIdentifier == applicationBundleIdentifier { return }
         self.recordingStopped()
         if let applicationBundleIdentifier, MeetingAppRegistry.tier(forBundleIdentifier: applicationBundleIdentifier) == nil { return }
-        self.recordingAwaitingCall = (sessionID, applicationBundleIdentifier)
+        self.recordingAwaitingCall = AwaitingCall(sessionID: sessionID, bundleIdentifier: applicationBundleIdentifier)
+        self.restrictPendingEndWatch()
         DebugLogger.shared.log("end-of-meeting-watch-waiting bundle=\(applicationBundleIdentifier ?? "any")", source: "MeetingAutoDetector")
         let now = self.clock.now()
         for pid in Array(self.records.keys) {
@@ -1734,10 +1745,40 @@ final class MeetingAutoDetector {
         }
     }
 
+    /// A muted tab can predate both the audio owner and the detector's PID record.
+    /// Its disappearance does not nominate the next meeting in the same browser.
+    private func restrictPendingEndWatch() {
+        guard let waiting = self.recordingAwaitingCall, waiting.restriction == nil,
+              waiting.bundleIdentifier == nil || waiting.bundleIdentifier == "com.google.Chrome",
+              self.isBrowserDetectionEnabled() else { return }
+        self.recordingAwaitingCall?.restriction = self.pageSignals?.endRestriction()
+    }
+
     /// Called for every real recording, including manual and menu-bar starts. This observes
     /// the explicitly captured app; it never confirms an episode or changes capture/source state.
     func recordingStarted(sessionID: MeetingSessionID, application: MeetingApplicationIdentity?) {
         guard self.watchedRecording?.sessionID != sessionID else { return }
+        var confirmedPage: MeetingBrowserSignal.Room?
+        if let waiting = self.recordingAwaitingCall, waiting.sessionID == sessionID, let restriction = waiting.restriction {
+            // Also guard a later automatic target delivered by AppServices. The first
+            // page is only a veto, never permission to monitor an idle application.
+            guard case let .page(pid, room) = restriction, application?.processID == pid,
+                  application?.bundleIdentifier == "com.google.Chrome", self.isBrowserDetectionEnabled(),
+                  let record = self.records[pid], record.bundleIdentifier == application?.bundleIdentifier,
+                  !self.audioQueryUnknown, !self.ambiguousOwners.contains(pid), record.processAudioWasActive,
+                  record.hasLiveWindow, record.communicationCallState == .inCall,
+                  record.conflictedPage == nil, let source = self.pageSignals else { return }
+            let current = source.endRestriction()
+            let samePage = record.pageRoom == room && current == restriction
+            let sameWindow = self.matchesRoom(room, record: record) == true
+            guard samePage || sameWindow else { return }
+            if let current, current != restriction {
+                guard case let .page(otherPID, otherRoom) = current, otherPID == pid,
+                      sameWindow, self.matchesRoom(otherRoom, record: record) == true else { return }
+            }
+            guard !source.ended(room, pid: pid) || current != nil else { return }
+            confirmedPage = room
+        }
         self.recordingAwaitingCall = nil
         guard let application, let pid = application.processID, pid > 0,
               let tier = MeetingAppRegistry.tier(forBundleIdentifier: application.bundleIdentifier)
@@ -1774,6 +1815,10 @@ final class MeetingAutoDetector {
                 browserCallEvidenceKey: record.windowEvidenceKey
             )
             self.lastEndWatchStatus = nil
+        }
+        if let confirmedPage {
+            self.watchedRecording?.needsBrowserEndProof = true
+            self.watchedRecording?.watchedPage = confirmedPage
         }
         DebugLogger.shared.log("end-of-meeting-watch-started bundle=\(application.bundleIdentifier)", source: "MeetingAutoDetector")
         self.observeChromeEnd(record, at: self.clock.now())
