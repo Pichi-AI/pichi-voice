@@ -83,6 +83,7 @@ final class HistoryDictionaryAudioLearningService {
         let worker = self.learning ?? .shared
         let entries = worker.dictionaryEntries
         guard let dictionaryEntry = Self.targetEntry(candidate: candidate, selection: selection, history: history, entries: entries) else { return false }
+        let wasNew = !entries.contains(dictionaryEntry)
         let confirmation = history.sourceFragments.first { $0.range == confirmedRange && $0.text == candidate.correctedText && $0.isValid(in: expectedText) }
         let approvalID = confirmation?.correctionID
         let alignment = history.audio.map { _ in Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan) }
@@ -106,13 +107,14 @@ final class HistoryDictionaryAudioLearningService {
                     $0.text == candidate.correctedText && $0.isValid(in: current.sourceTranscriptText)
             }
         }
-        func enqueueAudio(_ saved: DictionaryAudioLearningService.SavedCorrection?) -> Bool {
+        func enqueueAudio(_ saved: DictionaryAudioLearningService.SavedCorrection?, edit: DictionaryAudioLearningService.HistoryEdit? = nil) -> Bool {
             guard let audio = history.audio, let modelKey, let requestID, let alignment,
                   let url = DictationAudioHistoryStore.scoped(to: selection.profile).audioFileURL(for: history) else { return false }
             return self.enqueueAudio(entry: saved?.entry ?? dictionaryEntry,
                 worker: worker,
                 evidenceID: requestID,
                 receipt: saved,
+                acousticEdit: !wasNew && saved == nil ? edit : nil,
                 isValid: {
                     guard approved(), SettingsStore.shared.selectedSpeechModel == selectedModel,
                           AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
@@ -153,7 +155,6 @@ final class HistoryDictionaryAudioLearningService {
         else { return enqueueAudio(nil) }
         let edit = DictionaryAudioLearningService.HistoryEdit(entryID: history.id, original: original, approvalID: approvalID, requestID: requestID, history: self.historyStore ?? .shared)
         let sampleID = requestID.flatMap { id in modelKey.map { Self.sampleID(for: id, modelKey: $0) } } ?? approvalID
-        let wasNew = !entries.contains(dictionaryEntry)
         return worker.enqueueHistoryEdit {
             guard approved() else { return }
             let prior: DictionaryAudioLearningService.SavedCorrection?
@@ -167,18 +168,19 @@ final class HistoryDictionaryAudioLearningService {
             let confirmed = originalText == candidate.heardText ||
                 (prior?.correctedText == candidate.heardText && prior?.heardText == originalText)
             guard confirmed, DictionaryCorrectionEditPolicy.allows(heard: originalText, corrected: candidate.correctedText) else {
-                _ = enqueueAudio(nil)
+                _ = enqueueAudio(nil, edit: edit)
                 return
             }
             let correction = AutomaticDictionaryCorrectionCandidate(heardText: originalText, correctedText: candidate.correctedText)
             let receipt = worker.saveCorrectionWithoutAudio(candidate: correction, evidenceID: sampleID, learnSpelling: true, history: edit, isValid: approved)
             if let receipt { panel.showSavedCorrection(receipt) }
-            _ = enqueueAudio(receipt)
+            _ = enqueueAudio(receipt, edit: edit)
         }
     }
 
     private func enqueueAudio(entry dictionaryEntry: SettingsStore.CustomDictionaryEntry, worker: DictionaryAudioLearningService,
                               evidenceID: UUID, receipt: DictionaryAudioLearningService.SavedCorrection?,
+                              acousticEdit: DictionaryAudioLearningService.HistoryEdit?,
                               isValid approved: @escaping @MainActor () -> Bool,
                               prepare: @escaping @MainActor () async throws -> DictionaryLearningAudioEvidence?) -> Bool {
         let wasNew = !worker.dictionaryEntries.contains(dictionaryEntry)
@@ -197,6 +199,7 @@ final class HistoryDictionaryAudioLearningService {
         }
         return worker.enqueue(entry: dictionaryEntry,
             evidenceID: evidenceID,
+            acousticEdit: acousticEdit,
             isValid: isValid,
             isCurrentBeforePreparation: wasNew ? isValid : nil,
             publishTarget: publishTarget,
