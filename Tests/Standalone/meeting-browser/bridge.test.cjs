@@ -749,6 +749,20 @@ for (const [provider, href, audioOn, audioOff] of [
         });
         page.mutate({ type: 'childList', target: bar, addedNodes: [remote, deep] });
         assert.equal(scans, beforeRemote);
+        // The two toolbar actions may be mounted at once. Only the current
+        // visible one may be reported, even when no timer has fired yet.
+        for (const property of ['hidden', 'aria-hidden', 'inert', 'disabled', 'aria-disabled']) {
+            const alternate = button(audioOff);
+            controls.push(alternate);
+            wrapped.checkVisibility = () => false;
+            page.mutate(attr(wrapped, property), attr(alternate, property));
+            assert.equal(page.messages.at(-1)?.mute, 'muted', property);
+            wrapped.checkVisibility = () => true;
+            alternate.checkVisibility = () => false;
+            page.mutate(attr(alternate, property), attr(wrapped, property));
+            assert.equal(page.messages.at(-1)?.mute, 'unmuted', property);
+            controls.pop();
+        }
         controls.push(button(audioOff));
         page.mutate(attr(controls.at(-1)));
         assert.equal(page.messages.at(-1)?.phase, 'unknown', 'conflicting controls still invalidate the call');

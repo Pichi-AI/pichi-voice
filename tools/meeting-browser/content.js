@@ -243,10 +243,15 @@
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
     }
     function microphoneChange({ type, attributeName, target, addedNodes }) {
-        if ((provider === 'microsoft-teams' || provider === 'zoom') &&
-            (type === 'characterData' || type === 'childList')) {
-            // A direct text label can be replaced without changing aria-label.
-            if (candidate(type === 'characterData' ? target?.parentElement : target)) return true;
+        if (provider === 'microsoft-teams' || provider === 'zoom') {
+            // Some toolbars swap two pre-rendered actions instead of changing
+            // their names. A visibility change can also belong to a wrapper.
+            if (type === 'attributes' &&
+                ['hidden', 'aria-hidden', 'inert', 'disabled', 'aria-disabled'].includes(attributeName)) {
+                return candidate(target, true);
+            }
+            if (type === 'characterData') return candidate(target?.parentElement);
+            if (type === 'childList' && candidate(target)) return true;
         }
         if (type === 'attributes') {
             return ['aria-label', 'title', 'data-is-muted'].includes(attributeName) && candidate(target);
