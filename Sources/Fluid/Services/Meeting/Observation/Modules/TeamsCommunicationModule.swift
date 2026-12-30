@@ -21,16 +21,14 @@ nonisolated enum TeamsCommunicationModule {
                 unmuted: [.init(identifier: "microphone-button", labels: ["Mute mic", "Выключить микрофон", "Отключить микрофон"], ancestorIdentifier: "horizontalMiddleEnd")]),
             pushToTalkChords: enterprise.pushToTalkChords)
         // Observed in a real call of the Mac app, 2026-12-28. The button becomes a pop-up while the user shares.
-        // Labels alone also name the sign-out, chat and reply buttons of the app.
+        // Labels alone also name the sign-out and chat buttons of the app.
         let native = CommunicationModuleDescriptor(
             id: enterprise.id,
             displayName: enterprise.displayName,
             nativeBundleIdentifiers: enterprise.nativeBundleIdentifiers,
             callRules: .init(
                 connected: ["AXButton", "AXPopUpButton"].map { .init(role: $0, identifier: "hangup-button") },
-                ended: enterprise.callRules.ended,
-                ringing: ["Accept call", "Answer call"].map { MeetingCommunicationProfiles.button([$0]) },
-                held: enterprise.callRules.held
+                ended: enterprise.callRules.ended
             ),
             microphoneRules: enterprise.microphoneRules,
             pushToTalkChords: enterprise.pushToTalkChords

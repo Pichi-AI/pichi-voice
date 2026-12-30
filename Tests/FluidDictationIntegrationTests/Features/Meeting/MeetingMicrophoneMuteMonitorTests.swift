@@ -1011,8 +1011,13 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let steps: [(name: String, controls: [CommunicationControlSnapshot], changes: Bool)] = [
             ("unknown button", [leave, button("Микрофон", id: "microphone-button")], false),
             ("reply in the chat", [leave, button("Ответить")], false),
+            ("incoming call", [leave, button("Accept call")], false),
+            ("resume", [leave, button("Возобновить")], false),
+            ("resume without the call buttons", [button("Возобновить")], false),
             ("no buttons", [], false),
             ("muted", [leave, button("Включить микрофон")], true),
+            ("muted, then an unknown button", [leave, button("Микрофон")], false),
+            ("muted, then no buttons", [], false),
             ("unmuted", [leave, button("Выключить микрофон")], true),
             ("unknown again", [leave], false),
         ]

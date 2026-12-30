@@ -186,6 +186,8 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
             ("join screen", [button("Присоединиться сейчас", id: "prejoin-join-button"), button("Включить микрофон")]),
             ("sign out", [button("Выйти")]),
             ("chat", [button("Leave"), button("Покинуть"), button("Ответить"), button("Выйти", id: "leave-chat")]),
+            ("resume", [button("Возобновить"), button("Resume call")]),
+            ("incoming call", [button("Accept call"), button("Ответить")]),
         ]
         for (name, controls) in surfaces {
             let evidence = self.teams(controls)
@@ -194,12 +196,14 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         }
     }
 
-    func testAReplyButtonInTheChatOfANativeTeamsCallDoesNotEndOrMuteIt() {
+    func testOtherButtonsOfANativeTeamsCallDoNotChangeItsPhase() {
         let leave = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Выйти"])
-        let reply = CommunicationControlSnapshot(role: "AXButton", labels: ["Ответить"])
-        XCTAssertEqual(self.teams([leave, reply])?.callState, .inCall)
-        XCTAssertEqual(self.teams([leave, .init(role: "AXButton", labels: ["Возобновить"])])?.callState, .onHold)
-        XCTAssertEqual(self.teams([.init(role: "AXButton", labels: ["Accept call"])])?.callState, .ringing)
+        let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Выключить микрофон"])
+        for label in ["Ответить", "Accept call", "Возобновить", "Resume"] {
+            let evidence = self.teams([leave, mic, .init(role: "AXButton", labels: [label])])
+            XCTAssertEqual(evidence?.callState, .inCall, label)
+            XCTAssertEqual(evidence?.microphoneState, .unmuted, label)
+        }
     }
 
     func testTeamsOnTheWebKeepsItsOwnRules() {
@@ -211,6 +215,7 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         }
         XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .inCall)
         XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Ответить"])])?.callState, .ringing)
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Возобновить"])])?.callState, .onHold)
         XCTAssertEqual(self.evidence(url: home, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .indeterminate)
     }
 
