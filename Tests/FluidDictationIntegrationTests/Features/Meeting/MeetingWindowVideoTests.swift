@@ -579,6 +579,51 @@ final class MeetingWindowVideoTests: XCTestCase {
         }
     }
 
+    func testARepeatAlreadyWaitingForStorageCannotOvertakeALateSingleSlide() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let clock = Clock(origin)
+        let delay = AsyncStream<Void>.makeStream()
+        defer { delay.continuation.finish() }
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        var recording = false
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: {
+                let index = checks.withLock { value in value += 1; return value }
+                if index == 2 { for await _ in delay.stream { break } }
+                return false
+            },
+            now: { clock.now },
+            progress: { state, _ in recording = state == .recording }
+        )
+        input.offer(try image(40), at: origin, from: source)
+        try await wait { recording }
+        clock.set(at(6000))
+        input.offer(nil, at: at(6000))
+        try await wait { checks.withLock { $0 >= 2 } }
+        var check = MeetingWindowFrameCheck()
+        check.observe(allowed: true, at: at(6010), input: input, source: source, pixels: try image(110), pts: at(5990))
+        check.observe(allowed: true, at: at(6030), input: input, source: source)
+        check.observe(allowed: true, at: at(6050), input: input, source: source)
+        clock.set(at(12000))
+        delay.continuation.finish()
+        try await wait { checks.withLock { $0 >= 3 } }
+        clock.set(at(18000))
+        input.offer(nil, at: at(18000))
+        try await wait { checks.withLock { $0 >= 4 } }
+        input.stop(.completed, at: at(18100))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 110) < 12 }, "The late slide was the last picture")
+    }
+
     func testSwitchBetweenFramesAndDelayedPictureStayOutOfTheSavedMovie() async throws {
         let source = Source(), input = MeetingWindowVideoInput()
         func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
