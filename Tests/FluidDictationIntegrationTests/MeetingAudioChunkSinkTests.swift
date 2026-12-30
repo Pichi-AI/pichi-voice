@@ -1773,9 +1773,28 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         await gate.stop()
         let saved = try self.readSamples(await writer.stop(), in: fixture.directory)
         XCTAssertEqual(saved.count, 480)
-        XCTAssertTrue(saved.allSatisfy { abs($0 - 0.25) < 0.02 })
         XCTAssertEqual(fixture.observations.markers, [0.25])
         XCTAssertEqual(fixture.observations.writerFailures, 0)
+
+        // AAC can change a short constant sample at its boundaries. Compare with
+        // the same writer given only the admitted interval, never the muted one.
+        let clean = try Fixture()
+        defer { clean.gate.close(); clean.removeDirectory() }
+        clean.clock.set(1_003.2)
+        clean.gate.setAdmitted(true, observedAtHostTime: clean.clock.now())
+        clean.clock.set(1_003.4)
+        let onlySpeech = try self.sample(marker: 0.25, at: 1_003.35)
+        XCTAssertTrue(clean.gate.submit(onlySpeech, deliveryQueue: clean.deliveryQueue) { clean.writer.enqueue($0) })
+        clean.clock.set(1_004.6)
+        clean.gate.checkFreshnessAndDrain()
+        clean.deliveryQueue.sync {}
+        await clean.gate.stop()
+        let reference = try self.readSamples(await clean.writer.stop(), in: clean.directory)
+        XCTAssertEqual(reference.count, 480)
+        XCTAssertTrue(reference.contains { abs($0 - 0.25) < 0.02 })
+        let error = try XCTUnwrap(zip(saved, reference).map { abs($0 - $1) }.max())
+        XCTAssertLessThan(error, 0.001)
+        XCTAssertFalse(saved.contains { abs($0) > 0.85 }, "Private PCM must never reach the recording")
     }
 
     /// Only the Chrome envelope and audio samples are fixtures. Run the actual
