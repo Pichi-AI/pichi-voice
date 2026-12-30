@@ -357,10 +357,14 @@ import XCTest
         XCTAssertEqual(flow.problem, .quota)
         XCTAssertTrue(flow.canSave)
         XCTAssertFalse(flow.hasAttempt)
-        let original = PichiInterfaceLanguage.stored(in: .standard)
-        defer { original.persist(in: .standard) }
+        // The Mac test scheme pins English before consulting preferences.
+        let initial = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let initial { setenv("PICHI_INTERFACE_LANGUAGE", initial, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
         for language in [PichiInterfaceLanguage.russian, .english] {
-            language.persist(in: .standard)
+            setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
+            XCTAssertEqual(AppLocalization.language, language)
             for dark in [false, true] {
                 try await self.captureRefusal(flow, language: language, dark: dark)
             }
@@ -379,13 +383,17 @@ import XCTest
     }
 
     private func captureRefusal(_ flow: RecordingShareFlow, language: PichiInterfaceLanguage, dark: Bool) async throws {
-        let content = RecordingSharePanel(flow: flow).environment(\.locale, AppLocalization.locale)
+        let content = RecordingSharePanel(flow: flow)
+            .environment(\.locale, AppLocalization.locale)
+            .background((dark ? AppTheme.dark : AppTheme.light).palette.contentBackground)
         let suffix = language.languageCode + (dark ? "-dark" : "-light")
         #if os(macOS)
         let host = PichiMeetingUIHost(content, size: NSSize(width: 510, height: 640), dark: dark)
         defer { host.close() }
         await host.settle { AccessibilityTree.element("recordingShare.error", under: host.view) != nil }
         XCTAssertNotNil(AccessibilityTree.element("recordingShare.error", under: host.view))
+        let expected = AppLocalization.text("Your organization has too little storage left. Go back to change what you save or ask an administrator to raise the quota.", language: language, bundle: .main)
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(expected))
         XCTAssertNotNil(AccessibilityTree.element("recordingShare.backToSelection", under: host.view))
         XCTAssertNil(AccessibilityTree.element("recordingShare.retry", under: host.view))
         let bitmap = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
@@ -689,8 +697,11 @@ import XCTest
                     let files = selection.audio ? try RecordingShare.Files() : nil
                     let url = files?.directory.appendingPathComponent("private-title.mp4")
                     if let url {
-                        if self.useMovie { try await RecordingShareTests.writeSyntheticMovie(to: url) }
-                        else { try Self.media.write(to: url) }
+                        if self.useMovie {
+                            try await RecordingShareTests.writeSyntheticMovie(to: url)
+                        } else {
+                            try Self.media.write(to: url)
+                        }
                     }
                     return .init(
                         revision: Date(),
