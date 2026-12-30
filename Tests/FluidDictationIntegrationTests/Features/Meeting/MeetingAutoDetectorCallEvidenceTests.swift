@@ -199,6 +199,12 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
         private let pending = OSAllocatedUnfairLock<MeetingCommunicationAXProbe.Completion?>(initialState: nil)
         var waiting: Bool { self.pending.withLock { $0 != nil } }
 
+        func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                                completion: @escaping MeetingCommunicationAXProbe.Completion) {
+            XCTFail("A delayed toolbar cannot substitute another window")
+            completion(nil)
+        }
+
         func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                      completion: @escaping MeetingCommunicationAXProbe.Completion) {
@@ -1082,6 +1088,66 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         await h.detector.pollTick()
         XCTAssertNil(h.detector.automaticTarget)
         XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testRoomConflictDoesNotAdoptAManualRecordingAfterTheWindowExpires() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/zyx-wvut-srq"
+        h.browserReader.result?.verifiedWindowID = 12
+        let room = BrowserMuteFixture()
+        source.receive(8, data: room.event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.browserReader.result = nil
+        for sequence in 2...6 {
+            h.advance(2)
+            source.receive(8, data: room.event(sequence, "unmuted"))
+            await h.detector.pollTick()
+        }
+        h.gate.isIdle = false
+        let session = recording(of: chrome)
+        AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+        source.receive(8, data: room.event(7, "unmuted"))
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.browserObservation(for: 8))
+        source.receive(8, data: room.event(8, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.pendingEndConfirmationSessionID)
+        XCTAssertEqual(h.nudges, 0)
+    }
+
+    func testVerifiedSameRoomClearsTheTemporaryConflictVeto() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let room = BrowserMuteFixture()
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/zyx-wvut-srq"
+        h.browserReader.result?.verifiedWindowID = 12
+        source.receive(8, data: room.event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.advance(2)
+        h.browserReader.result = call
+        h.browserReader.result?.verifiedWindowID = 12
+        source.receive(8, data: room.event(2, "unmuted"))
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(h.prompts.first)
+        XCTAssertEqual(current.cta, .record)
+        let verified = await h.detector.verifyStart(episodeID: current.episodeID)
+        XCTAssertTrue(verified)
     }
 
     func testV2OffersOnlySetupUntilTheVerifiedDocumentMatchesTheRoom() async throws {

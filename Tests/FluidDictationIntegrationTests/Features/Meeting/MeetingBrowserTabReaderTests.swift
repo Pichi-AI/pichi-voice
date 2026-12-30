@@ -59,11 +59,11 @@ final class MeetingBrowserTabReaderTests: XCTestCase {
         let reader = MeetingModuleBrowserTabReader(legacy: focus, budget: .seconds(2))
         let first = Task { await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
         await fulfillment(of: [entered], timeout: 2)
-        let next = Task { await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
-        await Task.yield()
-        release.signal()
+        // Release only once this task has actually suspended for a second read.
+        let resume = Task { @MainActor in release.signal() }
+        let fresh = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
         let older = await first.value
-        let fresh = await next.value
+        _ = await resume.value
         XCTAssertEqual(older?.path, "/first")
         XCTAssertEqual(fresh?.path, "/replacement")
         XCTAssertEqual(calls.withLock { $0 }, 2)
