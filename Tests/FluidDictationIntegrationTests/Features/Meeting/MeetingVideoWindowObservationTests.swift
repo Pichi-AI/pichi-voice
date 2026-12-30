@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 @testable import FluidVoice_Debug
 import PichiCallObservation
 import XCTest
@@ -6,6 +7,7 @@ import XCTest
 @MainActor
 final class MeetingVideoWindowObservationTests: XCTestCase {
     private typealias Fixture = MeetingVideoWindowFixture
+    private weak var observed: MeetingVideoWindowObservation?
 
     func testVideoAloneFindsTheWindowOnTheSlowScheduleAndEndsIt() async throws {
         let world = VideoWindowTestWorld(), service = self.service()
@@ -604,6 +606,178 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         XCTAssertEqual(world.requests.count, 1, "The buttons are not read after the end either")
     }
 
+    // MARK: - A page in a browser
+
+    func testAPageIsRecordedOnlyOnceItsBrowserIsWatched() async throws {
+        let world = self.pageWorld(), service = self.service()
+        world.watch.answer = nil
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        XCTAssertEqual(world.watch.watched, [70])
+        XCTAssertEqual(observation.status, .waiting)
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 2_000_000_000)
+        XCTAssertEqual(world.pageReads, [])
+        world.watch.install(true)
+        XCTAssertEqual(changes.values, [.source(.page(Fixture.page))])
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 1_000_000_000)
+        observation.stop()
+        XCTAssertEqual(world.watch.stops, 1)
+        XCTAssertNil(service.pollingIntervalNanoseconds)
+    }
+
+    func testABrowserThatCannotBeWatchedGivesNoSource() async throws {
+        let world = self.pageWorld(), service = self.service()
+        world.watch.answer = false
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 4)
+        XCTAssertEqual(changes.values, [])
+        XCTAssertEqual(observation.status, .waiting)
+        XCTAssertEqual(world.watch.watched, [70, 70, 70], "It is tried again with the next search")
+        XCTAssertEqual(world.pageReads, [])
+        observation.stop()
+    }
+
+    func testWithoutTheFlagTheBrowserIsNeverAsked() async throws {
+        let world = self.pageWorld(), service = self.service()
+        world.allowsPage = false
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 20)
+        XCTAssertEqual(changes.values, [])
+        XCTAssertEqual(world.pageSearches, 0)
+        XCTAssertEqual(world.watch.watched, [])
+        observation.stop()
+    }
+
+    func testThePageIsCheckedOftenOnlyWhilePicturesWait() async throws {
+        let world = self.pageWorld(), service = self.service(), user = TestPageUser()
+        let (observation, _) = try self.observe(world, service)
+        observation.pageUser = user
+        await self.run(service, from: 0, through: 0)
+        try await self.settle(world, observation)
+
+        func reads(from start: Double, through end: Double) async -> Int {
+            let before = world.pageReads.count
+            await self.run(service, from: start, through: end, step: 0.25)
+            return world.pageReads.count - before
+        }
+        user.needsPageChecks = true
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 250_000_000)
+        var count = await reads(from: 1, through: 1.75)
+        XCTAssertEqual(count, 4)
+        user.needsPageChecks = false
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 1_000_000_000)
+        count = await reads(from: 3, through: 5.75)
+        XCTAssertEqual(count, 3)
+        user.needsPageChecks = true
+        world.pageReading = .elsewhere
+        _ = await reads(from: 6, through: 6)
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 1_000_000_000, "Nothing can be recorded while another tab is open")
+        count = await reads(from: 7, through: 9.75)
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(user.checks.last, .elsewhere)
+        observation.stop()
+    }
+
+    func testChecksOfThePageLeaveTheMicrophoneItsScheduleAndReader() async throws {
+        let polls = VideoWindowTestMicrophone()
+        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _, _ in polls }, keyListenerFactory: { _ in VideoWindowTestKeys() })
+        let world = self.pageWorld(), user = TestPageUser(), microphone = service.makeMicrophoneObservation(application: nil) { _ in }
+        try microphone.start()
+        let (observation, _) = try self.observe(world, service)
+        observation.pageUser = user
+        user.needsPageChecks = true
+        await self.run(service, from: 0, through: 9.75, step: 0.25)
+        XCTAssertEqual(polls.count, 40)
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 250_000_000)
+        user.needsPageChecks = false
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 250_000_000)
+        observation.stop()
+        await microphone.stop()
+    }
+
+    func testEveryChangeOfTheBrowserIsReportedAndCheckedAtOnce() async throws {
+        let world = self.pageWorld(), service = self.service(), user = TestPageUser()
+        let (observation, _) = try self.observe(world, service)
+        observation.pageUser = user
+        await self.run(service, from: 0, through: 0)
+        try await self.settle(world, observation)
+        for (name, isTitle) in [(kAXTitleChangedNotification, true), (kAXWindowMovedNotification, false)] {
+            let before = world.pageReads.count
+            world.watch.send(name as String)
+            XCTAssertEqual(user.changes.last, isTitle)
+            await observation.pageCheck?.value
+            XCTAssertEqual(world.pageReads.count, before + 1)
+        }
+        let before = world.pageReads.count
+        world.watch.send(kAXTitleChangedNotification as String)
+        world.watch.send(kAXTitleChangedNotification as String)
+        while let check = observation.pageCheck { await check.value }
+        XCTAssertEqual(world.pageReads.count, before + 2, "A check that already runs does not answer a later change")
+        observation.stop()
+        world.watch.send(kAXTitleChangedNotification as String)
+        XCTAssertEqual(user.changes.count, 4)
+    }
+
+    func testASilentPageIsAskedOnceMoreAtOnceAndStaysTheSource() async throws {
+        let world = self.pageWorld(), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        try await self.settle(world, observation)
+        world.pageReading = .unanswered
+        let before = world.pageReads.count
+        await self.run(service, from: 1, through: 1)
+        XCTAssertEqual(world.pageReads.count, before + 2)
+        await self.run(service, from: 2, through: 2)
+        XCTAssertEqual(world.pageReads.count, before + 3)
+        XCTAssertEqual(changes.values, [.source(.page(Fixture.page))])
+        observation.stop()
+    }
+
+    func testAPageMovedToItsOwnWindowIsFoundByItsAddress() async throws {
+        let world = self.pageWorld(), service = self.service()
+        let moved = Fixture.page(.init(windowID: 18, processID: 70, bundleIdentifier: Fixture.browser), element: 2)
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        try await self.settle(world, observation)
+        let searches = world.pageSearches
+        world.pageReading = .elsewhere
+        world.pages = []
+        await self.run(service, from: 1, through: 4, step: 1)
+        XCTAssertGreaterThan(world.pageSearches, searches)
+        XCTAssertEqual(observation.status, .source(.page(Fixture.page)), "Another tab may be left again")
+        world.pages = [Fixture.pageRow(.inCall, moved)]
+        await self.run(service, from: 5, through: 8, step: 1)
+        XCTAssertEqual(changes.values, [.source(.page(Fixture.page)), .source(.page(moved))])
+        XCTAssertEqual(world.watch.watched, [70, 70])
+        observation.stop()
+    }
+
+    func testThePageIsLostWithItsWindow() async throws {
+        let world = self.pageWorld(), service = self.service()
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 0)
+        world.windowExists = false
+        world.pages = []
+        await self.run(service, from: 10, through: 10)
+        XCTAssertEqual(changes.values, [.source(.page(Fixture.page)), .waiting])
+        XCTAssertEqual(world.watch.stops, 1)
+        XCTAssertEqual(service.pollingIntervalNanoseconds, 2_000_000_000)
+        observation.stop()
+    }
+
+    private func pageWorld() -> VideoWindowTestWorld {
+        let world = VideoWindowTestWorld()
+        world.showPage()
+        return world
+    }
+
+    /// The first check of a found page is asked for beside the schedule.
+    private func settle(_ world: VideoWindowTestWorld, _ observation: MeetingVideoWindowObservation) async throws {
+        for _ in 0..<1000 where world.pageReads.isEmpty { await Task.yield() }
+        XCTAssertFalse(world.pageReads.isEmpty)
+        while let check = observation.pageCheck { await check.value }
+    }
+
     func testAHiddenWindowStillExistsButOnlyForItsProcess() throws {
         let window = NSWindow(contentRect: .init(x: -10_000, y: -10_000, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -639,6 +813,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     ) throws -> (MeetingVideoWindowObservation, VideoWindowTestChanges) {
         let changes = VideoWindowTestChanges()
         let observation = try MeetingVideoWindowObservation(service: service, application: application, sources: world.sources()) { changes.values.append($0) }
+        self.observed = observation
         observation.start()
         return (observation, changes)
     }
@@ -661,6 +836,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         for uptime in stride(from: start, through: end, by: step) {
             service.pollOnce(at: uptime)
             await service.videoWindowPoll?.value
+            while let check = self.observed?.pageCheck { await check.value }
         }
     }
 }
@@ -685,6 +861,46 @@ private final nonisolated class VideoWindowTestKeys: MeetingCallKeyListening {
     func stop() {}
 }
 
+/// The notifications of the browser in the test's hands.
+@MainActor
+final class TestPageWatch: MeetingCallPageWatching {
+    var answer: Bool? = true
+    private(set) var watched: [Int32?] = []
+    private(set) var stops = 0
+    private var installed: (@MainActor (Bool) -> Void)?
+    private var changed: (@MainActor (String) -> Void)?
+
+    func observe(processID: Int32?, installed: @escaping @MainActor (Bool) -> Void, changed: @escaping @MainActor (String) -> Void) {
+        self.watched.append(processID)
+        self.installed = installed
+        self.changed = changed
+        if let answer { installed(answer) }
+    }
+
+    func stop() {
+        self.stops += 1
+        self.changed = nil
+    }
+
+    func install(_ isInstalled: Bool) { self.installed?(isInstalled) }
+    func send(_ name: String) { self.changed?(name) }
+}
+
+private final nonisolated class TestPageUser: MeetingCallPageUser, @unchecked Sendable {
+    private let lock = NSLock()
+    private var needs = false
+    private var readings: [MeetingCallPageReading] = []
+    private var titles: [Bool] = []
+    var needsPageChecks: Bool {
+        get { self.lock.withLock { self.needs } }
+        set { self.lock.withLock { self.needs = newValue } }
+    }
+    var checks: [MeetingCallPageReading] { self.lock.withLock { self.readings } }
+    var changes: [Bool] { self.lock.withLock { self.titles } }
+    func pageChanged(at time: CMTime, isTitle: Bool) { self.lock.withLock { self.titles.append(isTitle) } }
+    func pageChecked(_ check: MeetingCallPageCheck) { self.lock.withLock { self.readings.append(check.reading) } }
+}
+
 final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationReading, @unchecked Sendable {
     private struct State {
         var owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.calls, 42)]
@@ -705,6 +921,12 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         var onRequest: (@Sendable () -> Void)?
         var onClear: (@Sendable () -> Void)?
         var held: [@Sendable () -> Void] = []
+        var allowsPage = false
+        var pages: [MeetingCommunicationObservation]? = []
+        var pageReading = MeetingVideoWindowFixture.shownPage
+        var pageReads: [MeetingCallPage] = []
+        var pageSearches = 0
+        var now: @Sendable () -> CMTime = { .zero }
     }
 
     private let lock = NSLock()
@@ -759,6 +981,26 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         get { self.lock.withLock { self.state.accessibilityOmitsHiddenWindow } }
         set { self.lock.withLock { self.state.accessibilityOmitsHiddenWindow = newValue } }
     }
+    /// Before `sources()`: whether the invented calls may be recorded in the invented browser.
+    var allowsPage: Bool {
+        get { self.lock.withLock { self.state.allowsPage } }
+        set { self.lock.withLock { self.state.allowsPage = newValue } }
+    }
+    var pages: [MeetingCommunicationObservation]? {
+        get { self.lock.withLock { self.state.pages } }
+        set { self.lock.withLock { self.state.pages = newValue } }
+    }
+    var pageReading: MeetingCallPageReading {
+        get { self.lock.withLock { self.state.pageReading } }
+        set { self.lock.withLock { self.state.pageReading = newValue } }
+    }
+    var pageReads: [MeetingCallPage] { self.lock.withLock { self.state.pageReads } }
+    var pageSearches: Int { self.lock.withLock { self.state.pageSearches } }
+    var now: @Sendable () -> CMTime {
+        get { self.lock.withLock { self.state.now } }
+        set { self.lock.withLock { self.state.now = newValue } }
+    }
+    @MainActor private(set) lazy var watch = TestPageWatch()
     var onClear: (@Sendable () -> Void)? {
         get { self.lock.withLock { self.state.onClear } }
         set { self.lock.withLock { self.state.onClear = newValue } }
@@ -766,6 +1008,15 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
 
     func show(_ buttons: [String]?, processID: Int32 = 42) {
         _ = self.lock.withLock { self.state.buttons.updateValue(buttons, forKey: processID) }
+    }
+
+    /// The only call is a page of the invented browser.
+    func showPage() {
+        self.lock.withLock {
+            self.state.allowsPage = true
+            self.state.owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.browser, 70)]
+            self.state.pages = [MeetingVideoWindowFixture.pageRow(.inCall)]
+        }
     }
 
     /// The program of the call hides its window and draws a frame. Nil ends the sharing.
@@ -788,7 +1039,7 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
 
     func sources() throws -> MeetingVideoWindowSources {
         try .init(
-            modules: MeetingVideoWindowFixture.modules(sharingFrameTitle: self.sharingFrameTitle),
+            modules: MeetingVideoWindowFixture.modules(allowsPage: self.allowsPage, sharingFrameTitle: self.sharingFrameTitle),
             reader: self,
             clearReader: {
                 let onClear = self.lock.withLock { () -> (@Sendable () -> Void)? in
@@ -805,8 +1056,23 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             },
             listWindows: { self.lock.withLock { self.state.windowLists += 1; return self.state.windows } },
             listMonitors: { self.lock.withLock { self.state.monitorLists += 1; return self.state.monitors } },
-            accessibilityTrusted: { self.accessibilityTrusted }
+            accessibilityTrusted: { self.accessibilityTrusted },
+            watchBrowser: { _ in self.watch },
+            now: { self.now() }
         )
+    }
+
+    func requestCallWindows(
+        application: MeetingApplicationIdentity,
+        modules: MeetingCommunicationModuleSnapshot,
+        completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void
+    ) {
+        completion(self.lock.withLock { self.state.pageSearches += 1; return self.state.pages })
+    }
+
+    func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void) {
+        let reading = self.lock.withLock { self.state.pageReads.append(page); return self.state.pageReading }
+        completion(.init(reading: reading, begunAt: now(), endedAt: now()))
     }
 
     func request(

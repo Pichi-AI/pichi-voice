@@ -1,4 +1,5 @@
 import ApplicationServices
+import CoreMedia
 import Foundation
 import PichiCallObservation
 
@@ -17,6 +18,10 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var listWindows: @Sendable () -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows
     var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
+    var watchBrowser: @MainActor @Sendable (MeetingCallPage) -> any MeetingCallPageWatching = { page in
+        MeetingPendingJoinFocus.forCallPage { MeetingCommunicationAXProbe.callWindow.window(of: page) }
+    }
+    var now: @Sendable () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) }
 
     /// Nil when the system gave no answer. A list request for one window omits minimized and hidden windows, a description does not.
     static func windowExists(_ window: MeetingCallWindow) -> Bool? {
@@ -41,6 +46,10 @@ final class MeetingVideoWindowObservation {
     private var sharedSource: MeetingVideoSource?
     private var lastSharingCheck = -Double.infinity
     private var stopped = false
+    private var page: MeetingVideoPageFollower?
+    private var reported: MeetingVideoWindowStatus
+    private var lastPagePoll = -Double.infinity
+    weak var pageUser: (any MeetingCallPageUser)?
 
     init(
         service: MeetingCallObservationService? = nil,
@@ -52,9 +61,21 @@ final class MeetingVideoWindowObservation {
         self.sources = sources
         self.onChange = onChange
         self.selector = .init(application: application, modules: sources.modules)
+        self.reported = self.selector.status
     }
 
-    var status: MeetingVideoWindowStatus { self.sharedSource.map(MeetingVideoWindowStatus.shared) ?? self.selector.status }
+    var status: MeetingVideoWindowStatus {
+        if let sharedSource { return .shared(sharedSource) }
+        return self.selector.page != nil && self.page?.isWatched != true ? .waiting : self.selector.status
+    }
+
+    var pageCheck: Task<Void, Never>? { self.page?.check }
+
+    /// Nil when there is no page to check.
+    var pageInterval: TimeInterval? {
+        guard self.page?.isWatched == true else { return nil }
+        return self.selector.isPageShown && self.pageUser?.needsPageChecks == true ? 0.25 : 1
+    }
 
     func start() {
         guard !self.stopped, self.selector.canFindWindow else { return }
@@ -64,12 +85,27 @@ final class MeetingVideoWindowObservation {
     func stop() {
         guard !self.stopped else { return }
         self.stopped = true
+        self.page?.stop()
         self.service.detachVideoWindow(self)
         self.sources.clearReader()
     }
 
     func isDue(at uptime: TimeInterval) -> Bool {
         !self.stopped && (self.selector.isDue(at: uptime) || self.isSharingCheckDue(at: uptime))
+    }
+
+    /// The microphone sets a faster schedule, so a page whose pictures do not wait is checked less often than it ticks.
+    func pollPage(at uptime: TimeInterval) {
+        guard let interval = self.pageInterval, interval < 1 || uptime - self.lastPagePoll >= interval else { return }
+        self.lastPagePoll = uptime
+        self.page?.checkNow()
+    }
+
+    nonisolated func pageNeedsChecks() {
+        Task { @MainActor in
+            self.page?.checkNow()
+            self.service.videoPageIntervalChanged(of: self)
+        }
     }
 
     /// Sharing goes first: reading the buttons can be slow.
@@ -125,9 +161,42 @@ final class MeetingVideoWindowObservation {
     }
 
     private func update(_ change: () -> Void) {
-        let previous = self.status
         change()
-        if self.status != previous { self.onChange(self.status) }
+        if self.selector.page != self.page?.page {
+            self.page?.stop()
+            self.page = self.selector.page.map(self.follower)
+            self.page?.start()
+        }
+        self.report()
+    }
+
+    private func report() {
+        guard self.status != self.reported else { return }
+        self.reported = self.status
+        self.onChange(self.reported)
+    }
+
+    private func follower(of page: MeetingCallPage) -> MeetingVideoPageFollower {
+        .init(
+            page: page,
+            sources: self.sources,
+            onWatched: { [weak self] isWatched in
+                guard let self else { return }
+                if isWatched {
+                    self.report()
+                    self.pageNeedsChecks()
+                } else {
+                    self.update { self.selector.refusePage() }
+                }
+            },
+            onChange: { [weak self] in self?.pageUser?.pageChanged(at: $0, isTitle: $1) },
+            onCheck: { [weak self] check in
+                guard let self else { return }
+                if check.reading != .unanswered { self.selector.notePage(isShown: check.reading != .elsewhere) }
+                self.pageUser?.pageChecked(check)
+                self.service.videoPageIntervalChanged(of: self)
+            }
+        )
     }
 
     private func read() async -> MeetingVideoWindowSelector.Answer {
@@ -150,18 +219,25 @@ final class MeetingVideoWindowObservation {
     }
 
     private func rows(of application: MeetingApplicationIdentity, windowID: UInt32?) async -> [MeetingCommunicationObservation]? {
-        await withCheckedContinuation { continuation in
-            self.sources.reader.request(
-                application: application,
-                boundWindowID: windowID,
-                boundDocument: nil,
-                allowFocusedBrowserWindow: false,
-                modules: self.sources.modules
-            ) { rows in
+        let searchesPages = self.selector.allowsPage(application.bundleIdentifier) && (self.selector.page == nil || !self.selector.isPageShown)
+        return await withCheckedContinuation { continuation in
+            let answer = { @Sendable (rows: [MeetingCommunicationObservation]?) in
                 continuation.resume(returning: rows?.filter {
                     $0.snapshot.processID == application.processID && $0.snapshot.bundleIdentifier == application.bundleIdentifier
                 })
             }
+            if searchesPages {
+                self.sources.reader.requestCallWindows(application: application, modules: self.sources.modules, completion: answer)
+                return
+            }
+            self.sources.reader.request(
+                application: application,
+                boundWindowID: windowID,
+                boundDocument: self.selector.page?.document,
+                allowFocusedBrowserWindow: false,
+                modules: self.sources.modules,
+                completion: answer
+            )
         }
     }
 }

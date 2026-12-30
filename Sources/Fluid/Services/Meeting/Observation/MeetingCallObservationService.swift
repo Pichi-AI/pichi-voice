@@ -116,7 +116,8 @@ final class MeetingCallObservationService {
     var hasDetectionDriver: Bool { self.detectionDriver != nil }
     var pollingIntervalNanoseconds: UInt64? {
         guard self.detectionDriver != nil || self.videoWindow != nil || !self.microphones.isEmpty else { return nil }
-        return self.microphones.isEmpty ? 2_000_000_000 : 250_000_000
+        guard self.microphones.isEmpty else { return 250_000_000 }
+        return self.videoWindow?.pageInterval.map { UInt64($0 * 1_000_000_000) } ?? 2_000_000_000
     }
 
     func attachDetection(_ driver: any MeetingCallDetectionDriving) {
@@ -160,6 +161,10 @@ final class MeetingCallObservationService {
         guard self.videoWindow === observation else { return }
         self.videoWindow = nil
         self.reconcileScheduler()
+    }
+
+    func videoPageIntervalChanged(of observation: MeetingVideoWindowObservation) {
+        if self.videoWindow === observation { self.reconcileScheduler() }
     }
 
     func makeMicrophoneObservation(application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor? = nil,
@@ -226,6 +231,7 @@ final class MeetingCallObservationService {
     func pollOnce(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if self.pollingIntervalNanoseconds == nil { self.reconcileScheduler(); return }
         for microphone in self.microphones.values { microphone.driver.requestPoll() }
+        self.videoWindow?.pollPage(at: uptime)
         self.pollVideoWindow(at: uptime)
         self.requestDetection(at: uptime, immediate: false)
     }
@@ -275,6 +281,7 @@ final class MeetingCallObservationService {
         let scheduler = self.scheduler
         self.scheduler = nil
         self.scheduledIntervalNanoseconds = nil
+        let pageCheck = self.videoWindow?.pageCheck
         self.videoWindow?.stop()
         self.detectionPoll?.cancel()
         let poll = self.detectionPoll
@@ -282,6 +289,7 @@ final class MeetingCallObservationService {
         for id in ids { await self.stopMicrophone(id: id) }
         await poll?.value
         await self.videoWindowPoll?.value
+        await pageCheck?.value
         await scheduler?.value
         MeetingCommunicationAXProbe.shared.invalidate()
         self.shuttingDown = false

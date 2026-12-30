@@ -1,3 +1,4 @@
+import ApplicationServices
 @testable import FluidVoice_Debug
 import PichiCallObservation
 import XCTest
@@ -153,6 +154,95 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertEqual(selector.status, .accessibilityDenied)
     }
 
+    // MARK: - A page in a browser
+
+    func testAnInventedCallWithTheFlagIsFoundInItsBrowser() throws {
+        for phase in [CommunicationCallState.inCall, .onHold] {
+            var selector = try self.pageSelector()
+            selector.accept(.rows([Fixture.pageRow(phase)]))
+            XCTAssertEqual(selector.status, .source(.page(Fixture.page)), "\(phase)")
+        }
+        for phase in [CommunicationCallState.indeterminate, .prejoin, .ringing, .ended] {
+            var selector = try self.pageSelector()
+            selector.accept(.rows([Fixture.pageRow(phase)]))
+            XCTAssertEqual(selector.status, .waiting, "\(phase)")
+        }
+        XCTAssertTrue(try self.pageSelector(Fixture.selection(Fixture.browser)).canFindWindow)
+        let owners = [Fixture.owner(Fixture.browser, 70), Fixture.owner(Fixture.silent, 60)]
+        XCTAssertEqual(try self.pageSelector().candidates(among: owners).map(\.processID), [70])
+    }
+
+    func testWithoutTheFlagTheBrowserIsLeftAlone() throws {
+        var selector = try self.selector()
+        selector.accept(.rows([Fixture.pageRow(.inCall)]))
+        XCTAssertEqual(selector.status, .waiting)
+        selector = try self.pageSelector()
+        selector.accept(.rows([Fixture.pageRow(.inCall, module: "other")]))
+        XCTAssertEqual(selector.status, .waiting, "The flag belongs to one service")
+        let elsewhere = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: "com.example.browser2")
+        selector.accept(.rows([Fixture.pageRow(.inCall, Fixture.page(elsewhere))]))
+        XCTAssertEqual(selector.status, .waiting, "The browser is not in the list")
+        XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
+
+        let builtIn = MeetingCommunicationModuleHost.snapshot
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), [])
+        XCTAssertTrue(builtIn.registrations.allSatisfy { $0.callPageVideoBrowsers == ["com.google.Chrome"] })
+    }
+
+    func testTwoCallsInWindowsOfTheBrowserWait() throws {
+        let second = Fixture.page(.init(windowID: 18, processID: 70, bundleIdentifier: Fixture.browser))
+        var selector = try self.pageSelector()
+        selector.accept(.rows([Fixture.pageRow(.inCall), Fixture.pageRow(.inCall, second)]))
+        XCTAssertEqual(selector.status, .waiting)
+        selector.accept(.rows([Fixture.pageRow(.inCall), Fixture.row(.inCall)]))
+        XCTAssertEqual(selector.status, .waiting, "A call in a program counts too")
+        selector.accept(.rows([Fixture.pageRow(.inCall)]))
+        XCTAssertEqual(selector.status, .source(.page(Fixture.page)))
+    }
+
+    func testAPageThatIsNotShownIsLookedForByItsAddressOnly() throws {
+        let window = MeetingCallWindow(windowID: 18, processID: 70, bundleIdentifier: Fixture.browser)
+        let moved = Fixture.page(window), foreign = Fixture.page(window, document: "https://calls.example.com/another")
+        var selector = try self.pageSelector()
+        selector.accept(.rows([Fixture.pageRow(.inCall)]))
+        selector.accept(.rows([Fixture.pageRow(.inCall, moved)]))
+        XCTAssertEqual(selector.page, Fixture.page, "While the page is shown nothing replaces it")
+        selector.notePage(isShown: false)
+        for rows in [[], [Fixture.pageRow(.inCall, foreign)], [Fixture.pageRow(.inCall, moved), Fixture.pageRow(.inCall, foreign)]] {
+            selector.accept(.rows(rows))
+            XCTAssertEqual(selector.page, Fixture.page)
+        }
+        selector.accept(.rows([Fixture.pageRow(.ended, foreign)]))
+        XCTAssertEqual(selector.page, Fixture.page, "The end of another call")
+        selector.accept(.rows([Fixture.pageRow(.inCall, moved)]))
+        XCTAssertEqual(selector.page, moved)
+        XCTAssertTrue(selector.isPageShown)
+        selector.accept(.rows([Fixture.pageRow(.ended, moved)]))
+        XCTAssertEqual(selector.status, .waiting)
+    }
+
+    func testAPageThatIsNotShownIsSearchedForQuicklyAtFirst() throws {
+        var selector = try self.pageSelector()
+        selector.begin(at: 0)
+        selector.accept(.rows([Fixture.pageRow(.inCall)]))
+        XCTAssertFalse(selector.isDue(at: 9))
+        XCTAssertTrue(selector.isDue(at: 10))
+        selector.notePage(isShown: false)
+        var requests: [Double] = []
+        for second in stride(from: 9.0, through: 70, by: 1) where selector.isDue(at: second) {
+            requests.append(second)
+            selector.begin(at: second)
+            selector.accept(.rows([]))
+        }
+        XCTAssertEqual(requests, Array(stride(from: 9.0, through: 39, by: 2)) + [49, 59, 69])
+        selector.notePage(isShown: true)
+        XCTAssertFalse(selector.isDue(at: 72))
+    }
+
+    private func pageSelector(_ application: MeetingApplicationIdentity? = nil) throws -> MeetingVideoWindowSelector {
+        try .init(application: application, modules: Fixture.modules(allowsPage: true))
+    }
+
     private func selector(_ application: MeetingApplicationIdentity? = nil) throws -> MeetingVideoWindowSelector {
         try .init(application: application, modules: Fixture.modules())
     }
@@ -178,7 +268,37 @@ nonisolated enum MeetingVideoWindowFixture {
         return .init(window: window, layer: 0, frame: area, title: nil, isOnScreen: true)
     }
 
-    static func modules(allowsVideo: Bool = true, sharingFrameTitle: String? = nil) throws -> MeetingCommunicationModuleSnapshot {
+    static let shownPage = MeetingCallPageReading.shown(windowSize: placedPage.windowSize, area: placedPage.area)
+    static let browserWindow = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: browser)
+    static let document = "https://calls.example.com/room"
+    static let page = Self.page()
+    static let placedPage: MeetingCallPage = {
+        var page = Self.page
+        page.windowSize = .init(width: 1400, height: 900)
+        page.area = .init(x: 0, y: 87, width: 1400, height: 813)
+        return page
+    }()
+
+    /// Another element is another process here: nothing asks these elements for anything.
+    static func page(_ window: MeetingCallWindow = browserWindow, document: String = document, element: Int32 = 1) -> MeetingCallPage {
+        .init(window: window, document: document, version: .init(urlFingerprint: document.hashValue, frames: [AXUIElementCreateApplication(element)]))
+    }
+
+    static func pageRow(_ phase: CommunicationCallState, _ page: MeetingCallPage = page, module: String = "calls") -> MeetingCommunicationObservation {
+        .init(
+            snapshot: .init(
+                bundleIdentifier: page.window.bundleIdentifier,
+                processID: page.window.processID,
+                windowID: page.window.windowID,
+                documentURL: page.document
+            ),
+            evidence: .init(moduleID: module, callState: phase),
+            acquiredAtHostTime: 0,
+            documentVersion: page.version
+        )
+    }
+
+    static func modules(allowsVideo: Bool = true, allowsPage: Bool = false, sharingFrameTitle: String? = nil) throws -> MeetingCommunicationModuleSnapshot {
         let registrations = try [("calls", Self.calls), ("other", Self.other), ("silent", Self.silent)].map { id, bundle in
             let descriptor = CommunicationModuleDescriptor(
                 id: id,
@@ -197,6 +317,8 @@ nonisolated enum MeetingVideoWindowFixture {
             return MeetingCommunicationModuleRegistration(
                 module: try SemanticCommunicationModule(descriptor: descriptor),
                 allowsCallWindowVideo: allowsVideo && id != "silent",
+                allowsCallPageVideo: allowsPage && id == "calls",
+                callPageVideoBrowsers: [Self.browser],
                 sharingFrameTitle: id == "calls" ? sharingFrameTitle : nil
             )
         }
