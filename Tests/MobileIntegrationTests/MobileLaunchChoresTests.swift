@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import PichiVoiceMobile
 
@@ -114,6 +115,91 @@ final class MobileLaunchChoresTests: XCTestCase {
         XCTAssertEqual(indexed, [next])
         XCTAssertEqual(checked, [next])
         #endif
+    }
+
+    func testIdlePreparationSkipsOnlyLiveTextNotifications() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic resource observation requires an owned simulator")
+        #else
+        let name = "IdlePreparation.\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try XCTUnwrap(ObservedDefaults(suiteName: name))
+        let settings = SettingsStore(defaults: defaults)
+        let account = AccountSessionService(
+            configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
+        let services = AppServices(
+            store: MeetingSessionStore(rootDirectory: root),
+            capture: MobileKioskRecordingTests.SyntheticCapture(),
+            settings: settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: MobileRequiredResources(prepareSpeech: {}, speakerStore: { _ in nil }))
+        addTeardownBlock { @MainActor in
+            await services.shutdownForTermination()
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        // Each idle decision reads the recording language once, even when the inactive scene
+        // precludes preparation. The observer tasks inherit the batch until the last one exits.
+        @MainActor func configurationReads(during send: @MainActor () async throws -> Void) async throws -> Int {
+            let before = defaults.readCount
+            weak var outstanding: ObservedDefaults.Batch?
+            try await ObservedDefaults.$batch.withValue(ObservedDefaults.Batch(SettingsStore.Keys.meetingRecordingDefaults)) {
+                outstanding = ObservedDefaults.batch
+                try await send()
+            }
+            try await wait { outstanding == nil }
+            return defaults.readCount - before
+        }
+
+        let controls = try await configurationReads {
+            settings.meetingSaveAudio = false
+            services.asr.objectWillChange.send()
+            services.requiredResources.objectWillChange.send()
+        }
+        XCTAssertEqual(controls, 3, "Settings, ASR and required resources each trigger a decision")
+
+        let coordinator = services.meetingSessionCoordinator
+        var all = 0, words = 0, pending = 0
+        let observers = [
+            coordinator.objectWillChange.sink { all += 1 },
+            coordinator.$liveTranscript.dropFirst().sink { _ in words += 1 },
+            coordinator.$pendingSpeech.dropFirst().sink { _ in pending += 1 },
+        ]
+        defer { observers.forEach { $0.cancel() } }
+        // Clearing an idle coordinator publishes both live snapshots among ordinary state
+        // changes. No account switch, recording or model preparation is needed.
+        let repetitions = 8
+        let reads = try await configurationReads {
+            for _ in 0..<repetitions { try await coordinator.prepareForPrivateProfileTransition() }
+        }
+        XCTAssertEqual(words, repetitions)
+        XCTAssertEqual(pending, repetitions)
+        XCTAssertGreaterThan(all, words + pending)
+        print("[IDLE_PREPARATION] signals=\(all) liveTranscript=\(words) pendingSpeech=\(pending) configurationReads=\(reads) controlReads=\(controls)")
+        XCTAssertEqual(reads, all - words - pending, "Only non-text coordinator notifications should rebuild the idle configuration")
+        #endif
+    }
+
+    private nonisolated final class ObservedDefaults: UserDefaults, @unchecked Sendable {
+        final class Batch: Sendable {
+            let key: String
+            init(_ key: String) { self.key = key }
+        }
+
+        @TaskLocal static var batch: Batch?
+        private let lock = NSLock()
+        private var reads = 0
+        var readCount: Int { lock.withLock { reads } }
+
+        override func data(forKey key: String) -> Data? {
+            if key == Self.batch?.key { lock.withLock { reads += 1 } }
+            return super.data(forKey: key)
+        }
     }
 
     private func wait(_ condition: () async -> Bool) async throws {
