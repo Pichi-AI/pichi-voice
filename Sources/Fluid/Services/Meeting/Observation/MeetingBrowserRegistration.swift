@@ -237,12 +237,17 @@ nonisolated struct MeetingBrowserRegistration: Sendable {
     /// Called once on the socket queue. A complete staged pair can survive a
     /// process exit at either exchange. Recheck both signed files and both
     /// receipts before completing that exact transaction on the next launch.
-    func updateIfNeeded(beforeExchange: (String) throws -> Void = { _ in }) throws {
+    func updateIfNeeded(listenerLock: Int32? = nil, beforeExchange: (String) throws -> Void = { _ in }) throws {
         try Task.checkCancellation()
         let root = try Directory.open(self.support)
         let folder = try Self.directory(root, [Self.folder])
-        guard flock(folder.descriptor, LOCK_EX | LOCK_NB) == 0 else { return }
-        defer { flock(folder.descriptor, LOCK_UN) }
+        // Reuse only the listener's lock on this exact directory. A second
+        // open description would contend with it even in the same process.
+        let descriptor = listenerLock ?? folder.descriptor
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, Identity(info) == folder.identity,
+              flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return }
+        defer { if listenerLock == nil { flock(descriptor, LOCK_UN) } }
         let config = try self.configuration()
         let chrome = try Self.directory(root, Self.chromePath)
         guard let manifest = try chrome.read(Self.manifest, maximumBytes: 16_384), manifest.data == config,

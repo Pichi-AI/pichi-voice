@@ -49,8 +49,10 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
     private var source: DispatchSourceRead?
     private var lockFD: Int32 = -1
     private var bound = stat()
-    private var path: String { self.directory + "/events.sock" }
-    private var helper: String { self.directory + "/pichi-meeting-host" }
+    private static let socketName = "events.sock"
+    private static let helperName = "pichi-meeting-host"
+    private var path: String { self.directory + "/" + Self.socketName }
+    private var helper: String { self.directory + "/" + Self.helperName }
 
     init(directory: String, registration: MeetingBrowserRegistration?,
          resolveBrowser: (@Sendable (pid_t, String) -> pid_t?)? = nil) {
@@ -62,12 +64,6 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
     func start(ifMissing: Bool, _ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
         self.queue.async { [self] in
             if ifMissing, self.source != nil { return }
-            // Optional maintenance runs once, off the main actor. A busy or
-            // unsupported registration still gets the ordinary listener.
-            if let registration = self.registration {
-                self.registration = nil
-                try? registration.updateIfNeeded()
-            }
             self.closeListener()
             guard let fd = self.listenSocket() else { return }
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: self.queue)
@@ -113,9 +109,25 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
         let lock = open(self.directory, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY | O_EXLOCK | O_NONBLOCK)
         guard lock >= 0 else { return nil }
         defer { if self.lockFD != lock { close(lock) } }
-        if lstat(self.path, &info) == 0 {
-            guard info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFSOCK, unlink(self.path) == 0 else { return nil }
+        var locked = stat()
+        guard fstat(lock, &locked) == 0, locked.st_uid == geteuid(), locked.st_mode == S_IFDIR | 0o700 else { return nil }
+        if fstatat(lock, Self.socketName, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard info.st_uid == geteuid(), info.st_mode & S_IFMT == S_IFSOCK,
+                  unlinkat(lock, Self.socketName, 0) == 0 else { return nil }
+        } else if errno != ENOENT {
+            return nil
         }
+        // A crashed listener can leave a socket alongside a staged host pair.
+        // Only run maintenance after clearing that entry under the listener's
+        // lock. An unsupported or busy helper can still use this listener.
+        if let registration = self.registration {
+            self.registration = nil
+            try? registration.updateIfNeeded(listenerLock: lock)
+        }
+        guard lstat(self.directory, &info) == 0, info.st_dev == locked.st_dev, info.st_ino == locked.st_ino,
+              info.st_uid == geteuid(), info.st_mode == S_IFDIR | 0o700,
+              fstatat(lock, Self.helperName, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_uid == geteuid(), info.st_mode == S_IFREG | 0o700 else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { if self.lockFD != lock { close(fd) } }

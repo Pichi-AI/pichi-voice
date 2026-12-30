@@ -445,6 +445,80 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: f.host), try Data(contentsOf: f.source))
     }
 
+    func testRotationNeverBorrowsALockForAnotherDirectoryOrReleasesItsCaller() throws {
+        let f = try self.fixture()
+        try f.prepareUpgrade()
+        let old = try Data(contentsOf: f.host)
+        let other = open(f.support.path, O_RDONLY | O_DIRECTORY | O_EXLOCK | O_NONBLOCK)
+        guard other >= 0 else { return XCTFail("No unrelated lock") }
+        defer { close(other) }
+        try f.updater.updateIfNeeded(listenerLock: other)
+        XCTAssertEqual(try Data(contentsOf: f.host), old)
+
+        let active = open(f.bridge.path, O_RDONLY | O_DIRECTORY | O_EXLOCK | O_NONBLOCK)
+        guard active >= 0 else { return XCTFail("No listener lock") }
+        defer { close(active) }
+        try f.updater.updateIfNeeded(listenerLock: active)
+        XCTAssertEqual(try Data(contentsOf: f.host), try Data(contentsOf: f.source))
+        let competitor = open(f.bridge.path, O_RDONLY | O_DIRECTORY | O_EXLOCK | O_NONBLOCK)
+        if competitor >= 0 { close(competitor) }
+        XCTAssertLessThan(competitor, 0)
+    }
+
+    @MainActor
+    func testFirstListenerRecoversTheHostAndReceiptAfterAnUncleanExit() async throws {
+        for interrupted in [false, true] {
+            let f = try self.fixture()
+            try f.prepareUpgrade()
+            let replacement = try Data(contentsOf: f.source)
+            if interrupted {
+                let config = try Data(contentsOf: f.manifest)
+                let digest = Data(SHA256.hash(data: replacement + config).map { String(format: "%02x", $0) }.joined().utf8)
+                let names = try Registration.rotationNames(for: digest)
+                let backup = f.bridge.appendingPathComponent(names.host)
+                let receipt = f.bridge.appendingPathComponent(names.receipt)
+                try Data(contentsOf: f.host).write(to: backup)
+                try digest.write(to: receipt)
+                try replacement.write(to: f.host)
+                XCTAssertEqual(chmod(backup.path, 0o700), 0)
+                XCTAssertEqual(chmod(f.host.path, 0o700), 0)
+                XCTAssertEqual(chmod(receipt.path, 0o600), 0)
+            }
+            let path = f.bridge.appendingPathComponent("events.sock").path
+            var address = sockaddr_un()
+            let bytes = Array(path.utf8) + [0]
+            guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return XCTFail("Fixture path too long") }
+            address.sun_family = sa_family_t(AF_UNIX)
+            address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+            let stale = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard stale >= 0 else { return XCTFail("Cannot create fixture socket") }
+            let result = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(stale, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            close(stale)
+            XCTAssertEqual(result, 0)
+            XCTAssertEqual(chmod(path, 0o600), 0)
+            let transport = MeetingBrowserTransport(directory: f.bridge.path, registration: f.updater)
+            transport.start { _, _ in }
+            // Both operations run on the same serial socket queue. The pathname
+            // exists before start and only disappears for good after stop.
+            transport.stop()
+            for _ in 0..<150 {
+                if !FileManager.default.fileExists(atPath: path),
+                   (try? Data(contentsOf: f.host)) == replacement,
+                   f.registration.status() == .ready,
+                   (try? f.files(f.bridge).count) == 2 { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(try Data(contentsOf: f.host), replacement)
+            XCTAssertEqual(f.registration.status(), .ready)
+            XCTAssertEqual(try f.files(f.bridge), ["installed.sha256", "pichi-meeting-host"])
+        }
+    }
+
     @MainActor
     func testTransportChecksOnceBeforeListeningAndStillStartsWhenTheHelperIsBusy() async throws {
         for busy in [false, true] {
