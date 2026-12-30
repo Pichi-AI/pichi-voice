@@ -172,8 +172,13 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
         let draining = self.expectation(description: "Original write and Stop retry reached the writer")
         draining.expectedFulfillmentCount = 2
         draining.assertForOverFulfill = false
-        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: folder.appendingPathComponent("history.sqlite3"),
-                                                profile: owner, queue: queue, didEnqueueDrain: { draining.fulfill() })
+        let writer = TranscriptionHistoryWriter(
+            defaults: try self.defaults(),
+            url: folder.appendingPathComponent("history.sqlite3"),
+            profile: owner,
+            queue: queue,
+            didEnqueueDrain: { draining.fulfill() }
+        )
         let history = TranscriptionHistoryStore(writer: writer, profile: owner, audioStore: .init(rootDirectory: self.root, profile: owner))
         let output = try PrivateDictationCaptureOutput(id: UUID(), savesHistory: true, savesAudio: false, transcriptionModel: "synthetic", history: history)
         let entryID = try XCTUnwrap(output.admission?.entryID)
