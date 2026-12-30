@@ -236,7 +236,7 @@ final class MobileLaunchChoresTests: XCTestCase {
         XCTAssertEqual(reads, all - words - pending, "Only non-text coordinator notifications should rebuild the idle configuration")
     }
 
-    private nonisolated final class ObservedDefaults: UserDefaults, @unchecked Sendable {
+    private nonisolated final class ObservedDefaults: UserDefaults {
         final class Batch: Sendable {
             let key: String
             init(_ key: String) { self.key = key }
