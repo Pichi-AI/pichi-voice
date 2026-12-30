@@ -93,7 +93,11 @@ Nothing new is recorded while the meeting is paused. The last picture before the
 
 There is no video when the meeting is encrypted, hides saved voices or sensitive data, or does not save audio. The video also needs Screen Recording access and space within the video limit. The recording controls say why there is no video. A missing or failed video does not stop the sound.
 
-The video is stored on this Mac in the folder of the recording and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. The **Keep recordings** period and **Delete Audio** remove the sound and leave the video. It goes when you delete the meeting or clean up videos in the settings. You start the cleanup yourself. It offers only completed meetings that ended more than 7 days ago, have a complete transcript and a video that was saved to its normal end. To remove any other video, delete its meeting. Pichi Voice does not upload the video by itself. Saving a meeting to Pichi or sharing a recording can include it, as described above.
+The video is stored on this Mac in the folder of the recording and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. The **Keep recordings** period and **Delete Audio** remove the sound and leave the video. It goes when you delete the video, delete the meeting or clean up videos in the settings. Pichi Voice does not upload the video by itself. Saving a meeting to Pichi or sharing a recording can include it, as described above.
+
+**Delete video** on the page of a meeting asks for confirmation and permanently removes the video of this meeting from this Mac, also when you chose its source by hand or when it was interrupted or damaged. The audio and the transcript stay. It is not available while the meeting is recorded, transcribed or waiting for its transcript. Close the player first: a video cannot be deleted while the meeting is being played or downloaded, or while a copy with sound is being prepared for sharing. A screen recording without a meeting has no such button: delete the whole recording. Copies you downloaded or shared, and system backups, stay where they are.
+
+You start the cleanup in the settings yourself. It removes several videos at once and offers only completed meetings that ended more than 7 days ago, have a complete transcript and a video that was saved to its normal end.
 
 ## Export and support
 
