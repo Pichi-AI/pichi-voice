@@ -383,7 +383,7 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         SettingsStore.shared.customDictionaryEntries = entries
         for language in ["ru", "en"] {
             for scheme in [ColorScheme.light, .dark] {
-                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group", "repeated", "undoLeft"] {
+                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "expired", "failed", "group", "repeated", "undoLeft"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
                         let entry = entries[index], present = ["existing", "repeated", "undoLeft"].contains(mode)
@@ -394,7 +394,8 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                             profile: PrivateProfileStorage.current,
                             createdEntry: !present,
                             wasAlreadyPresent: present,
-                            audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode))
+                            audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode),
+                            savedAt: mode == "expired" ? .distantPast : Date())
                         receipt.protectedSpelling = mode.hasPrefix("protected")
                         if mode == "new" || mode == "group" { receipt.addedTrigger = examples[index].0 }
                         if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
@@ -402,6 +403,15 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                             if ["repeated", "undoLeft"].contains(mode) { self.panel.setRepeated(receiptID: receipt.id) }
                             if mode == "undoLeft" { self.panel.presentedSessions.first?.undoSavedCorrection() }
                             if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(true, receiptID: receipt.id) }
+                            if mode == "expired" {
+                                let row = try XCTUnwrap(self.panel.presentedSessions.first)
+                                row.undoSavedCorrection()
+                                let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                                while row.isUndoingSavedCorrection, ContinuousClock.now < deadline { await Task.yield() }
+                                XCTAssertTrue(row.isUndoExpired)
+                                XCTAssertFalse(row.canUndo)
+                                XCTAssertFalse(row.isSaveUndone)
+                            }
                             if mode == "archive" {
                                 self.panel.setArchiveWarning(AppLocalization.text("The correction is saved, but its audio example could not be stored.",
                                     locale: Locale(identifier: language)), receiptID: receipt.id)
