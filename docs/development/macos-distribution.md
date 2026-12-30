@@ -153,10 +153,18 @@ xcodebuild -project Fluid.xcodeproj -scheme Fluid -configuration Release \
   -allowProvisioningUpdates archive
 ```
 
-For an analytics-enabled Pichi distribution, prepare the trusted configuration
-using [Distribution analytics](analytics.md) before this archive. Include
-`-xcconfig "$PWD/.build/private/pichi-posthog.xcconfig"` in the archive
-command. Check the built app's `PICHI_POSTHOG_ENABLED` and
+For an analytics-enabled distribution, prepare the trusted configuration
+using [Distribution analytics](analytics.md) before this archive. Choose a
+single `-xcconfig` argument for the archive command.
+
+- For direct calendar connections, follow the [calendar build and verification steps](direct-calendars.md#preserve-approved-connections-across-mac-updates).
+  Add `--with-analytics` to the preparation step if analytics is also enabled.
+  Use `-xcconfig "$PWD/.build/private/pichi-native-calendars.xcconfig"` in both cases.
+- For analytics alone, use `-xcconfig "$PWD/.build/private/pichi-posthog.xcconfig"`.
+  This configuration leaves calendar client identifiers empty.
+- For a build without either feature, omit this argument.
+
+When analytics is enabled, check the built app's `PICHI_POSTHOG_ENABLED` and
 `PICHI_POSTHOG_HOST` in its signed `Info.plist`, and validate that the
 project ingestion token is present and well-formed without printing it.
 Confirm the published privacy disclosure matches the enabled collection.

@@ -26,13 +26,26 @@ Audio may follow a call across windows and processes. A source chosen by hand us
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
 start and title even if either sound input is off. A closed window or another
-process ends window video. A different title only holds it: no new picture is
-taken, the last admitted one stays, and recording continues when the title
-returns or the user confirms what the window shows now. Google Meet renames its
-own page during a call, so its titles count as one page. A window on another
-Space remains selected. The recording shows a held or missing video, and the
-diagnostics log names its state without the title.
-A window ID and title cannot distinguish two browser tabs with the same title.
+process ends window video. A different title puts video on hold. The last
+admitted picture stays until the title returns or the user confirms the visible
+window's new, nonempty title. This also applies to Google Meet. A shared title
+prefix cannot prove that two pages belong to the same room.
+For single-window recording, check the title on the callback queue even between
+pictures. A frame can arrive after another page has already disappeared. Hold at
+most one new surface outside the encoder until two later checks agree. A repeat
+must never advance the movie past this picture while it is waiting. A change,
+an unreadable title or a gap in observation drops the unconfirmed picture.
+When the same title is visible after a gap, reject late callbacks from the
+gap and continue with the next fresh picture. If no replacement arrives for a
+lost still slide, restart the selected stream to obtain a fresh frame.
+The title check only runs during window video, including a window recorded
+without microphone audio. It does not increase the video frame rate.
+A hold survives frame replacement and asynchronous storage checks. After a
+hold, reopen the stream and discard queued pictures from before the return.
+A window on another Space remains selected. The recording shows a held or
+missing video, and the diagnostics log names its state without the title.
+A window ID and title cannot distinguish two browser tabs with the same title
+or a switch that leaves no observable change between readings.
 Use a dedicated window when only one tab should be visible. When computer sound is off,
 call mute does not control the room microphone. Warn before recording it with video.
 Memory-only and encrypted recordings never create video files.
