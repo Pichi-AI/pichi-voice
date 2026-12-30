@@ -269,7 +269,10 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
     /// Legacy callers still finish metadata attachment by the reserved concrete filename.
     func completePendingSave(fileName: String) {
         self.pendingSaveLock.withLock {
-            let saves = self.pendingSaves.values.filter { $0.admission.fileName == fileName }.map(\.admission)
+            // An admitted retry can reuse the path. Only its current worker may finish it.
+            let saves = self.pendingSaves.values.filter {
+                $0.admission.history == nil && $0.admission.fileName == fileName
+            }.map(\.admission)
             for save in saves {
                 guard var pending = self.pendingSaves[save.id] else { continue }
                 if pending.isWriting { pending.completionRequested = true; self.pendingSaves[save.id] = pending }
