@@ -4881,6 +4881,17 @@ struct ContentView: View {
         _ = try? await self.performCancellableOutputAI(operation)
     }
 
+    static func routeRepeatedDictation(
+        _ text: String,
+        to target: TypingService.RecordingTargetContext?,
+        frontmostBundleID: String? = nil,
+        isTranscriptionFocused: Bool = false,
+        deliverInApp: (String, TypingService.CapturedFocusTarget?) -> TextDeliveryFailure?
+    ) -> (shouldTypeExternally: Bool, failure: TextDeliveryFailure?) {
+        let isFluidFrontmost = frontmostBundleID?.contains("fluid") == true
+        return (!isFluidFrontmost || isTranscriptionFocused == false, nil)
+    }
+
     private func reprocessDictationTextBound(_ request: PendingAIReprocess) async {
         let transcribedText = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let history = TranscriptionHistoryStore.shared
@@ -4991,9 +5002,14 @@ struct ContentView: View {
         NotchContentState.shared.recordingTargetContext = targetContext
         NotchContentState.shared.recordingTargetPID = targetContext?.pid
 
-        let frontmostApp = NSWorkspace.shared.frontmostApplication
-        let isFluidFrontmost = frontmostApp?.bundleIdentifier?.contains("fluid") == true
-        let shouldTypeExternally = !isFluidFrontmost || self.isTranscriptionFocused == false
+        let (shouldTypeExternally, _) = Self.routeRepeatedDictation(
+            finalText,
+            to: targetContext,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            isTranscriptionFocused: self.isTranscriptionFocused
+        ) { text, focus in
+            DictationTextTarget.deliver(text, recordingFocus: focus)
+        }
         if shouldTypeExternally {
             let typingTarget = self.resolveTypingTargetPID(returnToStartingField: true, context: targetContext, fallbackOriginalPID: targetContext?.pid)
             let focusTarget = targetContext.flatMap { context -> TypingService.CapturedFocusTarget? in
