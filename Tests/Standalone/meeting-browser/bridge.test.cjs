@@ -726,6 +726,29 @@ for (const [provider, href, audioOn, audioOff] of [
         replacement.childNodes = [replacement.firstChild];
         page.mutate({ type: 'characterData', target: replacement.firstChild });
         assert.equal(page.messages.at(-1)?.mute, 'unmuted');
+        const wrapped = button(audioOff);
+        const toolbarWrapper = {
+            closest: selector => selector.includes('[role="toolbar"]') ? toolbar : null,
+            firstElementChild: { firstElementChild: button('Settings'), nextElementSibling: wrapped }
+        };
+        controls[1] = wrapped;
+        const beforeReplacement = scans;
+        page.mutate({ type: 'childList', target: bar, addedNodes: [toolbarWrapper] });
+        assert.equal(scans, beforeReplacement + 1);
+        assert.equal(page.messages.at(-1)?.mute, 'muted');
+        wrapped.label = audioOn;
+        page.mutate(attr(wrapped));
+        assert.equal(page.messages.at(-1)?.mute, 'unmuted');
+        const beforeRemote = scans;
+        const remote = { ...toolbarWrapper, firstElementChild: controls[2] };
+        const deep = { ...toolbarWrapper };
+        let child = deep;
+        for (let i = 0; i < 32; i++) child = child.firstElementChild = {};
+        Object.defineProperty(child, 'firstElementChild', {
+            get() { assert.fail('bounded scheduling must not inspect a large subtree'); }
+        });
+        page.mutate({ type: 'childList', target: bar, addedNodes: [remote, deep] });
+        assert.equal(scans, beforeRemote);
         controls.push(button(audioOff));
         page.mutate(attr(controls.at(-1)));
         assert.equal(page.messages.at(-1)?.phase, 'unknown', 'conflicting controls still invalidate the call');
