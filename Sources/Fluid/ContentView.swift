@@ -287,7 +287,6 @@ struct ContentView: View {
     @State private var pendingModifierOnly = false
     @State private var shortcutRecordingMessage: String? = nil
     @State private var shortcutCaptureMonitor: Any?
-    @FocusState private var isTranscriptionFocused: Bool
 
     @State private var selectedSidebarItem: SidebarItem?
     @State private var modelsSection: ModelsSection = .overview
@@ -732,7 +731,6 @@ struct ContentView: View {
                 self.handleContentAppear()
             }
             .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
-                self.isTranscriptionFocused = false
                 self.showsFluidIntelligenceDemo = false
                 self.showsReleaseHighlights = false
                 self.asr.showError = false
@@ -3698,8 +3696,8 @@ struct ContentView: View {
             self.pendingAIReprocess = nil
         }
 
-        let isFluidFrontmost = stopSnapshot
-            .map { $0.target?.pid == ProcessInfo.processInfo.processIdentifier } ?? (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier)
+        let isFluidFrontmost = stopSnapshot.map { Self.isOwnDictationTarget($0.target) }
+            ?? (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier)
 
         // Persist analytics & history on the next run-loop turn after Cmd+V and overlay
         // dismissal so UI/disk work never delays the alpha-0 transaction commit or paste.
@@ -4881,15 +4879,20 @@ struct ContentView: View {
         _ = try? await self.performCancellableOutputAI(operation)
     }
 
+    private static func isOwnDictationTarget(_ target: TypingService.RecordingTargetContext?) -> Bool {
+        target?.pid == ProcessInfo.processInfo.processIdentifier
+    }
+
+    /// A repeat has its own captured field. An in-app refusal must never fall through to external typing.
     static func routeRepeatedDictation(
         _ text: String,
         to target: TypingService.RecordingTargetContext?,
-        frontmostBundleID: String? = nil,
-        isTranscriptionFocused: Bool = false,
         deliverInApp: (String, TypingService.CapturedFocusTarget?) -> TextDeliveryFailure?
     ) -> (shouldTypeExternally: Bool, failure: TextDeliveryFailure?) {
-        let isFluidFrontmost = frontmostBundleID?.contains("fluid") == true
-        return (!isFluidFrontmost || isTranscriptionFocused == false, nil)
+        guard let target else { return (false, .targetRestoreFailed) }
+        guard Self.isOwnDictationTarget(target) else { return (true, nil) }
+        let focus = target.element.map { TypingService.CapturedFocusTarget(pid: target.pid, window: target.window, element: $0) }
+        return (false, deliverInApp(text, focus))
     }
 
     private func reprocessDictationTextBound(_ request: PendingAIReprocess) async {
@@ -5002,12 +5005,8 @@ struct ContentView: View {
         NotchContentState.shared.recordingTargetContext = targetContext
         NotchContentState.shared.recordingTargetPID = targetContext?.pid
 
-        let (shouldTypeExternally, _) = Self.routeRepeatedDictation(
-            finalText,
-            to: targetContext,
-            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-            isTranscriptionFocused: self.isTranscriptionFocused
-        ) { text, focus in
+        guard isOutputValid() else { return }
+        let (shouldTypeExternally, deliveryFailure) = Self.routeRepeatedDictation(finalText, to: targetContext) { text, focus in
             DictationTextTarget.deliver(text, recordingFocus: focus)
         }
         if shouldTypeExternally {
@@ -5040,6 +5039,10 @@ struct ContentView: View {
         }
 
         guard isOutputValid() else { return }
+        if let deliveryFailure {
+            self.showTextDeliveryFailure(deliveryFailure, transcript: finalText)
+            return
+        }
         NotchOverlayManager.shared.updateTranscriptionText("")
         if shouldShowAIProcessingFailure {
             self.pendingAIReprocess = request
