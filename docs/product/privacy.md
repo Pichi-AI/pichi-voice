@@ -81,13 +81,11 @@ Mac microphone and computer audio are separate sources. When call microphone syn
 
 ## Call video on Mac
 
-Video of the call window is off by default. With it on, a recording that captures computer audio also gets the picture of the call window in the Zoom, Microsoft Teams, Webex, Slack and Telegram apps, not in a browser. In Zoom and Teams it also gets the screen or window you share in the call. A source you choose by hand is recorded instead.
+Video of the call window is off by default. With it on, a recording that captures computer audio also gets the picture of the call window in the Zoom, Microsoft Teams and Webex apps, not in a browser. In Zoom and Teams it also gets the screen or window you share in the call. A source you choose by hand is recorded instead.
 
 To turn it on for all recordings, open **Settings > Pichi Meet > Automation & storage** and turn on **Record the call window automatically**. **Record video** on the page where you start a recording is for the next recording of a call only, also when you start that recording from the notification about a call. After it the switch returns to the setting. The prompt where you choose the sound and the microphone has the same checkbox for its recording. Neither changes the setting. A change of the setting does not stop the video of the current recording. During a recording, the button in its controls turns the video off until the end of the meeting, also before the call window has been found.
 
 The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Pichi finds the window by the call buttons in it, which needs Accessibility access. It follows this window when its title changes, and finds the window again when the call moves to another one. Tell the participants about the video.
-
-The video gets the whole window with the call buttons. If Slack or Telegram shows them in its main window, your chats in that window get into the video too.
 
 When you share and Zoom or Teams hides the call window, the video shows what you share instead. If the call window stays visible and Pichi has found it, the video keeps showing it. Pichi switches by itself, with a delay of about one to three seconds, and returns to the call window when the sharing ends. The last picture stays during the switch. If you were already sharing when the recording began, the video shows what you share until Pichi finds the call window. After that window is back on screen, this can take about ten seconds.
 

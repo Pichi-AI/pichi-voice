@@ -72,12 +72,12 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
     func testBuiltInModulesAllowVideoOnlyInTheirApps() {
         let modules = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom", "microsoft-teams", "webex", "slack-huddles", "telegram"])
+        XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom", "microsoft-teams", "webex"])
         func canFind(_ bundle: String) -> Bool {
             MeetingVideoWindowSelector(application: Fixture.selection(bundle), modules: modules).canFindWindow
         }
-        for bundle in ["us.zoom.xos", "com.microsoft.teams2", "Cisco-Systems.Spark", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] { XCTAssertTrue(canFind(bundle), bundle) }
-        XCTAssertFalse(canFind("com.google.Chrome"))
+        for bundle in ["us.zoom.xos", "com.microsoft.teams2", "Cisco-Systems.Spark"] { XCTAssertTrue(canFind(bundle), bundle) }
+        for bundle in ["com.google.Chrome", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] { XCTAssertFalse(canFind(bundle), bundle) }
     }
 
     func testTheFrameTitleComesFromTheModuleOfTheProgram() throws {
@@ -137,7 +137,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
     }
 
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex", "Slack huddles", "Telegram"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Microsoft Teams"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
