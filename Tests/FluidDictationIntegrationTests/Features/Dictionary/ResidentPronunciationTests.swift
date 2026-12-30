@@ -2,6 +2,8 @@
 import XCTest
 
 #if arch(arm64)
+import FluidAudio
+
 @MainActor
 final class ResidentPronunciationTests: XCTestCase {
     func testTrainingAudioChoiceIsIndependentOfDiagnostics() throws {
@@ -38,6 +40,8 @@ final class ResidentPronunciationTests: XCTestCase {
             hiddenSize: 2,
             enrollments: [capture, capture, capture]
         )
+        for index in entry.enrollments.indices { entry.enrollments[index].inspectionID = UUID() }
+        XCTAssertTrue(entry.hasTemporalRecordings)
         let first: FluidAudioProvider.NativeReference = (entry, DictionaryNegativeEvidenceResolver.profileKey(entry))
         entry.enrollments[1].inspectionID = UUID()
         let retrained: FluidAudioProvider.NativeReference = (entry, DictionaryNegativeEvidenceResolver.profileKey(entry))
@@ -60,6 +64,63 @@ final class ResidentPronunciationTests: XCTestCase {
         XCTAssertTrue(changed(from: [first], to: [retrained]))
         XCTAssertFalse(changed(from: [retrained], to: [retrained]))
         XCTAssertFalse(changed(from: [first], to: [retrained], prepared: "B"))
+    }
+
+    func testFirstReadOfAReadyRecognizerPreparesTrainingSavedWhileItWasBusy() async throws {
+        let guest = try PichiMeetingGuestProfile()
+        defer { guest.restore() }
+        let defaults = PrivateProfileDefaults.shared
+        let keys = ["DictionarySharedFeatureMatcherEnabled", "DictionaryPronunciationDebugCapture"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+        }
+        defaults.set(true, forKey: keys[0])
+        defaults.removeObject(forKey: keys[1])
+        let root = PrivateProfileStorage.current.rootDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("training.json"), profile: PrivateProfileStorage.current)
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Synthetic")
+        let provider = FluidAudioProvider(
+            modelOverride: .parakeetTDTv2,
+            configureWordBoosting: false,
+            enhancementOptions: .init(experimentalUnifiedFinalEnabled: false, pronunciationMatchingEnabled: true, customDictionaryEntries: [entry]),
+            pronunciationStore: store
+        )
+        let lease = UUID()
+        do {
+            try await provider.prepare()
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("Resources/dictation_fixture.wav")
+            let samples = try AudioConverter().resampleAudioFile(path: fixture.path)
+            let result = try await provider.transcribeDictionaryTraining(samples, capturePronunciation: true)
+            let capture = try XCTUnwrap(result.pronunciationEnrollment)
+            try await store.upsert(
+                dictionaryEntryID: entry.id,
+                label: entry.replacement,
+                modelKey: capture.modelKey,
+                enrollments: Array(repeating: capture, count: 3),
+                automaticMatchingEnabled: true
+            )
+            let profiles = await store.allProfiles()
+            let profile = try XCTUnwrap(profiles.first)
+            XCTAssertTrue(profile.hasTemporalRecordings)
+            XCTAssertEqual(Set(profile.enrollments.compactMap(\.inspectionID)).count, 3)
+            XCTAssertFalse(provider.hasCachedReferences(for: profile))
+            // There is no save notification, streaming preview or final pass to initiate work.
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+            await provider.pronunciationReferencePreparationTask?.value
+            XCTAssertTrue(provider.hasCachedReferences(for: profile))
+            XCTAssertTrue(provider.pronunciationReferencesReady)
+        } catch {
+            await provider.endAdmittedTranscription(leaseID: lease)
+            await provider.releaseResidency()
+            throw error
+        }
+        await provider.endAdmittedTranscription(leaseID: lease)
+        await provider.releaseResidency()
     }
 
     func testRemovingTheLastWordRetiresWarmupAtTheNextAdmission() async throws {

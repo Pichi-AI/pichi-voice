@@ -226,6 +226,29 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
         }
     }
 
+    func testMatchingMonoPacketsWithoutMappedClockHaveNoDelayedTailOrDeliveryJitter() throws {
+        for rate: Int32 in [16_000, 48_000] {
+            let converter = try MeetingCapturePCMConverter(targetSampleRate: Double(rate))
+            let origin = CMTime(value: 13, timescale: 1)
+            var offset: Int64 = 0
+            for frames: AVAudioFrameCount in [8_000, 341, 1] {
+                let input = try pcm(rate: Double(rate), frames: frames)
+                let expected = origin + CMTime(value: offset, timescale: rate)
+                let delivered = offset == 0 ? expected : expected + CMTime(value: 3, timescale: 1_000)
+                let output = try XCTUnwrap(converter.convert(input, presentationTime: delivered))
+                XCTAssertEqual(CMSampleBufferGetNumSamples(output), Int(frames))
+                XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(output), expected)
+                XCTAssertNil(MeetingCaptureClockMetadata.read(from: output))
+                offset += Int64(frames)
+            }
+            XCTAssertNil(try converter.finish())
+            let late = try pcm(rate: Double(rate), frames: 341)
+            XCTAssertThrowsError(try converter.convert(late, presentationTime: origin + CMTime(value: 1, timescale: 1))) {
+                XCTAssertEqual($0 as? MeetingCapturePCMError, .timelineDiscontinuity)
+            }
+        }
+    }
+
     func testSampleBufferRejectsInvalidTailAndOwnsOnlyTheActiveFrames() throws {
         let buffer = try pcm(rate: 16_000, frames: 1024)
         let samples = try XCTUnwrap(buffer.floatChannelData)[0]
