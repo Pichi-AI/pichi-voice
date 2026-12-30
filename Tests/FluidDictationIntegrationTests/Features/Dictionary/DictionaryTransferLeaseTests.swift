@@ -89,6 +89,78 @@ final class DictionaryTransferLeaseTests: XCTestCase {
         }
     }
 
+    /// An observer can open a recording synchronously, while the writer is still in persist().
+    /// Keep both the old reader and the one opened at publication alive across a rollback.
+    func testReplacingOneApprovalPublishesItsNewAudioAndMetadataTogether() async throws {
+        try await self.fixture { root, profile in
+            let url = root.appendingPathComponent("profiles.json")
+            let store = PronunciationDictionaryStore(fileURL: url, profile: profile)
+            let oldEntry = UUID(), nextEntry = UUID(), evidenceID = UUID(), recording = UUID()
+            let first = UUID(), second = UUID(), lease = UUID()
+            func learn(_ entry: UUID, _ publication: UUID, _ sample: Float, replacing: UUID? = nil) async throws {
+                let evidence = DictionaryLearningAudioEvidence(
+                    recordingID: recording,
+                    modelKey: "source",
+                    observedText: "heard",
+                    sourceWordRange: 0..<1,
+                    sourceSampleRange: 0..<3,
+                    focalSampleRange: 1..<3,
+                    samples: [0, sample, -sample])
+                let saved = try await store.learnOriginalAudio(
+                    entryID: entry,
+                    label: entry == oldEntry ? "First" : "Second",
+                    evidenceID: evidenceID,
+                    evidence: evidence,
+                    capture: Capture(values: [1, 0], sourceFrameCount: 2, modelKey: "source"),
+                    expectedRevision: store.revision(for: entry),
+                    publicationID: publication,
+                    replacing: replacing.map { ($0, evidenceID) })
+                XCTAssertTrue(saved)
+            }
+            try await learn(oldEntry, first, 0.25)
+            await store.commitOriginalAudio(evidenceID: evidenceID, publicationID: first)
+            let before = try store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [oldEntry])
+            defer { before.close(leaseID: lease) }
+            let original = try XCTUnwrap(before.profiles.first?.enrollments.first)
+            let admitted = PublishedAudioRead()
+            defer { admitted.value?.close(leaseID: lease) }
+            let observer = NotificationCenter.default.addObserver(
+                forName: PronunciationDictionaryStore.didChangeNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                guard let read = try? store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [nextEntry]) else { return }
+                if read.profiles.isEmpty { read.close(leaseID: lease) } else { admitted.set(read) }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            try await learn(nextEntry, second, 0.75, replacing: oldEntry)
+            let atPublication = try XCTUnwrap(admitted.value)
+            let next = try XCTUnwrap(atPublication.profiles.first?.enrollments.first)
+            XCTAssertEqual(next.originalAudioID, evidenceID)
+            XCTAssertEqual(try atPublication.originalAudioSamples(for: next, entryID: nextEntry), [0.75, -0.75])
+            XCTAssertEqual(try before.originalAudioSamples(for: original, entryID: oldEntry), [0.25, -0.25])
+            let fresh = PronunciationDictionaryStore(fileURL: url, profile: profile)
+            let loaded = await fresh.allProfiles()
+            let saved = try XCTUnwrap(loaded.first?.enrollments.first)
+            XCTAssertEqual(saved, next)
+            let audio = try await fresh.originalAudioSamples(for: saved, entryID: nextEntry)
+            XCTAssertEqual(audio, [0.75, -0.75])
+            try await store.removeOriginalAudio(evidenceID: evidenceID, publicationID: second)
+            let restored = try await store.savedAudioSamples(for: original, dictionaryEntryID: oldEntry, expectedProfileLabel: "First")
+            XCTAssertEqual(restored, [0.25, -0.25])
+            XCTAssertEqual(try atPublication.originalAudioSamples(for: next, entryID: nextEntry), [0.75, -0.75])
+        }
+    }
+
+    private nonisolated final class PublishedAudioRead: @unchecked Sendable {
+        private let lock = NSLock()
+        private var read: PronunciationDictionaryStore.CaptureRead?
+        var value: PronunciationDictionaryStore.CaptureRead? { self.lock.withLock { self.read } }
+        func set(_ read: PronunciationDictionaryStore.CaptureRead) {
+            self.lock.withLock { self.read = read }
+        }
+    }
+
     func testDonorFilesAreOptionalFrozenAndScopedToTheirLease() async throws {
         try await self.fixture { root, profile in
             let target = self.sample("target", recorded: UUID())
