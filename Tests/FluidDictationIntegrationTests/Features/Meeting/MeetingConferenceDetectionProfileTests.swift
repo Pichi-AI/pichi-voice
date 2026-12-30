@@ -167,6 +167,67 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertFalse(MeetingCommunicationModuleHost.matchesNativeWindow(settings, bundleIdentifier: "us.zoom.xos"))
     }
 
+    func testNativeTeamsCallIsKnownByItsHangUpButtonInBothRolesAndAnyLanguage() {
+        for role in ["AXButton", "AXPopUpButton"] {
+            for label in ["Выйти", "Leave", "Verlassen"] {
+                let leave = CommunicationControlSnapshot(role: role, identifier: "hangup-button", labels: [label])
+                XCTAssertEqual(self.teams([leave])?.callState, .inCall, "\(role) \(label)")
+                let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
+                XCTAssertEqual(self.teams([leave, mic])?.microphoneState, .muted, role)
+            }
+        }
+    }
+
+    func testNativeTeamsJoinScreenAndChatsAreNotACall() {
+        func button(_ label: String, id: String? = nil) -> CommunicationControlSnapshot {
+            .init(role: "AXButton", identifier: id, labels: [label])
+        }
+        let surfaces: [(String, [CommunicationControlSnapshot])] = [
+            ("join screen", [button("Присоединиться сейчас", id: "prejoin-join-button"), button("Включить микрофон")]),
+            ("sign out", [button("Выйти")]),
+            ("chat", [button("Leave"), button("Покинуть"), button("Ответить"), button("Выйти", id: "leave-chat")]),
+            ("resume", [button("Возобновить"), button("Resume call")]),
+            ("incoming call", [button("Accept call"), button("Ответить")]),
+        ]
+        for (name, controls) in surfaces {
+            let evidence = self.teams(controls)
+            XCTAssertEqual(evidence?.callState, .indeterminate, name)
+            XCTAssertEqual(evidence?.microphoneState, .indeterminate, name)
+        }
+    }
+
+    func testOtherButtonsOfANativeTeamsCallDoNotChangeItsPhase() {
+        let leave = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Выйти"])
+        let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Выключить микрофон"])
+        for label in ["Ответить", "Accept call", "Возобновить", "Resume"] {
+            let evidence = self.teams([leave, mic, .init(role: "AXButton", labels: [label])])
+            XCTAssertEqual(evidence?.callState, .inCall, label)
+            XCTAssertEqual(evidence?.microphoneState, .unmuted, label)
+        }
+    }
+
+    func testTeamsOnTheWebKeepsItsOwnRules() {
+        let work = "https://teams.microsoft.com/v2/", home = "https://teams.live.com/v2/"
+        let popUp = CommunicationControlSnapshot(role: "AXPopUpButton", identifier: "hangup-button", labels: ["Выйти"])
+        let unnamed = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Verlassen"])
+        for url in [work, home] {
+            for control in [popUp, unnamed] { XCTAssertEqual(self.evidence(url: url, controls: [control])?.callState, .indeterminate, url) }
+        }
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .inCall)
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Ответить"])])?.callState, .ringing)
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Возобновить"])])?.callState, .onHold)
+        XCTAssertEqual(self.evidence(url: home, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .indeterminate)
+    }
+
+    private func teams(_ controls: [CommunicationControlSnapshot]) -> CommunicationModuleEvidence? {
+        MeetingCommunicationModuleHost.snapshot.resolve(.init(
+            bundleIdentifier: "com.microsoft.teams2",
+            processID: 42,
+            windowID: 7,
+            controls: controls
+        ))
+    }
+
     func testTeamsConsumerLegacyURLNeedsNumericIDInOneSegment() {
         let consumer = "teams.live.com"
         for path in ["/meet/9312345678901", "/v2/meet/9312345678901/"] {

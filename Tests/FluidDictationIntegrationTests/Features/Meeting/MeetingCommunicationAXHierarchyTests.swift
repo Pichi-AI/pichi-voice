@@ -175,6 +175,58 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.browserControlDepth, 16)
     }
 
+    func testOnlyTeamsLooksDeeperInItsOwnWindows() throws {
+        var tree = Tree(links: ["window": ["group1"]], urls: [:])
+        for i in 1..<17 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }
+        tree.links["group11", default: []].append("buttonShallow")
+        tree.links["group12", default: []].append("buttonDeep")
+        tree.links["group15", default: []].append("buttonLeave")
+        tree.links["group16", default: []].append("buttonTooDeep")
+        for registration in MeetingCommunicationModuleHost.snapshot.registrations {
+            let surface = try XCTUnwrap(Hierarchy.surface(
+                prefix: ["window"],
+                browserURL: nil,
+                nativeDepth: registration.nativeControlDepth,
+                reader: &tree
+            ) { _, _ in true })
+            let isTeams = registration.module.descriptor.id == "microsoft-teams"
+            XCTAssertEqual(
+                Set(surface.controls.compactMap(\.path.last)),
+                isTeams ? ["buttonShallow", "buttonDeep", "buttonLeave"] : ["buttonShallow"],
+                registration.module.descriptor.id
+            )
+            XCTAssertEqual(registration.readsNativeDOMIdentifiers, isTeams, registration.module.descriptor.id)
+        }
+    }
+
+    func testTheProgramDecidesHowItsOwnWindowsAreRead() {
+        let expected = [
+            ("com.microsoft.teams2", 16, true),
+            ("us.zoom.xos", 12, false),
+            ("Cisco-Systems.Spark", 12, false),
+            ("com.tinyspeck.slackmacgap", 12, false),
+            ("ru.keepcoder.Telegram", 12, false),
+            ("com.google.Chrome", 12, false),
+        ]
+        for (bundle, depth, readsDOM) in expected {
+            let reading = MeetingCommunicationAXProbe.nativeReading(bundleIdentifier: bundle, modules: MeetingCommunicationModuleHost.snapshot)
+            XCTAssertEqual(reading.depth, depth, bundle)
+            XCTAssertEqual(reading.readsDOMIdentifiers, readsDOM, bundle)
+        }
+    }
+
+    func testPageIdentifiersAreReadOnlyOnRequestAndFallBackToTheNativeOne() {
+        func identifier(_ attributes: [String: String], readsDOM: Bool) -> String? {
+            MeetingCommunicationAXProbe.identifier(readsDOMIdentifiers: readsDOM) { attributes[$0] }
+        }
+        let both = ["AXDOMIdentifier": "hangup-button", "AXIdentifier": "native"]
+        XCTAssertEqual(identifier(both, readsDOM: true), "hangup-button")
+        XCTAssertEqual(identifier(both, readsDOM: false), "native")
+        XCTAssertNil(identifier(["AXDOMIdentifier": "hangup-button"], readsDOM: false))
+        XCTAssertEqual(identifier(["AXDOMIdentifier": "", "AXIdentifier": "native"], readsDOM: true), "native")
+        XCTAssertNil(identifier([:], readsDOM: true))
+    }
+
     func testMicrophoneInTheCallToolbarWinsOverOtherPeoplesButtons() throws {
         var tree = Tree(links: [
             "window": ["frameCall"],

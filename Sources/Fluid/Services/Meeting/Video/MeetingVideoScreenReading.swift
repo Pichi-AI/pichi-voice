@@ -18,6 +18,12 @@ nonisolated enum MeetingVideoScreenReading {
         return self.windows(in: rows) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
     }
 
+    /// With minimized windows and those of other desktops.
+    static func windows(ofProcess processID: Int32) -> [MeetingVideoListedWindow]? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        return self.windows(in: rows.filter { self.number(kCGWindowOwnerPID, in: $0)?.int32Value == processID }) { _ in nil }
+    }
+
     static func monitors() -> [MeetingVideoMonitor]? {
         var displays = [CGDirectDisplayID](repeating: 0, count: 32), count: UInt32 = 0
         guard CGGetActiveDisplayList(UInt32(displays.count), &displays, &count) == .success else { return nil }

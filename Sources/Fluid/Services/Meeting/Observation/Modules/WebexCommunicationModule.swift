@@ -12,7 +12,7 @@ nonisolated enum WebexCommunicationModule {
             muted: ["Unmute microphone", "Unmute my microphone", "Включить микрофон",
                     "Microphone is currently muted - click to unmute Warning badge"],
             unmuted: ["Mute microphone", "Mute my microphone", "Отключить микрофон", "Выключить микрофон"],
-            ringing: ["Answer call", "Ответить"], held: ["Resume call", "Возобновить звонок"], chords: [.init()], allowsSubdomains: true), legacyWindowMatcher: { _ in true })
+            ringing: ["Answer call", "Ответить"], held: ["Resume call", "Возобновить звонок"], chords: [.init()], allowsSubdomains: true), legacyWindowMatcher: { _ in true }, allowsCallWindowVideo: true)
     }
 }
 #endif

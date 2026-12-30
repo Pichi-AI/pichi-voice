@@ -70,7 +70,10 @@ A communication module opts in with `allowsCallWindowVideo`. `MeetingCallObserva
 owns the search schedule: every two seconds, and every ten seconds after half a minute or once
 the window is found. If the recorded application has no such module, the search never starts and
 the recording says so. The window is identified by number, process and bundle, never by title,
-because a call renames its window. Ambiguous calls are not recorded.
+because a call renames its window. When the recording began from a detected call, the window of that call
+is read first and must show the call buttons like any other. The windows of a program are read one by one, so a heavy window
+cannot use up the reading limits of the others. A window that gives no answer is skipped. Two windows with the
+same frame need one reading of the whole program. Ambiguous calls are not recorded.
 
 While the person shares and the call window is hidden or not found yet, the source captures what is
 shared. The module's optional `sharingFrameTitle` names the frame that the call program draws around it.

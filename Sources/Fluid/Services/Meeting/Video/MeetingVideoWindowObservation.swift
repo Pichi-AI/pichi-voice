@@ -16,6 +16,7 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var windowExists: @Sendable (MeetingCallWindow) -> Bool? = Self.windowExists
     var isOnScreen: @Sendable (MeetingCallWindow) -> Bool? = MeetingVideoScreenReading.isOnScreen
     var listWindows: @Sendable () -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows
+    var listProgramWindows: @Sendable (Int32) -> [MeetingVideoListedWindow]? = MeetingVideoScreenReading.windows(ofProcess:)
     var listMonitors: @Sendable () -> [MeetingVideoMonitor]? = MeetingVideoScreenReading.monitors
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
     var systemVersion: @Sendable () -> Int = { ProcessInfo.processInfo.operatingSystemVersion.majorVersion }
@@ -238,11 +239,39 @@ final class MeetingVideoWindowObservation {
         case let .read(applications):
             var rows: [MeetingCommunicationObservation] = []
             for application in applications {
-                guard !self.stopped, let found = await self.rows(of: application, windowID: selector.window?.windowID) else { return .unknown }
+                guard !self.stopped, let found = await self.rows(of: application, window: selector.window) else { return .unknown }
                 rows += found
             }
             return .rows(rows)
         }
+    }
+
+    /// While the call window is unknown, each window is a reading of its own: a heavy one must not use up the limits of the others.
+    private func rows(of application: MeetingApplicationIdentity, window: MeetingCallWindow?) async -> [MeetingCommunicationObservation]? {
+        if let window { return await self.rows(of: application, windowID: window.windowID) }
+        if self.selector.allowsPage(application.bundleIdentifier) { return await self.rows(of: application, windowID: nil) }
+        let list = self.sources.listProgramWindows, processID = application.processID
+        let separate = await Task.detached(priority: .utility) {
+            processID.flatMap(list).flatMap(MeetingVideoWindowSelector.separateWindows)
+        }.value
+        guard !self.stopped else { return nil }
+        guard var windowIDs = separate else { return await self.rows(of: application, windowID: nil) }
+        let hint = self.selector.hint(in: application)
+        if let hint {
+            if let index = windowIDs.firstIndex(of: hint) {
+                windowIDs.insert(windowIDs.remove(at: index), at: 0)
+            } else {
+                _ = self.selector.confirmsHint([])
+            }
+        }
+        var answered: [MeetingCommunicationObservation]?
+        for windowID in windowIDs {
+            guard !self.stopped else { return nil }
+            guard let found = await self.rows(of: application, windowID: windowID) else { continue }
+            if windowID == hint, self.selector.confirmsHint(found) { return found }
+            answered = (answered ?? []) + found
+        }
+        return answered
     }
 
     private func rows(of application: MeetingApplicationIdentity, windowID: UInt32?) async -> [MeetingCommunicationObservation]? {

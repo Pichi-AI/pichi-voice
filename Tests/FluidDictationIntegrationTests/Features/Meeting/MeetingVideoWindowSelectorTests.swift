@@ -71,20 +71,20 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(allowsVideo: false)).canFindWindow)
     }
 
-    func testAmongBuiltInModulesOnlyNativeZoomAllowsVideo() {
+    func testBuiltInModulesAllowVideoOnlyInTheirApps() {
         let modules = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom"])
+        XCTAssertEqual(modules.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor.id), ["zoom", "microsoft-teams", "webex"])
         func canFind(_ bundle: String) -> Bool {
             MeetingVideoWindowSelector(application: Fixture.selection(bundle), modules: modules).canFindWindow
         }
-        XCTAssertTrue(canFind("us.zoom.xos"))
-        XCTAssertFalse(canFind("com.google.Chrome"))
-        XCTAssertFalse(canFind("com.microsoft.teams2"))
+        for bundle in ["us.zoom.xos", "com.microsoft.teams2", "Cisco-Systems.Spark"] { XCTAssertTrue(canFind(bundle), bundle) }
+        for bundle in ["com.google.Chrome", "com.tinyspeck.slackmacgap", "ru.keepcoder.Telegram"] { XCTAssertFalse(canFind(bundle), bundle) }
     }
 
     func testTheFrameTitleComesFromTheModuleOfTheProgram() throws {
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registrations.compactMap(\.sharingFrameTitle), ["Annotation - Zoom"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registrations.compactMap(\.sharingFrameTitle), ["Annotation - Zoom", "Sharing Indicator"])
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "zoom")?.sharingFrameTitle, "Annotation - Zoom")
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "microsoft-teams")?.sharingFrameTitle, "Sharing Indicator")
         var selector = try MeetingVideoWindowSelector(application: nil, modules: Fixture.modules(sharingFrameTitle: Fixture.frameTitle))
         let applications = [Fixture.selection(processID: 42), Fixture.selection(Fixture.other, processID: 50), Fixture.selection()]
         let program = MeetingVideoSharingProgram(processID: 42, bundleIdentifier: Fixture.calls, frameTitle: Fixture.frameTitle)
@@ -138,9 +138,27 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
     }
 
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Microsoft Teams"])
+        XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
+    }
+
+    func testOnlyWindowsWithTheirOwnFramesAreReadOneByOne() {
+        func window(_ id: UInt32, _ frame: CGRect, layer: Int = 0) -> MeetingVideoListedWindow {
+            .init(window: .init(windowID: id, processID: 42, bundleIdentifier: ""), layer: layer, frame: frame, title: nil, isOnScreen: id != 2)
+        }
+        func separate(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? { MeetingVideoWindowSelector.separateWindows(windows) }
+        let area = CGRect(x: 604, y: 135, width: 1222, height: 764)
+        let main = window(1, CGRect(x: 384, y: 97, width: 1536, height: 864)), call = window(2, area)
+        XCTAssertEqual(separate([main, call, window(3, CGRect(x: 610, y: 141, width: 66, height: 20)), window(4, area, layer: 19)]), [1, 2])
+        XCTAssertNil(separate([main, call, window(3, area.offsetBy(dx: 4, dy: -4))]))
+        XCTAssertEqual(separate([main, call, window(3, area.offsetBy(dx: 5, dy: 0))]), [1, 2, 3])
+        XCTAssertNil(separate([]))
+        let many = (0..<17).map { window(UInt32($0), area.offsetBy(dx: CGFloat($0) * 10, dy: 0)) }
+        XCTAssertEqual(separate(Array(many.dropLast()))?.count, 16)
+        XCTAssertNil(separate(many))
     }
 
     func testMissingAccessibilityIsItsOwnState() throws {
@@ -279,9 +297,14 @@ nonisolated enum MeetingVideoWindowFixture {
 
     static let callProgram = MeetingVideoSystemProgram(processID: 42, bundleIdentifier: calls)
 
-    static func frame(_ area: CGRect = monitor.frame, processID: Int32 = 42) -> MeetingVideoListedWindow {
+    static func frame(
+        _ area: CGRect = monitor.frame,
+        processID: Int32 = 42,
+        title: String = frameTitle,
+        layer: Int = 96
+    ) -> MeetingVideoListedWindow {
         let window = MeetingCallWindow(windowID: 91, processID: processID, bundleIdentifier: calls)
-        return .init(window: window, layer: 96, frame: area, title: Self.frameTitle, isOnScreen: true)
+        return .init(window: window, layer: layer, frame: area, title: title, isOnScreen: true)
     }
 
     static func sharedRow(_ area: CGRect, bundle: String = shared.bundleIdentifier) -> MeetingVideoListedWindow {

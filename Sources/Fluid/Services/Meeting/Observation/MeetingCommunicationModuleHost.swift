@@ -22,6 +22,9 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// tab reader supplies a URL, the detector must require explicit call controls.
     var requiresExplicitBrowserPhase = false
     var browserControlDepth = 16
+    var nativeControlDepth = 12
+    /// The app draws its windows as web pages, where a button has its page identifier only in AXDOMIdentifier.
+    var readsNativeDOMIdentifiers = false
     /// Optional exact correspondence between a room page and its embedded call.
     var ownsEmbeddedCall: (@Sendable (String, String) -> Bool)? = nil
     var readsControlsNearLeaveButton = false

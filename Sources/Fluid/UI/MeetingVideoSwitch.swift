@@ -57,7 +57,14 @@ extension SettingsStore {
 
 enum MeetingCallVideoText {
     static var applications: String {
-        MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications.formatted(.list(type: .and).locale(AppLocalization.locale))
+        self.list(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications)
+    }
+
+    static var sharing: String {
+        AppLocalization.format(
+            "When you share your screen or a window in %@, the video includes it too.",
+            self.list(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications)
+        )
     }
 
     static var source: String { AppLocalization.format("Call window, auto (%@)", self.applications) }
@@ -66,7 +73,11 @@ enum MeetingCallVideoText {
         AppLocalization.format(
             "Finds the call window in apps, not in a browser: %@. Works when computer audio is recorded. You can choose otherwise for each recording.",
             self.applications
-        ) + " " + AppLocalization.text("When you share your screen or a window, the video includes it too.")
+        ) + " " + self.sharing
+    }
+
+    private static func list(_ applications: [String]) -> String {
+        applications.formatted(.list(type: .and).locale(AppLocalization.locale))
     }
 
     /// No application means the sound of the whole computer.

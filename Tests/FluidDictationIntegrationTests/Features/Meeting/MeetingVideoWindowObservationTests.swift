@@ -290,6 +290,211 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         observation.stop()
     }
 
+    func testATeamsCallIsRecordedThroughSharingAWindowAndTheScreen() async throws {
+        let teams = "com.microsoft.teams2", title = "Sharing Indicator", area = CGRect(x: 361, y: 95, width: 1086, height: 750)
+        func leave(_ role: String) -> CommunicationControlSnapshot { .init(role: role, identifier: "hangup-button", labels: ["Выйти"]) }
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.owners = [Fixture.owner(teams, 42)]
+        world.controls = [.init(role: "AXButton", identifier: "prejoin-join-button", labels: ["Присоединиться"])]
+        let (observation, changes) = try self.observe(world, service, modules: MeetingCommunicationModuleHost.snapshot)
+        await self.run(service, from: 0, through: 4)
+        XCTAssertEqual(changes.values, [])
+
+        world.controls = [leave("AXButton")]
+        await self.run(service, from: 6, through: 6)
+        let call = MeetingVideoWindowStatus.source(.window(.init(windowID: 7, processID: 42, bundleIdentifier: teams)))
+        XCTAssertEqual(changes.values, [call])
+        world.controls = []
+        await self.run(service, from: 8, through: 30)
+        XCTAssertEqual(changes.values, [call], "The choice of what to share hides the button")
+
+        world.controls = [leave("AXPopUpButton")]
+        world.share([Fixture.frame(area, title: title, layer: 0), Fixture.sharedRow(area)])
+        await self.run(service, from: 32, through: 44)
+        world.share([Fixture.frame(title: title)])
+        await self.run(service, from: 46, through: 58)
+        let display = MeetingVideoSource.display(.init(displayID: 1, callProcessID: 42, callBundleIdentifier: teams))
+        XCTAssertEqual(changes.values, [call, .shared(.window(Fixture.shared)), .shared(display)])
+
+        world.isOnScreen = true
+        await self.run(service, from: 60, through: 60)
+        XCTAssertEqual(changes.values.last, call, "The frame outlives the sharing")
+        XCTAssertEqual(changes.values.count, 4)
+        observation.stop()
+    }
+
+    func testAppsWithoutAKnownFrameRecordTheirCallWindowAndNeverTheScreen() async throws {
+        let apps = [
+            ("Cisco-Systems.Spark", "Leave meeting"),
+        ]
+        for (bundle, label) in apps {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.owners = [Fixture.owner(bundle, 42)]
+            world.share([Fixture.frame(title: "Sharing Indicator"), Fixture.frame(title: "Annotation - Zoom")])
+            let (observation, changes) = try self.observe(world, service, modules: MeetingCommunicationModuleHost.snapshot)
+            await self.run(service, from: 0, through: 10)
+            XCTAssertEqual(changes.values, [], bundle)
+            world.show([label])
+            await self.run(service, from: 12, through: 40)
+            let call = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: bundle)
+            XCTAssertEqual(changes.values, [.source(.window(call))], bundle)
+            observation.stop()
+        }
+    }
+
+    func testSlackAndTelegramCallsAreNotRecordedByThemselves() async throws {
+        for (bundle, label) in [("com.tinyspeck.slackmacgap", "Leave huddle"), ("ru.keepcoder.Telegram", "End call")] {
+            for application in [nil, Fixture.selection(bundle, processID: 42)] {
+                let world = VideoWindowTestWorld(), service = self.service()
+                world.owners = [Fixture.owner(bundle, 42)]
+                world.show([label])
+                let (observation, changes) = try self.observe(
+                    world,
+                    service,
+                    application: application,
+                    modules: MeetingCommunicationModuleHost.snapshot
+                )
+                await self.run(service, from: 0, through: 40)
+                XCTAssertEqual(changes.values, [], bundle)
+                XCTAssertEqual(world.requests.count, 0, bundle)
+                observation.stop()
+            }
+        }
+    }
+
+    func testTheDetectedWindowIsReadAloneAndTakenWhenItShowsTheCall() async throws {
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.windowButtons = [7: ["Leave"], 8: []]
+        let (observation, changes) = try self.observe(world, service, application: self.detected(7))
+        await self.run(service, from: 0, through: 8)
+        XCTAssertEqual(world.requests, [7])
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+        observation.stop()
+    }
+
+    func testADetectedWindowWithoutTheCallLeadsToTheSearchAndIsNotAskedFirstAgain() async throws {
+        for hint in [UInt32(8), 99] {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = [7: [], 8: ["Reply"]]
+            let (observation, changes) = try self.observe(world, service, application: self.detected(hint))
+            await self.run(service, from: 0, through: 0)
+            XCTAssertEqual(world.requests, hint == 8 ? [8, 7] : [7, 8], "\(hint)")
+            XCTAssertEqual(changes.values, [], "\(hint)")
+            world.windowButtons = [7: ["Leave"], 8: ["Reply"]]
+            await self.run(service, from: 2, through: 2)
+            XCTAssertEqual(Array(world.requests.dropFirst(2)), [7, 8], "\(hint)")
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window))], "\(hint)")
+            observation.stop()
+        }
+    }
+
+    func testTheDetectedWindowDecidesBetweenTwoCallsUntilItWasRejected() async throws {
+        let detected = MeetingVideoWindowStatus.source(.window(.init(windowID: 8, processID: 42, bundleIdentifier: Fixture.calls)))
+        let cases: [(name: String, application: MeetingApplicationIdentity?, rejected: Bool, expected: [MeetingVideoWindowStatus])] = [
+            ("detected", self.detected(8), false, [detected]),
+            ("rejected", self.detected(8), true, []),
+            ("chosen by hand", Fixture.selection(processID: 42), false, []),
+        ]
+        for (name, application, rejected, expected) in cases {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = rejected ? [7: [], 8: []] : [7: ["Leave"], 8: ["Leave"]]
+            let (observation, changes) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 0)
+            world.windowButtons = [7: ["Leave"], 8: ["Leave"]]
+            await self.run(service, from: 2, through: 6)
+            XCTAssertEqual(changes.values, expected, name)
+            observation.stop()
+        }
+    }
+
+    func testWindowsWithOneFrameAreReadTogetherAndTheDetectedOneDecides() async throws {
+        for (application, windowID) in [(self.detected(8), UInt32(8)), (Fixture.selection(processID: 42), nil)] {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = [7: ["Leave"], 8: ["Leave"]]
+            world.windowsCoincide = true
+            let (observation, changes) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 0)
+            XCTAssertEqual(world.requests, [nil])
+            let window = windowID.map { MeetingCallWindow(windowID: $0, processID: 42, bundleIdentifier: Fixture.calls) }
+            XCTAssertEqual(changes.values, window.map { [.source(.window($0))] } ?? [])
+            observation.stop()
+        }
+    }
+
+    func testAWindowThatGivesNoAnswerDoesNotHideTheCall() async throws {
+        for application in [nil, self.detected(6)] {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = [6: ["Chat"], 7: ["Leave"]]
+            world.silentWindows = [6]
+            let (observation, changes) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 0)
+            XCTAssertEqual(world.requests, [6, 7])
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+            await self.run(service, from: 2, through: 10)
+            XCTAssertEqual(world.requests, [6, 7, 7], "The found window is only checked by its number")
+            observation.stop()
+        }
+    }
+
+    func testAProgramWithoutAnyAnswerIsAskedAgainOnTheSchedule() async throws {
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.owners = [Fixture.owner(Fixture.calls, 42), Fixture.owner(Fixture.other, 50)]
+        world.windowButtons = [6: [], 7: ["Leave"]]
+        world.silentWindows = [6, 7]
+        let (observation, changes) = try self.observe(world, service)
+        await self.run(service, from: 0, through: 3.5, step: 0.5)
+        XCTAssertEqual(world.requests, [6, 7, 6, 7], "The next program is not asked before this one answers")
+        XCTAssertEqual(changes.values, [])
+        world.owners = [Fixture.owner(Fixture.calls, 42)]
+        world.silentWindows = []
+        await self.run(service, from: 4, through: 4)
+        XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+        observation.stop()
+    }
+
+    func testStoppingBetweenWindowsAsksNoFurtherOne() async throws {
+        let world = VideoWindowTestWorld(), service = self.service()
+        world.windowButtons = [6: [], 7: ["Leave"]]
+        let asked = self.expectation(description: "first window")
+        world.holdAnswers { asked.fulfill() }
+        let (observation, changes) = try self.observe(world, service)
+        service.pollOnce(at: 0)
+        await self.fulfillment(of: [asked], timeout: 5)
+        observation.stop()
+        let pending = service.videoWindowPoll
+        world.releaseAnswers()
+        await pending?.value
+        XCTAssertEqual(world.requests, [6])
+        XCTAssertEqual(changes.values, [])
+    }
+
+    func testAZoomCallIsFoundBesideItsHomeWindow() async throws {
+        let world = VideoWindowTestWorld(), service = self.service(), zoom = "us.zoom.xos"
+        world.owners = [Fixture.owner(zoom, 42)]
+        world.windowButtons = [6: ["End meeting"], 7: ["End meeting"]]
+        world.windowIdentifiers = [7: "zm.meeting.window.main"]
+        let (observation, changes) = try self.observe(world, service, modules: MeetingCommunicationModuleHost.snapshot)
+        await self.run(service, from: 0, through: 0)
+        XCTAssertEqual(world.requests, [6, 7])
+        XCTAssertEqual(changes.values, [.source(.window(.init(windowID: 7, processID: 42, bundleIdentifier: zoom)))])
+        observation.stop()
+    }
+
+    func testWithoutADetectedWindowOfTheRunningProgramAllWindowsAreRead() async throws {
+        var all = self.detected(8), restarted = self.detected(8)
+        all.capturesAllInstances = true
+        restarted.processID = 41
+        for application in [nil, Fixture.selection(processID: 42), all, restarted] {
+            let world = VideoWindowTestWorld(), service = self.service()
+            world.windowButtons = [7: ["Leave"], 8: []]
+            let (observation, changes) = try self.observe(world, service, application: application)
+            await self.run(service, from: 0, through: 0)
+            XCTAssertEqual(world.requests, [7, 8])
+            XCTAssertEqual(changes.values, [.source(.window(Fixture.window))])
+            observation.stop()
+        }
+    }
+
     func testAModuleWithoutAFrameTitleNeverAsksAboutSharing() async throws {
         let world = VideoWindowTestWorld(), service = self.service()
         world.show(["Leave"])
@@ -825,11 +1030,19 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         XCTAssertEqual(exists(number, process), true)
         window.orderOut(nil)
         XCTAssertEqual(exists(number, process), true)
+        XCTAssertEqual(MeetingVideoScreenReading.windows(ofProcess: process)?.first { $0.window.windowID == number }?.isOnScreen, false)
+        XCTAssertEqual(MeetingVideoScreenReading.windows(ofProcess: process + 1)?.contains { $0.window.windowID == number }, false)
         XCTAssertEqual(exists(number, process + 1), false)
         XCTAssertEqual(exists(4_000_000_000, process), false)
     }
 
     private func service() -> MeetingCallObservationService { .init(automaticScheduling: false) }
+
+    private func detected(_ windowID: UInt32) -> MeetingApplicationIdentity {
+        var application = Fixture.selection(processID: 42)
+        application.windowID = windowID
+        return application
+    }
 
     private func hiddenWorld(_ windows: [MeetingVideoListedWindow]) -> VideoWindowTestWorld {
         let world = VideoWindowTestWorld()
@@ -844,10 +1057,13 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
     private func observe(
         _ world: VideoWindowTestWorld,
         _ service: MeetingCallObservationService,
-        application: MeetingApplicationIdentity? = nil
+        application: MeetingApplicationIdentity? = nil,
+        modules: MeetingCommunicationModuleSnapshot? = nil
     ) throws -> (MeetingVideoWindowObservation, VideoWindowTestChanges) {
         let changes = VideoWindowTestChanges()
-        let observation = try MeetingVideoWindowObservation(service: service, application: application, sources: world.sources()) { changes.values.append($0) }
+        var sources = try world.sources()
+        if let modules { sources.modules = modules }
+        let observation = MeetingVideoWindowObservation(service: service, application: application, sources: sources) { changes.values.append($0) }
         self.observed = observation
         observation.start()
         return (observation, changes)
@@ -940,6 +1156,11 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     private struct State {
         var owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.calls, 42)]
         var buttons: [Int32: [String]?] = [42: []]
+        var controls: [CommunicationControlSnapshot]?
+        var windowButtons: [UInt32: [String]]?
+        var windowIdentifiers: [UInt32: String] = [:]
+        var windowsCoincide = false
+        var silentWindows: Set<UInt32> = []
         var windowExists: Bool? = true
         var sharingFrameTitle: String?
         var isOnScreen: Bool? = true
@@ -974,6 +1195,29 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     var owners: [MeetingProcessOwner] {
         get { self.lock.withLock { self.state.owners } }
         set { self.lock.withLock { self.state.owners = newValue } }
+    }
+    /// Several windows of the program instead of one.
+    var windowButtons: [UInt32: [String]]? {
+        get { self.lock.withLock { self.state.windowButtons } }
+        set { self.lock.withLock { self.state.windowButtons = newValue } }
+    }
+    /// Gives no answer when it is asked for alone.
+    var silentWindows: Set<UInt32> {
+        get { self.lock.withLock { self.state.silentWindows } }
+        set { self.lock.withLock { self.state.silentWindows = newValue } }
+    }
+    var windowIdentifiers: [UInt32: String] {
+        get { self.lock.withLock { self.state.windowIdentifiers } }
+        set { self.lock.withLock { self.state.windowIdentifiers = newValue } }
+    }
+    var windowsCoincide: Bool {
+        get { self.lock.withLock { self.state.windowsCoincide } }
+        set { self.lock.withLock { self.state.windowsCoincide = newValue } }
+    }
+    /// Replaces the buttons of every program.
+    var controls: [CommunicationControlSnapshot]? {
+        get { self.lock.withLock { self.state.controls } }
+        set { self.lock.withLock { self.state.controls = newValue } }
     }
     var windowExists: Bool? {
         get { self.lock.withLock { self.state.windowExists } }
@@ -1090,6 +1334,18 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
                 return self.lock.withLock { self.state.screenChecks += 1; return self.state.isOnScreen }
             },
             listWindows: { self.lock.withLock { self.state.windowLists += 1; return self.state.windows } },
+            listProgramWindows: { processID in
+                let coincide = self.windowsCoincide
+                return self.windowButtons?.keys.sorted().map { windowID in
+                    .init(
+                        window: .init(windowID: windowID, processID: processID, bundleIdentifier: ""),
+                        layer: 0,
+                        frame: CGRect(x: coincide ? 0 : Int(windowID) * 50, y: 0, width: 800, height: 600),
+                        title: nil,
+                        isOnScreen: false
+                    )
+                }
+            },
             listMonitors: { self.lock.withLock { self.state.monitorLists += 1; return self.state.monitors } },
             accessibilityTrusted: { self.accessibilityTrusted },
             systemVersion: { 27 },
@@ -1125,15 +1381,29 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             let omitsWindow = self.state.accessibilityOmitsHiddenWindow && self.state.isOnScreen != true
             return (self.state.buttons[processID] ?? nil, omitsWindow, self.state.onRequest)
         }
-        let windowID = self.windowID, windowTitle = self.windowTitle
-        let rows = labels.map { labels -> [MeetingCommunicationObservation] in
+        let windowID = self.windowID, windowTitle = self.windowTitle, controls = self.controls
+        let several = self.windowButtons, identifiers = self.windowIdentifiers
+        let isSilent = boundWindowID.map(self.silentWindows.contains) ?? false
+        let rows = (isSilent ? nil : labels).map { labels -> [MeetingCommunicationObservation] in
             if omitsWindow { return [] }
+            if let several {
+                return several.filter { boundWindowID == nil || $0.key == boundWindowID }.compactMap { windowID, labels in
+                    let snapshot = CommunicationObservationSnapshot(
+                        bundleIdentifier: application.bundleIdentifier,
+                        processID: processID,
+                        windowID: windowID,
+                        windowIdentifier: identifiers[windowID],
+                        controls: labels.map { .init(role: "AXButton", labels: [$0]) }
+                    )
+                    return modules.resolve(snapshot).map { .init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: 0) }
+                }
+            }
             let snapshot = CommunicationObservationSnapshot(
                 bundleIdentifier: application.bundleIdentifier,
                 processID: processID,
                 windowID: windowID,
                 windowTitle: windowTitle,
-                controls: labels.map { .init(role: "AXButton", labels: [$0]) }
+                controls: controls ?? labels.map { .init(role: "AXButton", labels: [$0]) }
             )
             return modules.resolve(snapshot).map { [.init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: 0)] } ?? []
         }

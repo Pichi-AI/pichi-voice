@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PichiCallObservation
 
@@ -14,6 +15,10 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
     var callWindowVideoApplications: [String] {
         self.registrations.filter(\.allowsCallWindowVideo).map(\.module.descriptor)
             .filter { !$0.nativeBundleIdentifiers.isEmpty }.map(\.displayName)
+    }
+
+    var sharingVideoApplications: [String] {
+        self.registrations.filter { $0.allowsCallWindowVideo && $0.sharingFrameTitle != nil }.map(\.module.descriptor.displayName)
     }
 }
 
@@ -41,10 +46,13 @@ nonisolated struct MeetingVideoWindowSelector {
     private var searchingSince: TimeInterval?
     /// False while the found page is not in its window: another tab is open, or the page moved to a window of its own.
     private(set) var isPageShown = true
+    /// Where the detector saw the recorded call. It can be any window of the program, so its buttons still have to show a call.
+    private var hintedWindowID: UInt32?
 
     init(application: MeetingApplicationIdentity?, modules: MeetingCommunicationModuleSnapshot) {
         self.application = application
         self.modules = modules
+        self.hintedWindowID = application?.capturesAllInstances == true ? nil : application?.windowID
     }
 
     var window: MeetingCallWindow? {
@@ -132,6 +140,33 @@ nonisolated struct MeetingVideoWindowSelector {
         }
     }
 
+    func hint(in application: MeetingApplicationIdentity) -> UInt32? {
+        application.processID == self.application?.processID ? self.hintedWindowID : nil
+    }
+
+    /// The windows of a program that can be read one by one. Nil when only a reading of all of them can tell them apart:
+    /// the reader finds a window by its frame, and by its title only among several.
+    static func separateWindows(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? {
+        let ordinary = windows.filter { $0.layer == 0 }
+        let large = ordinary.filter { $0.frame.width >= 200 && $0.frame.height >= 150 }
+        guard (1...16).contains(large.count) else { return nil }
+        for window in large {
+            let alike = ordinary.filter {
+                abs($0.frame.minX - window.frame.minX) <= 4 && abs($0.frame.minY - window.frame.minY) <= 4
+                    && abs($0.frame.width - window.frame.width) <= 4 && abs($0.frame.height - window.frame.height) <= 4
+            }
+            guard alike.count == 1 else { return nil }
+        }
+        return large.map(\.window.windowID)
+    }
+
+    /// False means that the hinted window shows no call and is not asked first again.
+    mutating func confirmsHint(_ rows: [MeetingCommunicationObservation]) -> Bool {
+        if rows.contains(where: self.isRecordableCall) { return true }
+        self.hintedWindowID = nil
+        return false
+    }
+
     mutating func accept(_ answer: Answer) {
         let wasDenied = self.status == .accessibilityDenied
         switch answer {
@@ -155,7 +190,8 @@ nonisolated struct MeetingVideoWindowSelector {
                 }
             } else {
                 let calls = rows.filter(self.isRecordableCall)
-                self.status = calls.count == 1 ? .source(self.source(of: calls[0])) : .waiting
+                let call = calls.count == 1 ? calls[0] : calls.first(where: self.isHinted)
+                self.status = call.map { .source(self.source(of: $0)) } ?? .waiting
                 self.isPageShown = true
             }
         }
@@ -207,6 +243,10 @@ nonisolated struct MeetingVideoWindowSelector {
 
     private func source(of row: MeetingCommunicationObservation) -> MeetingVideoSource {
         self.page(of: row).map(MeetingVideoSource.page) ?? .window(Self.window(of: row))
+    }
+
+    private func isHinted(_ row: MeetingCommunicationObservation) -> Bool {
+        row.snapshot.windowID == self.hintedWindowID && row.snapshot.processID == self.application?.processID
     }
 
     private static func window(of row: MeetingCommunicationObservation) -> MeetingCallWindow {
