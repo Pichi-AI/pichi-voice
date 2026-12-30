@@ -1,9 +1,71 @@
+import AppKit
 @testable import FluidVoice_Debug
 import XCTest
 
 /// Pichi: "Try again" and "Process Again" own the output like a dictation that was just stopped.
 @MainActor
 final class RepeatedDictationTests: XCTestCase {
+    private let ownPID = ProcessInfo.processInfo.processIdentifier
+    private let words = "Ёжик пришёл в пять."
+    private let bundleIDs: [String?] = [Bundle.main.bundleIdentifier, "org.example.aurora", "org.example.fluid.notes", nil]
+
+    func testRepeatDeliversOnceToOurCapturedEditorRegardlessOfBrand() {
+        // Opaque handles only. No Accessibility reads or keyboard events.
+        let element = AXUIElementCreateApplication(self.ownPID)
+        let window = AXUIElementCreateSystemWide()
+        for bundleID in self.bundleIDs {
+            let target = TypingService.RecordingTargetContext(
+                id: UUID(), pid: self.ownPID, bundleIdentifier: bundleID, window: window, element: element
+            )
+            var inserted: [String] = []
+            let output = ContentView.routeRepeatedDictation(self.words, to: target) { text, focus in
+                inserted.append(text)
+                XCTAssertEqual(focus?.pid, self.ownPID)
+                XCTAssertTrue(focus?.window === window)
+                XCTAssertTrue(focus?.element === element)
+                return nil
+            }
+            XCTAssertEqual(inserted, [self.words])
+            XCTAssertFalse(output.shouldTypeExternally, "The editor already took the words")
+            XCTAssertNil(output.failure)
+        }
+    }
+
+    func testRepeatKeepsTheEditorsRefusalWithoutTryingExternalTyping() {
+        let target = TypingService.RecordingTargetContext(
+            id: UUID(), pid: self.ownPID, bundleIdentifier: nil, window: nil, element: nil
+        )
+        let output = ContentView.routeRepeatedDictation(self.words, to: target) { text, focus in
+            XCTAssertNil(focus)
+            return DictationTextTarget.deliver(text, recordingFocus: focus, window: nil)
+        }
+        XCTAssertEqual(output.failure, .noEditableTarget)
+        XCTAssertFalse(output.shouldTypeExternally)
+    }
+
+    func testAnotherProcessRemainsExternalEvenWithTheSameBundleID() {
+        for bundleID in self.bundleIDs {
+            let target = TypingService.RecordingTargetContext(
+                id: UUID(), pid: self.ownPID + 1, bundleIdentifier: bundleID, window: nil, element: nil
+            )
+            let output = ContentView.routeRepeatedDictation(self.words, to: target) { _, _ in
+                XCTFail("Another process owns the field")
+                return nil
+            }
+            XCTAssertTrue(output.shouldTypeExternally)
+            XCTAssertNil(output.failure)
+        }
+    }
+
+    func testRepeatWithoutACapturedTargetCannotTypeIntoANewField() {
+        let output = ContentView.routeRepeatedDictation(self.words, to: nil) { _, _ in
+            XCTFail("There was no captured field")
+            return nil
+        }
+        XCTAssertFalse(output.shouldTypeExternally)
+        XCTAssertEqual(output.failure, .targetRestoreFailed)
+    }
+
     func testEscapeEndsARepeatedDictationAndANewRecordingWaitsForIt() async throws {
         let asr = ASRService()
         try await self.withDictationContentView(asr: asr) { view in
