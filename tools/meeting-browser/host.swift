@@ -124,8 +124,27 @@ func serve(_ deliver: (Data) -> Bool) {
     }
 }
 
+// The app may rotate its own verified registration before opening the socket.
+// Hold a shared lock on the executable until this host stops reading Chrome.
+// The directory lock belongs to the listener, so normal sessions can coexist.
+func retainExecutable(at path: String) -> Int32? {
+    let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_SHLOCK | O_NONBLOCK)
+    guard descriptor >= 0 else { return nil }
+    var metadata = stat()
+    var current = stat()
+    var executable = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    guard fstat(descriptor, &metadata) == 0, metadata.st_mode == S_IFREG | 0o700,
+          metadata.st_uid == geteuid(), metadata.st_nlink == 1,
+          proc_pidpath(getpid(), &executable, UInt32(executable.count)) > 0, String(cString: executable) == path,
+          lstat(path, &current) == 0, current.st_dev == metadata.st_dev, current.st_ino == metadata.st_ino
+    else { close(descriptor); return nil }
+    return descriptor
+}
+
 #if !HOST_TEST
 let parent = getppid()
-guard validLaunch(parent) else { exit(EXIT_FAILURE) }
+guard validLaunch(parent),
+      let executable = retainExecutable(at: directory + "/pichi-meeting-host") else { exit(EXIT_FAILURE) }
 serve { getppid() == parent && forward($0, to: directory + "/events.sock") }
+close(executable)
 #endif

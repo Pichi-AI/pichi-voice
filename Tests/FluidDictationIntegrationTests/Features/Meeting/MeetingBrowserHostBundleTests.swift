@@ -17,6 +17,14 @@ final class MeetingBrowserHostBundleTests: XCTestCase {
         let info = try XCTUnwrap(CFBundleCopyInfoDictionaryForURL(host as CFURL) as? [String: Any])
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, "ai.pichi.voice.meetings")
         XCTAssertEqual(info["CFBundleExecutable"] as? String, host.lastPathComponent)
+        XCTAssertEqual(info["PichiMeetingHostUpdateProtocol"] as? String, "shared-executable-lock-v1")
+        XCTAssertFalse((info["LSMinimumSystemVersion"] as? String ?? "").isEmpty)
+        for field in ["CFBundleVersion", "CFBundleShortVersionString"] {
+            let current = try XCTUnwrap(Bundle.main.infoDictionary?[field] as? String)
+            XCTAssertFalse(current.isEmpty)
+            XCTAssertFalse(current.contains("$("))
+            XCTAssertEqual(info[field] as? String, current, field)
+        }
     }
 
     func testBundledHostRefusesDirectLaunchEvenWithASyntacticallyValidOrigin() throws {
