@@ -1,4 +1,5 @@
 import CoreMedia
+import PichiCallObservation
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -9,6 +10,40 @@ import XCTest
 /// MeetingCalendarOwnershipPichiTests.swift.
 @MainActor
 final class MeetingCallLinkDefaultReaderPichiTests: XCTestCase {
+    @MainActor private final class ObservedTab: BrowserTabReading {
+        var tab: BrowserTabURL?
+        func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
+            guard bundleIdentifier == "com.google.Chrome", processID == 35 else { return nil }
+            return self.tab
+        }
+    }
+
+    func testCallRoomComesFromVerifiedConnectionAndNeverFromAWaitingPage() async {
+        let app = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 35, displayName: "Chrome")
+        let reader = ObservedTab()
+        for (host, path, module, room) in [
+            ("sample.ktalk.ru", "/weekly", "kontur-talk", "sample/weekly"),
+            ("teams.microsoft.com", "/meet/1234567890123", "microsoft-teams", "1234567890123"),
+            ("telemost.yandex.ru", "/j/12345678901234", "yandex-telemost", "12345678901234"),
+            ("meet.google.com", "/abc-defg-hij", "google-meet", "abc-defg-hij")
+        ] {
+            reader.tab = .init(host: host, path: path)
+            let parked = await MeetingCallLinkReader.read(app, reader: reader)
+            XCTAssertNil(parked)
+            reader.tab?.callState = .inCall
+            reader.tab?.communicationModuleID = module
+            reader.tab?.communicationCallState = .prejoin
+            let preview = await MeetingCallLinkReader.read(app, reader: reader)
+            XCTAssertNil(preview)
+            reader.tab?.communicationCallState = .inCall
+            let connected = await MeetingCallLinkReader.read(app, reader: reader)
+            XCTAssertEqual(connected?.room, room, host)
+            reader.tab?.communicationModuleID = "zoom"
+            let mismatch = await MeetingCallLinkReader.read(app, reader: reader)
+            XCTAssertNil(mismatch)
+        }
+    }
+
     func testDetectedDesktopCallIsRecordedWithoutAnyCalendarEvent() async throws {
         let previous = PrivateProfileStorage.current
         let previousAdmitted = PrivateProfileStorage.acceptsNewWork

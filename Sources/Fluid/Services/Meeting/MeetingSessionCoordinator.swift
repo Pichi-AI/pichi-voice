@@ -155,6 +155,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     @TaskLocal static var keepsDisplacedOffer = false
     @Published private(set) var state: MeetingCoordinatorState = .idle {
         didSet {
+            if !self.isRecording, let lookup = self.calendarMatchTask {
+                self.calendarMatchTask = nil
+                lookup.cancel()
+                self.calendarChoices = []
+            }
             // Pichi: however a recording ends, it joins those waiting for an address, and a lookup
             // that its start interrupted goes on.
             if oldValue.holdsRecording, !self.state.holdsRecording { self.addressBackfill?.add(self.currentSession) }
@@ -190,6 +195,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     #if os(macOS)
     @Published private(set) var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     @Published private(set) var isMicrophoneControlPending = false
+    /// The initial bind is a one-way milestone. It never promises a currently
+    /// visible control and it must not change microphone admission.
+    var isWaitingForCallMicrophone: Bool {
+        self.isRecording && self.recordingMute.observation == .notBound
+    }
 
     /// Used by both native microphone buttons. The capture owner applies admission before
     /// publishing state; a retired view cannot change the next recording's local intent.
@@ -228,6 +238,12 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    private var calendarMatchTask: Task<Void, Never>?
+
+    func removeUnavailableCalendarChoices() {
+        let available = self.calendarChoices.filter { self.calendarProvider.acceptsRecordingEvent($0) }
+        if available != self.calendarChoices { self.calendarChoices = available }
+    }
     #if os(macOS)
     @Published private(set) var isPauseRequested = false
     #endif
@@ -536,8 +552,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var processingFailuresReported = 0
     private let onRecordingStarted: (@MainActor () -> Void)?
     private let activityReporter: @MainActor (MeetingActivityReport) -> Void
-    private var recordingMute = MeetingRecordingMuteFacts()
-    private let calendarProvider: any MeetingCalendarProviding
+    @Published private var recordingMute = MeetingRecordingMuteFacts()
+    private let calendarProvider: any MeetingRecordingCalendarProviding
     private let isCalendarEnabled: @MainActor () -> Bool
     private let readCallLink: @MainActor (MeetingApplicationIdentity) async -> MeetingCallLink?
     private let detectedCallApplication: @MainActor () -> MeetingApplicationIdentity?
@@ -579,7 +595,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         onRecordingStarted: (@MainActor () -> Void)? = nil,
         activityReporter: @escaping @MainActor (MeetingActivityReport) -> Void = { _ in },
         // Pichi: the mobile app shares this file, and only the Mac reads Apple Calendar and browser tabs.
-        calendarProvider: any MeetingCalendarProviding = {
+        calendarProvider: any MeetingRecordingCalendarProviding = {
             #if os(macOS)
             return EventKitMeetingCalendarProvider()
             #else
@@ -695,7 +711,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     func setPaused(_ paused: Bool) {
         guard self.isRecording, !self.hasBlockingActivityTaskExceptStart, self.captureStopHandoff == nil,
               self.isPauseRequested != paused else { return }
+        // The window was approved once. Resume only the audio and speaker
+        // observation. Continue tracking the call's mute while paused.
+        if paused { MeetingWindowVideoIndicator.shared.pause(session: self.activeSession?.id) }
         self.capture.setPaused(paused)
+        MeetingCallObservationService.shared.setSpeakerObservationPaused(paused, sessionID: self.activeSession?.id)
         self.isPauseRequested = paused
     }
     #endif
@@ -937,7 +957,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             defer { if self.startReservation == reservation { self.startReservation = nil } }
             #if os(macOS)
             var configuration = configuration
-            configuration.followCallMicrophone = self.settings.meetingFollowCallMicrophone
+            self.settings.applyCallObservation(to: &configuration)
             #endif
             await self.ensureRestored()
             self.markStart("restored")
@@ -1605,7 +1625,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                     do {
                         try await self.store.save(source)
                     } catch {
-                        DebugLogger.shared.log("Record Again source resolution failed; previous audio remains recoverable: \(error)")
+                        DebugLogger.shared.log("Record Again source resolution failed; previous audio remains recoverable: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                     }
                 }
             }
@@ -2741,7 +2761,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.generatedTitleSaved.send(saved)
         } catch {
             DebugLogger.shared.log(
-                "Meeting \(sessionID): kept automatic title (\(String(describing: error).prefix { $0 != "(" }))",
+                "Meeting \(sessionID): kept automatic title errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 level: .warning,
                 source: "MeetingTitle"
             )
@@ -2796,6 +2816,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         sweepProfile: PrivateProfileSnapshot? = nil
     ) async throws -> MeetingSession {
         var target = inputTarget
+        // A standalone movie has no separate audio to erase. Only deleting the whole meeting removes its sound.
+        guard target.isScreenRecording != true else { throw CocoaError(.featureUnsupported) }
         guard target.retention.audioDeletedAt == nil else { return target }
         if sweepProfile != nil, self.refusedPipelineTitleID == target.id,
            let shown = self.latestCompletedSession, shown.id == target.id, shown.state == .completed,
@@ -2836,7 +2858,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
         } catch {
             DebugLogger.shared.warning(
-                "Failed to remove audio files for \(target.id) after save; sweep will heal it later: \(error)",
+                "Failed to remove audio files for \(target.id) after save; sweep will heal it later: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
         }
@@ -2928,7 +2950,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         } catch {
             self.finishRetentionRead()
             DebugLogger.shared.warning(
-                "Retention sweep could not load sessions; leaving the current timer as-is: \(error)",
+                "Retention sweep could not load sessions; leaving the current timer as-is: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
             return
@@ -3015,7 +3037,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 if let date = deferred.until { nextDeadline = min(nextDeadline ?? .distantFuture, date) }
             } catch {
                 DebugLogger.shared.warning(
-                    "Retention sweep failed for \(id): \(error)",
+                    "Retention sweep failed for \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionCoordinator"
                 )
             }
@@ -3042,6 +3064,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Read-only. An empty recreated tracks directory alone is not crash residue. Working-state
     /// files can outlive tracks after interruption and must also trigger the existing cleanup.
     private func leftoverAudio(for session: MeetingSession) async -> LeftoverAudio? {
+        guard session.isScreenRecording != true else { return nil }
         let fullyCompleted = session.state == .completed && session.transcriptIsComplete == true
         guard session.retention.audioDeletedAt != nil || fullyCompleted else { return nil }
         let directory: URL?
@@ -3070,6 +3093,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     static func isSweepEligible(_ session: MeetingSession, policy: MeetingAudioRetentionPolicy) -> Bool {
+        guard session.isScreenRecording != true else { return false }
         switch session.state {
         case .completed:
             // Delete-after-transcription must not cost the audio of a transcript that is known to be
@@ -3310,7 +3334,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         do {
             recoverable = try await self.store.loadRecoverable()
         } catch {
-            DebugLogger.shared.log("Meeting recovery scan failed; will retry next ensureRestored: \(error)")
+            DebugLogger.shared.log("Meeting recovery scan failed; will retry next ensureRestored: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             self.restoreTask = nil
             return
         }
@@ -3321,7 +3345,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if let restored = Self.restoringCompletedResult(session) {
                 do { try await self.store.save(restored) } catch {
                     self.restoreTask = nil
-                    DebugLogger.shared.log("Failed to persist retained meeting result for \(session.id): \(error)")
+                    DebugLogger.shared.log("Failed to persist retained meeting result for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                 }
                 if self.latestCompletedSession.map({ $0.startedAt < restored.startedAt }) ?? true {
                     self.latestCompletedSession = restored
@@ -3363,7 +3387,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             failedSession.updatedAt = Date()
             do { try await self.store.save(failedSession) } catch {
-                DebugLogger.shared.log("Failed to persist non-viable recovery classification for \(session.id): \(error)")
+                DebugLogger.shared.log("Failed to persist non-viable recovery classification for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             }
         }
         self.processingLogger("Meeting recovery_scan recoverable=\(recoverable.count) viable=\(viable.count)")
@@ -3383,7 +3407,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard session.state != .interrupted, session.state != .failed else { continue }
                 let updated = Self.markRecoverableInterrupted(session)
                 do { try await self.store.save(updated) } catch {
-                    DebugLogger.shared.log("Failed to persist deferred recovery for \(session.id): \(error)")
+                    DebugLogger.shared.log("Failed to persist deferred recovery for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                 }
                 continue
             }
@@ -3661,7 +3685,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             liveCoverageIncomplete: !recoverSavedPCM && session.effectiveSpeakerProcessingMode == .streaming &&
                 (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
             deferFailedLiveTranscription: liveDeferred && !recoverSavedPCM,
-            recoveringCapturedAudio: recoverSavedPCM
+            recoveringCapturedAudio: recoverSavedPCM,
+            nameCallSpeakers: stopResult.nameCallSpeakers
         )
         profileSucceeded = true
         #if DEBUG && os(macOS)
@@ -4061,7 +4086,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         requestedLanguageCode: String? = nil,
         liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false,
-        recoveringCapturedAudio: Bool = false
+        recoveringCapturedAudio: Bool = false,
+        nameCallSpeakers: (@Sendable (inout MeetingSession) -> Void)? = nil
     ) async throws -> MeetingSession {
         self.pipelineRun = (
             languageCode: requestedLanguageCode == retainedLanguage ? nil : requestedLanguageCode,
@@ -4071,7 +4097,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let diagnosticStarted = ContinuousClock.now
         var diagnosticStage = MeetingProcessingStage.pending
         var diagnosticOutcome = MeetingProcessingOutcome.failed
-        var diagnosticFailure: MeetingSessionFailure?
+        var diagnosticFailureCode: String?
         var handbackDuration: Duration?
         defer {
             let elapsed = diagnosticStarted.duration(to: .now).components
@@ -4081,11 +4107,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 let handbackMs = duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000
                 line += " handbackMs=\(handbackMs)"
             }
-            if let failure = diagnosticFailure, inputSession.piiRedactionEnabled != true {
+            if let code = diagnosticFailureCode, inputSession.piiRedactionEnabled != true {
                 // One bounded line; never add meeting titles, transcripts or audio contents.
-                let detail = String(failure.message.prefix(512)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                let code = String(failure.code.prefix(128)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
-                line += " errorCode=\(code) detail=\(detail)"
+                line += " errorCode=\(code)"
                 self.processingFailureCodesLogged &+= 1
             }
             self.processingLogger(line)
@@ -4271,6 +4295,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             await self.finalizeCalendarContext(&session)
             guard self.operationGeneration == generation else { throw CancellationError() }
             MeetingCalendarSpeakerNamer.applyNames(to: &session)
+            if !Task.isCancelled { nameCallSpeakers?(&session) }
             session.state = .completed
             // A title the user set meanwhile is not default, so automatic naming keeps it.
             self.applyPipelineTitleEdit(to: &session)
@@ -4359,7 +4384,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             let failure = Self.failure(from: error, domain: .processing,
                 recoverable: !deferFailedLiveTranscription || session.hasRetryableAudio)
-            diagnosticFailure = failure
+            diagnosticFailureCode = MeetingSessionFailure.diagnosticCode(for: error)
             self.failureReporter(.processing, error)
             self.processingFailuresReported &+= 1
             // A verified but unpublished sidecar stays unreferenced for retry.
@@ -4428,13 +4453,13 @@ final class MeetingSessionCoordinator: ObservableObject {
                     self.microphoneMuteState = muteState
                     self.processingLogger("Meeting microphone_mute state=\(muteState.rawValue)")
                 }
-                if muteState == .manuallyMuted { self.recordingMute.manualMuteUsed = true }
+                if muteState == .manuallyMuted, !self.recordingMute.manualMuteUsed { self.recordingMute.manualMuteUsed = true }
                 return // Ephemeral status only; no polling observations are written into meeting history.
             case .callMicrophoneObservationBound:
                 if self.recordingMute.observation == .notBound { self.recordingMute.observation = .bound }
                 return
             case .callMicrophoneMuteSeen:
-                self.recordingMute.callMuteSeen = true
+                if !self.recordingMute.callMuteSeen { self.recordingMute.callMuteSeen = true }
                 return
             #endif
         case let .audioComparisonProbeStarted(probe):
@@ -5007,7 +5032,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             try FileManager.default.removeItem(at: url)
         } catch {
             DebugLogger.shared.warning(
-                "Failed to remove meeting checkpoint after completion: \(error)",
+                "Failed to remove meeting checkpoint after completion: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionCoordinator"
             )
         }
@@ -5055,7 +5080,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) {
         guard self.activeSession?.id == sessionID, let owner = self.captureStopHandoff,
               owner.sessionID == sessionID, owner.generation == generation else { return }
-        self.captureStopHandoff = (sessionID, generation, result, owner.failure ?? failure)
+        var receipt = result
+        receipt.nameCallSpeakers = nil
+        self.captureStopHandoff = (sessionID, generation, receipt, owner.failure ?? failure)
     }
 
     private func takeCaptureStopHandoff(sessionID: MeetingSessionID, generation: UUID?)
@@ -5654,7 +5681,7 @@ extension MeetingSessionCoordinator {
     /// Delete Audio rewrites a protected transcript with the privacy model, so it waits for capture
     /// and transcription on any meeting; other meetings' audio can be deleted meanwhile.
     func canDeleteAudio(of session: MeetingSession) -> Bool {
-        self.canMutateSession(session.id) && (session.piiRedactionEnabled != true || !self.isPrivacyModelHeldBack)
+        session.isScreenRecording != true && self.canMutateSession(session.id) && (session.piiRedactionEnabled != true || !self.isPrivacyModelHeldBack)
     }
 }
 
@@ -5682,7 +5709,7 @@ private extension MeetingSessionCoordinator {
             do {
                 _ = try await self.retryProcessing(sessionID: sessionID)
             } catch {
-                DebugLogger.shared.log("Meeting \(sessionID): transcription after the meeting app ended did not start: \(error)")
+                DebugLogger.shared.log("Meeting \(sessionID): transcription after the meeting app ended did not start: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             }
         }
     }
@@ -5690,16 +5717,15 @@ private extension MeetingSessionCoordinator {
 
 extension MeetingSessionCoordinator {
     /// `order` is the full list Settings shows, so ties follow it even before the user reorders.
-    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String]) {
-        let provider = self.calendarProvider
-        let excluded = SettingsStore.shared.meetingCalendarDisabledIDs
-        let savedOrder = SettingsStore.shared.meetingCalendarOrder
+    private func calendarEvents(start: Date, end: Date?) async -> (events: [MeetingCalendarEvent], order: [String])? {
         let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
-        return await Task.detached(priority: .utility) {
-            let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
-            let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
-            return (events, order)
-        }.value
+        return await self.calendarProvider.recordingInvitations(
+            from: start,
+            to: queryEnd,
+            finishing: end != nil,
+            excluding: self.settings.meetingCalendarDisabledIDs,
+            order: self.settings.meetingCalendarOrder
+        )
     }
 
     private func canLinkCalendarEvent(to sessionID: MeetingSessionID) -> Bool {
@@ -5709,9 +5735,10 @@ extension MeetingSessionCoordinator {
 
     /// Runs beside capture so a slow calendar read can never delay recording.
     private func scheduleCalendarMatch(for session: MeetingSession) {
+        self.calendarMatchTask?.cancel()
         self.calendarChoices = []
         guard self.isCalendarEnabled() else { return }
-        Task { @MainActor [weak self] in
+        self.calendarMatchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var call: MeetingCallLink?
             var savedCall: MeetingCallLink?
@@ -5723,22 +5750,24 @@ extension MeetingSessionCoordinator {
                     waited = delay
                 }
                 // The user can disconnect Calendar mid-recording, and macOS access stays granted.
-                guard self.isCalendarEnabled() else {
-                    self.calendarChoices = []
+                guard self.canLinkCalendarEvent(to: session.id), !Task.isCancelled else {
+                    if self.activeSession?.id == session.id, !self.isCalendarEnabled() { self.calendarChoices = [] }
                     return
                 }
                 // Detection can confirm a call after recording starts, so a missing call is read again.
                 if call == nil { call = await self.currentCall(for: session) }
-                let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil)
-                guard self.canLinkCalendarEvent(to: session.id) else {
-                    if !self.isCalendarEnabled() { self.calendarChoices = [] }
+                guard self.canLinkCalendarEvent(to: session.id), !Task.isCancelled else { return }
+                guard let (events, order) = await self.calendarEvents(start: session.startedAt, end: nil) else { continue }
+                guard !Task.isCancelled, self.canLinkCalendarEvent(to: session.id) else {
+                    if self.activeSession?.id == session.id, !self.isCalendarEnabled() { self.calendarChoices = [] }
                     return
                 }
                 let match = MeetingCalendarEventMatcher.match(
                     events: events,
                     recordingStart: session.startedAt,
                     call: call,
-                    calendarOrder: order
+                    calendarOrder: order,
+                    requireRoom: self.requiresCalendarRoom(session)
                 )
                 DebugLogger.shared.log(
                     "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
@@ -5747,7 +5776,7 @@ extension MeetingSessionCoordinator {
                 switch match {
                 case let .matched(event):
                     await self.saveCalendarContext(call: call, event: event, sessionID: session.id)
-                    if self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
+                    if self.activeSession?.id == session.id, self.activeSession?.calendarLink != nil { self.calendarChoices = [] }
                     return
                 case .none, .choices:
                     if call != savedCall {
@@ -5755,10 +5784,24 @@ extension MeetingSessionCoordinator {
                         savedCall = call
                     }
                     guard self.canLinkCalendarEvent(to: session.id) else { return }
-                    if case let .choices(events) = match { self.calendarChoices = events }
+                    if case let .choices(events) = match {
+                        self.calendarChoices = events.filter { self.calendarProvider.acceptsRecordingEvent($0) }
+                    } else {
+                        self.calendarChoices = []
+                    }
                 }
             }
         }
+    }
+
+    private func requiresCalendarRoom(_ session: MeetingSession) -> Bool {
+        #if os(macOS)
+        guard session.mode.capturesComputerAudio,
+              let owner = session.capturedApplication ?? self.detectedCallApplication() else { return false }
+        return MeetingAppRegistry.isBrowserApp(bundleIdentifier: owner.bundleIdentifier)
+        #else
+        return false
+        #endif
     }
 
     /// A recording of all computer audio has no captured app, so the call auto-detection confirmed stands in.
@@ -5766,6 +5809,11 @@ extension MeetingSessionCoordinator {
         guard session.mode.capturesComputerAudio,
               let application = session.capturedApplication ?? self.detectedCallApplication()
         else { return nil }
+        if application.capturesAllInstances == true || application.processID == nil,
+           let confirmed = self.detectedCallApplication(),
+           confirmed.bundleIdentifier == application.bundleIdentifier, confirmed.processID != nil {
+            return await self.readCallLink(confirmed)
+        }
         return await self.readCallLink(application)
     }
 
@@ -5773,6 +5821,9 @@ extension MeetingSessionCoordinator {
     private func saveCalendarContext(call: MeetingCallLink?, event: MeetingCalendarEvent?, sessionID: MeetingSessionID) async {
         guard call != nil || event != nil, self.canLinkCalendarEvent(to: sessionID) else { return }
         _ = try? await self.updateRecordingCalendarLink(sessionID: sessionID) {
+            guard !Task.isCancelled, self.isCalendarEnabled(), $0.calendarLink == nil, $0.calendarLinkDeclined != true,
+                  event.map({ self.calendarProvider.acceptsRecordingEvent($0) }) ?? true
+            else { throw CancellationError() }
             $0.callLink = call
             if let event, $0.calendarLink == nil, $0.calendarLinkDeclined != true {
                 $0.linkCalendarEvent(event, source: .automatic)
@@ -5783,6 +5834,7 @@ extension MeetingSessionCoordinator {
     @discardableResult
     func chooseCalendarEvent(_ event: MeetingCalendarEvent, sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         let session = try await self.updateRecordingCalendarLink(sessionID: sessionID, expectedOwnership: expectedOwnership) {
+            guard self.calendarProvider.acceptsRecordingEvent(event) else { throw CancellationError() }
             $0.linkCalendarEvent(event, source: .user)
         }
         self.calendarChoices = []
@@ -5803,7 +5855,7 @@ extension MeetingSessionCoordinator {
     private func updateRecordingCalendarLink(
         sessionID: MeetingSessionID,
         expectedOwnership: MeetingProfileOwnership? = nil,
-        _ update: (inout MeetingSession) -> Void
+        _ update: (inout MeetingSession) throws -> Void
     ) async throws -> MeetingSession {
         // The audio sweep started with recording, or another calendar save, can hold the gate briefly.
         for _ in 0..<10 {
@@ -5818,7 +5870,7 @@ extension MeetingSessionCoordinator {
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
-        update(&session)
+        try update(&session)
         self.activeSession = session
         try await self.persistence.save(session)
         if let current = self.activeSession, current.id == sessionID { return current }
@@ -5829,13 +5881,22 @@ extension MeetingSessionCoordinator {
         self.calendarChoices = []
         // A meeting the user picked stays; one the app picked while recording is checked against the full recording.
         guard session.calendarLink?.source != .user, session.calendarLinkDeclined != true, self.isCalendarEnabled() else { return }
-        let (events, order) = await self.calendarEvents(start: session.startedAt, end: session.endedAt)
+        if let linked = session.calendarLink?.event, linked.isDirectInvitation {
+            if let end = session.endedAt, MeetingCalendarEventMatcher.overlap(linked, start: session.startedAt, end: end) == 0 {
+                session.unlinkCalendarEvent(declined: false)
+            }
+            return
+        }
+        guard let end = session.endedAt,
+              let (events, order) = await self.calendarEvents(start: session.startedAt, end: end),
+              self.isCalendarEnabled(), !Task.isCancelled else { return }
         let match = MeetingCalendarEventMatcher.match(
             events: events,
             recordingStart: session.startedAt,
             recordingEnd: session.endedAt,
             call: session.callLink,
-            calendarOrder: order
+            calendarOrder: order,
+            requireRoom: self.requiresCalendarRoom(session)
         )
         if case let .matched(event) = match {
             if event.id != session.calendarLink?.event.id { session.linkCalendarEvent(event, source: .automatic) }

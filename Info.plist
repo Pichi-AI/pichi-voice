@@ -11,7 +11,19 @@
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleURLTypes</key>
-<array><dict><key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).account</string><key>CFBundleURLSchemes</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string></array></dict></array>
+<array><dict><key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).account</string><key>CFBundleURLSchemes</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string></array></dict>
+    <dict>
+        <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).calendars</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>msauth.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <string>$(PICHI_CALENDAR_GOOGLE_SCHEME)</string>
+        </array>
+    </dict>
+</array>
+    <key>PichiCalendar.google</key><string>$(PICHI_CALENDAR_GOOGLE_ID)</string>
+    <key>PichiCalendar.outlook</key><string>$(PICHI_CALENDAR_OUTLOOK_ID)</string>
+    <key>PichiCalendar.yandex</key><string>$(PICHI_CALENDAR_YANDEX_ID)</string>
 <key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleVersion</key>

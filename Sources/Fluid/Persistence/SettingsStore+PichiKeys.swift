@@ -10,6 +10,7 @@ extension SettingsStore.Keys {
     static let meetingSpeakerLabelsEnabled = "MeetingSpeakerLabelsEnabled"
     static let meetingSpeakerProcessingMode = "MeetingSpeakerProcessingMode"
     static let meetingPIIRedactionEnabled = "MeetingPIIRedactionEnabled"
+    static let meetingUseCallSpeakerNames = "MeetingUseCallSpeakerNames"
     static let meetingFollowCallMicrophone = "MeetingFollowCallMicrophone"
     static let localAPIEnabled = "LocalAPIEnabled"
     static let automaticUpdateDownloads = SettingsStore.UpdateKeys.automaticUpdateDownloads

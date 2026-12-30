@@ -1087,6 +1087,10 @@ struct MobileMeetingRoot: View {
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
+                .sheet(item: Binding(get: {
+                    privatePresentation.pichiShare?.id == session.id ? privatePresentation.pichiShare : nil
+                }, set: { privatePresentation.pichiShare = $0 })) { RecordingShareSheet(presentation: $0) }
+                .onChange(of: session.retention.audioDeletedAt) { _, _ in privatePresentation.pichiShare = nil }
                 .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
                         export.wrappedValue = .init(id: request.id, choice: $0)
@@ -1211,6 +1215,16 @@ struct MobileMeetingRoot: View {
             }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything)
                 .accessibilityIdentifier("transcript.share")
             Menu {
+                if RecordingSharePresentation.ready(session) {
+                    Button(AppLocalization.text("Save to Pichi"), systemImage: "icloud.and.arrow.up") {
+                        playback.stop()
+                        privatePresentation.pichiShare = .init(session: session, account: accountInteraction.session, store: store, privacy: privacy) {
+                            _ = await Self.saved(session, with: words)
+                        }
+                    }
+                    .disabled(!canPresent(session) || words?.isUnfinished == true)
+                    .accessibilityIdentifier("recordingShare.open")
+                }
                 Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
                 if let words, words.hasDictionary {
                     Button(AppLocalization.text("transcript.word.all")) { words.correctAll() }
@@ -1691,6 +1705,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var historyPath: [MeetingSessionID] = []
     @Published var copiedSessionID: MeetingSessionID?
     @Published var copyNoticeSessionID: MeetingSessionID?
+    @Published var pichiShare: RecordingSharePresentation?
     @Published var exportRequest: MobileTranscriptExportRequest?
     @Published var search: String = ""
     @Published var error: String?
@@ -1762,6 +1777,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         copiedSessionID = nil; copyNoticeSessionID = nil; exportRequest = nil
         edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
         share?.cleanup(); share = nil
+        pichiShare = nil
         transcriptWords = nil
         error = nil; showError = false; showMicrophoneSettings = false
     }

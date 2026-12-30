@@ -30,7 +30,8 @@ nonisolated enum MeetingCalendarEventMatcher {
         recordingStart: Date,
         recordingEnd: Date? = nil,
         call: MeetingCallLink?,
-        calendarOrder: [String] = []
+        calendarOrder: [String] = [],
+        requireRoom: Bool = false
     ) -> MeetingCalendarMatch {
         let positions = Dictionary(calendarOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         let rank: (MeetingCalendarEvent) -> Int = { positions[$0.calendarID] ?? positions.count }
@@ -41,6 +42,9 @@ nonisolated enum MeetingCalendarEventMatcher {
                 .sorted { (rank($0), $0.start, $0.id) < (rank($1), $1.start, $1.id) }
         )
         guard !eligible.isEmpty else { return .none }
+        // Overlap alone is not enough to name a browser recording. An
+        // inaccessible tab may belong to a different room on the same service.
+        if call?.room == nil && (requireRoom || eligible.contains(where: \.isDirectInvitation)) { return .choices(eligible) }
         guard let call else {
             return self.clearestFit(eligible, start: recordingStart, end: recordingEnd).map { .matched($0) }
                 ?? .choices(eligible)
@@ -90,7 +94,7 @@ nonisolated enum MeetingCalendarEventMatcher {
     private static func isSameMeeting(_ lhs: MeetingCalendarEvent, _ rhs: MeetingCalendarEvent) -> Bool {
         lhs.start == rhs.start && lhs.end == rhs.end
             && lhs.title.caseInsensitiveCompare(rhs.title) == .orderedSame
-            && (lhs.callLinks ?? []) == (rhs.callLinks ?? [])
+            && Set(lhs.callLinks ?? []) == Set(rhs.callLinks ?? [])
     }
 
     private static func onlyBest(

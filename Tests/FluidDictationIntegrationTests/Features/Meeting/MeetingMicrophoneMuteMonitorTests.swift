@@ -566,6 +566,8 @@ private final nonisolated class CallObservationTestStore: @unchecked Sendable {
 @MainActor
 private final class CallObservationTestDetection: MeetingCallDetectionDriving {
     var starts = 0, stops = 0, polls = 0
+    var wake: (() -> Void)?
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) { wake = wakeup }
     var pollBarrier: CallObservationBarrier?
     func startManagedObservation() { self.starts += 1 }
     func stopManagedObservation() { self.stops += 1 }
@@ -576,8 +578,62 @@ private final class CallObservationTestDetection: MeetingCallDetectionDriving {
 final class MeetingCallObservationServiceTests: XCTestCase {
     private func service(store: CallObservationTestStore, keys: CallObservationTestKeys) -> MeetingCallObservationService {
         MeetingCallObservationService(automaticScheduling: false,
-            microphoneFactory: { _, onStatus, handler in store.make(handler, onStatus: onStatus) },
+            microphoneFactory: { _, _, onStatus, handler in store.make(handler, onStatus: onStatus) },
             keyListenerFactory: { handler in keys.handler = handler; return keys })
+    }
+
+    func testPauseDiscardsAnOutstandingTileReadAndKeepsMuteObservationAlive() async throws {
+        let store = CallObservationTestStore(), keys = CallObservationTestKeys(), clock = CallTileClock()
+        let service = self.service(store: store, keys: keys)
+        let id = UUID(), barrier = CallObservationBarrier()
+        let monitor = MeetingCallSpeakerMonitor(sessionID: id, clock: { clock.now })
+        let token = service.makeMicrophoneObservation(application: nil, speakers: monitor, handler: store.observe)
+        try token.start()
+        let tile = MeetingCallSpeakerTile(name: "Peer", isSpeaking: true)
+        service.setSpeakerObservationPaused(true, sessionID: UUID())
+        clock.set(1)
+        monitor.request { [tile] }
+        await monitor.joinCurrentRead()
+        clock.set(2)
+        monitor.request { [tile] }
+        await monitor.joinCurrentRead()
+        clock.set(2.5)
+        monitor.request { await barrier.park(); return [tile] }
+        await barrier.waitUntilEntered()
+        service.setSpeakerObservationPaused(true, sessionID: id)
+        service.pollOnce(at: 3)
+        XCTAssertEqual(store.drivers.first?.snapshot.1, 1)
+        await barrier.release()
+        await monitor.joinCurrentRead()
+        clock.set(3)
+        monitor.request { XCTFail("A paused recording cannot read names"); return [] }
+        await monitor.joinCurrentRead()
+        service.setSpeakerObservationPaused(false, sessionID: id)
+        for time in [3.25, 4.25] {
+            clock.set(time)
+            monitor.request { [tile] }
+            await monitor.joinCurrentRead()
+        }
+        await token.stop()
+        XCTAssertEqual(monitor.takeTimeline()?.turns, [
+            .init(name: "Peer", start: 1, end: 2), .init(name: "Peer", start: 3.25, end: 4.25),
+        ])
+        await service.shutdown()
+    }
+
+    func testOutOfBandNotificationDoesNotPostponeTheSafetyPoll() async {
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        let driver = CallObservationTestDetection()
+        service.attachDetection(driver)
+        service.pollOnce(at: 0)
+        for _ in 0..<50 where driver.polls == 0 { await Task.yield() }
+        driver.wake?()
+        for _ in 0..<50 where driver.polls < 2 { await Task.yield() }
+        service.pollOnce(at: 2)
+        for _ in 0..<50 where driver.polls < 3 { await Task.yield() }
+        XCTAssertEqual(driver.polls, 3)
+        await service.shutdown()
+        XCTAssertNil(driver.wake)
     }
 
     func testSharedScheduleAndSinglePassiveKeyListenerAcrossObservers() async throws {
@@ -748,8 +804,8 @@ final class MeetingCallObservationServiceTests: XCTestCase {
 final class MeetingCommunicationModuleIntegrationTests: XCTestCase {
     func testRegisteredProfilesValidateAndResearchEntriesCannotObserve() throws {
         let snapshot = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(snapshot.registrations.count, 12)
-        XCTAssertEqual(Set(snapshot.registry.modules.map { $0.descriptor.id }).count, 12)
+        XCTAssertEqual(snapshot.registrations.count, 13)
+        XCTAssertEqual(Set(snapshot.registry.modules.map { $0.descriptor.id }).count, 13)
         for module in snapshot.registry.modules { XCTAssertNoThrow(try module.descriptor.validate()) }
         XCTAssertTrue(snapshot.registry.modules.filter { $0.descriptor.validation == .researchOnly }
             .allSatisfy { $0.descriptor.nativeBundleIdentifiers.isEmpty && $0.descriptor.browserBundleIdentifiers.isEmpty })
@@ -1069,7 +1125,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let rendered = RenderedObserverBox()
         let registration = MeetingCommunicationModuleRegistration(
             module: module,
-            renderedFactory: { _, _, onStatus, handler in
+            renderedFactory: { _, _, _, onStatus, handler in
                 let observer = CallObservationTestMicrophone(handler: handler, onStatus: onStatus)
                 rendered.set(observer)
                 created.fulfill()

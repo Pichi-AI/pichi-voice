@@ -126,15 +126,18 @@ final class MeetingPageEventsTests: XCTestCase {
         var saved = MeetingRecordingDefaults.unconfigured
         SettingsStore.shared.meetingRecordingDefaults = saved
         let page = try await self.open(route: .newRecording)
-        await self.expect("Be in the conversation.", in: page.host)
-        XCTAssertFalse(self.says("Currently In person", in: page.host))
+        await self.expect("New recording", in: page.host)
+        await self.expect("All system audio", in: page.host)
 
         saved.isConfigured = true
         saved.mode = .inRoom
         SettingsStore.shared.meetingRecordingDefaults = saved
         // The page and the editor in Settings share this name inside their file.
         NotificationCenter.default.post(name: Notification.Name("MeetingRecordingSetupDidSave"), object: nil)
-        await self.expect("Currently In person", in: page.host)
+        let isOff = await page.host.settle(timeout: 8) { !self.says("All system audio", in: page.host) }
+        XCTAssertTrue(isOff, page.host.dump())
+        XCTAssertTrue(self.says("Computer audio", in: page.host), "The row stays and only its choice changes")
+        XCTAssertTrue(self.says("Off", in: page.host))
     }
 
     func testSavingOnlyRetentionLeavesAnUnconfiguredMeetingUnconfigured() async throws {

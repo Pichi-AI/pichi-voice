@@ -28,7 +28,7 @@ nonisolated enum AnalyticsEvent: String {
     }
 }
 
-enum AnalyticsErrorArea: String {
+nonisolated enum AnalyticsErrorArea: String {
     case meetingStart = "meeting_start"
     case meetingStartConfiguration = "meeting_start_configuration"
     case meetingSourceApplications = "meeting_source_applications"

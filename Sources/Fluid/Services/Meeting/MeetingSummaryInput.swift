@@ -38,7 +38,7 @@ nonisolated enum MeetingSummaryInput {
         let duration = max(0, (endSeconds - startSeconds) / 60)
         let turns = session.transcriptSegments.filter { !$0.isEcho }.sorted { $0.start.seconds < $1.start.seconds }
         return """
-        Title: \(session.title)
+        Title: \(session.titleForProcessing(session.title))
         Date: \(date)
         Time: \(time)
         Duration: \(Int(duration)) minutes

@@ -31,7 +31,7 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func delete(id: MeetingSessionID) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership, validating: @Sendable (MeetingSession) throws -> Void) async throws
-    /// Removes the `tracks/` directory and any processing checkpoint, leaving the manifest and
+    /// Removes the audio and any processing checkpoint, leaving optional window video, the manifest and
     /// transcript untouched. Idempotent — missing paths are not an error.
     func deleteAudioFiles(for id: MeetingSessionID) async throws
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
@@ -324,6 +324,44 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.addToIndex(session.id, encrypted: session.requiresEncryptedPersistence == true)
     }
 
+    #if os(macOS)
+    /// Publish the movie and its ordinary history manifest as one directory. The source
+    /// remains recoverable on cancellation, a changed profile or an interrupted copy.
+    func createScreenRecording(_ session: MeetingSession, movie: URL, isCurrent: @Sendable () -> Bool) throws {
+        guard session.isScreenRecording == true, movie.isFileURL, isCurrent(),
+              !self.tombstonedIDs.contains(session.id) else { throw CocoaError(.fileWriteNoPermission) }
+        try session.validateForPersistence()
+        try self.validateEncryptionSelection(session)
+        try self.prepareRootDirectory()
+        let manager = self.fileSystem.manager
+        let destination = self.sessionDirectoryURL(for: session.id)
+        guard !manager.fileExists(atPath: destination.path) else { throw MeetingSessionStoreError.sessionAlreadyExists }
+        let staging = self.rootDirectory.appendingPathComponent(".screen-" + UUID().uuidString, isDirectory: true)
+        let tracks = staging.appendingPathComponent("tracks", isDirectory: true)
+        try self.createPrivateDirectory(staging)
+        defer { try? manager.removeItem(at: staging) }
+        try self.createPrivateDirectory(tracks)
+        let target = tracks.appendingPathComponent("window.mov")
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        let before = try movie.resourceValues(forKeys: keys)
+        guard before.isRegularFile == true, before.isSymbolicLink != true, let size = before.fileSize, size > 0
+        else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        try manager.copyItem(at: movie, to: target)
+        let copy = try target.resourceValues(forKeys: keys)
+        guard copy.isRegularFile == true, copy.isSymbolicLink != true, copy.fileSize == size else { throw CocoaError(.fileReadCorruptFile) }
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        try self.atomicPrivateWrite(self.encoder.encode(session), to: staging.appendingPathComponent("session.json"))
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
+        try manager.moveItem(at: staging, to: destination)
+        // Directory discovery is authoritative even if the optional index is unavailable.
+        do { try self.addToIndex(session.id) } catch {
+            DebugLogger.shared.warning("Screen recording saved without a catalog index update.", source: "MeetingSessionStore")
+        }
+    }
+    #endif
+
     func save(_ unchecked: MeetingSession) throws {
         guard !self.tombstonedIDs.contains(unchecked.id) else {
             throw MeetingSessionStoreError.sessionDeleted
@@ -565,7 +603,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return named
         } catch {
             // A cosmetic title upgrade must not remove otherwise readable history.
-            DebugLogger.shared.warning("Could not update automatic meeting title: \(error.localizedDescription)",
+            DebugLogger.shared.warning("Could not update automatic meeting title: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore")
             return session
         }
@@ -688,7 +726,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -722,7 +760,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 throw CancellationError()
             } catch {
                 DebugLogger.shared.warning(
-                    "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
+                    "Could not inspect interrupted meeting \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -748,7 +786,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -873,8 +911,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
     func deleteAudioFiles(for id: MeetingSessionID) throws {
         let directory = self.sessionDirectoryURL(for: id)
         let tracksURL = directory.appendingPathComponent("tracks", isDirectory: true)
-        if self.fileSystem.manager.fileExists(atPath: tracksURL.path) {
-            try self.fileSystem.manager.removeItem(at: tracksURL)
+        let manager = self.fileSystem.manager
+        if manager.fileExists(atPath: tracksURL.path) {
+            // Audio retention runs automatically. An independently retained window recording needs
+            // its own explicit confirmation, including when a crash left just one of the two files.
+            guard try manager.attributesOfItem(atPath: tracksURL.path)[.type] as? FileAttributeType == .typeDirectory
+            else { throw CocoaError(.fileWriteNoPermission) }
+            let entries = try manager.contentsOfDirectory(atPath: tracksURL.path)
+            let audio = entries.filter { $0 != "window.mov" && $0 != "window.json" }
+            if audio.count == entries.count {
+                try manager.removeItem(at: tracksURL)
+            } else {
+                for name in audio { try manager.removeItem(at: tracksURL.appendingPathComponent(name)) }
+            }
         }
         let checkpointURL = directory.appendingPathComponent("checkpoint.json", isDirectory: false)
         if self.fileSystem.manager.fileExists(atPath: checkpointURL.path) {
@@ -1025,7 +1074,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             verifiedOrigin = nil
             DebugLogger.shared.warning(
                 "Could not verify canonical transcript sidecar while migrating timeline for "
-                    + "\(inputSession.id): \(error.localizedDescription)",
+                    + "\(inputSession.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore"
             )
         }
@@ -1115,6 +1164,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     private func reconcileTrackManifests(in inputSession: MeetingSession, takesOpenCaptures: Bool) throws -> MeetingSession {
         var session = inputSession
+        if session.isScreenRecording == true { return session }
 
         // Audio was already deleted: never re-import a leftover tracks/ manifest from the crash
         // window between the cleared save and file removal — audioDeletedAt is authoritative.
@@ -1134,7 +1184,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             MeetingSoundFile.removeLeftovers(in: sessionDirectory)
             do { try MeetingRecordingStream.recover(sessionDirectory: sessionDirectory) }
             catch {
-                DebugLogger.shared.warning("An interrupted recording file was left as it is: \(error)", source: "MeetingSessionStore")
+                DebugLogger.shared.warning("An interrupted recording file was left as it is: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
             }
         }
 
@@ -1192,7 +1242,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     try self.encoder.encode(header).write(to: manifestURL, options: .atomic)
                     try self.fileSystem.manager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: manifestURL.path)
                 } catch {
-                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
+                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
                 }
             }
             if takesOpenCaptures {
@@ -1255,7 +1305,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 // A crash-window track manifest is subordinate to the last valid session snapshot.
                 // Never let one malformed track make its sibling audio and recovery state unloadable.
                 DebugLogger.shared.warning(
-                    "Ignored invalid \(kind.rawValue) track recovery manifest: \(error.localizedDescription)",
+                    "Ignored invalid \(kind.rawValue) track recovery manifest: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }

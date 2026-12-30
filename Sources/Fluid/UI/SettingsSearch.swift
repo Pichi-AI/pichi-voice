@@ -267,6 +267,11 @@ enum SettingsSearchIndex {
 
     private static var entries: [Entry] { [
         .init(target: .fluidMeet, title: AppBrand.text("Enable FluidMeet"), terms: ["Enable FluidMeet", "meetings recording disable turn off enable"]),
+        .init(
+            target: .meetingIntegrations,
+            title: "Pichi Voice for Chrome",
+            terms: ["Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store", "Check connection"]
+        ),
         .init(target: .general, title: "General", terms: ["app settings preferences"]),
         .init(
             target: .launchAtStartup,

@@ -208,7 +208,7 @@ final class PichiRussianPagesTests: XCTestCase {
         let coordinator = try PichiMeetingUICoordinators.make(store: store)
         let pages: [(name: String, route: MeetingRoute?, text: String)] = [
             ("Meetings", nil, "Планёрка"),
-            ("Meetings, new recording", .newRecording, "Участвуйте в разговоре."),
+            ("Meetings, new recording", .newRecording, "Весь системный звук"),
             ("Meetings, finished", .meeting(sessions.finished.id), "Начнём с плана"),
             ("Meetings, interrupted", .meeting(sessions.interrupted.id), "Обсудить сроки"),
         ]

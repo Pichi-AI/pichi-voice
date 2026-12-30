@@ -23,6 +23,36 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var documentVersion: MeetingAXDocumentVersion?
     private var nextDiscovery = -Double.infinity
     private var moduleID: String?
+    private var pendingPage: MeetingBrowserMuteSample?
+    private var unverifiedMute: MeetingBrowserMuteSample? {
+        didSet {
+            guard let page = self.unverifiedMute, oldValue?.samePage(as: page) != true else { return }
+            self.vetoSince = self.hostTime()
+            self.vetoHeard = self.vetoSince
+        }
+    }
+    /// When the page of the unverified mute closed the microphone, and when it last reported anything.
+    private var vetoSince: UInt64 = 0
+    private var vetoHeard: UInt64 = 0
+    private var boundPage: MeetingBrowserMuteSample?
+    /// The only call page of the selected browser while no window confirms it. Its mute counts beside other tabs too.
+    private var followedPage: MeetingBrowserMuteSample?
+    private var pageEnded: Bool { (self.boundPage ?? self.unverifiedMute)?.signal.phase == .ended }
+    private var pageMuted = false
+    private var pageConfirmedByWindow = false
+    /// The call whose page was reloaded, rejoined or lost. Only a page of the same room, seen in a window
+    /// reading taken after this moment, may continue it.
+    private struct ReopenedCall {
+        let at: UInt64
+        let application: MeetingApplicationIdentity?
+        let moduleID: String?
+        let document: String?
+    }
+    private var reopened: ReopenedCall?
+    /// A bound page that another one replaced. It was only hidden if it reports the call again.
+    private var releasedPage: MeetingBrowserMuteSample?
+    private var lastCompetingPage: UInt64?
+    private let hostTime: @Sendable () -> UInt64
     private var ownedChord: CommunicationPushToTalkChord?
     private var lastPublished: MeetingMicrophoneMuteState?
     private var transition = MeetingMuteTransitionState()
@@ -32,13 +62,18 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var oneCallRounds = 0
     private var severalCallsRounds = 0
     private var probeFailures = 0
+    private let speakers: MeetingCallSpeakerMonitor?
 
     init(application: MeetingApplicationIdentity?, snapshot: MeetingCommunicationModuleSnapshot,
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
+         speakers: MeetingCallSpeakerMonitor? = nil,
+         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() },
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
+        self.speakers = speakers
+        self.hostTime = hostTime
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
@@ -51,18 +86,212 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.queue.async {
             guard !self.running, !self.stopped else { return }
             self.running = true; self.generation &+= 1
-            self.publish(.unmuted, at: mach_absolute_time())
+            self.publish(.unmuted, at: self.hostTime())
+        }
+    }
+
+    /// The capture engine calls start before creating the microphone runtime.
+    /// A known initial mute must reach the gate before start returns.
+    func start(browser: MeetingBrowserMuteSample?) {
+        guard let browser else { self.start(); return }
+        self.queue.sync {
+            guard !self.running, !self.stopped else { return }
+            self.running = true
+            self.generation &+= 1
+            self.consumePage(browser)
+            if self.lastPublished == nil { self.publish(self.transition.state, at: self.hostTime()) }
+        }
+    }
+
+    func receiveBrowser(_ sample: MeetingBrowserMuteSample) {
+        self.queue.async { [weak self] in self?.consumePage(sample) }
+    }
+
+    /// AX can identify the selected tab once, then lose it when another tab
+    /// is foregrounded. Never transfer that proof to another document or PID.
+    private func consumePage(_ sample: MeetingBrowserMuteSample, confirmation: MeetingCommunicationObservation? = nil) {
+        guard self.running, self.rendered == nil,
+              self.selection == nil || self.selection?.bundleIdentifier == "com.google.Chrome",
+              self.application?.processID == nil || self.application?.processID == sample.pid else { return }
+        let signal = sample.signal
+        let now = self.hostTime()
+        // This runs again when AX confirms a pending page. A stale unmute
+        // must not bind a document or supply proof for later native recovery.
+        let staleUnmute = signal.mute == .unmuted && !sample.canUnmute(at: now)
+        let age = MeetingMicrophoneMuteMonitor.elapsed(since: sample.sampledAt, until: now)
+        self.releaseReopenedPage(for: sample)
+        if let bound = self.boundPage {
+            // A terminal observation from our bound document still retires
+            // the session if the local delivery queue was delayed. It can
+            // only remove an approval, never authorize a new one.
+            guard age < MeetingBrowserSignals.lifetime || signal.phase == .ended else { return }
+            guard bound.samePage(as: sample) else {
+                if signal.phase == .connected, bound.activity == nil { self.lastCompetingPage = now }
+                return
+            }
+            guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended, !staleUnmute else { return }
+        } else {
+            if let veto = self.unverifiedMute {
+                guard veto.samePage(as: sample), veto.signal.phase != .ended,
+                      signal.sequence >= veto.signal.sequence else { return }
+                if signal.phase != .connected {
+                    self.pendingPage = nil
+                    self.unverifiedMute = sample
+                    if signal.phase == .ended { self.speakers?.retire() }
+                    return
+                }
+                self.liftOwnMute(veto, with: sample, now: now)
+                self.vetoHeard = now
+            }
+            // The new page of a continued call closes the microphone also while another tab is in a call.
+            if let call = self.reopened, signal.phase == .connected, signal.mute == .muted, confirmation == nil,
+               age < MeetingBrowserSignals.lifetime, Self.continues(call, sample),
+               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document) {
+                self.unverifiedMute = sample
+                self.pageMuted = true
+                self.observePageMute(sample, now: now)
+            }
+            let selectedChrome = self.selection?.bundleIdentifier == "com.google.Chrome"
+            if let followed = self.followedPage, self.unverifiedMute == nil, self.reopened == nil, confirmation == nil,
+               followed.samePage(as: sample), signal.sequence > followed.signal.sequence,
+               signal.phase == .connected, signal.mute == .muted, age < MeetingBrowserSignals.lifetime,
+               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document) {
+                self.unverifiedMute = sample
+                self.pageMuted = true
+                self.observePageMute(sample, now: now)
+            }
+            guard age < MeetingBrowserSignals.lifetime, sample.unique, signal.phase == .connected, !staleUnmute else {
+                self.pendingPage = nil
+                return
+            }
+            if selectedChrome, confirmation == nil { self.followedPage = sample }
+            // A URL from an old AX read does not identify a new browser
+            // document. Require a joint observation of the same room, mute
+            // state and window after the page sample, or an explicit choice.
+            if self.moduleID != nil, !sample.matches(self.application, moduleID: self.moduleID, document: self.document) { return }
+            if let call = self.reopened, !Self.continues(call, sample) { return }
+            let verified = confirmation.map {
+                $0.evidence.callState == .inCall && $0.acquiredAtHostTime >= sample.sampledAt &&
+                    (($0.evidence.microphoneState == .muted && signal.mute == .muted) ||
+                     ($0.evidence.microphoneState == .unmuted && signal.mute == .unmuted))
+            } ?? false
+            let userPicked = selectedChrome && sample.pinned && self.reopened == nil
+            // A mute can still close the gate, but an old sample cannot bind to
+            // a different tab that opened the same room while AX was reading.
+            let current = sample.activity == nil || sample.currentPairRevision != nil
+            guard current && (verified || userPicked) else {
+                self.pendingPage = current ? sample : nil
+                // A lone muted Chrome room can veto initial intake for Chrome.
+                // It cannot supply a positive grant until its identity is bound.
+                if selectedChrome, signal.mute == .muted, confirmation == nil {
+                    self.unverifiedMute = sample
+                    self.pageMuted = true
+                    self.observePageMute(sample, now: now)
+                }
+                return
+            }
+            self.pendingPage = nil
+            self.unverifiedMute = nil
+            if self.moduleID == nil { self.onStatus(.bound) }
+        }
+        let previous = self.boundPage
+        self.boundPage = sample
+        // A new document can reuse the room URL. Neither an outstanding AX
+        // read nor a resumed recorder may carry naming across that boundary.
+        if signal.phase == .ended { self.speakers?.retire() }
+        if signal.phase == .ended || signal.mute == .muted {
+            self.pageMuted = true
+            self.observePageMute(sample, now: now)
+        } else if (previous?.sampledAt ?? 0) <= sample.sampledAt, sample.canUnmute(at: self.hostTime()) {
+            // A delayed heartbeat or an AX result queued before the last mute
+            // is not an unmute. All grants still pass through the PTT latch,
+            // local user intent, the delivery fence and the PCM time checks.
+            guard self.pageMuted || previous == nil || previous?.unique != true ||
+                    previous?.signal.mute != .unmuted else { return }
+            if self.transition.observe(.unmuted, at: sample.sampledAt) {
+                self.pageMuted = false
+                self.publish(.unmuted, at: sample.receivedAt)
+            }
+        }
+    }
+
+    /// A reload or a rejoin gives the same room a new page. The old one can never report an unmute, so keeping
+    /// it would silence the user until the recording ends. The last state stays in force here: the new page
+    /// must agree with the call window first, exactly like the first page of a recording.
+    private func releaseReopenedPage(for sample: MeetingBrowserMuteSample) {
+        guard let old = self.boundPage ?? self.unverifiedMute, !old.samePage(as: sample), sample.signal.phase == .connected else { return }
+        let now = self.hostTime()
+        let hidden = self.releasedPage.flatMap { $0.samePage(as: sample) ? $0 : nil }
+        if hidden != nil {
+            // The original page takes its call back. Its mute counts at once, its unmute only without a competitor:
+            // until then the current page has to stay bound, or its next mute would be lost.
+            guard sample.signal.mute == .muted || sample.canUnmute(at: now) else { return }
+        } else {
+            // The browser can lose the last message of a page. Its heartbeats then stop.
+            let gone = old.signal.phase != .connected ||
+                MeetingMicrophoneMuteMonitor.elapsed(since: old.receivedAt, until: now) >= MeetingBrowserSignals.lifetime
+            guard gone, sample.unique, old.signal.provider == sample.signal.provider else { return }
+        }
+        let call = self.moduleID == nil && self.reopened != nil
+            ? ReopenedCall(at: now, application: self.reopened?.application, moduleID: self.reopened?.moduleID, document: self.reopened?.document)
+            : ReopenedCall(at: now, application: self.application, moduleID: self.moduleID, document: self.document)
+        // A call that ended before any window named its room stays over.
+        guard hidden != nil || (Self.continues(call, sample) && (call.moduleID != nil || old.signal.phase != .ended)) else { return }
+        self.releasedPage = hidden == nil && old.signal.phase != .ended ? self.boundPage : nil
+        self.boundPage = hidden
+        self.reopened = call
+        self.unverifiedMute = nil
+        self.pendingPage = nil
+        self.moduleID = nil
+        self.application?.windowID = nil
+        self.windowID = nil
+        self.document = nil
+        self.documentVersion = nil
+        self.pageConfirmedByWindow = false
+        self.ownedChord = nil
+        if self.transition.retireTemporaryGrant(at: now) { self.publish(.muted, at: now, unsafeStart: now, refine: true) }
+    }
+
+    /// Before any window reading nothing names the room, so the user has to select the new page.
+    private static func continues(_ call: ReopenedCall, _ sample: MeetingBrowserMuteSample) -> Bool {
+        call.moduleID == nil ? sample.pinned : sample.matches(call.application, moduleID: call.moduleID, document: call.document)
+    }
+
+    /// macOS can hide the call window for a whole meeting, and then nothing ever confirms the page. A page that
+    /// closed the microphone with its own mute may take exactly that mute back. This binds no window and grants
+    /// nothing beyond the state before the mute. After a reload or a rejoin the window still has to agree.
+    /// A readable window answers within two seconds, so it goes first. A page that was silent in between has to
+    /// report once more. Its next heartbeat comes four seconds later.
+    private func liftOwnMute(_ veto: MeetingBrowserMuteSample, with sample: MeetingBrowserMuteSample, now: UInt64) {
+        guard self.pageMuted, self.reopened == nil, sample.unique, sample.canUnmute(at: now),
+              MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoSince, until: now) >= 2,
+              MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoHeard, until: now) < MeetingBrowserSignals.lifetime,
+              sample.signal.sequence > veto.signal.sequence,
+              self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document),
+              self.transition.observe(.unmuted, at: sample.sampledAt) else { return }
+        self.pageMuted = false
+        self.unverifiedMute = nil
+        self.publish(.unmuted, at: sample.receivedAt)
+    }
+
+    private func observePageMute(_ sample: MeetingBrowserMuteSample, now: UInt64) {
+        if !self.reportedMute, sample.signal.mute == .muted {
+            self.reportedMute = true
+            self.onStatus(.microphoneMuted)
+        }
+        if self.transition.observe(.muted, at: now) {
+            self.publish(.muted, at: now, unsafeStart: sample.sampledAt)
         }
     }
 
     func requestPoll() {
         self.queue.async {
-            guard self.running else { return }
+            guard self.running, !self.pageEnded else { return }
             if let rendered = self.rendered { rendered.requestPoll(); return }
             if self.transition.temporaryUnmute, let application = self.application, let window = self.windowID,
                !self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) {
                 self.ownedChord = nil
-                let now = mach_absolute_time()
+                let now = self.hostTime()
                 if self.transition.retireTemporaryGrant(at: now) { self.publish(.muted, at: now, unsafeStart: now, refine: true) }
             }
             guard !self.pending else { return }
@@ -94,6 +323,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                            allowFocusedBrowserWindow: self.selection != nil || self.windowID != nil, modules: self.modules) { [weak self] rows in
             self?.queue.async { [weak self] in
                 guard let self, self.running, generation == self.generation else { return }
+                // The call can be rejoined, so a reading that its end interrupts must not block later ones.
+                guard !self.pageEnded else { self.pending = false; return }
                 guard let rows else { self.probeFailures += 1; self.pending = false; return }
                 let valid = rows.filter { row in
                     row.snapshot.processID == target.processID && row.snapshot.bundleIdentifier == target.bundleIdentifier
@@ -111,31 +342,67 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.pollRounds += 1
         if positive.count == 1 { self.oneCallRounds += 1 } else if positive.count > 1 { self.severalCallsRounds += 1 }
         guard positive.count == 1, let observation = positive.first,
-              MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: mach_absolute_time()) <= 0.65 else { return }
+              MeetingMicrophoneMuteMonitor.elapsed(since: observation.acquiredAtHostTime, until: self.hostTime()) <= 0.65,
+              observation.acquiredAtHostTime >= self.reopened?.at ?? 0 else { return }
         if self.moduleID != nil {
             guard self.moduleID == observation.evidence.moduleID, self.windowID == observation.snapshot.windowID,
                   self.document == observation.snapshot.documentURL, self.documentVersion == observation.documentVersion else { return }
         } else if observation.evidence.callState == .inCall || observation.evidence.callState == .onHold {
+            guard !observation.muteOnly else { return }
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
+            // An unconfirmed open is a short-lived candidate. It must not
+            // prevent detection of a different native call after the extension
+            // disappears. Keep any outstanding mute veto until it is resolved.
+            if let pending = self.pendingPage, pending.signal.mute == .unmuted,
+               !pending.canUnmute(at: self.hostTime()) {
+                self.pendingPage = nil
+            }
+            if let page = self.boundPage ?? self.pendingPage ?? self.unverifiedMute {
+                // A different tab can show the very same room. Do not pin its
+                // AX document while our only evidence predates a competing call.
+                guard page.activity == nil || page.currentPairRevision != nil,
+                      page.matches(bound, moduleID: observation.evidence.moduleID, document: source.documentURL)
+                else { return }
+            } else if self.reopened != nil {
+                return // Without a page nothing says that this window shows the same call.
+            }
             self.application = bound
             self.moduleID = observation.evidence.moduleID
             self.windowID = source.windowID
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
-            self.onStatus(.bound)
+            if self.boundPage == nil { self.onStatus(.bound) }
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
                 self.reportMuteIfShown(observation.evidence)
-                let rendered = factory(bound, binding, self.onStatus, self.handler)
+                let rendered = factory(bound, binding, self.speakers, self.onStatus, self.handler)
                 self.rendered = rendered
                 self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
                 rendered.start()
                 return
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
+        }
+        if observation.muteOnly {
+            // This cannot establish ownership. A prior confirmation of this exact
+            // document remains valid for a later, fully verified native recovery.
+            self.pendingPage = nil
+            if self.transition.observe(.muted, at: observation.acquiredAtHostTime) {
+                self.publish(.muted, at: observation.acquiredAtHostTime)
+            }
+            return
+        }
+        if let pendingPage {
+            self.pendingPage = nil
+            self.consumePage(pendingPage, confirmation: observation)
+        }
+        if observation.evidence.callState == .inCall, let speakers = self.speakers,
+           let page = self.modules.registration(id: observation.evidence.moduleID)?.speakerPage,
+           let version = self.documentVersion, let document = self.document {
+            speakers.request(page, document: document, version: version, pair: self.confirmedPair(at: observation.acquiredAtHostTime))
         }
         self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?
@@ -149,9 +416,45 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
         case .prejoin, .indeterminate: state = nil
         }
+        if let page = self.boundPage, let state, observation.evidence.callState == .inCall,
+           page.signal.phase == .connected, page.unique, page.activity == nil || page.currentPairRevision != nil,
+           self.documentVersion?.frames.isEmpty == false,
+           observation.acquiredAtHostTime >= page.sampledAt,
+           MeetingMicrophoneMuteMonitor.elapsed(since: page.receivedAt, until: observation.acquiredAtHostTime) < MeetingBrowserSignals.lifetime,
+           (state == .muted && page.signal.mute == .muted || state == .unmuted && page.signal.mute == .unmuted) {
+            // Both sources agree while the page is still live. Only this
+            // exact AX document may take over if Chrome later goes silent.
+            self.pageConfirmedByWindow = true
+        }
+        if state == .unmuted, self.pageMuted {
+            guard let page = self.boundPage, self.pageConfirmedByWindow,
+                  page.signal.phase != .ended,
+                  page.activity?.isQuiet(at: observation.acquiredAtHostTime) ?? page.unique,
+                  self.pageEvidenceExpired(at: observation.acquiredAtHostTime, after: page.receivedAt)
+            else { return }
+        }
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
+            if state == .unmuted { self.pageMuted = false }
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
+    }
+
+    /// Two visible tiles alone cannot tell a pair from a cropped group.
+    /// A pinned browser page must supply an independent count for the same
+    /// verified room within one heartbeat. Never infer speech from this count.
+    private func confirmedPair(at time: UInt64) -> MeetingBrowserMuteSample? {
+        guard let page = self.boundPage, page.currentPairRevision != nil, page.pinned, self.pageConfirmedByWindow,
+              page.signal.phase == .connected, page.signal.participants == 2,
+              page.signal.activeSpeakers == 0, page.signal.sharing == .inactive,
+              time >= page.sampledAt, (self.lastCompetingPage ?? 0) < page.sampledAt,
+              MeetingMicrophoneMuteMonitor.elapsed(since: page.sampledAt, until: time) <= 4.5,
+              page.matches(self.application, moduleID: self.moduleID, document: self.document) else { return nil }
+        return page
+    }
+
+    private func pageEvidenceExpired(at time: UInt64, after receipt: UInt64) -> Bool {
+        let latest = max(receipt, self.lastCompetingPage ?? 0)
+        return time > latest && MeetingMicrophoneMuteMonitor.elapsed(since: latest, until: time) >= MeetingBrowserSignals.lifetime
     }
 
     private func reportMuteIfShown(_ evidence: CommunicationModuleEvidence) {
@@ -164,7 +467,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         self.queue.async {
             guard self.running else { return }
             if let rendered = self.rendered { rendered.handleSharedPTT(event); return }
-            let now = mach_absolute_time()
+            let now = self.hostTime()
             switch event {
             case .disabled:
                 self.ownedChord = nil
@@ -176,6 +479,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             case let .key(held, timestamp, code, flags):
                 guard let moduleID = self.moduleID, let chords = self.modules.registration(id: moduleID)?.module.descriptor.pushToTalkChords else { return }
                 if held {
+                    // A delayed key-up still narrows the PCM boundary after an
+                    // end event, but that document cannot own a new key-down.
+                    guard !self.pageEnded else { return }
                     guard let chord = MeetingPTTChordMatcher.chord(in: chords, keyCode: code, flags: flags) else { return }
                     guard let application = self.application, let window = self.windowID,
                           self.probe.ownsFocus(application: application, windowID: window, boundDocument: self.document, documentVersion: self.documentVersion) else { return }
@@ -194,6 +500,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         guard let observation = self.transition.releaseObservation(
             eventTime: timestamp.map(MeetingMicrophoneMuteMonitor.hostTime(nanoseconds:)),
             processedAt: now, generation: self.generation) else { return }
+        guard !self.pageEnded || observation.state == .muted else { return }
         self.publish(observation.state, at: observation.observedAtHostTime,
                      unsafeStart: observation.unsafeStartHostTime,
                      until: observation.refinementUntilHostTime, refine: true)
@@ -207,6 +514,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                         "polls=\(self.pollRounds) oneCall=\(self.oneCallRounds) severalCalls=\(self.severalCallsRounds) probeFailures=\(self.probeFailures)")
                 }
                 self.running = false; self.stopped = true; self.generation &+= 1
+                self.pendingPage = nil
+                self.unverifiedMute = nil
+                self.boundPage = nil
+                self.followedPage = nil
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)
             }
@@ -218,10 +529,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                          unsafeStart: UInt64? = nil, until: UInt64? = nil, refine: Bool = false) {
         guard self.running, state != self.lastPublished || refine else { return }
         self.lastPublished = state
-        let now = mach_absolute_time()
+        let now = self.hostTime()
         self.handler(.init(state: state, observedAtHostTime: state == .muted ? now : observed,
             generation: self.generation, unsafeStartHostTime: unsafeStart ?? (state == .muted ? observed : nil), refinementUntilHostTime: until))
-        if state == .muted { self.transition.negativeWasProcessed(at: mach_absolute_time()) }
+        if state == .muted { self.transition.negativeWasProcessed(at: self.hostTime()) }
     }
 }
 #endif

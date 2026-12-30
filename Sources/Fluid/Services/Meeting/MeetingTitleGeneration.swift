@@ -84,7 +84,7 @@ nonisolated enum MeetingTitleGeneration {
         } catch Failure.unavailable {
             return .unavailable
         } catch {
-            return .failed(String(describing: error).prefix { $0 != "(" }.description)
+            return .failed(MeetingSessionFailure.diagnosticCode(for: error))
         }
     }
 

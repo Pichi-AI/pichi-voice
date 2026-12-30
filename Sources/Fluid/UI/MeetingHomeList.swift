@@ -30,6 +30,7 @@ extension EditableTitleMenuAction {
 }
 
 struct MeetingHomeList: View {
+    @ObservedObject private var screenRecorder = MeetingScreenRecorder.shared
     let sessions: [MeetingSession]
     let historyErrorMessage: String?
     let actionErrorMessage: String?
@@ -114,6 +115,7 @@ struct MeetingHomeList: View {
         }
         // An older search would hide the meeting just recorded.
         .onChange(of: self.recordingsBegun) { _, _ in self.searchText = "" }
+        .onReceive(self.screenRecorder.savedRecording) { _ in self.searchText = "" }
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil && self.isEnabled },
             set: { if !$0 { self.renameSessionID = nil } }
@@ -149,6 +151,7 @@ struct MeetingHomeList: View {
             // Sits right above the list it searches.
             self.controlRow
                 .meetingTranscriptSearch(self.searchText, in: self.sessions, found: self.$transcriptSearch)
+            MeetingScreenResult()
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
                 FluidWarningLabel(actionErrorMessage)
             }
@@ -172,16 +175,20 @@ struct MeetingHomeList: View {
         FluidListHeader(
             searchText: self.$searchText,
             total: self.sessions.count,
-            itemName: "meeting",
-            itemsName: "meetings",
+            itemName: "recording",
+            itemsName: "recordings",
             searchLeads: true
         ) {
-            Button(action: self.actions.startRecording) {
-                Label("Start recording", systemImage: "record.circle")
+            if self.screenRecorder.phase.busy {
+                MeetingScreenStopButton(recorder: self.screenRecorder)
+            } else {
+                Button(action: self.actions.startRecording) {
+                    Label("Start recording", systemImage: "record.circle")
+                }
+                .fluidAction(.primary)
+                .disabled(!self.canStartRecording)
+                .keyboardShortcut("n", modifiers: .command)
             }
-            .fluidAction(.primary)
-            .disabled(!self.canStartRecording)
-            .keyboardShortcut("n", modifiers: .command)
         }
         // Pichi: the search field takes dictated text.
         .background(DictationTextTarget())
@@ -196,18 +203,18 @@ struct MeetingHomeList: View {
                 description: Text(historyErrorMessage)
             )
         } else if self.isLoading, self.sessions.isEmpty {
-            ProgressView("Loading meetings…")
+            ProgressView("Loading recordings…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if self.filteredSessions.isEmpty, self.isSearchingTranscripts {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if self.filteredSessions.isEmpty {
             ContentUnavailableView(
-                self.searchText.isEmpty ? AppLocalization.text("No meetings yet") : AppLocalization.text("No matching meetings"),
+                self.searchText.isEmpty ? AppLocalization.text("No recordings yet") : AppLocalization.text("No matching recordings"),
                 systemImage: self.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
                 description: Text(
                     self.searchText.isEmpty
-                        ? AppLocalization.text("Completed meetings will appear here.")
+                        ? AppLocalization.text("Your recordings will appear here.")
                         : AppLocalization.text("Try different words, or a title, app, or speaker.")
                 )
             )
@@ -273,7 +280,7 @@ struct MeetingHomeList: View {
     }
 
     private func autoGenerateTitleAction(for session: MeetingSession) -> EditableTitleMenuAction? {
-        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed else { return nil }
+        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed, session.isScreenRecording != true else { return nil }
         return .autoGenerateTitle(
             isGenerating: self.titlesBeingGenerated.contains(session.id),
             isEnabled: self.isQuiescent
@@ -291,6 +298,17 @@ struct MeetingHomeList: View {
             autoGenerateTitle.button
         }
         Divider()
+        if session.isScreenRecording != true {
+            self.meetingActions(for: session)
+        }
+        Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
+            self.actions.requestDeletion(session.id)
+        }
+        .disabled(!self.isMutationEnabled(session.id))
+    }
+
+    @ViewBuilder
+    private func meetingActions(for session: MeetingSession) -> some View {
         if session.offersTranscriptionRetry {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
                 self.actions.retry(session.id)
@@ -326,10 +344,6 @@ struct MeetingHomeList: View {
         Divider()
         Button("Integrations…", systemImage: "link", action: self.actions.openIntegrations)
         Divider()
-        Button("Delete Meeting…", systemImage: "trash", role: .destructive) {
-            self.actions.requestDeletion(session.id)
-        }
-        .disabled(!self.isMutationEnabled(session.id))
     }
 }
 
@@ -495,7 +509,8 @@ private struct MeetingHomeRow: View {
     }
 
     private var sourceName: String {
-        self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
+        if self.session.isScreenRecording == true { return AppLocalization.text("Screen recording") }
+        return self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
     }
 
     private var statusText: String {
@@ -513,7 +528,7 @@ private struct MeetingHomeRow: View {
         switch self.session.state {
         case .interrupted: "exclamationmark.triangle"
         case .failed: "xmark.circle"
-        default: "doc.text"
+        default: self.session.isScreenRecording == true ? "film" : "doc.text"
         }
     }
 }

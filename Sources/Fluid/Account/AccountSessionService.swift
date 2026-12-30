@@ -901,11 +901,36 @@ extension AccountSessionService {
     /// The publication service remains the single owner of transfer/retry/outbox work.
     func performAuthorizedLegacyRequest(for expected: AccountContext, request: URLRequest,
         responseFailure: (@Sendable (Int, String?) -> (any Error)?)? = nil) async throws -> LegacyAccountHTTPResponse {
-        guard let legacyTransport, let configuration = legacyConfiguration, isCurrent(expected),
-              let workspace = expected.workspaceID, let organization = expected.organizationID else { throw AccountError.staleOperation }
-        guard Self.isLegacyPublicationRequest(request, origin: configuration.apiBaseURL) else {
+        guard let configuration = legacyConfiguration,
+              Self.isLegacyPublicationRequest(request, origin: configuration.apiBaseURL) else {
             throw AccountError.invalidConfiguration
         }
+        return try await withValidatedWorkspace(for: expected, responseFailure: responseFailure) { transport in
+            try await transport.perform(request)
+        }
+    }
+
+    /// A share uses the existing authenticated web session. Feature/recipient refusal
+    /// applies to this action only. Loss of identity or workspace still closes admission.
+    func performRecordingShare(_ operation: RecordingShareRequest, for expected: AccountContext,
+                               beforeSending: @MainActor () async throws -> Void = {}) async throws -> LegacyAccountHTTPResponse {
+        guard expected.identity.isLegacySession, let owner = Int(expected.identity.internalUserID),
+              let workspace = expected.workspaceID.flatMap(Int.init) else { throw AccountError.staleOperation }
+        return try await withValidatedWorkspace(for: expected, sharing: true) { transport in
+            try await beforeSending()
+            try Task.checkCancellation()
+            guard self.isCurrent(expected) else { throw AccountError.staleOperation }
+            return try await transport.share(operation, owner: owner, workspace: workspace)
+        }
+    }
+
+    private func withValidatedWorkspace(
+        for expected: AccountContext, sharing: Bool = false,
+        responseFailure: (@Sendable (Int, String?) -> (any Error)?)? = nil,
+        send: (any LegacyAccountTransporting) async throws -> LegacyAccountHTTPResponse
+    ) async throws -> LegacyAccountHTTPResponse {
+        guard let legacyTransport, let configuration = legacyConfiguration, isCurrent(expected),
+              let workspace = expected.workspaceID, let organization = expected.organizationID else { throw AccountError.staleOperation }
         do {
             // While the session waits for server validation (offline restore, earlier
             // connectivity failure) the request re-reads every permission, so ending
@@ -920,14 +945,14 @@ extension AccountSessionService {
             if fullRead { isAwaitingLegacyServerValidation = false }
             try await persistLegacySession(snapshot: snapshot, context: expected, unlessStored: true)
             guard isCurrent(expected) else { throw AccountError.staleOperation }
-            let response = try await legacyTransport.perform(request)
+            let response = try await send(legacyTransport)
             // The caller may retain safe failure metadata from its already admitted
             // request before a racing validation closes current-owner admission.
             // Success data still requires all ordinary checks below.
             if let failure = responseFailure?(response.status, response.retryAfter) { throw failure }
             try Task.checkCancellation()
             guard isCurrent(expected) else { throw AccountError.staleOperation }
-            if response.status == 401 || response.status == 403 {
+            if response.status == 401 || (!sharing && response.status == 403) {
                 await invalidateLegacyRestoration(for: expected,
                     failure: response.status == 403 ? .permissionDenied : .reauthenticationRequired)
             }

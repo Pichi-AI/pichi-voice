@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pichi Voice · Kontur toolbar checks</title>
+<style>
+  body { color-scheme: light dark; font: 16px/1.5 system-ui; margin: 2rem; }
+  main { max-width: 52rem; margin: auto; }
+  button { padding: .5rem; }
+  conference-toolbar { display: block; }
+  .toolbar-buttons { display: flex; gap: .75rem; }
+  .roster { height: 1px; overflow: hidden; }
+  [data-pass="false"] { color: #d3493c; }
+</style>
+<main>
+  <h1>Kontur Talk microphone checks</h1>
+  <p>Synthetic controls only. No meeting, microphone, camera or extension access is needed.</p>
+  <!-- Model the observed nesting. A real browser supplies layout, selectors and visibility. -->
+  <conference-toolbar>
+    <div class="toolbar-buttons _center">
+      <conference-device-button class="button">
+        <conference-toolbar-button>
+          <div class="wrapper _with-toggler _grayed">
+            <div class="main-button"><button aria-label="Turn on microphone" id="mic">Microphone</button></div>
+            <button aria-label="Audio settings">Settings</button>
+          </div>
+        </conference-toolbar-button>
+      </conference-device-button>
+      <conference-toolbar-button class="button">
+        <div class="wrapper _negative">
+          <div class="main-button"><button aria-label="Leave meeting" id="exit">Leave</button></div>
+        </div>
+      </conference-toolbar-button>
+    </div>
+  </conference-toolbar>
+  <aside class="roster" aria-label="Participants"></aside>
+  <output id="result">Running</output>
+  <ol id="checks"></ol>
+</main>
+<script src="../../../../tools/meeting-browser/sensors.js"></script>
+<script>
+  'use strict';
+  const panel = document.querySelector('conference-toolbar');
+  const bar = panel.querySelector('.toolbar-buttons');
+  const mic = document.getElementById('mic');
+  const leave = document.getElementById('exit');
+  const roster = document.querySelector('.roster');
+  const result = document.getElementById('result');
+  const inspect = () => PichiMeetingSensors.inspect(document, 'kontur-talk');
+  let passed = 0, total = 0;
+  function check(name, expected) {
+    const sample = inspect();
+    const actual = sample.phase === 'connected' ? sample.mute : sample.phase;
+    const row = document.createElement('li');
+    row.dataset.pass = String(actual === expected);
+    row.textContent = name + ' · ' + actual + (actual === expected ? '' : ' (expected ' + expected + ')');
+    document.getElementById('checks').append(row);
+    if (actual === expected) passed++;
+    total++;
+  }
+  function measure() {
+    const timings = [];
+    for (let i = 0; i < 50; i++) {
+      mic.setAttribute('aria-label', i % 2 ? 'Turn on microphone' : 'Turn off microphone');
+      const start = performance.now();
+      const sample = inspect();
+      timings.push(performance.now() - start);
+      if (sample.mute !== (i % 2 ? 'muted' : 'unmuted')) throw new Error('Unexpected microphone transition');
+    }
+    return timings.sort((a, b) => a - b)[47].toFixed(2);
+  }
+  try {
+    check('English toolbar', 'muted');
+    const small = measure();
+    for (let i = 0; i < 120; i++) {
+      const button = document.createElement('button');
+      button.setAttribute('aria-label', 'Turn off microphone');
+      roster.append(button);
+    }
+    check('Ignore participant controls', 'muted');
+    const dense = measure();
+    mic.setAttribute('aria-label', 'Выключить микрофон');
+    leave.setAttribute('aria-label', 'Покинуть комнату');
+    check('Russian toolbar', 'unmuted');
+    mic.setAttribute('title', 'Включить микрофон');
+    check('Conflicting labels', 'unknown');
+    mic.removeAttribute('title');
+    const duplicate = mic.closest('conference-device-button').cloneNode(true);
+    bar.append(duplicate);
+    check('Two local controls', 'unknown');
+    duplicate.remove();
+    for (const style of ['opacity:0', 'display:none', 'visibility:hidden']) {
+      bar.style.cssText = style;
+      check('Invisible controls ' + style, 'unknown');
+    }
+    bar.style.cssText = '';
+    check('Restored toolbar', 'unmuted');
+    mic.disabled = true;
+    check('Unavailable microphone', 'unknown');
+    mic.disabled = false;
+    bar.classList.remove('_center');
+    check('Wrong toolbar section', 'unknown');
+    bar.classList.add('_center');
+    const join = document.createElement('button');
+    join.setAttribute('aria-label', 'Join meeting');
+    panel.after(join);
+    check('Lobby overlaps the call', 'unknown');
+    join.remove();
+    leave.remove();
+    check('Device settings only', 'unknown');
+    result.textContent = passed + '/' + total + ' passed · 50 reads per size · p95 per read, ms · small '
+      + small + ' · 120 participant controls ' + dense;
+    document.body.dataset.result = passed === total ? 'passed' : 'failed';
+  } catch (error) {
+    result.textContent = 'Failed · ' + error.message;
+    document.body.dataset.result = 'failed';
+  }
+</script>
+</html>

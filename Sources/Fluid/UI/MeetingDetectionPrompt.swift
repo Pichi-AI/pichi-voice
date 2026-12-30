@@ -672,17 +672,26 @@ private struct MeetingDetectionPromptContent: View {
     @ObservedObject private var settings = SettingsStore.shared
     @State private var match: (request: InviteRequest, invite: MeetingInviteSummary)?
     @State private var calendarRevision = 0
+    @ObservedObject private var calendars = MeetingCalendarConnection.shared
 
     private struct InviteRequest: Equatable {
         let episodeID: UUID
+        let sources: Int
+        let apple: Bool
         let excluded: Set<String>
         let revision: Int
     }
 
     private var inviteRequest: InviteRequest? {
-        guard self.settings.fluidMeetEnabled, self.settings.meetingCalendarEnabled,
+        guard self.settings.fluidMeetEnabled, self.calendars.isConnected,
               let request = self.controller.request, request.cta == .record, request.calendarCall != nil else { return nil }
-        return InviteRequest(episodeID: request.episodeID, excluded: self.settings.meetingCalendarDisabledIDs, revision: self.calendarRevision)
+        return InviteRequest(
+            episodeID: request.episodeID,
+            sources: self.calendars.revision,
+            apple: self.calendars.appleConnected,
+            excluded: self.settings.meetingCalendarDisabledIDs,
+            revision: self.calendarRevision
+        )
     }
 
     private var invite: MeetingInviteSummary? {
@@ -696,11 +705,12 @@ private struct MeetingDetectionPromptContent: View {
             return
         }
         let now = Date()
-        let invite = await Task.detached(priority: .utility) {
-            let provider = EventKitMeetingCalendarProvider()
-            let events = provider.events(from: now, to: now.addingTimeInterval(MeetingCalendarEventMatcher.earlyStart), excludingCalendarIDs: key.excluded, forPrompt: true)
-            return request.matchingInvite(in: events, at: now)
-        }.value
+        let events = await self.calendars.invitations(
+            from: now,
+            to: now.addingTimeInterval(MeetingCalendarEventMatcher.earlyStart),
+            forPrompt: true
+        )
+        let invite = request.matchingInvite(in: events, at: now)
         guard !Task.isCancelled, self.inviteRequest == key else { return }
         self.match = invite.map { (key, $0) }
     }

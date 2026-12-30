@@ -83,7 +83,8 @@ struct MeetingAudioTrack {
 '''
     session = declaration(models, "nonisolated struct MeetingSession:")
     swift = swift.replace("SESSION_SCOPE", declaration(session, "var effectiveApplicationAudioScope:"))
-    for marker in ["nonisolated enum MeetingLanguageCode", "nonisolated enum MeetingAudioStorageMode:", "nonisolated enum MeetingSpeakerProcessingMode:", "nonisolated enum MeetingApplicationAudioScope:", "nonisolated enum MeetingApplicationAudioSource:", "nonisolated enum MeetingCaptureMode:", "nonisolated enum MeetingMicrophoneRole:", "nonisolated struct MeetingMicrophoneIdentity:", "nonisolated struct MeetingApplicationIdentity:", "nonisolated struct MeetingRecordingDefaults:", "nonisolated struct MeetingPlatformProfile:", "nonisolated struct MeetingCaptureConfiguration:", "nonisolated enum MeetingModelValidationError:", "nonisolated enum MeetingCaptureScope:", "nonisolated enum MeetingAudioTrackKind:"]:
+    for marker in ["nonisolated struct MeetingVideoWindow:", "extension MeetingVideoWindow: Codable",
+                   "nonisolated enum MeetingLanguageCode", "nonisolated enum MeetingAudioStorageMode:", "nonisolated enum MeetingSpeakerProcessingMode:", "nonisolated enum MeetingApplicationAudioScope:", "nonisolated enum MeetingApplicationAudioSource:", "nonisolated enum MeetingCaptureMode:", "nonisolated enum MeetingMicrophoneRole:", "nonisolated struct MeetingMicrophoneIdentity:", "nonisolated struct MeetingApplicationIdentity:", "nonisolated struct MeetingRecordingDefaults:", "nonisolated struct MeetingPlatformProfile:", "nonisolated struct MeetingCaptureConfiguration:", "nonisolated enum MeetingModelValidationError:", "nonisolated enum MeetingCaptureScope:", "nonisolated enum MeetingAudioTrackKind:"]:
         swift += declaration(models, marker) + "\n"
     swift += (ROOT / "Sources/Fluid/Localization/AppLocalization.swift").read_text() + "\n"
     recovery = (ROOT / "Sources/Fluid/Services/Meeting/MeetingScreenCaptureRecoveryPolicy.swift").read_text()
@@ -101,6 +102,7 @@ struct MeetingAudioTrack {
     swift += "extension ReplayHarness {\n" + declaration(page, "private func recordAgainConfiguration(").replace("private func", "mutating func") + "\n" + declaration(page, "private func resolvedMicrophone(").replace("private ", "") + "\n}\n"
     swift += "enum Runtime {\n" + declaration(engine, "private struct BuiltStream").replace("private ", "") + "\n"
     swift += declaration(engine, "private static func buildStream(").replace("private ", "") + "\n"
+    swift += declaration(engine, "nonisolated static func audioTracks(").replace("MeetingTimebaseMetadata", "Int") + "\n"
     swift += declaration(engine, "private nonisolated static func makeTracks(").replace("private ", "") + "\n"
     swift += "static func selectWindow(for app: SCRunningApplication, in content: SCShareableContent, preferredWindowID: UInt32?) -> SCWindow? { nil }\n}\n"
     swift += '''
@@ -130,6 +132,9 @@ struct MeetingAudioTrack {
         check(replay.recordAgainConfiguration(from: saved) == nil && replay.actionErrorMessage == "microphone unavailable", "Automatic still requires the chosen microphone")
         let all = MeetingCaptureConfiguration(mode: .systemAudio, title: "Meeting", applicationAudioScope: .systemAudio, microphone: mic)
         try all.validate()
+        let noInput = Runtime.audioTracks(timebase: 0, audioSource: .systemAudio, microphone: nil)
+        check(noInput.count == 1 && noInput[0].kind == .applicationAudio, "No microphone track when the microphone is off")
+        check(Runtime.audioTracks(timebase: 0, audioSource: nil, microphone: nil).isEmpty, "Silent screen capture opens no tracks")
         let tracks = Runtime.makeTracks(session: MeetingSession(), configuration: all)
         check(Set(tracks.map(\\.kind)) == [.applicationAudio, .microphone], "System capture always has two tracks")
         check(tracks.first?.sourceIdentifier == "system-audio", "System audio is not attributed to an arbitrary app")

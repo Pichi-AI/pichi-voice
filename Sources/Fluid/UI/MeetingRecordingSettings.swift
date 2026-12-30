@@ -91,7 +91,7 @@ struct MeetingRecordingSettings: View {
     private var hasSetupChanges: Bool {
         guard self.microphoneEdit == nil else { return true }
         var opened = self.openedDraft
-        opened.selectedMicrophoneID = self.draft.selectedMicrophoneID
+        opened.adoptMicrophone(of: self.draft)
         if !self.draft.applicationSelectionWasEdited { opened.selectedApplicationID = self.draft.selectedApplicationID }
         return self.draft != opened
     }
@@ -438,7 +438,7 @@ struct MeetingRecordingSettings: View {
             get: { self.selectedMicrophone?.id },
             set: { id in
                 self.microphoneEdit = id == self.openedDraft.selectedMicrophoneID ? nil : MicrophoneEdit(selectedID: id)
-                self.draft.selectedMicrophoneID = id
+                self.draft.chooseMicrophone(self.microphones.first { $0.id == id }?.identity)
             }
         )
     }
@@ -497,11 +497,15 @@ struct MeetingRecordingSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            MeetingSettingsGroup(title: "Window video") {
+                MeetingVideoStorageSettings()
+            }
+
             MeetingSettingsGroup(title: "Your preferences") {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(
-                        title: "Keep recordings",
-                        detail: "Includes past meetings. Transcripts are always kept."
+                        title: "Keep audio",
+                        detail: "Includes past meetings. Video and transcripts are kept separately."
                     ) {
                         Menu {
                             Picker("Keep audio", selection: self.$retentionPolicy) {
@@ -538,6 +542,19 @@ struct MeetingRecordingSettings: View {
                             .fluidSettingsSwitch()
                             .accessibilityLabel("Sync microphone with call")
                             .accessibilityIdentifier("meeting.settings.follow-call-microphone")
+                    }
+
+                    if self.draft.followCallMicrophone {
+                        FluidHairline()
+                        MeetingAdaptiveSetupRow(
+                            title: "Use names from call tiles",
+                            detail: "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript.",
+                            trailingSwitch: true
+                        ) {
+                            Toggle("Use names from call tiles", isOn: self.$draft.useCallSpeakerNames)
+                                .fluidSettingsSwitch()
+                                .accessibilityIdentifier("meeting.settings.call-speaker-names")
+                        }
                     }
 
                     if self.draft.autoDetectEnabled {
@@ -598,7 +615,10 @@ struct MeetingRecordingSettings: View {
     }
 
     private var integrationSettings: some View {
-        MeetingCalendarSettings()
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            MeetingBrowserSettings()
+            MeetingCalendarSettings()
+        }
     }
 
     @ViewBuilder
@@ -626,7 +646,7 @@ struct MeetingRecordingSettings: View {
     }
 }
 
-private struct MeetingAdaptiveSetupRow<Content: View>: View {
+struct MeetingAdaptiveSetupRow<Content: View>: View {
     let title: String
     var detail: String?
     let trailingSwitch: Bool
