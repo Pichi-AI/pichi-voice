@@ -394,7 +394,8 @@ struct MeetingCapturePCMTransportTests {
             var offset: Int64 = 0
             for frames in [8_000, 1, 1024, 4_800, 77] {
                 let buffer = pcm(frames: frames, sampleRate: target)
-                let values = buffer.floatChannelData![0]
+                defer { withExtendedLifetime(buffer) {} }
+                guard let values = buffer.floatChannelData?[0] else { throw MeetingCapturePCMError.invalidBuffer }
                 for frame in 0..<frames { values[frame] = Float(frame - 4) / Float(frames + 4) }
                 let expected = origin + CMTime(value: offset, timescale: scale)
                 // Harmless callback jitter must not change the continuous output timeline.
@@ -409,7 +410,9 @@ struct MeetingCapturePCMTransportTests {
                 values[0] = .nan
                 guard let copy = MeetingLiveSampleCopy.copy(sample) else { throw MeetingCapturePCMError.invalidBuffer }
                 defer { withExtendedLifetime(copy) {} }
-                let samples = copy.buffer.floatChannelData![0]
+                guard copy.buffer.frameLength == frames, let samples = copy.buffer.floatChannelData?[0] else {
+                    throw MeetingCapturePCMError.invalidBuffer
+                }
                 try require((0..<frames).allSatisfy { samples[$0] == Float($0 - 4) / Float(frames + 4) },
                             "same-rate PCM is exact and independent of the tap")
                 offset += Int64(frames)
