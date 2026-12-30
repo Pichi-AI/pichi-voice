@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import PichiCallObservation
 import XCTest
 
@@ -53,6 +54,20 @@ private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
     var reading: AudioProcessActivitySnapshot?
     var snapshots = 0
     var duringRead: (() -> Void)?
+    var waitForDrain = false
+    var recovery: (@MainActor () -> Void)?
+    var waitingForRecovery: (() -> Void)?
+    var requests = 0
+
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) {
+        if wake != nil { self.requests += 1 }
+        if self.waitForDrain {
+            self.recovery = wake
+            if wake != nil { self.waitingForRecovery?() }
+        } else {
+            wake?()
+        }
+    }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
         snapshots += 1
@@ -180,6 +195,61 @@ private final class DetectorHarness {
 
 @MainActor
 final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
+    private nonisolated final class HeldToolbar: MeetingCommunicationObservationReading, Sendable {
+        private let pending = OSAllocatedUnfairLock<MeetingCommunicationAXProbe.Completion?>(initialState: nil)
+        var waiting: Bool { self.pending.withLock { $0 != nil } }
+
+        func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                                completion: @escaping MeetingCommunicationAXProbe.Completion) {
+            XCTFail("A delayed toolbar cannot substitute another window")
+            completion(nil)
+        }
+
+        func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
+                     allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
+                     completion: @escaping MeetingCommunicationAXProbe.Completion) {
+            let admitted = self.pending.withLock {
+                if $0 != nil { return false }
+                $0 = completion
+                return true
+            }
+            if !admitted {
+                XCTFail("A second request cannot queue behind the first")
+                completion(nil)
+            }
+        }
+
+        func release() {
+            let completion = self.pending.withLock { stored in
+                defer { stored = nil }
+                return stored
+            }
+            completion?([])
+        }
+
+        func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?,
+                       documentVersion: MeetingAXDocumentVersion?) -> Bool { true }
+    }
+
+    func testAnUnresponsiveToolbarCannotHoldTheSchedulerOrReturnThePreviousCall() async {
+        let h = DetectorHarness()
+        h.browserReader.result = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij", callState: .inCall)
+        let probe = HeldToolbar()
+        let limit = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            probe.release()
+        }
+        defer { limit.cancel(); probe.release() }
+        let reader = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: probe, budget: .milliseconds(150))
+        let result = await reader.inputOwnerTab(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertTrue(probe.waiting)
+        XCTAssertNil(result)
+        let overlap = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertNil(overlap)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        probe.release()
+    }
+
     private nonisolated struct TabProbe: MeetingCommunicationObservationReading {
         let snapshots: [CommunicationObservationSnapshot]
         var unavailable = false
@@ -627,6 +697,123 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         """.utf8)
     }
 
+    func testUnconfirmedInputDoesNotStartAnotherTabReadOrDelayFreshConfirmation() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        h.advance(3)
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let resume = try XCTUnwrap(h.audioProcessActivity.recovery)
+        resume()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8, 8])
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testRecoveryRechecksTheCurrentRoomAndNeverReusesOldApproval() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        let first = UUID(), next = UUID()
+        source.receive(8, data: page(first, 1))
+        await h.detector.pollTick()
+        let retired = try XCTUnwrap(h.audioProcessActivity.recovery)
+        source.receive(8, data: page(first, 2, "ended"))
+        source.receive(8, data: page(next, 1))
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(h.audioProcessActivity.recovery)
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        var wakes = 0
+        h.detector.onDetectionWakeup = { wakes += 1 }
+        retired()
+        XCTAssertEqual(wakes, 0)
+        current()
+        XCTAssertEqual(wakes, 1)
+        XCTAssertTrue(h.prompts.isEmpty, "A free slot does not prove audio ownership")
+        h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, next)
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNil(h.audioProcessActivity.recovery)
+        XCTAssertNil(h.detector.resolvedTarget(for: try XCTUnwrap(h.prompts.first).episodeID))
+    }
+
+    func testDrainAloneTriggersExactlyOneManagedReadOfTheBackgroundRoom() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h, managed: true)
+        h.workspace.frontmostProcessID = 45
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        defer { service.detachDetection(h.detector) }
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        let pending = expectation(description: "The blocked input is waiting for a fresh sample")
+        h.audioProcessActivity.waitingForRecovery = { pending.fulfill() }
+        let shown = expectation(description: "A new read after drain confirms the current room")
+        h.detector.onPromptRequested = { [weak h] request in
+            h?.prompts.append(request)
+            shown.fulfill()
+        }
+        service.attachDetection(h.detector)
+        let session = UUID()
+        source.receive(8, data: page(session, 1))
+        await fulfillment(of: [pending], timeout: 2)
+        XCTAssertTrue(h.prompts.isEmpty)
+        let attempts = h.audioProcessActivity.snapshots
+        let resume = try XCTUnwrap(h.audioProcessActivity.recovery)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        resume()
+        // No tick, second page signal, focus change or synthetic audio edge.
+        await fulfillment(of: [shown], timeout: 2)
+        XCTAssertEqual(h.audioProcessActivity.snapshots, attempts + 1)
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, session)
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.prompts.first?.cta, .setup)
+        XCTAssertNil(h.detector.automaticTarget)
+        await service.shutdown()
+    }
+
+    func testRepeatedUnavailableReadsDoNotCreateARetryLoopOrSurviveStop() async throws {
+        let h = DetectorHarness()
+        _ = prepare(h)
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        for _ in 0..<25 { await h.detector.pollTick() }
+        XCTAssertEqual(h.audioProcessActivity.requests, 1)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        await h.detector.pollTick()
+        let retired = try XCTUnwrap(h.audioProcessActivity.recovery)
+        XCTAssertEqual(h.audioProcessActivity.requests, 2)
+        h.detector.stop()
+        XCTAssertNil(h.audioProcessActivity.recovery)
+        var late = 0
+        h.detector.onDetectionWakeup = { late += 1 }
+        retired()
+        XCTAssertEqual(late, 0)
+    }
+
     func testBackgroundPagePlusVerifiedInputOffersOnlySetupEvenAfterUnmute() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)
@@ -879,15 +1066,88 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         await h.detector.pollTick()
         XCTAssertTrue(h.prompts.isEmpty)
         XCTAssertNil(h.detector.automaticTarget)
-        source.receive(8, data: room.event(2, "unknown", phase: "unknown"))
+        // If the next AX lookup times out, a previously mismatched page
+        // still cannot borrow this browser's audio for an offer.
+        let conflictingRoom = h.browserReader.result
+        h.browserReader.result = nil
+        for sequence in 2...8 {
+            h.advance(2)
+            source.receive(8, data: room.event(sequence, "unmuted"))
+            await h.detector.pollTick()
+            XCTAssertTrue(h.prompts.isEmpty)
+            XCTAssertNil(h.detector.browserObservation(for: 8))
+            XCTAssertNil(h.detector.automaticTarget)
+        }
+        h.browserReader.result = conflictingRoom
+        source.receive(8, data: room.event(9, "unknown", phase: "unknown"))
         await h.detector.pollTick()
         let offered = try XCTUnwrap(h.prompts.first)
         XCTAssertTrue(h.detector.canStart(episodeID: offered.episodeID))
-        source.receive(8, data: room.event(3, "unmuted"))
+        source.receive(8, data: room.event(10, "unmuted"))
         XCTAssertFalse(h.detector.canStart(episodeID: offered.episodeID))
         await h.detector.pollTick()
         XCTAssertNil(h.detector.automaticTarget)
         XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testRoomConflictDoesNotAdoptAManualRecordingAfterTheWindowExpires() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/zyx-wvut-srq"
+        h.browserReader.result?.verifiedWindowID = 12
+        let room = BrowserMuteFixture()
+        source.receive(8, data: room.event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.browserReader.result = nil
+        for sequence in 2...6 {
+            h.advance(2)
+            source.receive(8, data: room.event(sequence, "unmuted"))
+            await h.detector.pollTick()
+        }
+        h.gate.isIdle = false
+        let session = recording(of: chrome)
+        AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+        source.receive(8, data: room.event(7, "unmuted"))
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.browserObservation(for: 8))
+        source.receive(8, data: room.event(8, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.pendingEndConfirmationSessionID)
+        XCTAssertEqual(h.nudges, 0)
+    }
+
+    func testVerifiedSameRoomClearsTheTemporaryConflictVeto() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let room = BrowserMuteFixture()
+        h.browserReader.result = call
+        h.browserReader.result?.path = "/zyx-wvut-srq"
+        h.browserReader.result?.verifiedWindowID = 12
+        source.receive(8, data: room.event(1, "unmuted"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.advance(2)
+        h.browserReader.result = call
+        h.browserReader.result?.verifiedWindowID = 12
+        source.receive(8, data: room.event(2, "unmuted"))
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(h.prompts.first)
+        XCTAssertEqual(current.cta, .record)
+        let verified = await h.detector.verifyStart(episodeID: current.episodeID)
+        XCTAssertTrue(verified)
     }
 
     func testV2OffersOnlySetupUntilTheVerifiedDocumentMatchesTheRoom() async throws {
@@ -1110,17 +1370,392 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
                     await h.detector.pollTick()
                 }
                 XCTAssertEqual(h.nudges, 0, "A silent page is not the end of a call")
-                // Then the call ends: Chrome lets go of the microphone.
+                // A muted tab can release the microphone while its heartbeat is suspended.
                 h.audioProcessActivity.reading = snapshot(chrome, input: false)
                 events.changed?()
                 await h.detector.pollTick()
-                XCTAssertEqual(h.nudges, 0, "A released microphone needs its grace period")
-                h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+                h.advance(120)
+                await h.detector.pollTick()
+                XCTAssertEqual(h.nudges, 0)
+                XCTAssertNil(h.detector.pendingEndConfirmationSessionID)
+                XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+                // The start offer has expired, but the recording remembers the actual page.
+                source.receive(8, data: page(id, 3, "ended", provider: "google-meet"))
+                await h.detector.pollTick()
+                h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
             }
             await h.detector.pollTick()
             XCTAssertEqual(h.nudges, 1, "endsByPage=\(endsByPage)")
             XCTAssertEqual(h.detector.pendingEndConfirmationSessionID, session.id)
         }
+    }
+
+    func testMutedMeetDoesNotEndManualRecordingWhenItsTabDisappears() async {
+        for scope in ["pid", "application", "system"] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.gate.isIdle = false
+            var session = recording(of: chrome)
+            if scope == "pid" {
+                session.capturedApplication?.capturesAllInstances = false
+                session.capturedApplication?.processID = 8
+            } else if scope == "system" {
+                session.capturedApplication = nil
+                session.applicationAudioScope = .systemAudio
+            }
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            let page = BrowserMuteFixture()
+            h.audioProcessActivity.reading = snapshot(chrome)
+            source.receive(8, data: page.event(1, "unmuted"))
+            await h.detector.pollTick()
+            source.receive(8, data: page.event(2, "muted"))
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            events.changed?()
+            await h.detector.pollTick()
+            source.receive(8, data: page.event(3, "unknown", phase: "unknown"))
+            h.browserReader.result = .init(host: "example.com", path: "/notes")
+            for seconds in [2.0, 11, 21, 31, 90] {
+                h.advance(seconds)
+                await h.detector.pollTick()
+                XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id), scope)
+            }
+            XCTAssertTrue(h.prompts.isEmpty)
+            XCTAssertNil(h.detector.automaticTarget)
+            XCTAssertEqual(h.nudges, 0, scope)
+
+            source.receive(8, data: page.event(4, "unknown", phase: "ended"))
+            await h.detector.pollTick()
+            h.advance(3)
+            await h.detector.pollTick()
+            XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id), scope)
+            XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: UUID()))
+            h.advance(31)
+            XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+            h.detector.stillRecordingNudgeDismissed(sessionID: session.id)
+            XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+            XCTAssertEqual(h.nudges, 1)
+        }
+    }
+
+    func testMeetReleaseCannotTransferEndWatchToAnotherRoomInTheSameBrowser() async {
+        for sameRoom in [false, true] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            let page = BrowserMuteFixture()
+            h.audioProcessActivity.reading = snapshot(chrome)
+            source.receive(8, data: page.event(1, "muted"))
+            await h.detector.pollTick()
+            let session = recording(of: chrome)
+            h.gate.isIdle = false
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            h.advance(11)
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            events.changed?()
+            await h.detector.pollTick()
+            h.advance(80)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0)
+            h.browserReader.result = call
+            if !sameRoom {
+                h.browserReader.result?.path = "/zyx-wvut-srq"
+                h.audioProcessActivity.reading = snapshot(chrome)
+                events.changed?()
+                await h.detector.pollTick()
+            }
+            // The first AX sighting of the original room may already be its exit screen.
+            h.browserReader.result?.callState = .ended
+            h.browserReader.result?.communicationCallState = .ended
+            h.advance(2)
+            await h.detector.pollTick()
+            h.advance(3)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.detector.canStopAfterEndConfirmation(sessionID: session.id), sameRoom)
+            XCTAssertEqual(h.nudges, sameRoom ? 1 : 0)
+        }
+    }
+
+    func testVerifiedMeetReloadCancelsCountdownAndNeedsItsOwnEnd() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        let first = BrowserMuteFixture(), replacement = BrowserMuteFixture()
+        h.browserReader.result = call
+        h.browserReader.result?.verifiedWindowID = 12
+        h.audioProcessActivity.reading = snapshot(chrome)
+        source.receive(8, data: first.event(1, "unmuted"))
+        await h.detector.pollTick()
+        let session = recording(of: chrome)
+        h.gate.isIdle = false
+        AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+        var withdrawals = 0
+        h.detector.onStillRecordingNudgeWithdrawn = { withdrawals += 1 }
+        h.browserReader.result = nil
+        h.audioProcessActivity.reading = snapshot(chrome, input: false)
+        events.changed?()
+        await h.detector.pollTick()
+        h.advance(90)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.nudges, 0)
+        source.receive(8, data: first.event(2, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        source.receive(8, data: replacement.event(1, "muted"))
+        XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        XCTAssertEqual(withdrawals, 1)
+        h.advance(35)
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        source.receive(8, data: replacement.event(2, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        XCTAssertEqual(h.nudges, 2)
+    }
+
+    func testReplacementWithoutAWindowCannotRearmThePriorPagesCountdownOrTransferIt() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        let first = BrowserMuteFixture(), replacement = BrowserMuteFixture()
+        h.audioProcessActivity.reading = snapshot(chrome)
+        source.receive(8, data: first.event(1, "muted"))
+        await h.detector.pollTick()
+        let session = recording(of: chrome)
+        h.gate.isIdle = false
+        AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+        source.receive(8, data: first.event(2, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        source.receive(8, data: replacement.event(1, "muted"))
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        // The original post-call signal is still in the cache. It must be spent.
+        source.receive(8, data: replacement.event(2, "unknown", phase: "ended"))
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        XCTAssertEqual(h.nudges, 1)
+    }
+
+    func testChromeUsesAudioFallbackOnlyWithoutKnownMeetOrCompetingPages() async {
+        for kind in ["noPage", "meet", "competing"] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            var session = recording(of: chrome)
+            session.capturedApplication?.capturesAllInstances = false
+            session.capturedApplication?.processID = 8
+            h.gate.isIdle = false
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            h.audioProcessActivity.reading = snapshot(chrome)
+            if kind == "meet" { h.browserReader.result = call }
+            if kind == "competing" {
+                source.receive(8, data: BrowserMuteFixture().event(1, "muted"))
+                source.receive(8, data: BrowserMuteFixture().event(1, "muted"))
+            }
+            events.changed?()
+            await h.detector.pollTick()
+            h.browserReader.result = nil
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            events.changed?()
+            await h.detector.pollTick()
+            h.advance(90)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.detector.canStopAfterEndConfirmation(sessionID: session.id), kind == "noPage", kind)
+            XCTAssertEqual(h.nudges, kind == "noPage" ? 1 : 0, kind)
+        }
+    }
+
+    func testManualStartAlreadyMutedRequiresTheOriginalMeetBeforeAnyInput() async {
+        for path in ["page", "matchingWindow", "otherWindow", "replacement", "competing", "conflictAtStart"] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.gate.isIdle = false
+            var session = recording(of: chrome)
+            session.capturedApplication?.capturesAllInstances = false
+            session.capturedApplication?.processID = 8
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            let original = BrowserMuteFixture(), other = BrowserMuteFixture()
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            source.receive(8, data: original.event(1, "muted"))
+            if path == "competing" { source.receive(8, data: other.event(1, "muted")) }
+            var foreign = call
+            foreign.path = "/zyx-wvut-srq"
+            if path == "conflictAtStart" { h.browserReader.result = foreign }
+            await h.detector.pollTick()
+            XCTAssertNil(h.detector.browserObservation(for: 8))
+            h.advance(MeetingBrowserSignals.lifetime + 1)
+            if path == "page" {
+                source.receive(8, data: original.event(2, "unknown", phase: "ended"))
+            } else if path == "replacement" {
+                h.audioProcessActivity.reading = snapshot(chrome)
+                source.receive(8, data: other.event(1, "muted"))
+                await h.detector.pollTick()
+                source.receive(8, data: other.event(2, "unknown", phase: "ended"))
+            } else {
+                h.browserReader.result = path == "matchingWindow" ? call : foreign
+                await h.detector.pollTick()
+                h.advance(2)
+                h.browserReader.result?.callState = .ended
+                h.browserReader.result?.communicationCallState = .ended
+            }
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0, path)
+            h.advance(3)
+            await h.detector.pollTick()
+            let shouldAsk = path == "page" || path == "matchingWindow"
+            XCTAssertEqual(h.nudges, shouldAsk ? 1 : 0, path)
+            XCTAssertEqual(h.detector.canStopAfterEndConfirmation(sessionID: session.id), shouldAsk, path)
+            XCTAssertTrue(h.prompts.isEmpty)
+            XCTAssertNil(h.detector.automaticTarget)
+        }
+    }
+
+    func testPendingManualWatchCannotBorrowAnUnrelatedCallAfterAMutedPageExpires() async {
+        for scope in ["application", "system", "systemMode"] {
+            for scenario in ["otherRoom", "otherPage", "competing", "noInput", "samePage", "matched", "noPage", "lobby"] {
+                let h = DetectorHarness()
+                let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+                h.browserReader.signalSource = source
+                let events = prepare(h)
+                defer { h.detector.stop() }
+                h.gate.isIdle = false
+                var session = recording(of: chrome)
+                if scope != "application" {
+                    session.capturedApplication = nil
+                    session.applicationAudioScope = .systemAudio
+                    if scope == "systemMode" { session.mode = .systemAudio }
+                }
+                let detail = "\(scope) \(scenario)"
+                let first = BrowserMuteFixture(), next = BrowserMuteFixture()
+                h.audioProcessActivity.reading = snapshot(chrome, input: false)
+                // Cover both a tab that predates Record and an event arriving before the first audio poll.
+                if scope != "application", scenario != "noPage", scenario != "lobby" {
+                    source.receive(8, data: first.event(1, "muted"))
+                }
+                if scenario == "competing" { source.receive(9, data: next.event(1, "muted")) }
+                AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+                if scenario == "lobby" {
+                    source.receive(8, data: first.event(1, "unknown", phase: "lobby"))
+                } else if scope == "application", scenario != "noPage" {
+                    source.receive(8, data: first.event(1, "muted"))
+                }
+                await h.detector.pollTick()
+                XCTAssertNil(h.detector.browserObservation(for: 8), detail)
+                h.advance(MeetingBrowserSignals.lifetime + 1)
+                AppServices.synchronizeMeetingEndWatch(state: .recordingDegraded(session.id), session: session, detector: h.detector)
+                h.audioProcessActivity.reading = snapshot(chrome, input: scenario != "noInput")
+                events.changed?()
+                if ["samePage", "otherPage", "noInput"].contains(scenario) {
+                    let page = scenario == "otherPage" ? next : first
+                    source.receive(8, data: page.event(2, "muted"))
+                    await h.detector.pollTick()
+                    source.receive(8, data: page.event(3, "unknown", phase: "ended"))
+                } else {
+                    h.browserReader.result = call
+                    if scenario != "matched" { h.browserReader.result?.path = "/zyx-wvut-srq" }
+                    await h.detector.pollTick()
+                    h.advance(2)
+                    h.browserReader.result?.callState = .ended
+                    h.browserReader.result?.communicationCallState = .ended
+                }
+                await h.detector.pollTick()
+                h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+                await h.detector.pollTick()
+                let shouldAsk = ["samePage", "matched", "noPage", "lobby"].contains(scenario)
+                XCTAssertEqual(h.nudges, shouldAsk ? 1 : 0, detail)
+                XCTAssertEqual(h.detector.canStopAfterEndConfirmation(sessionID: session.id), shouldAsk, detail)
+                XCTAssertTrue(h.prompts.isEmpty, detail)
+                XCTAssertNil(h.detector.automaticTarget, detail)
+            }
+        }
+    }
+
+    func testWaitingBeforeDetectorStartupRemembersAnExistingPageAndResetsAtStop() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        let events = prepare(h, managed: true)
+        h.gate.isIdle = false
+        source.start {}
+        source.receive(9, data: BrowserMuteFixture().event(1, "muted"))
+        let first = recording(of: chrome)
+        AppServices.synchronizeMeetingEndWatch(state: .recording(first.id), session: first, detector: h.detector)
+        h.detector.onDetectionWakeup = {}
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        h.advance(MeetingBrowserSignals.lifetime + 1)
+        // Same room address but a different Chrome process. Even a late source
+        // selection must not give it ownership of the first recording's end.
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        h.detector.recordingStarted(sessionID: first.id, application: .init(bundleIdentifier: chrome, processID: 8, displayName: "Chrome"))
+        h.advance(2)
+        h.browserReader.result?.callState = .ended
+        h.browserReader.result?.communicationCallState = .ended
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStopAfterEndConfirmation(sessionID: first.id))
+        XCTAssertEqual(h.nudges, 0)
+        h.detector.recordingStopped()
+        let second = recording(of: chrome)
+        AppServices.synchronizeMeetingEndWatch(state: .recording(second.id), session: second, detector: h.detector)
+        h.browserReader.result = call
+        h.advance(2)
+        await h.detector.pollTick()
+        h.browserReader.result?.callState = .ended
+        h.browserReader.result?.communicationCallState = .ended
+        h.advance(2)
+        await h.detector.pollTick()
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: second.id))
+        XCTAssertEqual(h.nudges, 1)
+    }
+
+    func testChromeProcessExitStillAsksAfterAPageOnlyCall() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        source.receive(8, data: BrowserMuteFixture().event(1, "muted"))
+        await h.detector.pollTick()
+        h.gate.isIdle = false
+        let session = recording(of: chrome)
+        AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+        h.detector.handleWorkspaceEvent(.init(kind: .terminated, bundleIdentifier: chrome, processID: 8), at: h.clock.now())
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 0)
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertTrue(h.detector.canStopAfterEndConfirmation(sessionID: session.id))
+        XCTAssertEqual(h.nudges, 1)
     }
 
     func testAmbiguousPagesAndOtherApplicationsDoNotAttachARecording() async {

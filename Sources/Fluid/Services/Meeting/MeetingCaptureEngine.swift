@@ -125,6 +125,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     switch status {
                     case .bound: eventHandler(.callMicrophoneObservationBound)
                     case .microphoneMuted: eventHandler(.callMicrophoneMuteSeen)
+                    case let .synchronizationChanged(confirmed): eventHandler(.callMicrophoneSynchronizationChanged(confirmed))
                     }
                 }
             )

@@ -25,11 +25,14 @@ nonisolated struct MeetingRenderedMicrophoneBinding: Sendable {
     let document: String?
     let acquiredAt: UInt64
     let initiallyMuted: Bool
+    let hasMicrophoneReading: Bool
 
     init(observation: MeetingCommunicationObservation, previous: MeetingMicrophoneMuteState) {
         self.windowID = observation.snapshot.windowID
         self.document = observation.snapshot.documentURL
         self.acquiredAt = observation.acquiredAtHostTime
+        self.hasMicrophoneReading = !observation.muteOnly && observation.evidence.callState == .inCall &&
+            observation.evidence.microphoneState != .indeterminate
         self.initiallyMuted = previous == .muted || observation.evidence.callState == .onHold || observation.evidence.microphoneState == .muted
     }
 }
@@ -37,6 +40,31 @@ nonisolated struct MeetingRenderedMicrophoneBinding: Sendable {
 nonisolated enum MeetingCallObservationStatus: Sendable {
     case bound
     case microphoneMuted
+    case synchronizationChanged(Bool)
+}
+
+/// Presentation only. The observer's existing tick ages a reading even if an AX
+/// request stalls. Neither the initial recording state nor a window ID is a reading.
+nonisolated struct MeetingCallMicrophoneConfirmation {
+    private var lastReading: UInt64?
+
+    mutating func confirm(at time: UInt64, report: MeetingMicrophoneMuteMonitor.StatusHandler) {
+        let first = self.lastReading == nil
+        self.lastReading = max(self.lastReading ?? time, time)
+        if first { report(.synchronizationChanged(true)) }
+    }
+
+    mutating func expire(at now: UInt64, report: MeetingMicrophoneMuteMonitor.StatusHandler) {
+        guard let lastReading, now >= lastReading,
+              MeetingMicrophoneMuteMonitor.elapsed(since: lastReading, until: now) >= MeetingBrowserSignals.lifetime else { return }
+        self.clear(report: report)
+    }
+
+    mutating func clear(report: MeetingMicrophoneMuteMonitor.StatusHandler) {
+        guard self.lastReading != nil else { return }
+        self.lastReading = nil
+        report(.synchronizationChanged(false))
+    }
 }
 
 /// Best-effort observation of the selected conference's actual microphone control. It never
@@ -55,6 +83,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     private let onStatus: StatusHandler
     private var reportedBinding: Bool
     private var reportedMute = false
+    private var confirmation = MeetingCallMicrophoneConfirmation()
     private let queue = DispatchQueue(label: "meeting.microphone-mute.monitor", qos: .utility)
     private let locator = MeetingMuteControlLocator()
     private var generation: UInt64 = 0
@@ -126,6 +155,9 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                     _ = self.transition.observe(.muted, at: binding.acquiredAt)
                     self.publishTransition(at: binding.acquiredAt)
                 }
+                if binding.hasMicrophoneReading {
+                    self.confirmation.confirm(at: binding.acquiredAt, report: self.onStatus)
+                }
             } else {
                 self.publish(.unmuted, at: mach_absolute_time())
             }
@@ -158,7 +190,9 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     }
 
     private func poll() {
-        guard self.running, self.platform != nil, AXIsProcessTrusted() else { return }
+        guard self.running else { return }
+        self.confirmation.expire(at: mach_absolute_time(), report: self.onStatus)
+        guard self.platform != nil, AXIsProcessTrusted() else { return }
         let began = mach_absolute_time()
         if self.transition.temporaryUnmute, let pid = self.application?.processID,
            (NSWorkspace.shared.frontmostApplication?.processIdentifier != pid
@@ -176,7 +210,10 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                     corroboratedUnmute: snapshot.state == .unmuted) || changed
                 if changed { self.publishTransition(at: began) }
                 // The local tile supplies an explicit rendered state without capturing an icon.
-                if snapshot.state != nil || snapshot.temporaryHUDVisible == true { return }
+                if snapshot.state != nil || snapshot.temporaryHUDVisible == true {
+                    self.confirmation.confirm(at: began, report: self.onStatus)
+                    return
+                }
             }
         }
         guard self.pending == nil else { return }
@@ -316,6 +353,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                 let state = MeetingMuteObservationPolicy.state(before: control.semanticState, after: fresh.semanticState, visual: visual)
                 self.reportMuteIfShown(state)
                 if self.transition.observe(state, at: began) { self.publishTransition(at: began) }
+                if state != nil { self.confirmation.confirm(at: began, report: self.onStatus) }
             }
         }
     }

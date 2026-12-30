@@ -151,11 +151,20 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         return found.map(MeetingBrowserEvidence.connected) ?? .absent
     }
 
-    func ended(_ key: String, pid: Int32) -> Bool {
+    func endRestriction() -> MeetingBrowserEndRestriction? {
         let now = self.now()
-        return self.entries.values.contains {
-            $0.pid == pid && $0.expires > now && $0.signal.key == key && $0.signal.phase == .ended
+        guard now >= self.saturatedUntil else { return .ambiguous }
+        var found: MeetingBrowserEndRestriction?
+        for entry in self.entries.values where entry.expires > now && entry.signal.phase == .connected {
+            guard found == nil else { return .ambiguous }
+            found = .page(pid: entry.pid, room: entry.signal.room)
         }
+        return found
+    }
+
+    func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool {
+        guard let entry = self.entries[room.session] else { return false }
+        return entry.pid == pid && entry.expires > self.now() && entry.signal.room == room && entry.signal.phase == .ended
     }
 
     /// Coalesce heartbeats and counter changes. Reconcile ownership when call

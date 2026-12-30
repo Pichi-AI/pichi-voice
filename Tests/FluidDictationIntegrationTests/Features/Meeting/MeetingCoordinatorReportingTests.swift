@@ -487,7 +487,13 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
                 XCTAssertEqual(owner.isWaitingForCallMicrophone, enabled && mode != .inRoom, "\(mode), sync=\(enabled)")
                 capture.emit(.callMicrophoneObservationBound)
                 await self.drainCaptureEvents()
+                XCTAssertEqual(owner.isWaitingForCallMicrophone, enabled && mode != .inRoom, "Binding alone cannot read the control")
+                capture.emit(.callMicrophoneSynchronizationChanged(true))
+                await self.drainCaptureEvents()
                 XCTAssertFalse(owner.isWaitingForCallMicrophone)
+                capture.emit(.callMicrophoneSynchronizationChanged(false))
+                await self.drainCaptureEvents()
+                XCTAssertEqual(owner.isWaitingForCallMicrophone, enabled && mode != .inRoom)
                 await owner.shutdownForTermination()
             }
         }
@@ -530,9 +536,27 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
             let waitingAgain = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
             XCTAssertTrue(waitingAgain)
             capture.emit(.callMicrophoneObservationBound)
+            await self.drainCaptureEvents()
+            XCTAssertNotNil(AccessibilityTree.element(warning, under: host.view))
+            XCTAssertTrue(owner.isWaitingForCallMicrophone)
+            capture.emit(.callMicrophoneSynchronizationChanged(true))
             let bound = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
             XCTAssertTrue(bound)
             XCTAssertFalse(owner.isWaitingForCallMicrophone)
+            capture.emit(.callMicrophoneSynchronizationChanged(false))
+            let lost = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
+            XCTAssertTrue(lost)
+            XCTAssertEqual(owner.microphoneMuteState, .unmuted)
+            capture.emit(.microphoneMuteStateChanged(.muted))
+            let callMuted = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
+            XCTAssertTrue(callMuted, "Do not claim the microphone is recording when the gate is closed")
+            capture.emit(.microphoneMuteStateChanged(.unmuted))
+            let reopened = await host.settle { AccessibilityTree.element(warning, under: host.view) != nil }
+            XCTAssertTrue(reopened, "Opening the gate is not proof of a usable observation")
+            capture.emit(.callMicrophoneSynchronizationChanged(true))
+            let recovered = await host.settle { AccessibilityTree.element(warning, under: host.view) == nil }
+            XCTAssertTrue(recovered)
+            XCTAssertEqual(capture.manualMuteRequests, [true])
             XCTAssertEqual(owner.microphoneMuteState, .unmuted)
             await owner.shutdownForTermination()
         }
@@ -578,12 +602,17 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         _ = try await coordinator.startRecording(configuration: self.makeOnlineCallConfiguration())
         XCTAssertTrue(coordinator.isWaitingForCallMicrophone)
         capture.emit(.callMicrophoneObservationBound)
+        capture.emit(.callMicrophoneSynchronizationChanged(true))
+        await self.drainCaptureEvents()
+        XCTAssertFalse(coordinator.isWaitingForCallMicrophone, "A readable microphone confirms live synchronization")
+        capture.emit(.callMicrophoneSynchronizationChanged(false))
         if callMuteSeen { capture.emit(.callMicrophoneMuteSeen) }
         capture.emit(.microphoneMuteStateChanged(.muted))
         capture.emit(.microphoneMuteStateChanged(.unmuted))
         capture.emit(.microphoneMuteStateChanged(.manuallyMuted))
         await self.drainCaptureEvents()
-        XCTAssertFalse(coordinator.isWaitingForCallMicrophone)
+        XCTAssertTrue(coordinator.isWaitingForCallMicrophone, "The report keeps the earlier binding even after live confirmation expires")
+        XCTAssertEqual(coordinator.microphoneMuteState, .manuallyMuted, "Losing confirmation never opens the microphone")
         XCTAssertEqual(reports, [], "Nothing is reported while recording")
 
         capture.stopError = NSError(domain: "MeetingProbe", code: 11)

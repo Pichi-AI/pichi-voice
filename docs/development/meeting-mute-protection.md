@@ -9,6 +9,15 @@ enables it here. Conference unmute and temporary PTT cannot clear a manual pause
 still respects a remembered conference mute. The indicator exposes the effective state, reason
 and local action through localized help and accessibility. A new recording resets local intent.
 
+The recording canvas warns when Pichi is recording a healthy microphone track and
+call mute synchronization is enabled but unconfirmed. Binding a window alone does
+not clear this warning. A readable microphone state in the bound call confirms
+it even when the state has not changed. Briefly hidden controls keep this
+confirmation for the existing ten-second browser heartbeat lifetime. The next
+observation tick after expiry restores the warning. A confirmed call end clears
+the indication immediately. These changes never grant or withdraw audio access.
+The recording report still records whether the observer ever bound to a call.
+
 ## Observation paths
 
 An unconfirmed tab can release only a mute that it applied to an open microphone.
@@ -43,6 +52,14 @@ The monitor remembers transitions instead of requiring constant visibility of an
 One `MeetingCallObservationService` schedules discovery and active mute observation and owns the passive PTT listener. Platform modules register contracts through `PichiCallObservation`; the [platform report](../research/communication-platforms-2026-11.md) separates observed client surfaces, provisional rules and disabled research profiles.
 
 Discovery is bounded and cached. Control geometry follows movement and resizing without fixed screen coordinates or user calibration. Zoom can use its rendered self-audio status even when its toolbar is hidden; a small owned HUD provides temporary-unmute evidence. The existing utility polling cadence remains bounded. Microphone icon fallback samples only a 48 by 48 crop, classified locally at 24 by 24. No OCR, image persistence, image upload or inference model is used. Chrome's native AX role is read through the bounded reader; full screen-reader mode is not enabled.
+
+## Chrome call end and recording
+
+Chrome can release its microphone during mute. Once the recording has observed a connected extension page, a Google Meet call in its window or conflicting pages, microphone release alone cannot start the automatic stop countdown. This also applies to a manual recording. A tab switch, removal, freeze or missing heartbeat is inconclusive. If no positive end arrives, use Stop in Pichi.
+
+The recording checks its own page identity even after the discovery prompt expires. A verified matching room can also report an exit through Accessibility. A new or competing connected page cancels a pending countdown. Sharing a browser process does not transfer the right to end the recording. The existing grace after the browser itself quits and the audio fallback for other browsers remain in effect.
+
+When recording all Chrome windows or system sound, a connected page seen before the first audio owner can only restrict a later match. It cannot arm the countdown on its own. The owner must subsequently match the original page or its independently verified room. Without a connected page, recording can still follow a call that starts later. If the initial pages conflict, stop the recording manually.
 
 ## Identifying speakers from call tiles on Mac
 

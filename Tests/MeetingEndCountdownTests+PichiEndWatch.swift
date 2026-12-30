@@ -3,6 +3,21 @@ import Foundation
 // Pichi check of the meeting end watch across a lock. It extends the probe type of
 // MeetingEndCountdownTests.swift, a parent file, and runs from the same runner.
 extension MeetingEndCountdownTests {
+    static func endWatchRecognizesOnlyTheKnownRoom() {
+        guard let session = UUID(uuidString: "00000000-0000-4000-8000-000000000001") else {
+            fatalError("Invalid fixture session")
+        }
+        let page = MeetingBrowserSignal.Room(
+            session: session,
+            provider: "google-meet",
+            tag: "e635ff8344451b00b392a97064723bf7b098f2426ef4f98d34912d5e0473fc9b"
+        )
+        self.check(page.matches(document: "https://meet.google.com/abc-defg-hij") == true, "The same room confirms the page")
+        self.check(page.matches(document: "https://meet.google.com/abc-defg-hik") == false, "A second room is different")
+        self.check(page.matches(document: "https://meet.google.com/") == nil, "The home page cannot identify a call")
+        self.check(page.matches(document: nil) == nil, "An unreadable tab cannot identify a call")
+    }
+
     static func endWatchReturnsAfterLockAndUnlock() {
         let h = DetectorHarness()
         h.detector.sessionInfo = { [:] }

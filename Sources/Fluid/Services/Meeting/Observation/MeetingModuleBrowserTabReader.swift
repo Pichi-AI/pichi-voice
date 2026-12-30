@@ -9,17 +9,86 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
     let signalSource: (any MeetingBrowserSignalListening)? = MeetingBrowserSignals.shared
     private let legacy: any BrowserTabReading
     private let probe: any MeetingCommunicationObservationReading
+    private let budget: Duration
+    private var inFlight: [Int32: Request] = [:]
 
-    init(legacy: (any BrowserTabReading)? = nil, probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared) {
-        self.legacy = legacy ?? AXBrowserTabReader()
+    init(
+        legacy: (any BrowserTabReading)? = nil,
+        probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
+        budget: Duration = .milliseconds(320)
+    ) {
+        self.legacy = legacy ?? AXBrowserTabReader(independentProcesses: true)
         self.probe = probe
+        self.budget = budget
     }
+
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
-        await read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: false)
+        await boundedRead(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: false)
     }
 
     func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
-        await read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: true)
+        await boundedRead(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: true)
+    }
+
+    // An AX call already in progress cannot be interrupted. Retire its
+    // caller on time, but hold the process slot until the physical read ends.
+    @MainActor private final class Request {
+        var waiter: CheckedContinuation<BrowserTabURL?, Never>?
+        var operation: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+        var followUp: (() -> Void)?
+
+        func finish(_ result: BrowserTabURL?) {
+            guard let waiter = self.waiter else { return }
+            self.waiter = nil
+            self.timer?.cancel()
+            self.operation?.cancel()
+            self.timer = nil
+            self.operation = nil
+            waiter.resume(returning: result)
+        }
+    }
+
+    private func boundedRead(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {
+        // The live AX adapter validates PIDs. Injected readers also support
+        // URL-only metadata without a running browser.
+        guard !Task.isCancelled else { return nil }
+        let previous = self.inFlight[processID]
+        // A user can press Record while a normal poll is running. Allow one
+        // follow-up inside its own budget. The poll cannot approve that click.
+        if let previous {
+            guard previous.waiter != nil, previous.followUp == nil else { return nil }
+        } else if self.inFlight.count >= 4 { return nil }
+        let request = Request()
+        let deadline = ContinuousClock.now.advanced(by: self.budget)
+        let value = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.waiter = continuation
+                request.timer = Task {
+                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                    request.finish(nil)
+                }
+                let launch = { @MainActor [weak self] in
+                    guard let self, request.waiter != nil, ContinuousClock.now < deadline else { return request.finish(nil) }
+                    self.inFlight[processID] = request
+                    request.operation = Task {
+                        defer {
+                            self.inFlight[processID] = nil
+                            request.followUp?()
+                            request.followUp = nil
+                        }
+                        guard !Task.isCancelled, ContinuousClock.now < deadline else { return request.finish(nil) }
+                        let value = await self.read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: otherWindows)
+                        request.finish(ContinuousClock.now < deadline ? value : nil)
+                    }
+                }
+                if let previous { previous.followUp = launch } else { launch() }
+            }
+        } onCancel: {
+            Task { @MainActor in request.finish(nil) }
+        }
+        guard !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
+        return value
     }
 
     private func read(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {

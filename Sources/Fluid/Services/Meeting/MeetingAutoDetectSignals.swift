@@ -75,10 +75,13 @@ protocol MeetingProcessInputObserving: AnyObject {
 protocol AudioProcessActivityProviding: AnyObject {
     var inputEvents: (any MeetingProcessInputObserving)? { get }
     func snapshot() async -> AudioProcessActivitySnapshot
+    /// One replaceable wakeup. A released slot never supplies the result of the old read.
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?)
 }
 
 extension AudioProcessActivityProviding {
     var inputEvents: (any MeetingProcessInputObserving)? { nil }
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) { wake?() }
 }
 
 nonisolated struct AudioProcessDescriptor: Equatable {
@@ -335,7 +338,7 @@ nonisolated struct MeetingBrowserSignal: Decodable, Equatable {
     var key: String { "page:" + self.session.uuidString }
 
     /// A short-lived comparison key. No URL, controls, or roster are kept by the episode.
-    nonisolated struct Room {
+    nonisolated struct Room: Equatable {
         let session: UUID
         let provider: String
         let tag: String?
@@ -348,13 +351,21 @@ nonisolated enum MeetingBrowserEvidence: Equatable {
     case absent, ambiguous, connected(MeetingBrowserSignal)
 }
 
+/// A broad manual recording has no PID yet. Only negative evidence is
+/// available until audio and the current call are independently attributed.
+nonisolated enum MeetingBrowserEndRestriction: Equatable {
+    case ambiguous
+    case page(pid: Int32, room: MeetingBrowserSignal.Room)
+}
+
 @MainActor
 protocol MeetingBrowserSignalListening: AnyObject {
     func start(_ changed: @escaping @MainActor () -> Void)
     func stop()
     func forget(_ pid: Int32)
     func evidence(for pid: Int32) -> MeetingBrowserEvidence
-    func ended(_ key: String, pid: Int32) -> Bool
+    func endRestriction() -> MeetingBrowserEndRestriction?
+    func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool
     func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool?
 }
 
@@ -890,6 +901,10 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private let timeout: Duration
     private let timing: (@MainActor (String, Double) -> Void)?
     private var inFlight = false
+    private var retry: (@MainActor () -> Void)?
+    private var busyReads = 0
+    private var lastDelayReport: ContinuousClock.Instant?
+    private let reportDelay: @MainActor (String) -> Void
     private static let unknown = AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
 
     init(
@@ -897,6 +912,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
         resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)? = nil,
         timeout: Duration = .milliseconds(250),
+        reportDelay: @escaping @MainActor (String) -> Void = { DebugLogger.shared.warning($0, source: "MeetingAutoDetector") },
         timing: (@MainActor (String, Double) -> Void)? = nil
     ) {
         self.readOwners = readOwners
@@ -904,15 +920,22 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         self.resolveOwners = resolveOwners
         self.timeout = timeout
         self.timing = timing
+        self.reportDelay = reportDelay
+    }
+
+    func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) {
+        if self.inFlight { self.retry = wake } else { wake?() }
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
         guard !Task.isCancelled else { return Self.unknown }
         guard !self.inFlight else {
+            self.busyReads += 1
             self.timing?("total.busy", 0)
             return Self.unknown
         }
         self.inFlight = true
+        self.busyReads = 0
         let request = Read(timeout: self.timeout, timing: self.timing)
         // A synchronous macOS query cannot be interrupted. Release only the caller
         // on expiry. Keep the single slot until the native work really drains.
@@ -926,8 +949,16 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 Task {
                     let value = await self.read(request)
                     self.inFlight = false
+                    let wake = self.retry
+                    self.retry = nil
                     timer.cancel()
                     request.finish(value)
+                    if let detail = request.delay, !request.cancelled.withLock({ $0 }),
+                       self.lastDelayReport.map({ $0.duration(to: .now) >= .seconds(30) }) ?? true {
+                        self.lastDelayReport = .now
+                        self.reportDelay("audio-read-delayed " + detail + " busy=" + String(self.busyReads))
+                    }
+                    wake?()
                 }
             }
         } onCancel: {
@@ -979,6 +1010,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         var waiter: CheckedContinuation<AudioProcessActivitySnapshot, Never>?
         private let timing: (@MainActor (String, Double) -> Void)?
         private var stage = "owners"
+        private(set) var delay: String?
 
         init(timeout: Duration, timing: (@MainActor (String, Double) -> Void)?) {
             self.deadline = self.start.advanced(by: timeout)
@@ -1021,6 +1053,14 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 }
             }
             let resumed = ContinuousClock.now
+            if resumed >= deadline {
+                // Constant stage names and durations only. Never log applications, PIDs,
+                // device names, call links or microphone state.
+                let queue = Int(Self.milliseconds(queued, sample.0))
+                let work = Int(Self.milliseconds(sample.0, sample.2))
+                let resume = Int(Self.milliseconds(sample.2, resumed))
+                self.delay = "stage=\(name) queue_ms=\(queue) work_ms=\(work) resume_ms=\(resume)"
+            }
             self.timing?(name + ".queue", Self.milliseconds(queued, sample.0))
             self.timing?(name + ".work", Self.milliseconds(sample.0, sample.2))
             self.timing?(name + ".resume", Self.milliseconds(sample.2, resumed))
@@ -1433,18 +1473,17 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
     }
 }
 
-/// Reads the frontmost tab/window URL via Accessibility. All AX calls run on a dedicated serial
-/// queue with a short messaging timeout so a frozen browser cannot stall detection; a 2-timeout
-/// circuit breaker pauses only the affected process. A single probe decides when to resume.
+/// Dictation keeps its serial reader. Meeting discovery limits concurrency by
+/// process and shares one deadline across the document and toolbar probes.
 @MainActor
 final class AXBrowserTabReader: BrowserTabReading {
-    private static let messagingTimeoutSeconds: Float = 0.3
+    private nonisolated static let messagingTimeoutSeconds: Float = 0.3
     /// Safari nests its web area about six levels below the window (split group, tab group,
     /// groups, scroll area); Chrome and Edge sit shallower. Chrome-side subtrees are skipped by role.
-    private static let maxDepth = 9
-    private static let maxChildrenPerLevel = 24
+    private nonisolated static let maxDepth = 9
+    private nonisolated static let maxChildrenPerLevel = 24
     /// Upper bound on elements visited per read; keeps a sprawling window from stalling the poll loop.
-    private static let maxVisitedElements = 300
+    private nonisolated static let maxVisitedElements = 300
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private nonisolated static let circuitBreakerThreshold = 2
 
@@ -1452,7 +1491,7 @@ final class AXBrowserTabReader: BrowserTabReading {
     /// call page loads still gets its single probe in time to confirm that call.
     nonisolated static let circuitBreakerCooldownSeconds: TimeInterval = 15
 
-    private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax", qos: .utility)
+    private let queue: DispatchQueue
     private struct Browser: Hashable {
         let bundle: String
         let pid: Int32
@@ -1478,7 +1517,17 @@ final class AXBrowserTabReader: BrowserTabReading {
     private let read: @Sendable (Int32) -> ReadOutcome
     private let log: (String) -> Void
 
-    init(now: (() -> Date)? = nil, read: (@Sendable (Int32) -> ReadOutcome)? = nil, log: ((String) -> Void)? = nil) {
+    init(
+        now: (() -> Date)? = nil,
+        read: (@Sendable (Int32) -> ReadOutcome)? = nil,
+        log: ((String) -> Void)? = nil,
+        independentProcesses: Bool = false
+    ) {
+        self.queue = DispatchQueue(
+            label: "com.fluidvoice.meeting.autodetect.ax",
+            qos: independentProcesses ? .userInitiated : .utility,
+            attributes: independentProcesses ? .concurrent : []
+        )
         self.now = now ?? { Date() }
         self.read = read ?? { Self.readFrontmostTabURL(processID: $0) }
         self.log = log ?? { DebugLogger.shared.log($0, source: "MeetingAutoDetector") }
@@ -1572,36 +1621,45 @@ final class AXBrowserTabReader: BrowserTabReading {
             return .notFound("focused-window status=\(windowStatus.rawValue)")
         }
 
-        let document = self.stringAttribute(windowElement, attribute: "AXDocument")
+        // The timeout of an app element does not cover each child of its
+        // focused window. Reuse the bounded reader for the document walk.
+        var reader = MeetingMuteControlLocator.Reader()
+        let document: String?
+        do { document = try reader.string(windowElement, "AXDocument") } catch { return .timedOut }
         let documentURL = document.flatMap(self.parse)
         if let url = documentURL, !MeetingBrowserCallEvidence.supports(url) {
             return .found(url)
         }
 
-        var timedOut = false
         var budget = Self.maxVisitedElements
-        if let found = self.findWebAreaURL(root: windowElement, depth: 0, budget: &budget, timedOut: &timedOut) {
-            return .found(found)
+        do {
+            if let found = try self.findWebAreaURL(root: windowElement, depth: 0, budget: &budget, reader: &reader) {
+                return .found(found)
+            }
+        } catch {
+            // A read-only website lookup may still use the focused window's
+            // own document, without any inferred call state.
+            if let documentURL { return .found(documentURL) }
+            return .timedOut
         }
         if let documentURL { return .found(documentURL) }
-        return timedOut ? .timedOut : .notFound("document=\(document == nil ? "nil" : "set") webarea=miss")
+        return .notFound("document=\(document == nil ? "nil" : "set") webarea=miss")
     }
 
     /// Depth-first over container roles only; each level checks its own children for a web area first.
-    private nonisolated static func findWebAreaURL(root: AXUIElement, depth: Int, budget: inout Int, timedOut: inout Bool) -> BrowserTabURL? {
+    private nonisolated static func findWebAreaURL(
+        root: AXUIElement, depth: Int, budget: inout Int, reader: inout MeetingMuteControlLocator.Reader
+    ) throws -> BrowserTabURL? {
         guard depth < self.maxDepth, budget > 0 else { return nil }
-        var childrenValue: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenValue)
-        if status == .cannotComplete { timedOut = true; return nil }
-        guard status == .success, let children = childrenValue as? [AXUIElement] else { return nil }
+        guard let children = try reader.value(root, kAXChildrenAttribute as String) as? [AXUIElement] else { return nil }
 
         var containers: [AXUIElement] = []
         for child in children.prefix(Self.maxChildrenPerLevel) {
             budget -= 1
             guard budget > 0 else { return nil }
-            let role = self.stringAttribute(child, attribute: kAXRoleAttribute as String) ?? ""
+            let role = try reader.string(child, kAXRoleAttribute as String) ?? ""
             if role == "AXWebArea" {
-                if let urlString = self.stringAttribute(child, attribute: "AXURL"), var url = self.parse(urlString) {
+                if let urlString = try reader.string(child, "AXURL"), var url = self.parse(urlString) {
                     url.callState = MeetingBrowserCallAXReader.state(webArea: child, url: url)
                     return url
                 }
@@ -1610,20 +1668,11 @@ final class AXBrowserTabReader: BrowserTabReading {
             if !Self.skippedRoles.contains(role) { containers.append(child) }
         }
         for child in containers {
-            if let found = self.findWebAreaURL(root: child, depth: depth + 1, budget: &budget, timedOut: &timedOut) {
+            if let found = try self.findWebAreaURL(root: child, depth: depth + 1, budget: &budget, reader: &reader) {
                 return found
             }
-            if timedOut || budget <= 0 { return nil }
+            if budget <= 0 { return nil }
         }
-        return nil
-    }
-
-    private nonisolated static func stringAttribute(_ element: AXUIElement, attribute: String) -> String? {
-        var value: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard status == .success else { return nil }
-        if let string = value as? String { return string }
-        if let url = value as? URL { return url.absoluteString }
         return nil
     }
 

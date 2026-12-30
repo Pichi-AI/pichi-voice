@@ -115,6 +115,9 @@ final class MeetingAutoDetector {
         var genericMatch: MeetingGenericCallMatch?
         var verifiedBrowserWindowID: UInt32?
         var pageRoom: MeetingBrowserSignal.Room?
+        // An AX timeout can retire the window key before the page goes away.
+        // Keep only the conflicting page's opaque visit ID, never its address.
+        var conflictedPage: UUID?
         var previewSource: Preview?
         var joinedFromPreview = false
     }
@@ -166,6 +169,10 @@ final class MeetingAutoDetector {
         var browserMicResumedAfterRelease = false
         var browserMicUnknown = false
         var browserCallEvidenceKey: String?
+        /// Chrome can release its input on mute. The watch outlives the discovery
+        /// episode and a page heartbeat, including when both are silent for minutes.
+        var needsBrowserEndProof = false
+        var watchedPage: MeetingBrowserSignal.Room?
         var browserCallEndedAt: Date?
         var asked = false
         /// The user waved the question away. It stays away for the rest of this recording.
@@ -197,7 +204,13 @@ final class MeetingAutoDetector {
 
     private var activeConsumedEpisodeKey: String?
     private var watchedRecording: WatchedRecording?
-    private var recordingAwaitingCall: (sessionID: MeetingSessionID, bundleIdentifier: String?)?
+    private struct AwaitingCall {
+        let sessionID: MeetingSessionID
+        let bundleIdentifier: String?
+        var restriction: MeetingBrowserEndRestriction?
+    }
+
+    private var recordingAwaitingCall: AwaitingCall?
     private var dismissedBundleUntil: [String: Date] = [:]
     private var dismissalTimestamps: [Date] = []
     private var pollTask: Task<Void, Never>?
@@ -209,6 +222,7 @@ final class MeetingAutoDetector {
     private var titleEnrichmentInFlight: Set<Int32> = []
     private var lastHealth: Health?
     private var audioQueryUnknown = false
+    private var recoveryRevision: UInt64?
     private var lastEndWatchStatus: String?
     private var inputListening = false
     private var disarmed = false
@@ -327,6 +341,7 @@ final class MeetingAutoDetector {
                     guard let self, generation == self.runGeneration, self.inputListening,
                           self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
                     self.inputRevision &+= 1
+                    self.restrictPendingEndWatch()
                     // The menu uses the published target before the async poll
                     // can finish. Withdraw it immediately on new page evidence.
                     if self.automaticTarget?.bundleIdentifier == "com.google.Chrome" {
@@ -334,6 +349,9 @@ final class MeetingAutoDetector {
                     }
                     self.wakeForInput()
                 }
+                // A manual recording can start the shared page transport before
+                // the detector is materialized. No new page event is guaranteed.
+                self.restrictPendingEndWatch()
             }
         } else {
             self.pageSignals?.stop()
@@ -350,6 +368,7 @@ final class MeetingAutoDetector {
     }
 
     private func stopInputListener() {
+        self.cancelAudioRecovery()
         self.pageSignals?.stop()
         self.pageSignals = nil
         self.observePendingJoin(nil)
@@ -380,6 +399,27 @@ final class MeetingAutoDetector {
                 self.wakeForInput()
             }
         }
+    }
+
+    /// One retry per input change or failure episode. The ordinary two-second
+    /// tick remains the backstop for persistent failures. A wakeup is never proof.
+    private func requestAudioRecovery() {
+        let revision = self.inputRevision
+        guard self.inputListening, self.recoveryRevision != revision else { return }
+        self.recoveryRevision = revision
+        let generation = self.runGeneration
+        self.audioProcessActivity.retryWhenAvailable { [weak self] in
+            guard let self, self.inputListening, !self.disarmed, self.audioQueryUnknown,
+                  self.runGeneration == generation, self.inputRevision == revision,
+                  self.recoveryRevision == revision else { return }
+            self.wakeForInput()
+        }
+    }
+
+    private func cancelAudioRecovery() {
+        guard self.recoveryRevision != nil else { return }
+        self.recoveryRevision = nil
+        self.audioProcessActivity.retryWhenAvailable(nil)
     }
 
     private func wakeForInput() {
@@ -574,11 +614,16 @@ final class MeetingAutoDetector {
         }
         guard record.bundleIdentifier == "com.google.Chrome", let source = self.pageSignals else { return true }
         switch source.evidence(for: record.pid) {
-        case .absent: return true
+        case .absent:
+            self.records[record.pid]?.conflictedPage = nil
+            return true
         case .ambiguous: return false
         case let .connected(signal):
             // A known conflict suppresses the offer. An unknown room can still offer setup.
-            return self.matchesRoom(signal.room, record: record) != false
+            let match = self.matchesRoom(signal.room, record: record)
+            if match == true { self.records[record.pid]?.conflictedPage = nil }
+            if match == false { self.records[record.pid]?.conflictedPage = signal.session }
+            return self.records[record.pid]?.conflictedPage != signal.session
         }
     }
 
@@ -610,14 +655,13 @@ final class MeetingAutoDetector {
         let bound = record.windowEvidenceKey?.hasPrefix("page:") == true
         let source = self.isBrowserDetectionEnabled() ? self.pageSignals : nil
         let evidence = source?.evidence(for: pid) ?? .absent
+        if evidence == .absent { self.records[pid]?.conflictedPage = nil }
         let replacement: Bool
         if case let .connected(next) = evidence { replacement = next.key != record.windowEvidenceKey }
         else { replacement = false }
-        if bound, let key = record.windowEvidenceKey, replacement || source?.ended(key, pid: pid) == true {
-            // A new document invalidates the old setup offer, not a recording.
-            // Only a positive post-call state can arm the end confirmation.
-            let ended = source?.ended(key, pid: pid) == true
-            if ended { self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
+        let ended = record.pageRoom.map { source?.ended($0, pid: pid) == true } ?? false
+        if bound, let key = record.windowEvidenceKey, replacement || ended {
+            // Retire the offer. The recording checks its own page identity independently.
             let episodeKey = "pid:\(pid)|\(key)"
             if let episode = self.episodesByKey.removeValue(forKey: episodeKey), !episode.consumed {
                 self.onEpisodeInvalidated?(episode.id)
@@ -647,6 +691,11 @@ final class MeetingAutoDetector {
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
         if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
+        if !bound, record.conflictedPage == signal.session || self.matchesRoom(signal.room, record: record) == false {
+            self.records[pid]?.conflictedPage = signal.session
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            return true
+        }
         if bound {
             self.noteBrowserCallState(.inCall, key: signal.key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
         }
@@ -658,6 +707,7 @@ final class MeetingAutoDetector {
         current.windowEvidenceAt = now
         current.windowEvidenceKey = signal.key
         current.pageRoom = signal.room
+        current.conflictedPage = nil
         current.hasLiveWindow = true
         current.windowLostAt = nil
         current.previewSource = nil
@@ -706,11 +756,23 @@ final class MeetingAutoDetector {
         for (pid, record) in self.records where record.tier == .browserTier2 {
             guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
             guard self.needsWindow(record) else { continue }
+            // A manual capture may precede its first input. Pin the page restriction
+            // before asking AX, which may already be looking at a different tab.
+            if self.watchedRecording?.pid == pid, self.watchedRecording?.browserCallEvidenceKey == nil {
+                self.observeChromeEnd(record, at: now)
+            }
             // Prefer an independently observed AX call. A page alone can offer setup
             // but never authorizes capture or selects a source. A stale hint
             // cannot block current controls or prove a browser hangup.
             if record.windowEvidenceKey?.hasPrefix("page:") == true || self.pageSignals?.evidence(for: pid) == .ambiguous {
                 if self.observePage(record, at: now) { continue }
+            }
+            // A new offer needs reliable audio. A slow read of a browser
+            // that cannot confirm yet would also block the fresh audio wakeup.
+            // Keep tracking existing calls, including a manually started one.
+            if self.inputListening, self.audioQueryUnknown, self.watchedRecording?.pid != pid,
+               self.recordingAwaitingCall == nil, !self.episodesByKey.values.contains(where: { $0.pid == pid }) {
+                continue
             }
             let lastPoll = self.lastBrowserPollAt[pid]
             guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }
@@ -855,6 +917,7 @@ final class MeetingAutoDetector {
                 DebugLogger.shared.warning("audio-query-unavailable native confirmation paused", source: "MeetingAutoDetector")
             }
             self.audioQueryUnknown = true
+            self.requestAudioRecovery()
             for (pid, incarnation) in incarnations where self.records[pid]?.incarnation == incarnation {
                 self.records[pid]?.processAudioInactiveAt = nil
                 if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
@@ -862,6 +925,7 @@ final class MeetingAutoDetector {
             return
         }
         if self.audioQueryUnknown {
+            self.cancelAudioRecovery()
             DebugLogger.shared.info("audio-query-recovered native activity reconciliation resumed", source: "MeetingAutoDetector")
         }
         self.audioQueryUnknown = false
@@ -1395,7 +1459,20 @@ final class MeetingAutoDetector {
               watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
         else { return }
         let joinedReplacementCall = state == .inCall && watched.browserCallEvidenceKey != key
-        if state == .inCall,
+        if watched.needsBrowserEndProof, watched.browserCallEvidenceKey != key {
+            // Releasing and reacquiring the browser input does not identify a room.
+            // A post-call screen may be the first readable AX result after a page-only join.
+            guard state != .unknown, key.hasPrefix("url:"), let page = watched.watchedPage,
+                  page.matches(document: "https://" + String(key.dropFirst(4))) == true else {
+                if state == .inCall {
+                    watched.browserCallEndedAt = nil
+                    watched.watchedPage = nil
+                    self.watchedRecording = watched
+                }
+                return
+            }
+            watched.browserCallEvidenceKey = key
+        } else if state == .inCall,
            watched.browserCallEvidenceKey == nil || watched.browserCallEndedAt != nil || watched.browserMicReleasedAt != nil || watched.browserMicResumedAfterRelease
         {
             watched.browserCallEvidenceKey = key
@@ -1646,6 +1723,7 @@ final class MeetingAutoDetector {
             sawProcessAudio: record?.processAudioWasActive == true,
             browserCallEvidenceKey: record?.windowEvidenceKey
         )
+        if let record { self.observeChromeEnd(record, at: self.clock.now()) }
         self.lastEndWatchStatus = nil
         DebugLogger.shared.log("end-of-meeting-watch-started path=prompt bundle=\(episode.bundleIdentifier)", source: "MeetingAutoDetector")
     }
@@ -1657,7 +1735,8 @@ final class MeetingAutoDetector {
            waiting.sessionID == sessionID, waiting.bundleIdentifier == applicationBundleIdentifier { return }
         self.recordingStopped()
         if let applicationBundleIdentifier, MeetingAppRegistry.tier(forBundleIdentifier: applicationBundleIdentifier) == nil { return }
-        self.recordingAwaitingCall = (sessionID, applicationBundleIdentifier)
+        self.recordingAwaitingCall = AwaitingCall(sessionID: sessionID, bundleIdentifier: applicationBundleIdentifier)
+        self.restrictPendingEndWatch()
         DebugLogger.shared.log("end-of-meeting-watch-waiting bundle=\(applicationBundleIdentifier ?? "any")", source: "MeetingAutoDetector")
         let now = self.clock.now()
         for pid in Array(self.records.keys) {
@@ -1666,10 +1745,40 @@ final class MeetingAutoDetector {
         }
     }
 
+    /// A muted tab can predate both the audio owner and the detector's PID record.
+    /// Its disappearance does not nominate the next meeting in the same browser.
+    private func restrictPendingEndWatch() {
+        guard let waiting = self.recordingAwaitingCall, waiting.restriction == nil,
+              waiting.bundleIdentifier == nil || waiting.bundleIdentifier == "com.google.Chrome",
+              self.isBrowserDetectionEnabled() else { return }
+        self.recordingAwaitingCall?.restriction = self.pageSignals?.endRestriction()
+    }
+
     /// Called for every real recording, including manual and menu-bar starts. This observes
     /// the explicitly captured app; it never confirms an episode or changes capture/source state.
     func recordingStarted(sessionID: MeetingSessionID, application: MeetingApplicationIdentity?) {
         guard self.watchedRecording?.sessionID != sessionID else { return }
+        var confirmedPage: MeetingBrowserSignal.Room?
+        if let waiting = self.recordingAwaitingCall, waiting.sessionID == sessionID, let restriction = waiting.restriction {
+            // Also guard a later automatic target delivered by AppServices. The first
+            // page is only a veto, never permission to monitor an idle application.
+            guard case let .page(pid, room) = restriction, application?.processID == pid,
+                  application?.bundleIdentifier == "com.google.Chrome", self.isBrowserDetectionEnabled(),
+                  let record = self.records[pid], record.bundleIdentifier == application?.bundleIdentifier,
+                  !self.audioQueryUnknown, !self.ambiguousOwners.contains(pid), record.processAudioWasActive,
+                  record.hasLiveWindow, record.communicationCallState == .inCall,
+                  record.conflictedPage == nil, let source = self.pageSignals else { return }
+            let current = source.endRestriction()
+            let samePage = record.pageRoom == room && current == restriction
+            let sameWindow = self.matchesRoom(room, record: record) == true
+            guard samePage || sameWindow else { return }
+            if let current, current != restriction {
+                guard case let .page(otherPID, otherRoom) = current, otherPID == pid,
+                      sameWindow, self.matchesRoom(otherRoom, record: record) == true else { return }
+            }
+            guard !source.ended(room, pid: pid) || current != nil else { return }
+            confirmedPage = room
+        }
         self.recordingAwaitingCall = nil
         guard let application, let pid = application.processID, pid > 0,
               let tier = MeetingAppRegistry.tier(forBundleIdentifier: application.bundleIdentifier)
@@ -1707,7 +1816,12 @@ final class MeetingAutoDetector {
             )
             self.lastEndWatchStatus = nil
         }
+        if let confirmedPage {
+            self.watchedRecording?.needsBrowserEndProof = true
+            self.watchedRecording?.watchedPage = confirmedPage
+        }
         DebugLogger.shared.log("end-of-meeting-watch-started bundle=\(application.bundleIdentifier)", source: "MeetingAutoDetector")
+        self.observeChromeEnd(record, at: self.clock.now())
         self.reportRecordingCommunicationModule()
     }
 
@@ -1891,9 +2005,51 @@ final class MeetingAutoDetector {
         }
     }
 
-    /// Asks "Meeting ended?" once the app behind our recording looks done: it quit, it let go of
-    /// its audio, or its meeting window has been gone for a while. It only ever asks.
+    /// An expired page is neither an end nor permission to follow a different tab.
+    /// Retain only the identity of a connected page that belongs to this recording.
+    private func observeChromeEnd(_ record: CandidateRecord, at now: Date) {
+        guard var watched = self.watchedRecording, watched.bundleIdentifier == "com.google.Chrome",
+              watched.pid == record.pid, watched.incarnation == record.incarnation else { return }
+        if record.conflictedPage != nil || (record.communicationModuleID == "google-meet" && record.communicationCallState == .inCall) {
+            watched.needsBrowserEndProof = true
+        }
+        switch self.pageSignals?.evidence(for: record.pid) ?? .absent {
+        case .connected(let signal):
+            watched.browserCallEndedAt = nil
+            if watched.browserCallEvidenceKey == nil, !watched.needsBrowserEndProof || watched.watchedPage == signal.room {
+                if record.hasLiveWindow, record.windowEvidenceKey == signal.key {
+                    watched.browserCallEvidenceKey = signal.key
+                } else if !record.hasLiveWindow, record.processAudioWasActive || (signal.mute == .muted && signal.room.tag != nil) {
+                    // Only this page or a matching AX room may end the recording.
+                    // This is not a live window, a start offer or a microphone grant.
+                    watched.watchedPage = signal.room
+                }
+            }
+            watched.needsBrowserEndProof = true
+            let key = watched.browserCallEvidenceKey ?? ""
+            let samePage = key.isEmpty ? watched.watchedPage == signal.room
+                : key == signal.key && (watched.watchedPage == nil || watched.watchedPage == signal.room)
+            let sameRoom = key.hasPrefix("url:") && signal.room.matches(document: "https://" + String(key.dropFirst(4))) == true
+            // A competing document cancels the countdown. Do not let its departure
+            // revive the old page's cached end or attach its own end by PID alone.
+            watched.watchedPage = samePage || sameRoom ? signal.room : nil
+        case .ambiguous:
+            watched.needsBrowserEndProof = true
+            watched.browserCallEndedAt = nil
+            watched.watchedPage = nil
+        case .absent:
+            if let page = watched.watchedPage, self.pageSignals?.ended(page, pid: record.pid) == true,
+               watched.browserCallEndedAt == nil {
+                watched.browserCallEndedAt = now
+            }
+        }
+        self.watchedRecording = watched
+    }
+
+    /// The question starts a countdown. Loss of a Chrome page, focus or microphone
+    /// must not authorize stopping a recording of a known room.
     private func evaluateEndOfMeeting(at now: Date) {
+        if let pid = self.watchedRecording?.pid, let record = self.records[pid] { self.observeChromeEnd(record, at: now) }
         guard var watched = self.watchedRecording, !watched.silenced else { return }
         if watched.tier == .nativeTier1, !self.isStillRunning(watched) {
             self.follow(&watched, to: self.records.values.filter {
@@ -1916,10 +2072,9 @@ final class MeetingAutoDetector {
             }
             if let ended = record.explicitCallEndedAt { moments.append(ended.addingTimeInterval(Self.browserPostCallGraceSeconds)) }
             if record.tier == .browserTier2 {
-                // We only ever read the front tab, so a meeting tab that is no longer in front says
-                // nothing: the call may be running behind another tab. The microphone decides.
+                // Keep the upstream audio fallback for browsers without a page identity.
                 audioUnknown = watched.browserMicUnknown
-                if let releasedAt = watched.browserMicReleasedAt {
+                if !watched.needsBrowserEndProof, let releasedAt = watched.browserMicReleasedAt {
                     moments.append(releasedAt.addingTimeInterval(Self.endSignalGraceSeconds))
                 }
                 if let endedAt = watched.browserCallEndedAt {
