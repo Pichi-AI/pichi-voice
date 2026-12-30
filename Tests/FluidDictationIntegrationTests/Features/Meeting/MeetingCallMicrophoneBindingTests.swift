@@ -954,6 +954,43 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testEndingAnUnconfirmedCompetitorDoesNotRetireTheOriginalCall() async {
+        for windowConfirms in [false, true] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+            let second = BrowserMuteFixture(konturRoom: "other/second")
+            call.clock.set(3.2)
+            call.source.receive(42, data: second.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(3.3)
+            call.source.receive(42, data: second.event(2, "unknown", phase: "ended"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "Closing a different tab cannot resume recording")
+            call.clock.set(5.6)
+            call.source.receive(42, data: call.page.event(4, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "A heartbeat alone cannot release the veto")
+            call.clock.set(5.7)
+            if windowConfirms {
+                await call.poll("Turn off microphone")
+            } else {
+                call.source.receive(42, data: call.page.event(5, "unmuted", pinned: true))
+            }
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
     func testOtherRoomCannotDisplaceTheHiddenPagesNextMute() async {
         let call = ReopenedCallFixture(self)
         call.start(nil)
