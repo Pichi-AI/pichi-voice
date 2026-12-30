@@ -19,6 +19,10 @@ matching observation from the original window and the page can restore normal tr
 Rechecking a pending sample against a window never counts as another page report.
 When the window has identified a room, a different room cannot displace its hidden
 tab as the source of the next mute.
+If a tab has already lifted its own mute without a window, it retains that duty
+even while its controls are hidden. A different unconfirmed tab may close the
+microphone. It cannot resume it on its own until the previous page ends or the
+new one is independently confirmed or explicitly selected.
 
 Chrome integration is optional. Without a registered host the app still uses the ordinary native observer, recording and video pipeline. During a call, loss of an extension heartbeat is never an unmute or a hangup. A fresh positive from the same bound native window may resume a previously page-muted microphone after the page evidence has expired only if both sources agreed while live. A different document with the same URL, another active room, an explicit page end or a manual pause cannot grant access. A background tab can hide changes from macOS. For sensitive speech use Pichi's microphone pause.
 

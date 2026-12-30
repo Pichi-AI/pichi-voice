@@ -928,6 +928,32 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyAnEndedPageOrAnExplicitSelectionTransfersUnconfirmedMuteRecovery() async {
+        for scenario in ["hidden", "ended", "selected"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .unmuted)
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: scenario == "ended" ? "ended" : "unknown"))
+            await call.poll()
+            let second = BrowserMuteFixture(konturRoom: "other/second")
+            call.clock.set(3.2)
+            call.source.receive(42, data: second.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(6)
+            call.source.receive(42, data: second.event(2, "unmuted", pinned: scenario == "selected"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, scenario == "hidden" ? .muted : .unmuted, scenario)
+            await call.finish()
+        }
+    }
+
+    @MainActor
     func testOtherRoomCannotDisplaceTheHiddenPagesNextMute() async {
         let call = ReopenedCallFixture(self)
         call.start(nil)

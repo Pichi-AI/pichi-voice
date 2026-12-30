@@ -40,6 +40,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var boundPage: MeetingBrowserMuteSample?
     /// The only call page of the selected browser while no window confirms it. Its mute counts beside other tabs too.
     private var followedPage: MeetingBrowserMuteSample?
+    /// A self-restored page still owes the next closing edge even if its controls disappear.
+    /// Unlike a binding this gives the page no permission to open the microphone.
+    private var restoredWithoutWindow = false
     private var pageEnded: Bool { (self.boundPage ?? self.unverifiedMute)?.signal.phase == .ended }
     private var pageMuted = false
     private var pageConfirmedByWindow = false
@@ -134,6 +137,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
             guard bound.signal.sequence < signal.sequence, bound.signal.phase != .ended, !staleUnmute else { return }
         } else {
+            if self.restoredWithoutWindow, let followed = self.followedPage,
+               followed.samePage(as: sample), signal.sequence > followed.signal.sequence, signal.phase == .ended {
+                self.followedPage = nil
+                self.restoredWithoutWindow = false
+            }
             if let veto = self.unverifiedMute {
                 guard veto.samePage(as: sample), veto.signal.phase != .ended,
                       signal.sequence >= veto.signal.sequence else { return }
@@ -177,7 +185,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             if self.moduleID != nil, !sample.matches(self.application, moduleID: self.moduleID, document: self.document) { return }
             if let call = self.reopened, !Self.continues(call, sample) { return }
             // A different room cannot displace the page whose next mute we still need.
-            if selectedChrome, confirmation == nil { self.followedPage = sample }
+            if selectedChrome, confirmation == nil,
+               !self.restoredWithoutWindow || self.moduleID != nil || self.followedPage?.samePage(as: sample) == true {
+                self.followedPage = sample
+            }
             let verified = confirmation.map {
                 $0.evidence.callState == .inCall && $0.acquiredAtHostTime >= sample.sampledAt &&
                     (($0.evidence.microphoneState == .muted && signal.mute == .muted) ||
@@ -202,6 +213,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
             self.pendingPage = nil
             self.unverifiedMute = nil
+            self.restoredWithoutWindow = false
+            self.followedPage = sample
             if self.moduleID == nil { self.onStatus(.bound) }
         }
         let previous = self.boundPage
@@ -277,8 +290,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
               MeetingMicrophoneMuteMonitor.elapsed(since: ownMuteSince, until: now) >= 2,
               MeetingMicrophoneMuteMonitor.elapsed(since: self.vetoHeard, until: now) < MeetingBrowserSignals.lifetime,
               sample.signal.sequence > veto.signal.sequence,
+              !self.restoredWithoutWindow || self.moduleID != nil || self.followedPage?.samePage(as: sample) == true,
               self.moduleID == nil || sample.matches(self.application, moduleID: self.moduleID, document: self.document),
               self.transition.observe(.unmuted, at: sample.sampledAt) else { return }
+        self.restoredWithoutWindow = self.moduleID == nil
+        self.followedPage = sample
         self.pageMuted = false
         self.unverifiedMute = nil
         self.publish(.unmuted, at: sample.receivedAt)
