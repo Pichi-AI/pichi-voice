@@ -3205,21 +3205,21 @@ struct ContentView: View {
             await PrivateProfileService.shared.requestCaptureStop(id: retainedID)
             return
         }
-        if let output = self.privateCaptureOutput, output.hasPendingPersistenceRetry {
-            await self.finishCancelledCaptureOutput(output, id: self.privateCaptureStopID)
-            return
-        }
         let outputLifecycleID = self.overlayLifecycleID
         let privateStopID = self.privateCaptureStopID
         let privateOutput = self.privateCaptureOutput
         self.processingDictationLifecycleID = outputLifecycleID
-        // The recording is ending: Spoken Send needs no more of the room.
-        self.stopSpokenSendVoiceActivityMonitoring()
         defer {
             if self.processingDictationLifecycleID == outputLifecycleID {
                 self.processingDictationLifecycleID = nil
             }
         }
+        if let privateOutput, privateOutput.hasPendingPersistenceRetry {
+            await self.finishCancelledCaptureOutput(privateOutput, id: privateStopID)
+            return
+        }
+        // The recording is ending: Spoken Send needs no more of the room.
+        self.stopSpokenSendVoiceActivityMonitoring()
         var closeTrace = OverlayCloseTrace("content.stopCallback")
         defer { closeTrace.finish() }
         let lifecycle = self.overlayLifecycleID
@@ -4877,18 +4877,24 @@ struct ContentView: View {
         guard self.privateOutputOperations.isCurrent, !Task.isCancelled, !self.asr.isStarting,
               self.processingDictationLifecycleID == nil, !self.isSavingCancelledRecording else { return nil }
         let stopping = self.asr.isRunning
+        let retry = stopping ? nil : self.privateCaptureOutput
         if stopping {
-            guard !self.asr.isDictionaryTrainingCaptureActive, let recording = self.privateCaptureOutput,
+            guard !NotchContentState.shared.isAIProcessingFailureVisible,
+                  !self.asr.isDictionaryTrainingCaptureActive, let recording = self.privateCaptureOutput,
                   recording.isVisible, recording.id == self.privateCaptureStopID else { return nil }
-        } else if self.privateCaptureStopID != nil {
+        } else if let retry {
+            guard retry.id == self.privateCaptureStopID, retry.isVisible, retry.hasPendingPersistenceRetry else { return nil }
+        } else if self.privateCaptureStopID != nil || PrivateProfileService.shared.hasRetainedCaptureStopHandler {
             return nil
         }
         let destination = capture()
-        self.advanceOverlayLifecycle()
-        let lifecycleID = self.overlayLifecycleID
-        self.processingDictationLifecycleID = lifecycleID
-        let stop = stopping ? self.stopCaptureWithoutOutputTask(reservedBy: lifecycleID) : nil
+        // Keep Try again visible and reserve the current stop until its original write succeeds.
+        if retry == nil { self.advanceOverlayLifecycle() }
+        let reservedID = self.overlayLifecycleID
+        self.processingDictationLifecycleID = reservedID
+        let stop = stopping ? self.stopCaptureWithoutOutputTask(reservedBy: reservedID) : nil
         return Task { @MainActor in
+            var lifecycleID = reservedID
             defer {
                 if self.processingDictationLifecycleID == lifecycleID {
                     self.processingDictationLifecycleID = nil
@@ -4900,9 +4906,17 @@ struct ContentView: View {
             if let stop {
                 self.cancelPrewarmDictationIfNeeded()
                 await stop.value
+            } else if let retry {
+                await self.finishCancelledCaptureOutput(retry, id: retry.id)
             }
-            guard !Task.isCancelled, !self.asr.isRunningOrStarting, self.privateCaptureStopID == nil,
+            guard !Task.isCancelled, self.privateOutputOperations.isCurrent, !self.asr.isRunningOrStarting,
+                  self.privateCaptureStopID == nil, self.processingDictationLifecycleID == lifecycleID,
                   self.overlayLifecycleID == lifecycleID, self.cancelledOutputLifecycleID != lifecycleID else { return }
+            if retry != nil {
+                self.advanceOverlayLifecycle()
+                lifecycleID = self.overlayLifecycleID
+                self.processingDictationLifecycleID = lifecycleID
+            }
             _ = try? await self.performCancellableOutputAI { await operation(destination) }
         }
     }
