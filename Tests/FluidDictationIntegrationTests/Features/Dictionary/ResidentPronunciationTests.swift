@@ -32,8 +32,11 @@ final class ResidentPronunciationTests: XCTestCase {
     func testOnlyNewEvidenceInTheSameLearningGenerationRequestsAnotherPreparation() {
         let capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 6, modelKey: "parakeet-v2")
         var entry = PronunciationDictionaryProfile(
-            dictionaryEntryID: UUID(), label: "Synthetic", modelKey: capture.modelKey,
-            hiddenSize: 2, enrollments: [capture, capture, capture]
+            dictionaryEntryID: UUID(),
+            label: "Synthetic",
+            modelKey: capture.modelKey,
+            hiddenSize: 2,
+            enrollments: [capture, capture, capture]
         )
         let first: FluidAudioProvider.NativeReference = (entry, DictionaryNegativeEvidenceResolver.profileKey(entry))
         entry.enrollments[1].inspectionID = UUID()
@@ -44,7 +47,10 @@ final class ResidentPronunciationTests: XCTestCase {
             prepared: String? = "A"
         ) -> Bool {
             FluidAudioProvider.TemporalReferenceCache.changedWhileResident(
-                previous: previous, preparedGeneration: prepared, current: current, generation: "A"
+                previous: previous,
+                preparedGeneration: prepared,
+                current: current,
+                generation: "A"
             )
         }
 

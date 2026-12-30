@@ -712,8 +712,10 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let references: [NativeReference] = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
         let generation = self.pronunciationGeneration
         let changed = TemporalReferenceCache.changedWhileResident(
-            previous: self.pronunciationProfilesToWarm, preparedGeneration: self.preparedPronunciationGeneration,
-            current: references, generation: generation
+            previous: self.pronunciationProfilesToWarm,
+            preparedGeneration: self.preparedPronunciationGeneration,
+            current: references,
+            generation: generation
         )
         self.preparedPronunciationGeneration = generation
         self.pronunciationTransfers = transfers
