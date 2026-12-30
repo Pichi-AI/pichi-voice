@@ -508,10 +508,16 @@ final class MeetingWindowVideoTests: XCTestCase {
             input.offer(try image(), at: origin)
             check.observe(allowed: true, at: at(10), input: input, source: source, pixels: try image(210), pts: at(8))
             check.observe(allowed: missed, at: at(missed ? 75 : 30), input: input, source: source)
-            XCTAssertEqual(input.holdRevision, 1)
+            XCTAssertEqual(input.holdRevision, missed ? 0 : 1)
             check.observe(allowed: true, at: at(90), input: input, source: source, pixels: try image(210), pts: at(18))
             check.observe(allowed: true, at: at(110), input: input, source: source)
             check.observe(allowed: true, at: at(130), input: input, source: source)
+            if missed {
+                for time in stride(from: Int64(150), through: 450, by: 20) {
+                    check.observe(allowed: true, at: at(time), input: input, source: source)
+                }
+                XCTAssertEqual(input.holdRevision, 1, "Request a fresh picture when the missing one was a still slide")
+            }
             input.stop(.completed)
             var iterator = input.frames.makeAsyncIterator()
             let received = await iterator.next()
@@ -519,6 +525,30 @@ final class MeetingWindowVideoTests: XCTestCase {
             XCTAssertNil(received?.pixels)
             XCTAssertEqual(source.verified, 0)
         }
+    }
+
+    func testSlowWindowCheckDropsOnlyUnverifiedPicturesWhenFreshOnesFollow() async throws {
+        let input = MeetingWindowVideoInput(), source = Source()
+        var check = MeetingWindowFrameCheck()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let approved = try image(110)
+        check.observe(allowed: true, at: at(0), input: input, source: source)
+        check.observe(allowed: true, at: at(90), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 0, "A slow query alone must not stall a stable window")
+        check.observe(allowed: true, at: at(110), input: input, source: source, pixels: try image(210), pts: at(80))
+        check.observe(allowed: true, at: at(130), input: input, source: source)
+        check.observe(allowed: true, at: at(150), input: input, source: source)
+        XCTAssertEqual(source.verified, 0, "Never admit a late callback from a blind interval")
+        check.observe(allowed: true, at: at(170), input: input, source: source, pixels: approved, pts: at(155))
+        check.observe(allowed: true, at: at(190), input: input, source: source)
+        check.observe(allowed: true, at: at(210), input: input, source: source)
+        check.observe(allowed: true, at: at(700), input: input, source: source)
+        XCTAssertEqual(input.holdRevision, 0)
+        input.stop(.completed)
+        var reader = input.frames.makeAsyncIterator()
+        let actual = await reader.next()
+        XCTAssertTrue(actual?.pixels === approved)
+        XCTAssertEqual(actual?.time, at(155))
     }
 
     func testHeartbeatCannotMoveTheMoviePastTheOnlyPictureAwaitingConfirmation() async throws {

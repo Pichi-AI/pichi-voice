@@ -35,6 +35,9 @@ pictures. A frame can arrive after another page has already disappeared. Hold at
 most one new surface outside the encoder until two later checks agree. A repeat
 must never advance the movie past this picture while it is waiting. A change,
 an unreadable title or a gap in observation drops the unconfirmed picture.
+When the same title is visible after a gap, reject late callbacks from the
+gap and continue with the next fresh picture. If no replacement arrives for a
+lost still slide, restart the selected stream to obtain a fresh frame.
 The title check only runs during window video, including a window recorded
 without microphone audio. It does not increase the video frame rate.
 A hold survives frame replacement and asynchronous storage checks. After a

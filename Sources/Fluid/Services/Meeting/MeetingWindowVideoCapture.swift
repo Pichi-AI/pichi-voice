@@ -127,6 +127,8 @@ nonisolated struct MeetingWindowFrameCheck {
     }
     private var picture: Picture?
     private var previous: CMTime?
+    private var allowedFrom: CMTime?
+    private var missingSince: CMTime?
     private var held = false
     private var notified = false
 
@@ -136,8 +138,13 @@ nonisolated struct MeetingWindowFrameCheck {
         guard input.end == nil, isCurrent() else { picture = nil; return }
         let gap = previous.map { (now - $0).seconds } ?? 0
         previous = now
-        guard allowed, gap >= 0, gap < 0.045 else {
+        // A busy machine can miss a reading while the title never changes.
+        // Discard pictures from the gap. Reopen the stream only if it has no
+        // new picture to replace a lost slide, or the title actually changed.
+        let lostSlide = missingSince.map { (now - $0).seconds >= 0.35 } == true && picture == nil && pixels == nil
+        guard allowed, !lostSlide else {
             picture = nil
+            missingSince = nil
             if !held || notified { input.hold(at: now) }
             held = true
             notified = false
@@ -147,6 +154,16 @@ nonisolated struct MeetingWindowFrameCheck {
             // Only the replacement stream may provide new pixels after the stability delay.
             if !notified { input.offer(nil, at: now) }
             notified = true
+            return
+        }
+        let missed = gap < 0 || gap >= 0.045
+        if missed { allowedFrom = now }
+        if missed || (pixels != nil && allowedFrom.map { pts < $0 } == true) {
+            if picture != nil || pixels != nil {
+                missingSince = missingSince ?? now
+                input.beganCheckingPicture()
+                picture = nil
+            }
             return
         }
         if let pixels {
@@ -162,6 +179,7 @@ nonisolated struct MeetingWindowFrameCheck {
             return
         }
         picture = nil
+        missingSince = nil
         input.offer(candidate.pixels, at: candidate.pts, from: source, isCurrent: isCurrent)
     }
 }
