@@ -41,12 +41,12 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         return try GigaAMEncoderFeatures(values: values)
     }
 
-    private nonisolated static func frames(context: Bool = false) throws -> DictionaryLearningFeatureFrames {
+    private nonisolated static func frames(context: Bool = false, offset: Int = 0) throws -> DictionaryLearningFeatureFrames {
         .init(extractorVersion: GigaAMEncoderFeatures.extractorVersion, frames: .init(
             offset: 0,
             frameDuration: 0.04,
             hiddenSize: GigaAMEncoderFeatures.dimension,
-            values: try self.features(context: context).values
+            values: try self.features(context: context, offset: offset).values
         ))
     }
 
@@ -78,8 +78,8 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         )
     }
 
-    private func saveOriginal(_ store: PronunciationDictionaryStore, recording: UUID, position: Int = 0) async throws {
-        let samples = [Float](repeating: -0.5, count: 1_280) + [Float](repeating: 0.25, count: 3_840)
+    private func saveOriginal(_ store: PronunciationDictionaryStore, recording: UUID, position: Int = 0, level: Float = 0.25) async throws {
+        let samples = [Float](repeating: -0.5, count: 1_280) + [Float](repeating: level, count: 3_840)
             + [Float](repeating: -0.5, count: 1_280)
         let evidence = DictionaryLearningAudioEvidence(
             recordingID: recording,
@@ -136,19 +136,21 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         key: String,
         lease: UUID,
         automatic: Bool = true,
-        negatives: DictionaryNegativeExampleStore.CaptureRead? = nil
+        negatives: DictionaryNegativeExampleStore.CaptureRead? = nil,
+        others: [Entry] = []
     ) throws -> GigaAMDictionaryAcoustics.Snapshot {
-        let selector = Storage.transferSelection(modelKey: key, entries: [self.entry], automaticLearning: automatic)
+        let entries = [self.entry] + others
+        let selector = Storage.transferSelection(modelKey: key, entries: entries, automaticLearning: automatic)
         let read = try store.admitCaptureRead(
             leaseID: lease,
             modelKey: key,
-            entryIDs: [self.entry.id],
+            entryIDs: Set(entries.map(\.id)),
             fallbackModelKey: Storage.legacyReferenceKey(for: key),
             maximumReferencesPerProfile: 10,
             referenceSelection: { Storage.retainedCaptures($0.enrollments) },
             transfer: selector
         )
-        return .init(modelKey: key, generation: "test", enabled: true, entries: [self.entry], pronunciation: read, negatives: negatives)
+        return .init(modelKey: key, generation: "test", enabled: true, entries: entries, pronunciation: read, negatives: negatives)
     }
 
     func testTransferRequiresCurrentKeysLabelAndConsent() throws {
@@ -383,10 +385,158 @@ final class GigaAMParakeetTransferTests: XCTestCase {
 }
 
 extension GigaAMParakeetTransferTests {
+    private actor DonorEncoder {
+        private(set) var levels: [Float] = []
+
+        func encode(_ samples: [Float]) throws -> [DictionaryLearningFeatureFrames] {
+            let level = try XCTUnwrap(samples.first)
+            self.levels.append(level)
+            return [try GigaAMParakeetTransferTests.frames(offset: level == 0.5 ? 12 : 0)]
+        }
+    }
+
+    func testNewParakeetOutlierDoesNotDisplaceWorkingGGUFTrio() async throws {
+        try await self.withStore { store, _ in
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            let steps: [(Float, [Float])] = [(0.25, [0.25]), (0.5, [0.5, 0.25]), (0.375, [0.375])]
+            var previousKey = ""
+            for (level, expectedReads) in steps {
+                try await self.saveOriginal(store, recording: UUID(), level: level)
+                let lease = UUID()
+                let input = try self.snapshot(store, key: self.gguf, lease: lease)
+                defer { input.pronunciation?.close(leaseID: lease) }
+                let key = Storage.admittedReferenceKey(input.pronunciation)
+                XCTAssertNotEqual(key, previousKey)
+                previousKey = key
+                let donor = try XCTUnwrap(input.pronunciation?.transferProfiles.first)
+                let encoder = DonorEncoder()
+                let result = try await Storage.preparedWords(input) { try await encoder.encode($0) }
+                let reads = await encoder.levels
+                XCTAssertEqual(reads, expectedReads)
+                let word = try XCTUnwrap(result.words.first)
+                XCTAssertEqual(word.cohorts.count, 1)
+                let reference = try Self.features()
+                XCTAssertEqual(word.cohorts.first?.references, [reference, reference, reference])
+                XCTAssertTrue(word.term.needsSpellingSupport)
+                XCTAssertEqual(word.term.observedVariants, ["Alva", "Alva"])
+                XCTAssertTrue(word.term.confirmedSpellings.isEmpty)
+                XCTAssertEqual(result.feedbackProfileKeys[self.entry.id], Storage.feedbackProfileKey(donor, modelKey: self.gguf))
+                XCTAssertTrue(Storage.canCache(result))
+                XCTAssertTrue(result.diagnostics.isEmpty)
+                let source = GigaAMTranscript(
+                    text: "Alva",
+                    confidence: 0.2,
+                    words: [.init(text: "Alva", start: 0, end: 0.24, confidence: 0.2)],
+                    endOfUtteranceProbability: nil,
+                    processingDuration: 0
+                )
+                let replay = try await GigaAMEncoderDictionary.correct(
+                    transcript: source, features: reference, modelKey: self.gguf, words: result.words, entries: input.entries
+                )
+                XCTAssertEqual(replay.text, self.entry.replacement)
+            }
+        }
+    }
+
+    func testRetryCannotReuseEitherRecordingOrScanTheWholeDonor() async throws {
+        try await self.withStore { store, _ in
+            let native = UUID(), donor = UUID()
+            try await self.saveNative(store, key: self.gguf, recordings: [native, UUID()])
+            try await self.saveOriginal(store, recording: UUID(), level: 0.125)
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            try await self.saveOriginal(store, recording: native)
+            try await self.saveOriginal(store, recording: donor)
+            try await self.saveOriginal(store, recording: donor, position: 9_600, level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease)
+            defer { input.pronunciation?.close(leaseID: lease) }
+            let encoder = DonorEncoder()
+            let result = try await Storage.preparedWords(input) { try await encoder.encode($0) }
+            let reads = await encoder.levels
+            XCTAssertEqual(reads, [0.5, 0.5])
+            XCTAssertTrue(result.words.isEmpty)
+            XCTAssertEqual(result.diagnostics.map(\.reason), [.uncalibrated])
+        }
+    }
+
+    func testExtraReferenceCannotRecalibrateAnAlreadyWorkingTransfer() async throws {
+        try await self.withStore { store, _ in
+            let other = Entry(triggers: [], replacement: "Beta")
+            try await store.upsert(
+                dictionaryEntryID: other.id,
+                label: other.replacement,
+                modelKey: self.sourceKey,
+                enrollments: [Float(0.1), 0.2, 0.3].map { self.manual($0) },
+                automaticMatchingEnabled: true
+            )
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease, others: [other])
+            defer { input.pronunciation?.close(leaseID: lease) }
+            // The extra reference is an exact copy of Beta. Feeding it back into
+            // Beta's contrasts would invalidate an otherwise calibrated transfer.
+            let result = try await Storage.preparedWords(input) { samples in
+                let manual = samples.count == 6_400
+                return [try Self.frames(context: manual, offset: samples.first == 0.5 ? 12 : 24)]
+            }
+            XCTAssertEqual(result.words.map(\.term.entryID), [other.id])
+            XCTAssertTrue(result.diagnostics.contains { $0.entryID == self.entry.id && $0.reason == .uncalibrated })
+            let baseline = try GigaAMAcousticMatcher.calibrateEncoder(
+                references: Array(repeating: Self.features(offset: 24), count: 3),
+                contrastReferences: [Self.features(), Self.features(), Self.features(offset: 12)]
+            )
+            let calibration = try XCTUnwrap(result.words.first?.cohorts.first?.calibration)
+            XCTAssertEqual(calibration.nearestContrastDistance, baseline?.nearestContrastDistance)
+            XCTAssertEqual(calibration.acceptanceDistance, baseline?.acceptanceDistance)
+
+            // Even a competing word that fails its own calibration remains a
+            // contrast. Neither transfer may recover by ignoring the other.
+            let conflict = try await Storage.preparedWords(input) { samples in
+                [try Self.frames(context: samples.count == 6_400, offset: samples.first == 0.5 ? 12 : 0)]
+            }
+            XCTAssertTrue(conflict.words.isEmpty)
+            XCTAssertEqual(conflict.diagnostics.filter { $0.reason == .uncalibrated }.count, 2)
+        }
+    }
+
+    func testBrokenExtraReferenceIsRetryableAndRevocationOrCancellationAborts() async throws {
+        try await self.withStore { store, _ in
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease)
+            defer { input.pronunciation?.close(leaseID: lease) }
+            let broken = try await Storage.preparedWords(input) { samples in
+                samples.first == 0.5 ? [try Self.frames(offset: 12)] : []
+            }
+            XCTAssertTrue(broken.words.isEmpty)
+            XCTAssertFalse(Storage.canCache(broken))
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.25 { throw CancellationError() }
+                    return [try Self.frames(offset: 12)]
+                }
+                XCTFail("Cancellation during the extra encoding was swallowed")
+            } catch is CancellationError {}
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.25 { input.pronunciation?.close(leaseID: lease) }
+                    return [try Self.frames(offset: samples.first == 0.5 ? 12 : 0)]
+                }
+                XCTFail("The extra reference outlived its lease")
+            } catch PronunciationDictionaryStoreError.staleEvidence {}
+        }
+    }
+
     func testMixedSetHonorsBothGigaAMVetoKeys() async throws {
         try await self.withStore { store, root in
             try await self.saveNative(store, key: self.coreML, recordings: [UUID()])
             try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID())
+            // Both the minimum and the extra donor example match the veto.
             try await self.saveOriginal(store, recording: UUID())
             let profiles = await store.allProfiles()
             XCTAssertEqual(profiles.count, 2)
