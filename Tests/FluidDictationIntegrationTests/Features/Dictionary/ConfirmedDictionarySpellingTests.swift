@@ -16,18 +16,22 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var panel: DictionaryCorrectionOverlayController!
     private var service: HistoryDictionaryAudioLearningService!
     private var now = Date()
+    private var restoreRecognizer: (() -> Void)?
 
     override func setUp() async throws {
         try await super.setUp()
         // A first-use logger must bind to the test host's profile. Otherwise
         // the first diagnostic pins this temporary guest after its teardown.
         _ = FileLogger.shared
-        let guest = try PichiMeetingGuestProfile()
+        let previous = (PrivateProfileStorage.current, PrivateProfileStorage.acceptsNewWork)
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory))
         addTeardownBlock { @MainActor [self] in
             await self.worker?.prepareForPrivateProfileTransition()
+            self.restoreRecognizer?()
             self.panel?.concealPrivatePresentation()
             await self.history?.finishPendingWrites()
-            guest.restore()
+            PrivateProfileStorage.select(previous.0)
+            if !previous.1 { PrivateProfileStorage.closeAdmission() }
             if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
         }
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
@@ -458,6 +462,119 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertTrue(try self.edit(self.add("Zarbina"), "Zarbina", "Zorbina"))
         await self.worker.prepareForPrivateProfileTransition()
         XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+}
+
+extension ConfirmedDictionarySpellingTests {
+    private final class HistoryRecognizer: TranscriptionProvider {
+        let name = "Synthetic history"
+        let isAvailable = true
+        let isReady = true
+        var key = "synthetic"
+        var pronunciationProfileModelKey: String? { self.key }
+
+        func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {}
+        func modelsExistOnDisk() -> Bool { true }
+        func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+            let words = [ASRWordTiming(text: "Open", start: 0, end: 0.3),
+                         ASRWordTiming(text: "Zarbina", start: 0.4, end: 0.9)]
+            return ASRTranscriptionResult(text: "Open Zarbina", dictionaryLearningAlignment: .init(modelKey: self.key, words: words))
+        }
+    }
+
+    private func samples() async throws -> [PronunciationEnrollmentCapture] {
+        await self.worker.finishHistoryEdits()
+        let limit = ContinuousClock.now.advanced(by: .seconds(5))
+        while self.worker.pendingCount > 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(self.worker.pendingCount, 0)
+        return await self.store.allProfiles().flatMap(\.enrollments)
+    }
+
+    private func correctRecording(_ recognizer: HistoryRecognizer, entry: Entry) async throws -> (UUID, PronunciationEnrollmentCapture) {
+        let asr = AppServices.shared.asr
+        let model = SettingsStore.shared.selectedSpeechModel
+        let previous = asr.modelProvidersForTesting[model]
+        self.restoreRecognizer = { asr.modelProvidersForTesting[model] = previous }
+        asr.modelProvidersForTesting[model] = recognizer
+        self.settings.customDictionaryEntries = [entry]
+        let row = TranscriptionHistoryEntry(rawText: "Open Zarbina", processedText: "Open Zarbina", appName: "Fixture", windowTitle: "", wasAIProcessed: false)
+        let recordings = DictationAudioHistoryStore.shared
+        let audio = try recordings.save(snapshot: .init(samples: Array(repeating: 0.25, count: 16_000), sampleRate: 16_000, channels: 1),
+            entryID: row.id,
+            timestamp: row.timestamp,
+            model: recognizer.name)
+        self.history.restore(from: [row.replacingAudio(audio)])
+        recordings.completePendingSave(fileName: audio.fileName)
+        XCTAssertTrue(try self.edit(row.id, "Zarbina", entry.replacement))
+        let saved = try await self.samples()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertTrue(self.panel.presentedSessions.isEmpty)
+        return (row.id, try XCTUnwrap(saved.first))
+    }
+
+    func testAcousticOnlyHistoryReversalKeepsIndependentSampleAndOtherModelReplay() async throws {
+        let entry = Entry(triggers: ["existing"], replacement: "Pichhii")
+        let recognizer = HistoryRecognizer()
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        let other = try await self.saveAudio(.init(entryID: UUID(), original: NSRange(location: 5, length: 7), approvalID: UUID(), requestID: UUID()))
+        recognizer.key = "synthetic-other"
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        let replay = try XCTUnwrap(before.first { $0.modelKey == recognizer.key })
+        XCTAssertEqual(before.count, 3)
+        XCTAssertTrue(before.contains(first))
+        XCTAssertTrue(self.rejections.remember(entryID: entry.id, label: entry.replacement, heard: "Zarbina"))
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let after = try await self.samples()
+        XCTAssertEqual(Set(after.compactMap(\.originalAudioID)), [other.id, try XCTUnwrap(replay.originalAudioID)])
+        XCTAssertEqual(self.history.entries.first?.sourceTranscriptText, "Open Zarbina")
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertTrue(self.rejections.rejects(entryID: entry.id, label: entry.replacement, heard: "Zarbina"))
+    }
+
+    func testManualRemovalEndsAcousticHistoryOwnershipBeforeRelearning() async throws {
+        let entry = Entry(triggers: ["Zarbina"], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        try await self.worker.removeSavedSample(first, dictionaryEntryID: entry.id, expectedProfileLabel: entry.replacement)
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let replay = try await self.samples()
+        XCTAssertEqual(replay.count, 1)
+        XCTAssertNotEqual(replay.first?.originalAudioID, first.originalAudioID)
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let after = try await self.samples()
+        XCTAssertEqual(after, replay)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testExpiredAcousticHistoryApprovalCannotRevokeTheSample() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        let fragment = try XCTUnwrap(self.history.entries.first?.sourceFragments.first)
+        let approval = try XCTUnwrap(fragment.correctionID)
+        let range = try XCTUnwrap(fragment.originalRange)
+        let edit = Worker.HistoryEdit(entryID: id, original: range, approvalID: approval, requestID: nil, history: self.history)
+        self.now.addTimeInterval(599)
+        XCTAssertTrue(self.worker.ownsHistoryApproval(edit))
+        XCTAssertFalse(self.worker.ownsHistoryApproval(.init(entryID: id, original: range, approvalID: UUID(), requestID: nil)))
+        self.now.addTimeInterval(1)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(edit))
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let expired = try await self.samples()
+        XCTAssertEqual(expired, [first])
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testDeletingTheRecordingDoesNotRevokeItsAcousticApproval() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        let previous = try XCTUnwrap(self.history.entries.first)
+        let range = try XCTUnwrap(previous.sourceFragments.first?.range)
+        self.history.deleteEntry(id: id)
+        self.service.retractReplacedApproval(previous: previous, range: range, profile: PrivateProfileStorage.current)
+        let remaining = try await self.samples()
+        XCTAssertEqual(remaining, [first])
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
     }
 }
 #endif
