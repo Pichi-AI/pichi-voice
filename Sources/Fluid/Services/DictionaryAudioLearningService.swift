@@ -770,15 +770,20 @@ final class DictionaryAudioLearningService {
             guard let self else { return }
             var retry = false
             var notifyPublication = false
-            var rollbackEntries: [SettingsStore.CustomDictionaryEntry] = []
+            var addedProvisionalWord = false
             var persisted: SavedCorrection?
             var warmModelKey: String?
             defer {
                 // Clean up only the exact append made by this publication. A later
                 // manual edit, profile change or retraction must win.
-                if !rollbackEntries.isEmpty, !self.retired, PrivateProfileStorage.isReadable(self.profile),
-                   self.dictionaryEntries == rollbackEntries {
-                    self.settings.customDictionaryEntries = Array(rollbackEntries.dropLast())
+                if addedProvisionalWord, !self.retired, PrivateProfileStorage.isReadable(self.profile),
+                   !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == request.entry.id }) {
+                    var entries = self.dictionaryEntries
+                    if let index = entries.firstIndex(of: request.entry),
+                       entries.count(where: { $0.id == request.entry.id }) == 1 {
+                        entries.remove(at: index)
+                        self.settings.customDictionaryEntries = entries
+                    }
                 }
                 // A retraction can replace this admission while the store is suspended.
                 // Release only our slot before a callback can enqueue the same ID again.
@@ -834,9 +839,7 @@ final class DictionaryAudioLearningService {
                     case .rejected: throw CancellationError()
                     case .created:
                         notifyPublication = true
-                        if !entries.contains(where: { $0.id == request.entry.id }) {
-                            rollbackEntries = entries + [request.entry]
-                        }
+                        addedProvisionalWord = !entries.contains(where: { $0.id == request.entry.id })
                     case .unchanged: break
                     }
                 }
@@ -856,7 +859,7 @@ final class DictionaryAudioLearningService {
                 // Existing evidence has no new files to stage. It still needs the
                 // same decision before it can be acknowledged or replace a word.
                 if !inserted { try confirm(false) }
-                rollbackEntries = []
+                addedProvisionalWord = false
                 if inserted {
                     let ownershipDate = self.ownershipNow()
                     self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }

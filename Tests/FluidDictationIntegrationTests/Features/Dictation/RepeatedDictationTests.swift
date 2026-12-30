@@ -128,7 +128,8 @@ final class RepeatedDictationTests: XCTestCase {
                 defer { host.close() }
                 let expected = presses + 1
                 await host.press(AppLocalization.text("Try again"))
-                await host.settle(atMost: 1) { presses == expected }
+                let delivered = await host.settle(atMost: 1) { presses == expected }
+                XCTAssertTrue(delivered)
                 XCTAssertEqual(presses, expected)
                 XCTAssertTrue(state.isAIProcessingFailureVisible, "A refused retry must leave the button available")
             }

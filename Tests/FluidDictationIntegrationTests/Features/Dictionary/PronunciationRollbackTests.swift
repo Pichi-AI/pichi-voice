@@ -415,6 +415,38 @@ final class PronunciationRollbackTests: XCTestCase {
         XCTAssertEqual(try self.files().count, 3)
     }
 
+    func testMovingAnApprovalPreservesNewerUnrelatedEditsAndDoesNotUndoAnExplicitDeletion() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let first = UUID(), next = UUID(), unrelated = UUID(), id = UUID()
+        try await self.learn(store, evidenceID: id, publicationID: first)
+        await store.commitOriginalAudio(evidenceID: id, publicationID: first)
+        let previous = self.entry
+        let manual = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 1, modelKey: "synthetic")
+        try await self.learn(store,
+            evidenceID: id,
+            publicationID: UUID(),
+            entryID: next,
+            label: "Revised",
+            replacing: (previous, id)) { _ in
+                try await store.upsert(dictionaryEntryID: unrelated, label: "Independent", modelKey: "synthetic", enrollments: [manual])
+            }
+        let after = await self.reloaded()
+        XCTAssertEqual(Set(after.map(\.dictionaryEntryID)), [next, unrelated])
+        let moved = try XCTUnwrap(after.first { $0.dictionaryEntryID == next }?.enrollments.first)
+        let audio = try await store.originalAudioSamples(for: moved, entryID: next)
+        XCTAssertEqual(audio, [0.2, -0.5])
+        do {
+            try await self.learn(store, evidenceID: id, publicationID: UUID(), replacing: (next, id)) { _ in
+                try await store.delete(dictionaryEntryID: next)
+            }
+            XCTFail("An approval explicitly removed during confirmation was resurrected")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        let remaining = await self.reloaded()
+        XCTAssertEqual(remaining.map(\.dictionaryEntryID), [unrelated])
+        XCTAssertEqual(try self.files().count, 1)
+    }
+
     func testProfileRetirementRejectsPendingRollback() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()

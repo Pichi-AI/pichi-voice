@@ -705,8 +705,29 @@ actor PronunciationDictionaryStore {
             try await confirmPublication(replaced != nil)
             try Task.checkCancellation()
             try self.requireAccess()
-            guard generation == self.replacementGeneration, inode == self.loadedMetadataInode else {
-                throw PronunciationDictionaryStoreError.staleEvidence
+            guard generation == self.replacementGeneration else { throw PronunciationDictionaryStoreError.staleEvidence }
+            if inode != self.loadedMetadataInode {
+                // Undo may have saved a different word during the decision. Keep
+                // that edit and reapply just our change, without repeating the
+                // confirmation or the expensive audio extraction.
+                guard var latest = self.document?.profiles,
+                      latest.first(where: { $0.id == profile.id }) == previous else {
+                    throw PronunciationDictionaryStoreError.staleEvidence
+                }
+                if let replaced {
+                    guard latest.first(where: { $0.id == replaced.profile.id }) == replaced.profile,
+                          let id = replaced.capture.originalAudioID else { throw PronunciationDictionaryStoreError.staleEvidence }
+                    _ = Self.takeSample(id, entryID: replaced.profile.dictionaryEntryID, modelKey: modelKey, from: &latest)
+                }
+                guard let publication, !latest.contains(where: { row in
+                    row.enrollments.contains { $0.originalAudioID == publication.evidenceID }
+                }) else { throw PronunciationDictionaryStoreError.staleEvidence }
+                if let index = latest.firstIndex(where: { $0.id == profile.id }) {
+                    latest[index] = profile
+                } else {
+                    latest.append(profile)
+                }
+                profiles = latest
             }
         }
         try self.persist(Document(version: 1, profiles: profiles), pending: confirmPublication == nil ? pending : nil, canPersist: canPersist)
