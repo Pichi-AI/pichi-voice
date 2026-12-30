@@ -2037,9 +2037,11 @@ extension DictationE2ETests {
         let minute = Array(source.prefix(960_000))
         let samples = minute + minute
         let id = UUID()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pronunciation-\(UUID()).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let store = PronunciationDictionaryStore(fileURL: file)
+        // Keep the inspection sidecars with the test profile and retire them together.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pronunciation-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = PronunciationDictionaryStore(fileURL: folder.appendingPathComponent("profiles.json"))
         let entry = SettingsStore.CustomDictionaryEntry(id: id, triggers: [], replacement: "TrainedWord")
         let provider = FluidAudioProvider(
             modelOverride: .parakeetTDT,
