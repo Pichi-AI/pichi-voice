@@ -809,6 +809,7 @@ final class DictionaryAudioLearningService {
                     request.pronunciationGeneration == DictionaryMatcherExperiment.generation
             }
             var preparedRevision: PronunciationDictionaryStore.Revision?
+            var didConfirm = false
             do {
                 let evidence = try await request.prepare()
                 try Task.checkCancellation()
@@ -832,6 +833,7 @@ final class DictionaryAudioLearningService {
                           PrivateProfileStorage.isReadable(self.profile), canPersistRequest() else {
                         throw CancellationError()
                     }
+                    didConfirm = true
                     replaced = didReplace
                     guard let publish = request.publishTarget else { return }
                     let entries = self.dictionaryEntries
@@ -914,7 +916,8 @@ final class DictionaryAudioLearningService {
                 // Removing another example changes this word's store revision.
                 // Retry the still-admitted event with a fresh snapshot; renamed,
                 // removed or concealed targets remain rejected by their guards.
-                if let preparedRevision, request.expiresAt > Date(), request.isValid(),
+                // An intervening deletion after confirmation must not recreate the target.
+                if !didConfirm, let preparedRevision, request.expiresAt > Date(), request.isValid(),
                    request.isCurrentBeforePreparation(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation {
                     let currentRevision = await self.store.revision(for: request.entry.id)
                     retry = currentRevision != preparedRevision

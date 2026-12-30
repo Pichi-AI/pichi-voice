@@ -700,12 +700,13 @@ actor PronunciationDictionaryStore {
         // A rejected edit must never need to recreate a displaced file or a manifest.
         if let confirmPublication {
             try self.requireCurrentSnapshot()
-            let generation = self.replacementGeneration
+            let destination = self.revision(for: dictionaryEntryID)
             let inode = self.loadedMetadataInode
             try await confirmPublication(replaced != nil)
             try Task.checkCancellation()
             try self.requireAccess()
-            guard generation == self.replacementGeneration else { throw PronunciationDictionaryStoreError.staleEvidence }
+            // Removing a word before its first sample changes its revision but leaves no profile to compare.
+            guard destination == self.revision(for: dictionaryEntryID) else { throw PronunciationDictionaryStoreError.staleEvidence }
             if inode != self.loadedMetadataInode {
                 // Undo may have saved a different word during the decision. Keep
                 // that edit and reapply just our change, without repeating the
