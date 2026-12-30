@@ -325,6 +325,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
         let apps = [
             ("Cisco-Systems.Spark", "Leave meeting"),
             ("com.tinyspeck.slackmacgap", "Leave huddle"),
+            ("ru.keepcoder.Telegram", "End call"),
         ]
         for (bundle, label) in apps {
             let world = VideoWindowTestWorld(), service = self.service()
