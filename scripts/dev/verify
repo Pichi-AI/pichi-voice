@@ -84,6 +84,7 @@ REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testTrainingTranscribesSpellingsAcrossPronunciationToggle",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testAutomaticSpeechEndWorksWithPronunciationOffAndAcrossToggles",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testCancelledSpeechMonitorCannotStopReplacementCapture",
+    "FluidDictationIntegrationTests/ResidentPronunciationTests/testFirstReadOfAReadyRecognizerPreparesTrainingSavedWhileItWasBusy",
 )
 HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendor")
 # CI runs the parts of one gate side by side on separate machines; "all" runs every step on this one.

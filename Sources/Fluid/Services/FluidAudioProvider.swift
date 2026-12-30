@@ -274,6 +274,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             return prototype
         }
 
+        /// A save during dictation may change the active samples between reads.
+        /// A new generation always starts cold, even if the word list survived.
+        static func changedWhileResident(
+            previous: [NativeReference], preparedGeneration: String?,
+            current: [NativeReference], generation: String
+        ) -> Bool {
+            preparedGeneration == generation && !current.elementsEqual(previous, by: { $0.key == $1.key })
+        }
+
         func needsWarmup(
             _ profiles: [NativeReference], transfers: [ParakeetPronunciationTransfer],
             edges: [UUID: PronunciationEmbedding]
@@ -408,6 +417,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var temporalWarmTask: Task<Void, Never>?
     private var temporalWarmRequest: (source: WarmupSource, generation: String)?
     private var pronunciationProfilesToWarm: [NativeReference] = []
+    // Only an already prepared recognizer can encounter new references between
+    // recordings. A disabled or newly enabled cold cache keeps its existing policy.
+    private var preparedPronunciationGeneration: String?
     private var pronunciationTransfers: [ParakeetPronunciationTransfer] = [] {
         didSet { self.transfersByProfile = Dictionary(uniqueKeysWithValues: self.pronunciationTransfers.map { ($0.source.id, $0) }) }
     }
@@ -511,7 +523,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             pronunciationModelKey: modelKey,
             collectNegatives: DictionaryMatcherExperiment.collectNegatives,
             compareNegatives: DictionaryMatcherExperiment.compareNegatives,
-            captureInspection: DictionaryPronunciationExperiment.captureEnabled,
+            captureInspection: DictionaryPronunciationExperiment.keepTrainingExample,
             vocabularyStore: vocabularyStore,
             vocabulary: vocabulary,
             pronunciation: pronunciation,
@@ -550,7 +562,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.dictationCaptureOptions?.compareNegatives ?? DictionaryMatcherExperiment.compareNegatives
     }
     private var captureInspectionEnabled: Bool {
-        self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.captureEnabled
+        self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.keepTrainingExample
     }
     private func storedPronunciationProfiles(hiddenSize: Int? = nil) async -> [PronunciationDictionaryProfile] {
         if let capture = self.dictationCaptureOptions {
@@ -687,19 +699,32 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         try self.requireCurrentRecording(generation)
         self.didLoadAutomaticPronunciationProfiles = true
         self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && (!activeProfiles.isEmpty || !transfers.isEmpty)
-        self.updatePronunciationReferences(activeProfiles, transfers: transfers)
-        // A resident provider can see a new transfer on a short dictation with no preview.
-        if warmReferences || !transfers.isEmpty { self.scheduleTemporalWarmup() }
+        // A save may have completed while the recognizer was busy. Start the same
+        // bounded worker when the first read discovers a new reference, even for a
+        // recording with no preview. Never wait for a graph on microphone startup.
+        let changed = self.updatePronunciationReferences(activeProfiles, transfers: transfers)
+        if warmReferences || changed || !transfers.isEmpty { self.scheduleTemporalWarmup() }
     }
 
     /// Free space for retrained words before checking either cache's limit.
-    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) {
+    @discardableResult
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) -> Bool {
+        let references: [NativeReference] = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
+        let generation = self.pronunciationGeneration
+        let changed = TemporalReferenceCache.changedWhileResident(
+            previous: self.pronunciationProfilesToWarm,
+            preparedGeneration: self.preparedPronunciationGeneration,
+            current: references,
+            generation: generation
+        )
+        self.preparedPronunciationGeneration = generation
         self.pronunciationTransfers = transfers
-        self.pronunciationProfilesToWarm = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
+        self.pronunciationProfilesToWarm = references
         let activeKeys = Set(self.pronunciationProfilesToWarm.map(\.key))
         self.temporalReferenceCache.retain(keys: activeKeys.union(transfers.map(\.cacheKey)))
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
+        return changed
     }
 
     static func matchingProfiles(
@@ -1195,6 +1220,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             )
         }
         let shouldCapture = capturePronunciation && self.sharedFeaturesEnabled
+        let keepAudio = shouldCapture && self.captureInspectionEnabled
         await manager.setPronunciationCustomizationEnabled(shouldCapture)
         do {
             let result = try await Self.readable(manager.transcribe(samples, source: AudioSource.microphone))
@@ -1202,7 +1228,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             await manager.setPronunciationCustomizationEnabled(false)
             let captureIsCurrent = shouldCapture && self.sharedFeaturesEnabled
                 && self.pronunciationGeneration == pronunciationGeneration
-            var capture = captureIsCurrent ? self.makeEnrollment(result: result, features: features, samples: samples) : nil
+            var capture = captureIsCurrent ? self.makeEnrollment(result: result, features: features, samples: samples, keepAudio: keepAudio) : nil
             if capture != nil, self.sharedFeaturesEnabled,
                let range = DictionaryPronunciationExperiment.trimmedRange(samples)
             {
@@ -2133,7 +2159,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private func makeEnrollment(
         result: ASRResult,
         features: EncoderFeatureSequence?,
-        samples: [Float]
+        samples: [Float],
+        keepAudio: Bool
     ) -> PronunciationEnrollmentCapture? {
         guard let features,
               let timings = result.tokenTimings,
@@ -2150,9 +2177,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             sourceFrameCount: embedding.sourceFrameCount,
             modelKey: self.pronunciationModelKey
         )
-        if samples.count <= 16_000 * 15,
-           self.captureInspectionEnabled || self.sharedFeaturesEnabled
-        {
+        if keepAudio, samples.count <= 16_000 * 15 {
             capture.pendingInspection = DictionaryAudioInspection(
                 samples: samples,
                 recordedSampleCount: samples.count,
@@ -2397,6 +2422,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.finalAsrManager = nil
         self.temporalModels = nil
         self.pronunciationProfilesToWarm = []
+        self.preparedPronunciationGeneration = nil
         self.pronunciationTransfers = []
         self.edgeReferenceCache.removeAll()
         self.temporalReferenceCache.removeAll()

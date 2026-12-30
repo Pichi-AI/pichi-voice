@@ -1041,11 +1041,13 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                 self.header(title: self.session.successTitle, allowsBack: false)
                 self.correctionPair
                 if !self.session.didUndoSavedCorrection {
-                    Text("Original audio saved.")
-                        .font(.fluidSystem(size: 11))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                    if self.session.savedCorrection?.audioWasSaved == true, !self.session.isUndoExpired {
+                        Text("Original audio saved.")
+                            .font(.fluidSystem(size: 11))
+                            .foregroundStyle(self.theme.palette.secondaryText)
+                    }
                     HStack(spacing: 8) {
-                        if self.session.savedCorrection?.wasAlreadyPresent != true {
+                        if self.session.canUndo, !self.session.undoesOnlyRepeats {
                             Button(
                                 AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo save", locale: self.interfaceLocale),
                                 systemImage: "arrow.uturn.backward",

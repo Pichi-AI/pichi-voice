@@ -122,10 +122,15 @@ private final class PauseQueryProbe: @unchecked Sendable {
 
 private struct StartupPrepared: MeetingPreparedStreamingPCMProcessing {
     let probe: LongRunProbe
+    var onUpdate: (@Sendable (MeetingPCMProgressiveWindow, MeetingPCMWindowUpdate, TimeInterval) async throws -> Void)?
+
     func recognize(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
                    preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingStreamingPCMObservation {
         var frames = 0
-        while let update = try await window.next() { frames += update.samples.count }
+        while let update = try await window.next() {
+            frames += update.samples.count
+            try await self.onUpdate?(window, update, offset)
+        }
         self.probe.recognized(frames, start: offset)
         return .init(batch: .init(segments: [], speakers: []), activity: [],
                      acceptedThroughSample: frames, processedThroughSample: frames,
@@ -385,7 +390,48 @@ struct MeetingCapturePCMTransportTests {
         print("Desktop source callback: deferral and session stop are reported independently passed.")
     }
 
+    /// A native mono tap needs no sample-rate conversion or priming delay.
+    static func testMatchingMonoPacketsAreReadyBeforeStop() throws {
+        for target in [16_000.0, 48_000] {
+            let converter = try MeetingCapturePCMConverter(targetSampleRate: target)
+            let scale = CMTimeScale(target)
+            let origin = CMTime(value: 37, timescale: 1)
+            var offset: Int64 = 0
+            for frames in [8_000, 1, 1024, 4_800, 77] {
+                let buffer = pcm(frames: frames, sampleRate: target)
+                defer { withExtendedLifetime(buffer) {} }
+                guard let values = buffer.floatChannelData?[0] else { throw MeetingCapturePCMError.invalidBuffer }
+                for frame in 0..<frames { values[frame] = Float(frame - 4) / Float(frames + 4) }
+                let expected = origin + CMTime(value: offset, timescale: scale)
+                // Harmless callback jitter must not change the continuous output timeline.
+                let jitter = CMTime(value: offset == 0 ? 0 : 1, timescale: scale)
+                let sample = try converter.convert(buffer, presentationTime: expected + jitter)
+                try require(sample.map(CMSampleBufferGetNumSamples) == frames,
+                            "same-rate packet must reach live recognition in full before Stop")
+                guard let sample else {
+                    throw MeetingCapturePCMError.invalidBuffer
+                }
+                try require(CMSampleBufferGetPresentationTimeStamp(sample) == expected, "same-rate timestamps stay contiguous")
+                values[0] = .nan
+                guard let copy = MeetingLiveSampleCopy.copy(sample) else { throw MeetingCapturePCMError.invalidBuffer }
+                defer { withExtendedLifetime(copy) {} }
+                guard copy.buffer.frameLength == frames, let samples = copy.buffer.floatChannelData?[0] else {
+                    throw MeetingCapturePCMError.invalidBuffer
+                }
+                try require((0..<frames).allSatisfy { samples[$0] == Float($0 - 4) / Float(frames + 4) },
+                            "same-rate PCM is exact and independent of the tap")
+                offset += Int64(frames)
+            }
+            try require(try converter.finish() == nil, "no same-rate tail to flush")
+            do {
+                _ = try converter.convert(pcm(frames: 4, sampleRate: target), presentationTime: origin)
+                throw MeetingCapturePCMError.invalidBuffer
+            } catch MeetingCapturePCMError.timelineDiscontinuity {}
+        }
+    }
+
     static func main() async throws {
+        try testMatchingMonoPacketsAreReadyBeforeStop()
         try await testSourceTimeline()
         try await testMultiTrackCaptureTee()
         try await testStreamingConsumerShedsAndRecovers()
@@ -705,6 +751,8 @@ struct MeetingCapturePCMTransportTests {
         catch MeetingMemoryAudioError.invalidPCM { }
         try require(wrongFormatProbe.snapshot.2 == 1, "malformed PCM emits one terminal event")
         try await progressiveTransport()
+        try await stopDuringProgressiveRecognition()
+        try await stopWithoutBorrowablePCM()
         try await pauseEndpointTransport()
         try await fractionalSourceClockTransport()
         try await postCheckpointWindowFeedback()
@@ -1112,6 +1160,157 @@ struct MeetingCapturePCMTransportTests {
             } catch MeetingMemoryAudioError.invalidBudget { }
         }
         print("Progressive PCM: growing windows, delta coalescing, empty seal, exact budget, waiter cancellation and joined cleanup passed.")
+    }
+
+    static func stopDuringProgressiveRecognition() async throws {
+        enum Scenario { case active, cancelled, pauseSuccessor }
+        for scenario in [Scenario.active, .cancelled, .pauseSuccessor] {
+            // Finish a fractional window first. The active window's delivered count
+            // is then different from the source sample where its pending PCM starts.
+            let base = 16_017, prefix = 4_321, tail = 2_137
+            let start = base + prefix, end = start + tail
+            let expected = (start..<end).map { (Float($0) / 32_000).bitPattern }
+            let first = Latch(), offered = Latch(), offers = DiagnosticProbe()
+            let progress = ProgressiveProbe(), audio = LongRunProbe(), feedback = WindowFeedbackProbe()
+            let (blocked, release) = AsyncStream.makeStream(of: Void.self)
+            let prepared = StartupPrepared(probe: audio) { window, update, offset in
+                progress.record(update, start: offset)
+                if !update.isFinal {
+                    try require(offset == Double(base) / 16_000 && update.totalFrames == prefix, "first pass owns only the prefix")
+                    window.setFinalTailHandler { samples, sample in
+                        offers.record(sample == start && samples.map(\.bitPattern) == expected ? "exact" : "wrong PCM")
+                        await offered.wait()
+                    }
+                    if scenario == .pauseSuccessor {
+                        try require(await window.sealAtSpeechBoundaryIfConfident(totalFrames: prefix, offset: offset),
+                                    "a measured pause splits the successor from the active window")
+                    }
+                    await first.wait()
+                    for await _ in blocked {}
+                    try Task.checkCancellation()
+                } else if !update.samples.isEmpty && offset > 0 {
+                    try require(update.endsRecording && update.samples.map(\.bitPattern) == expected,
+                                "the normal worker still receives the exact offered bytes and EOF")
+                    try require(update.speechBoundarySample == nil, "Stop never invents a measured speech boundary")
+                }
+            }
+            let controller = MeetingStreamingPCMController.deferred { body in try await body(prepared) }
+            let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+                chunkSeconds: Double(base) / 16_000,
+                maximumPendingSeconds: 2,
+                initialPreviewSeconds: 0.25,
+                previewIntervalSeconds: 0.25,
+                confidentlyNonSpeech: { _, _ in scenario == .pauseSuccessor },
+                pauseEndpointSilenceSeconds: 0.25,
+                recognize: { window, offset in
+                    defer { window.setFinalTailHandler(nil) }
+                    return try await controller.recognize(window: window, offset: offset).batch
+                },
+                checkpoint: { _ in progress.checkpoint() },
+                didProcessWindow: { feedback.record($0) },
+                finalize: {
+                    if scenario == .cancelled { return nil }
+                    return try await controller.finishStreaming().batch
+                },
+                failure: { _ in progress.failed() })
+            try require(consumer.enqueue(try sequenceSample(frames: start)), "full window and next prefix admitted together")
+            try await awaitEntered(first, "the deferred recognizer has the first growing update")
+            await first.release()
+            try require(consumer.enqueue(try sequenceSample(frames: 901, startFrame: Int64(start))), "first partial packet")
+            try require(consumer.enqueue(try sequenceSample(frames: tail - 901, startFrame: Int64(start + 901))), "second partial packet")
+            try require(offers.snapshot.isEmpty, "no lending while capture is open")
+            if scenario != .cancelled { await offered.release() }
+            let stop = Task {
+                try await consumer.finish()
+                progress.didFinish()
+            }
+            stop.cancel() // The caller cannot abandon already accepted PCM.
+            do {
+                try await awaitEntered(offered, "Stop lends the sealed suffix before the first pass returns")
+                try require(offers.snapshot == ["exact"], "only the contiguous undelivered PCM is lent at its absolute source offset")
+                try require(progress.snapshot.0.count == 2 && progress.snapshot.2 == 1 && !progress.snapshot.5
+                            && feedback.snapshot.count == 1, "no early final update, checkpoint, feedback or Stop result")
+            } catch {
+                release.finish()
+                await offered.release()
+                await controller.cancelAndWait()
+                _ = try? await stop.value
+                throw error
+            }
+            if scenario == .cancelled { await controller.cancelAndWait() }
+            release.finish()
+            await offered.release()
+            if scenario == .cancelled {
+                do {
+                    try await stop.value
+                    try require(false, "cancelled recognition must fail Stop")
+                } catch is CancellationError {}
+                try require(progress.snapshot.2 == 1 && progress.snapshot.3 == 1 && feedback.snapshot.count == 1,
+                            "a cancelled controller cannot publish the lent tail")
+                continue
+            }
+            try await stop.value
+            try await consumer.finish()
+            let split = scenario == .pauseSuccessor
+            let receipts = feedback.snapshot
+            try require(offers.snapshot == ["exact"] && audio.snapshot.frames == end && audio.snapshot.contiguous,
+                        "repeated Stop cannot duplicate the offer or disturb the worker cursor")
+            try require(progress.snapshot.0.map(\.delta) == (split ? [base, prefix, 0, tail] : [base, prefix, tail])
+                        && progress.snapshot.0.last?.final == true && progress.snapshot.3 == 0 && progress.snapshot.5,
+                        "the ordinary final update closes each window once")
+            try require(receipts.map(\.sourceStartSample) == (split ? [0, base, start] : [0, base])
+                        && receipts.map(\.sourceFrameCount) == (split ? [base, prefix, tail] : [base, prefix + tail])
+                        && receipts.map(\.chargedPendingFrames) == (split ? [prefix, tail, 0] : [prefix, 0])
+                        && receipts.allSatisfy { $0.maximumPendingFrames == 32_000 } && progress.snapshot.2 == receipts.count,
+                        "only normal recognition releases headroom and checkpoints each source window")
+        }
+    }
+
+    static func stopWithoutBorrowablePCM() async throws {
+        enum Scenario { case empty, full, unread, recovered }
+        for scenario in [Scenario.empty, .full, .unread, .recovered] {
+            let first = Latch(), closed = DiagnosticProbe(), offers = DiagnosticProbe(), progress = ProgressiveProbe()
+            let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+                chunkSeconds: 1,
+                maximumPendingSeconds: 1,
+                initialPreviewSeconds: 0.25,
+                previewIntervalSeconds: 0.25,
+                endActivityInput: { closed.record("closed") },
+                recognize: { window, offset in
+                    window.setFinalTailHandler { _, _ in offers.record("unexpected") }
+                    defer { window.setFinalTailHandler(nil) }
+                    if scenario == .unread { await first.wait() }
+                    while let update = try await window.next() {
+                        progress.record(update, start: offset)
+                        if !update.isFinal { await first.wait() }
+                    }
+                    return .init(segments: [], speakers: [])
+                },
+                checkpoint: { _ in progress.checkpoint() },
+                failure: { _ in progress.failed() })
+            let base: Int64 = scenario == .recovered ? 16_001 : 0
+            if base > 0 {
+                try require(consumer.admit(try sample(frames: Int(base))) == .shed, "open a shed episode before recovering")
+            }
+            try require(consumer.enqueue(try sample(frames: 4_000, startFrame: base)), "admit prefix")
+            try await awaitEntered(first, "hold the recognizer across Stop")
+            let tail = scenario == .empty ? 0 : (scenario == .full ? 12_000 : 1_000)
+            if tail > 0 {
+                try require(consumer.enqueue(try sample(frames: tail, startFrame: base + 4_000)), "admit remaining PCM")
+            }
+            let stop = Task { try await consumer.finish() }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while closed.snapshot.isEmpty && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            await first.release()
+            try await stop.value
+            let updates = progress.snapshot.0
+            try require(closed.snapshot == ["closed"] && offers.snapshot.isEmpty, "no speculative PCM for \(scenario)")
+            try require(updates.map(\.delta) == (scenario == .unread ? [4_000 + tail] : [4_000, tail])
+                        && updates.last?.final == true && progress.snapshot.2 == 1 && progress.snapshot.3 == 0,
+                        "ordinary admission still drains \(scenario) exactly once")
+        }
     }
 
     static func pauseEndpointTransport() async throws {

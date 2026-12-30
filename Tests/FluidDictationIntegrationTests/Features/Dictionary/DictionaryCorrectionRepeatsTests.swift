@@ -258,8 +258,13 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
     func testAWordTakenAwayRejectsASubstitutionAndAWordAddedDoesNot() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("CorrectionRepeats-\(UUID().uuidString)")
         let suite = root.lastPathComponent, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: root.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: root), removeDictionaryEvidence: { _ in })
+        let databases = PichiHistoryWordCorrectionTests.HistoryDatabases()
+        self.addTeardownBlock { @MainActor in
+            defer { defaults.removePersistentDomain(forName: suite) }
+            try await databases.removeDirectory(root)
+        }
+        let writer = databases.makeWriter(defaults: defaults, url: root.appendingPathComponent("history.sqlite3"))
+        let history = databases.makeStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: root))
         try await history.waitUntilLoaded()
 
         // The dictionary wrote too much in the first text. In the others its name was right, and the user wrote on.
@@ -280,10 +285,6 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
             XCTAssertEqual(history.entries.first { $0.id == id }?.processedText, "Open \(corrected), please.")
             XCTAssertEqual(DictionaryCorrectionEditPolicy.allows(heard: edited.heardText, corrected: edited.correctedText), corrected == "Orbis", corrected)
         }
-
-        await history.finishPendingWrites()
-        defaults.removePersistentDomain(forName: suite)
-        try FileManager.default.removeItem(at: root)
     }
 
     func testATypingSlipIsRepairedInEveryPlace() {
