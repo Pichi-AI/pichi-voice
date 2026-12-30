@@ -168,7 +168,12 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
         PrivateProfileStorage.select(owner)
         let folder = self.root.appendingPathComponent("blocked")
         try Data("blocked".utf8).write(to: folder)
-        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: folder.appendingPathComponent("history.sqlite3"), profile: owner)
+        let queue = DispatchQueue(label: "synthetic.retry")
+        let draining = self.expectation(description: "Original write and Stop retry reached the writer")
+        draining.expectedFulfillmentCount = 2
+        draining.assertForOverFulfill = false
+        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: folder.appendingPathComponent("history.sqlite3"),
+                                                profile: owner, queue: queue, didEnqueueDrain: { draining.fulfill() })
         let history = TranscriptionHistoryStore(writer: writer, profile: owner, audioStore: .init(rootDirectory: self.root, profile: owner))
         let output = try PrivateDictationCaptureOutput(id: UUID(), savesHistory: true, savesAudio: false, transcriptionModel: "synthetic", history: history)
         let entryID = try XCTUnwrap(output.admission?.entryID)
@@ -184,7 +189,6 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
             state.clearAIProcessingFailure()
         }
         try await self.withDictationContentView(asr: ASRService()) { view in
-            view.ownRecordingForTesting(output)
             state.showAIProcessingFailure()
             var runs = 0
             let retry = { () -> Task<Void, Never>? in
@@ -197,6 +201,21 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
                     runs += 1
                 }
             }
+            let unowned = retry()
+            await unowned?.value
+            XCTAssertNil(unowned, "A different window owns the retained recording")
+            view.ownRecordingForTesting(output)
+
+            // Hold the writer so a Stop that got there first still owns the retry when the button is pressed.
+            queue.suspend()
+            let stop = Task { await view.stopDictationForTesting(route: .normal) }
+            await self.fulfillment(of: [draining], timeout: 5)
+            let overlapping = retry()
+            queue.resume()
+            await stop.value
+            await overlapping?.value
+            XCTAssertNil(overlapping)
+
             await retry()?.value
             XCTAssertEqual(runs, 0)
             XCTAssertTrue(state.isAIProcessingFailureVisible)
