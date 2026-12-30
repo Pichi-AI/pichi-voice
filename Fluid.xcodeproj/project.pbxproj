@@ -2340,6 +2340,7 @@
 				DEVELOPMENT_TEAM = V4J43B279J;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "tools/meeting-browser/host-info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.pichi.voice.meetings;
 				PRODUCT_MODULE_NAME = PichiMeetingHost;
@@ -2362,6 +2363,7 @@
 				DEVELOPMENT_TEAM = V4J43B279J;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "tools/meeting-browser/host-info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = ai.pichi.voice.meetings;
 				PRODUCT_MODULE_NAME = PichiMeetingHost;

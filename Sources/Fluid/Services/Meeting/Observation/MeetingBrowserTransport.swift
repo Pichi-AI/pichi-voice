@@ -9,11 +9,15 @@ final class MeetingBrowserTransport {
     private var generation = 0
 
     init() {
-        self.server = MeetingSocketServer(directory: NSHomeDirectory() + "/Library/Application Support/PichiMeetingBridge")
+        self.server = MeetingSocketServer(
+            directory: NSHomeDirectory() + "/Library/Application Support/PichiMeetingBridge",
+            registration: MeetingBrowserRegistration()
+        )
     }
 
-    init(directory: String, resolveBrowser: (@Sendable (pid_t, String) -> pid_t?)? = nil) {
-        self.server = MeetingSocketServer(directory: directory, resolveBrowser: resolveBrowser)
+    init(directory: String, registration: MeetingBrowserRegistration? = nil,
+         resolveBrowser: (@Sendable (pid_t, String) -> pid_t?)? = nil) {
+        self.server = MeetingSocketServer(directory: directory, registration: registration, resolveBrowser: resolveBrowser)
     }
 
     func start(ifMissing: Bool = false, _ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
@@ -39,6 +43,7 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
     // receive its acknowledgement, including time waiting for this queue.
     private let queue = DispatchQueue(label: "ai.pichi.voice.meetings.socket", qos: .userInitiated)
     private let directory: String
+    private var registration: MeetingBrowserRegistration?
     private let resolveBrowser: @Sendable (pid_t, String) -> pid_t?
     private let slots = DispatchSemaphore(value: 8)
     private var source: DispatchSourceRead?
@@ -47,14 +52,22 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
     private var path: String { self.directory + "/events.sock" }
     private var helper: String { self.directory + "/pichi-meeting-host" }
 
-    init(directory: String, resolveBrowser: (@Sendable (pid_t, String) -> pid_t?)? = nil) {
+    init(directory: String, registration: MeetingBrowserRegistration?,
+         resolveBrowser: (@Sendable (pid_t, String) -> pid_t?)? = nil) {
         self.directory = directory
+        self.registration = registration
         self.resolveBrowser = resolveBrowser ?? { Self.chromeParent(of: $0, expected: $1) }
     }
 
     func start(ifMissing: Bool, _ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
         self.queue.async { [self] in
             if ifMissing, self.source != nil { return }
+            // Optional maintenance runs once, off the main actor. A busy or
+            // unsupported registration still gets the ordinary listener.
+            if let registration = self.registration {
+                self.registration = nil
+                try? registration.updateIfNeeded()
+            }
             self.closeListener()
             guard let fd = self.listenSocket() else { return }
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: self.queue)
