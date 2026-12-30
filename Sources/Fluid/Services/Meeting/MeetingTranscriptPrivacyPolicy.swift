@@ -1229,8 +1229,12 @@ actor MeetingTranscriptPrivacyContext {
         // text the redactor saw before it continues into it.
         if earlier.isEmpty { current[0].openAtStart = !context.isEmpty }
         let window = MeetingPrivacyRuleHitTracker.linked(earlier + current)
-        let hits = MeetingPrivacyRuleHitTracker.hits(in: window, rules: ruleHits.snapshot.rules,
-                                                     textFollows: textFollows)
+        let hits = MeetingPrivacyRuleHitTracker.hits(
+            in: window,
+            rules: ruleHits.snapshot.rules,
+            isRejected: ruleHits.snapshot.isRejected,
+            textFollows: textFollows
+        )
         ruleHits.commit(hits, replacingWithin: Set(window.map(\.segmentID)))
         return window.map(\.piece)
     }
@@ -1242,8 +1246,12 @@ actor MeetingTranscriptPrivacyContext {
         guard let ruleHits, !self.ruleHitPieces.isEmpty else { return }
         let window = Self.aligned(self.ruleHitPieces, in: context).map { $0.piece.fragment(raw: $0.raw) }
         guard !window.isEmpty else { return }
-        let hits = MeetingPrivacyRuleHitTracker.hits(in: MeetingPrivacyRuleHitTracker.linked(window),
-                                                     rules: ruleHits.snapshot.rules, textFollows: false)
+        let hits = MeetingPrivacyRuleHitTracker.hits(
+            in: MeetingPrivacyRuleHitTracker.linked(window),
+            rules: ruleHits.snapshot.rules,
+            isRejected: ruleHits.snapshot.isRejected,
+            textFollows: false
+        )
         ruleHits.commit(hits, replacingWithin: Set(window.map(\.segmentID)))
     }
 

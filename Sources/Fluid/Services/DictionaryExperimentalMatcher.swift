@@ -29,7 +29,11 @@ nonisolated enum DictionaryMatcherExperiment {
     }
 
     static var compareTextNegatives: Bool {
-        PrivateProfileDefaults.shared.object(forKey: "DictionaryNegativeComparisonEnabled") as? Bool ?? true
+        self.compareTextNegatives(in: PrivateProfileDefaults.shared)
+    }
+
+    static func compareTextNegatives(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "DictionaryNegativeComparisonEnabled") as? Bool ?? true
     }
 
     static var collectNegatives: Bool {

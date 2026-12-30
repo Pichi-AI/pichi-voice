@@ -352,7 +352,8 @@ extension MeetingProcessingPipeline {
         let redactor = session.piiRedactionEnabled == true ? try (frozenPrivacyProvider ?? self.privacyRedactorProvider)() : nil
         if session.piiRedactionEnabled == true, redactor == nil { throw MeetingPrivacyPublicationError.redactorUnavailable }
         // Live privacy matching and Stop normalization share one saved-rule snapshot.
-        let dictionaryRules = MeetingDictionaryRuleSnapshot(entries: self.dictionaryEntriesProvider())
+        let entries = self.dictionaryEntriesProvider()
+        let dictionaryRules = MeetingDictionaryRuleSnapshot(entries: entries, isRejected: self.dictionaryRejections(for: entries))
         let backendID = session.recordingBackendID.map(MeetingBackendID.init(rawValue:)) ?? .productionDefault
         let attemptID = UUID()
         func requestSnapshot() -> MeetingBackendRequest {
