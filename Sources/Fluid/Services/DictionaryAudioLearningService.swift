@@ -502,8 +502,12 @@ final class DictionaryAudioLearningService {
         if created {
             self.createdEntries[entry.id] = (entry, ownershipDate)
         } else if self.createdEntries[entry.id]?.entry == target.previous {
-            // A later spelling can extend the entry, never its deletion window.
+            // A separate word-only confirmation can renew Undo for the same bare
+            // entry. Neither adding a spelling nor saving audio renews its creation.
             self.createdEntries[entry.id]?.entry = entry
+            if !changed, !learnSpelling, entry.triggers.isEmpty {
+                self.createdEntries[entry.id]?.savedAt = ownershipDate
+            }
         }
         let receipt = SavedCorrection(id: evidenceID,
             entry: entry,

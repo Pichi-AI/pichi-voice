@@ -11,6 +11,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var settings: SettingsStore!
     private var rejections: DictionaryTextRejectionStore!
     private var history: TranscriptionHistoryStore!
+    private let historyQueue = DispatchQueue(label: "test.confirmed.spelling.history", qos: .utility)
     private weak var writer: TranscriptionHistoryWriter?
     private var store: PronunciationDictionaryStore!
     private var worker: Worker!
@@ -38,9 +39,10 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
             try await self.history?.prepareForProfileTransition()
             self.service = nil
             self.history = nil
-            // The writer's queue may still be returning from its last completion.
-            let cutoff = ContinuousClock.now.advanced(by: .seconds(2))
-            while self.writer != nil, ContinuousClock.now < cutoff { try await Task.sleep(for: .milliseconds(5)) }
+            // A continuation can resume before the queue releases its final block.
+            await withCheckedContinuation { done in
+                self.historyQueue.async { done.resume() }
+            }
             guard self.writer == nil else { return XCTFail("History writer retained after fixture teardown") }
             if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
         }
@@ -49,7 +51,9 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         self.settings = SettingsStore(defaults: defaults, initializeDesktop: false)
         self.settings.automaticDictionaryLearningEnabled = true
         self.rejections = DictionaryTextRejectionStore(defaults: defaults)
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
+        let writer = TranscriptionHistoryWriter(defaults: defaults,
+            url: self.directory.appendingPathComponent("history.sqlite3"),
+            queue: self.historyQueue)
         self.writer = writer
         self.history = TranscriptionHistoryStore(writer: writer)
         try await self.history.waitUntilLoaded()
@@ -410,6 +414,24 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertTrue(clips.isEmpty)
         XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testWordOnlyConfirmationCannotExtendDeletionOfAnEarlierSpelling() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.field("пиччи", "Pichi")
+        XCTAssertEqual(first.addedTrigger, "пиччи")
+        self.now.addTimeInterval(599)
+        let fresh = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(
+            candidate: .init(heardText: "пиччи", correctedText: "Pichi"),
+            evidenceID: UUID(),
+            isValid: { true }))
+        XCTAssertEqual(fresh.entry, first.entry)
+        self.now.addTimeInterval(2)
+        let another = try self.field("Zarbina", "Zorbina")
+        let undone = try await self.worker.undoSavedCorrection(fresh)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry, another.entry])
+        XCTAssertEqual(self.replay("пиччи"), "Pichi")
     }
 
     func testNewSpellingDoesNotExtendTheOriginalEntryDeletionRight() async throws {
