@@ -1211,7 +1211,9 @@ function stageFixture(t, { realDOM = false, href = 'https://telemost.yandex.ru/j
             top: page.window, parent: page.window, frameElement: iframe,
             location: new URL(actual), navigation: new EventTarget()
         });
-        const child = { URL: actual, defaultView: view, readyState: 'complete', querySelectorAll: () => [] };
+        const child = Object.assign(new EventTarget(), {
+            URL: actual, defaultView: view, readyState: 'complete', querySelectorAll: () => []
+        });
         view.document = child;
         iframe.contentWindow = view;
         iframe.contentDocument = child;
@@ -1461,6 +1463,258 @@ test('New call in Telemost home confirms a live child when Chrome retains the or
         assert.equal(page.host.sent.at(-1).phase, 'unknown');
         assert.equal(page.host.sent.at(-1).pinned, false);
         assert.equal(page.observing(), false);
+    }
+});
+
+test('Telemost joins from home as soon as the verified child is interactive, before frame load', async t => {
+    for (const event of ['readystatechange', 'DOMContentLoaded']) {
+        const stage = stageFixture(t, { href: home, initialURL: true });
+        const { page, child } = stage;
+        child.readyState = 'loading';
+        page.location.pathname = '/j/12345678';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        assert.equal(page.scans.length, 0);
+        assert.ok(!page.observed.has(child));
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event(event));
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+        assert.equal(page.scans[0].page, child);
+        assert.ok(page.observed.has(child));
+        assert.deepEqual(page.host.sent[0], frame(page.messages[0], '12345678'));
+        assert.equal(page.host.sent[0].sampledAtMs, epoch + 90);
+        child.readyState = 'complete';
+        child.dispatchEvent(new Event('readystatechange'));
+        stage.load();
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+        assert.equal(page.host.calls.length, 1);
+        assert.equal(page.time.pending(), 1, 'one normal heartbeat only');
+    }
+});
+
+test('a loading Telemost document must pass the same room and unique direct child checks again when ready', async t => {
+    for (const invalidate of [
+        s => { s.child.URL = 'https://telemost.yandex.ru/private-join/87654321'; },
+        s => { s.child.defaultView.location = new URL('https://example.invalid/private-join/12345678'); },
+        s => { s.iframe.src = 'https://telemost.yandex.com/private-join/12345678'; },
+        s => { s.iframe.isConnected = false; },
+        s => { s.iframe.contentDocument = null; },
+        s => { s.iframe.contentWindow = {}; },
+        s => { s.frames.push(s.makeFrame()); },
+        s => { s.hosts.push({ shadowRoot: {} }); },
+        s => { s.page.location.pathname = '/j/87654321'; }
+    ]) {
+        const fixture = stageFixture(t);
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        fixture.sample();
+        child.dispatchEvent(new Event('readystatechange'));
+        assert.equal(page.messages.length, 0);
+        invalidate(fixture);
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        await settle(page);
+        assert.ok(!page.scans.some(s => s.page === child));
+        assert.equal(page.observed.has(child), false);
+        assert.deepEqual(page.host.sent, []);
+    }
+});
+
+test('an unverified pending child never gets a readiness subscription or a control read', t => {
+    for (const disallow of [
+        s => { s.child.URL = 'https://example.invalid/private-join/12345678'; },
+        s => { s.iframe.hasAttribute = key => key === 'srcdoc'; },
+        s => { s.child.defaultView.top = {}; },
+        s => { s.iframe.contentWindow = {}; },
+        s => { s.containers.push({}); },
+        s => { s.frames.push(s.makeFrame()); }
+    ]) {
+        const fixture = stageFixture(t);
+        const { child, page } = fixture;
+        child.readyState = 'loading';
+        let subscriptions = 0;
+        child.addEventListener = child.defaultView.addEventListener = () => subscriptions++;
+        disallow(fixture);
+        fixture.sample();
+        assert.equal(subscriptions, 0);
+        assert.equal(page.time.pending(), 0);
+        assert.ok(!page.scans.some(s => s.page === child));
+    }
+});
+
+test('Telemost defers a pending child after pagehide until the actual frame load', async t => {
+    const fixture = stageFixture(t);
+    const { child, page, iframe } = fixture;
+    child.readyState = 'loading';
+    fixture.sample();
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    child.readyState = 'interactive';
+    child.dispatchEvent(new Event('readystatechange'));
+    const next = fixture.mount(iframe);
+    fixture.sample();
+    next.dispatchEvent(new Event('DOMContentLoaded'));
+    assert.equal(page.messages.length, 0);
+    assert.equal(page.time.pending(), 0);
+    fixture.load();
+    await settle(page);
+    assert.equal(page.host.sent.length, 1);
+    assert.ok(page.observed.has(next));
+});
+
+test('a parent freeze or a temporary second frame cannot bypass a child pagehide', async t => {
+    for (const mode of ['freeze', 'second frame']) {
+        const fixture = stageFixture(t);
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        fixture.sample();
+        child.defaultView.dispatchEvent(new Event('pagehide'));
+        child.readyState = 'interactive';
+        if (mode === 'freeze') {
+            page.fire('freeze');
+            page.fire('resume');
+        } else {
+            fixture.frames.push(fixture.makeFrame());
+            fixture.sample();
+            fixture.frames.pop();
+            fixture.sample();
+        }
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        await settle(page);
+        assert.equal(page.host.sent.length, 0, mode);
+        assert.equal(page.observed.has(child), false);
+        fixture.mount(fixture.iframe);
+        fixture.load();
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+    }
+});
+
+test('a frame load captured during ambiguity lets the replacement join only when it becomes unique', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe, child } = fixture;
+    fixture.sample();
+    await settle(page);
+    assert.equal(await page.host.click(), true);
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    fixture.frames.push(fixture.makeFrame());
+    fixture.sample();
+    const next = fixture.mount(iframe);
+    page.fire('load', { target: iframe });
+    assert.equal(page.observed.has(next), false);
+    fixture.frames.pop();
+    fixture.sample();
+    await settle(page);
+    assert.equal(page.observed.has(next), true);
+    assert.equal(page.host.sent.at(-1).session, session(2));
+    assert.equal(page.host.sent.at(-1).pinned, false);
+});
+
+test('the blank-to-loading transition waits for real controls after DOMContentLoaded', async t => {
+    const fixture = stageFixture(t, { href: home, initialURL: true });
+    const { page, iframe } = fixture;
+    fixture.mount(iframe, 'about:blank');
+    page.snapshot = empty;
+    page.location.pathname = '/j/12345678';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    const child = fixture.mount(iframe);
+    child.readyState = 'loading';
+    page.time.advance(250);
+    assert.equal(page.time.pending(), 0);
+    assert.equal(page.observed.has(child), false);
+    child.readyState = 'interactive';
+    child.dispatchEvent(new Event('DOMContentLoaded'));
+    assert.equal(page.observed.has(child), true);
+    assert.equal(page.host.sent.length, 0);
+    page.snapshot = call;
+    page.mutate(micChange('aria-label', { root: child }));
+    await settle(page);
+    assert.deepEqual(page.host.sent, [frame(page.messages[0], '12345678')]);
+    assert.equal(page.host.sent[0].sampledAtMs, epoch + 340);
+});
+
+test('a replacement Telemost document can become ready without load but cannot inherit a pin', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe } = fixture;
+    fixture.sample();
+    await settle(page);
+    assert.equal(await page.host.click(), true);
+    const loading = fixture.mount(iframe);
+    loading.readyState = 'loading';
+    fixture.sample();
+    assert.equal(page.host.sent.at(-1).phase, 'unknown');
+    const next = fixture.mount(iframe);
+    next.readyState = 'loading';
+    fixture.sample();
+    const scans = page.scans.length;
+    loading.readyState = 'interactive';
+    loading.dispatchEvent(new Event('readystatechange'));
+    assert.equal(page.scans.length, scans);
+    next.readyState = 'interactive';
+    next.dispatchEvent(new Event('DOMContentLoaded'));
+    await settle(page);
+    assert.equal(page.scans.at(-1).page, next);
+    assert.equal(page.host.sent.at(-1).session, session(2));
+    assert.equal(page.host.sent.at(-1).pinned, false);
+});
+
+test('closing, freezing or navigating away cancels pending Telemost reads, including a late resource load', async t => {
+    for (const action of ['pagehide', 'freeze', 'navigate', 'replace']) {
+        const fixture = stageFixture(t, { href: home, initialURL: true });
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        page.location.pathname = '/j/12345678';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        if (action === 'navigate') {
+            page.location.pathname = '/';
+            page.fire('currententrychange');
+            page.time.advance(90);
+        } else if (action === 'replace') {
+            fixture.frames = [fixture.makeFrame()];
+            fixture.sample();
+        } else page.fire(action);
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        fixture.load();
+        child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
+        await settle(page);
+        assert.equal(page.scans.length, 0, action);
+        assert.equal(page.time.pending(), 0, action);
+        assert.deepEqual(page.host.sent, [], action);
+        if (action === 'freeze') {
+            page.fire('resume');
+            await settle(page);
+            assert.equal(page.host.sent.length, 1);
+        }
+    }
+});
+
+test('an initial about:blank may wake once, never spins or reads the blank document', async t => {
+    for (const outcome of ['wait', 'replace', 'close', 'blocked']) {
+        const fixture = stageFixture(t);
+        const { page, iframe } = fixture;
+        const blank = fixture.mount(iframe, 'about:blank');
+        fixture.sample();
+        assert.equal(page.time.pending(), 1);
+        assert.equal(page.observed.has(blank), false);
+        page.time.advance(249);
+        const next = outcome === 'replace' ? fixture.mount(iframe) : null;
+        if (outcome === 'close') page.fire('pagehide');
+        if (outcome === 'blocked') iframe.contentDocument = null;
+        page.time.advance(1);
+        await settle(page);
+        assert.equal(page.scans.some(s => s.page === blank), false);
+        if (next) {
+            assert.ok(page.observed.has(next));
+            assert.equal(page.host.sent.length, 1);
+        } else {
+            page.time.advance(60000);
+            assert.equal(page.time.pending(), 0);
+            assert.equal(page.messages.length, 0);
+        }
     }
 });
 
