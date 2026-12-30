@@ -291,6 +291,8 @@ extension MeetingCallVideoReason {
             )
         case .windowHidden:
             AppLocalization.text("Video is on hold: the call window has no picture yet. It may be minimized. The sound is not affected.")
+        case .starting:
+            MeetingWindowMovie.Status.starting.message
         case .paused:
             AppLocalization.text("Video is on hold while the recording is paused.")
         case .accessibilityDenied:

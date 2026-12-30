@@ -6,7 +6,7 @@ import ScreenCaptureKit
 /// Why a recording has no picture of its call at this moment.
 nonisolated enum MeetingCallVideoReason: String, CaseIterable, Sendable {
     case protectedMeeting, unsupportedApplication
-    case windowNotFound, windowHidden, paused, accessibilityDenied, failed
+    case windowNotFound, windowHidden, starting, paused, accessibilityDenied, failed
     case stoppedInSystem, turnedOff
 }
 
@@ -78,7 +78,8 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
         switch self.found {
         case .accessibilityDenied: return .accessibilityDenied
         case .waiting: return .windowNotFound
-        case .source: return self.failure ?? .windowHidden
+        case .source(.window): return self.failure ?? .windowHidden
+        case .source(.display): return self.failure ?? .starting
         }
     }
 
@@ -221,7 +222,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             case .userDeclined:
                 return (self.input, .permission)
             case .noCaptureSource:
-                self.failure = .windowNotFound
+                if case .source(.display) = self.found { self.failure = .failed } else { self.failure = .windowNotFound }
             default:
                 self.failure = .failed
             }
