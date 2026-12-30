@@ -294,16 +294,30 @@ nonisolated extension MeetingCallWindowVideoSource: MeetingCallPageUser {
 
     func pageChecked(_ check: MeetingCallPageCheck) {
         self.accept(check) { found, place in
-            guard case .source(.page(var page)) = found else { return nil }
-            page.windowSize = place?.windowSize ?? .zero
-            page.area = place?.area ?? .zero
-            return .page(page)
+            if case let .source(.page(page)) = found { Self.source(page, at: place) } else { nil }
+        }
+    }
+
+    private static func source(_ page: MeetingCallPage, at place: MeetingVideoPageGate<CVPixelBuffer>.Place?) -> MeetingVideoSource {
+        var page = page
+        page.windowSize = place?.windowSize ?? .zero
+        page.area = place?.area ?? .zero
+        return .page(page)
+    }
+
+    func sharingChanged(at time: CMTime, isTitle: Bool) {
+        self.lock.withLock {
+            if case .sharedFromPage(.page) = self.found { self.gate?.noteChange(at: time, isTitle: isTitle) }
         }
     }
 
     func sharingChecked(_ check: MeetingCallPageCheck) {
-        self.accept(check) { found, _ in
-            if case let .sharedFromPage(source) = found { source } else { nil }
+        self.accept(check) { found, place in
+            switch found {
+            case let .sharedFromPage(.page(page)): Self.source(page, at: place)
+            case let .sharedFromPage(source): source
+            default: nil
+            }
         }
     }
 

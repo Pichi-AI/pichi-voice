@@ -17,6 +17,7 @@ nonisolated protocol MeetingCallPageUser: AnyObject, Sendable {
     func pageChanged(at time: CMTime, isTitle: Bool)
     func pageChecked(_ check: MeetingCallPageCheck)
     func sharingChecked(_ check: MeetingCallPageCheck)
+    func sharingChanged(at time: CMTime, isTitle: Bool)
 }
 
 /// Follows one page while it is recorded. The ticks come from `MeetingCallObservationService`, the rest from the browser itself.

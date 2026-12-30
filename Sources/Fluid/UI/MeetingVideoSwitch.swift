@@ -68,7 +68,7 @@ enum MeetingCallVideoText {
             "When you share your screen or a window in %@, the video includes it too.",
             self.list(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications)
         ) + " " + AppLocalization.text(
-            "For calls in Chrome, begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor."
+            "For calls in Chrome, a shared tab is included too. Begin sharing during the recording. A shared screen also needs macOS 27 or later and a single monitor."
         )
     }
 

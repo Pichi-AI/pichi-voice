@@ -89,6 +89,7 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
     func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void)
+    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void)
 }
 
 extension MeetingCommunicationObservationReading {
@@ -178,6 +179,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
 
     func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void) {
         self.pages.read(page, now: now, find: { self.elements(of: page) }, completion: completion)
+    }
+
+    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
+        self.pages.readTabs(of: call, signs, completion: completion)
     }
 
     func window(of page: MeetingCallPage) -> AXUIElement? { self.pages.window(of: page) { self.elements(of: page) } }

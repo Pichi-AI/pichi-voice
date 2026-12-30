@@ -438,6 +438,27 @@ nonisolated enum MeetingVideoWindowFixture {
     static let shownPage = MeetingCallPageReading.shown(windowSize: placedPage.windowSize, area: placedPage.area)
     static let browserWindow = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: browser)
     static let document = "https://calls.example.com/room"
+    static let signs = MeetingCallPageBrowser.chrome.sharing!
+
+    /// A tab has no address here, as in the reader.
+    static func tab(_ windowID: UInt32 = 17, element: Int32 = 5) -> MeetingCallPage {
+        .init(
+            window: .init(windowID: windowID, processID: 70, bundleIdentifier: browser),
+            document: "",
+            version: .init(urlFingerprint: 0, frames: [AXUIElementCreateApplication(element)]),
+            tabSigns: signs
+        )
+    }
+
+    static func listed(_ window: MeetingCallWindow) -> MeetingVideoListedWindow {
+        .init(window: window, layer: 0, frame: .init(x: 0, y: 0, width: 1400, height: 900), title: nil, isOnScreen: true)
+    }
+
+    /// The bar takes its height from the page.
+    static let pageUnderBar = MeetingCallPageReading.shown(
+        windowSize: placedPage.windowSize,
+        area: .init(x: 0, y: 143, width: 1400, height: 757)
+    )
     static let page = Self.page()
     static let placedPage: MeetingCallPage = {
         var page = Self.page

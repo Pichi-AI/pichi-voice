@@ -17,6 +17,10 @@ extension MeetingCommunicationObservationReading {
         let time = now()
         completion(.init(reading: .unanswered, begunAt: time, endedAt: time))
     }
+
+    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
+        completion(nil)
+    }
 }
 
 /// Checks a page that the shared reader has found. It has a queue of its own: a picture waits for the answer,
@@ -27,6 +31,9 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "meeting.call-page.ax", qos: .userInitiated)
     private var pinned: (page: MeetingCallPage, elements: Elements)?
+    private var tabs: [(tab: MeetingBrowserTab, window: AXUIElement)] = []
+    /// Stays while the browser leaves its window out of the list.
+    private var pinnedTab: (page: MeetingCallPage, window: AXUIElement)?
 
     func read(
         _ page: MeetingCallPage,
@@ -40,10 +47,31 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
         }
     }
 
-    func invalidate() { self.queue.async { self.pinned = nil } }
+    func readTabs(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable ([MeetingBrowserTab]?) -> Void) {
+        self.queue.async {
+            let tabs = MeetingBrowserTabTree.tabs(of: call, signs)
+            if let tabs { self.tabs = tabs }
+            completion(tabs?.map(\.tab))
+        }
+    }
+
+    func invalidate() {
+        self.queue.async {
+            self.pinned = nil
+            self.tabs = []
+            self.pinnedTab = nil
+        }
+    }
 
     func window(of page: MeetingCallPage, find: () -> Elements?) -> AXUIElement? {
-        self.queue.sync { self.elements(of: page, find: find)?.path.first }
+        self.queue.sync { page.tabSigns == nil ? self.elements(of: page, find: find)?.path.first : self.window(ofTab: page) }
+    }
+
+    private func window(ofTab page: MeetingCallPage) -> AXUIElement? {
+        if let pinnedTab, pinnedTab.page.isSamePage(as: page) { return pinnedTab.window }
+        guard let window = self.tabs.first(where: { $0.tab.page.isSamePage(as: page) })?.window else { return nil }
+        self.pinnedTab = (page, window)
+        return window
     }
 
     private func elements(of page: MeetingCallPage, find: () -> Elements?) -> Elements? {
@@ -56,8 +84,12 @@ final nonisolated class MeetingCallPageReader: @unchecked Sendable {
 
     private func reading(of page: MeetingCallPage, find: () -> Elements?) -> MeetingCallPageReading {
         guard AXIsProcessTrusted() else { return .unanswered }
-        guard let elements = self.elements(of: page, find: find) else { return .unanswered }
         var reader = MeetingMuteControlLocator.Reader()
+        if let signs = page.tabSigns {
+            guard let window = self.window(ofTab: page), let element = page.version.frames.first else { return .unanswered }
+            return (try? MeetingBrowserTabTree.reading(of: element, in: window, signs, reader: &reader)) ?? .unanswered
+        }
+        guard let elements = self.elements(of: page, find: find) else { return .unanswered }
         return (try? Self.reading(of: elements.surface, at: elements.path, reader: &reader)) ?? .unanswered
     }
 
