@@ -583,6 +583,67 @@ final class MeetingTranscriptionBackendTests: XCTestCase {
         XCTAssertEqual(result.isComplete, raw?.isComplete)
     }
 
+    func testRetainedMeetingFreezesTheProfilesRejectionBeforeRecognition() async throws {
+        let primary = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let other = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["space fest", "spacefast"], replacement: "Spacefast")
+        let store = DictionaryTextRejectionStore(defaults: primary)
+        let feedback = DictionaryRejectionService(
+            profiles: { [] },
+            entries: { [entry] },
+            textRejections: store,
+            enabled: { true }
+        )
+        let hit = DictionaryHistoryReplacement(
+            id: UUID(),
+            entryID: entry.id,
+            label: entry.replacement,
+            heard: "earlier",
+            location: 0,
+            length: entry.replacement.utf16.count,
+            kind: .textRule,
+            ruleInput: "space fest"
+        )
+        let saved = await feedback.remember(hit, corrected: "space fest", profile: PrivateProfileStorage.current)
+        XCTAssertTrue(saved)
+        let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: Self.fixtureBackendID)
+        registry.register(Self.fixtureBackendID) { [self] _ in
+            FixtureMeetingBackend(descriptor: self.makeFixtureDescriptor()) { plan in
+                // An explicit confirmation while ASR is running belongs to the next attempt.
+                store.confirm(entry, spellings: ["space fest"])
+                return .legacyCompatibility(self.makeResult(attemptID: plan.attemptID, text: "SPACE FEST, spacefast"))
+            }
+        }
+        func process(_ profile: UserDefaults) async throws -> String? {
+            let settings = SettingsStore(defaults: profile, initializeDesktop: false)
+            let pipeline = MeetingProcessingPipeline(
+                asrServiceProvider: { XCTFail("Unexpected ASR load"); return ASRService() },
+                managesModelResidency: false,
+                settings: settings,
+                serializationGate: MeetingProcessingSerializationGate(),
+                backendRegistry: registry,
+                dictionaryEntriesProvider: { [entry] }
+            )
+            return try await pipeline.process(
+                session: self.makeSession(),
+                sessionDirectory: FileManager.default.temporaryDirectory,
+                progress: { _ in }
+            ).segments.first?.text
+        }
+        let original = try await process(primary)
+        XCTAssertEqual(original, "SPACE FEST, Spacefast")
+        let approved = try await process(primary)
+        XCTAssertEqual(approved, "Spacefast, Spacefast")
+        XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: "space fest"))
+        primary.set(false, forKey: "DictionaryNegativeComparisonEnabled")
+        let optedOut = try await process(primary)
+        XCTAssertEqual(optedOut, approved)
+        primary.set(true, forKey: "DictionaryNegativeComparisonEnabled")
+        XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: "space fest"))
+        let switched = try await process(other)
+        XCTAssertEqual(switched, approved, "The same rule in another profile must not inherit the refusal")
+    }
+
     func testPipelineDispatchesToTheInjectedBackendBeforeAnyModelWork() async throws {
         let session = self.makeSession()
         var captured: MeetingProcessingResult?
@@ -2449,6 +2510,34 @@ final class MeetingPCMProgressivePipelineTests: XCTestCase {
         session.transcriptSegments = observations.checkpoints.flatMap(\.segments)
         return StrictAttempt(pipeline: pipeline, runtime: runtime, session: session,
                              checkpoints: { observations.checkpoints })
+    }
+
+    func testLiveAndReplayedPrivacyNeverReinsertARefusedNameAtStop() async throws {
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["Иван Тестов", "продолжим", "документ"], replacement: "Synthetic")
+        let redactor = ScriptedRedactor(refusing: true)
+        let (pipeline, runtime) = try makeStrictPipeline(redactor: redactor, rulesProvider: { [entry] })
+        let store = DictionaryTextRejectionStore(defaults: pipeline.settings.defaults)
+        for replay in [true, false] {
+            XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: "иван тестов"))
+            XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: "продолжим"))
+            let strict = try await captureStrictAttempt(pipeline: pipeline, runtime: runtime)
+            let attempt = try XCTUnwrap(pipeline.memoryAttempts[strict.session.id])
+            XCTAssertEqual(attempt.recordingConsumer?.requiresSpeechReplay, replay)
+            XCTAssertEqual(attempt.privacyRuleHits?.count, 0)
+            XCTAssertTrue(store.confirm(entry, spellings: ["Иван Тестов", "продолжим"]))
+            redactor.recover()
+            let result = try await pipeline.process(
+                session: strict.session,
+                sessionDirectory: URL(fileURLWithPath: "/synthetic-never-created"),
+                progress: { _ in }
+            )
+            let text = result.segments.map(\.text).joined(separator: " ")
+            XCTAssertTrue(text.contains(PIIKind.person.placeholder))
+            XCTAssertFalse(text.contains("Иван") || text.contains("Тестов"))
+            XCTAssertTrue(text.contains("продолжим"), "Stop keeps the visible refusal even after a new approval")
+            XCTAssertTrue(text.contains("Synthetic"), "The alternative visible trigger remains active")
+            XCTAssertTrue(pipeline.memoryAttempts.isEmpty)
+        }
     }
 
     /// A failed live privacy pass leaves no live hit; the post-Stop replay context records it.

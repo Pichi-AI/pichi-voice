@@ -3,6 +3,38 @@ import Foundation
 import XCTest
 
 final class MeetingTranscriptNormalizerTests: XCTestCase {
+    @MainActor
+    func testRefusedSpellingProtectsOnlyThatRuleAndItsInteriorInFinalTurns() async throws {
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let store = DictionaryTextRejectionStore(defaults: defaults)
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["пичи войс", "пичивойс"], replacement: "Pichi Voice")
+        let short = SettingsStore.CustomDictionaryEntry(triggers: ["войс"], replacement: "Voice")
+        XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: "ПИЧИ ВОЙС"))
+        let frozen = store.frozenRejectionCheck()
+        XCTAssertFalse(frozen(UUID(), entry.replacement, "пичи войс"))
+        XCTAssertFalse(frozen(entry.id, "Pichi", "пичи войс"))
+        XCTAssertTrue(store.confirm(entry, spellings: ["пичи войс"]))
+        var partial = self.segment("пичивойс")
+        partial.status = .provisional
+        let source = self.segment("пичи войс, пичивойс, войс")
+        var expected = source
+        expected.text = "пичи войс, Pichi Voice, Voice"
+        let result = try await MeetingTranscriptNormalizer.normalize(
+            [source, partial],
+            languageCode: "ru",
+            dictionaryEntries: [entry, short],
+            isRejected: frozen
+        )
+        XCTAssertEqual(result, [expected, partial])
+        let next = try await MeetingTranscriptNormalizer.normalize(
+            [source],
+            languageCode: "ru",
+            dictionaryEntries: [entry, short],
+            isRejected: store.frozenRejectionCheck()
+        )
+        XCTAssertEqual(next.first?.text, "Pichi Voice, Pichi Voice, Voice")
+    }
+
     func testFinalPublicationKeepsUserEditedRowsVerbatim() async throws {
         let session = MeetingSession(configuration: .init(mode: .inRoom, title: "Synthetic edited wording",
             microphone: .init(captureDeviceID: "synthetic-mic", displayName: "Fixture"), audioStorageMode: .memoryOnly),
@@ -148,9 +180,18 @@ final class MeetingTranscriptNormalizerTests: XCTestCase {
 
     func testCancelledAttemptDoesNotPublishFormattedText() async {
         let segments = [self.segment("twenty dollars")]
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["twenty"], replacement: "twenty two")
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await MeetingTranscriptNormalizer.normalize(segments, languageCode: "en")
+            return try await MeetingTranscriptNormalizer.normalize(
+                segments,
+                languageCode: "en",
+                dictionaryEntries: [entry],
+                isRejected: { _, _, _ in
+                    XCTFail("A cancelled attempt cannot start matching")
+                    return true
+                }
+            )
         }
         do {
             _ = try await task.value

@@ -123,6 +123,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
     /// `textFollows`: the redactor saw, or may still see, text after the last fragment. A hidden
     /// phrase reaching that end may continue there, so this window does not decide it.
     static func hits(in fragments: [Fragment], rules: [DictionaryReplacementRule],
+                     isRejected: @escaping MeetingDictionaryRuleSnapshot.RejectionCheck = MeetingDictionaryRuleSnapshot.allowAll,
                      textFollows: Bool) -> [MeetingPrivacyRuleHit] {
         guard !rules.isEmpty, fragments.contains(where: { !$0.spans.isEmpty }) else { return [] }
         // Join exactly as the reading paragraph joins canonical raw members.
@@ -137,7 +138,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let phrases = Self.phrases(in: fragments, starts: starts, textFollows: textFollows)
         // Canonical normalization runs every rule in compiled order over the turn and a
         // replaced range is no longer the original trigger text. Claim ranges the same way.
-        let interior = DictionaryReplacementRule.protectedInterior(in: joined, rules: rules, checkCancellation: {})
+        var interior = DictionaryReplacementRule.protectedInterior(in: joined, rules: rules, checkCancellation: {})
         var claimed: [NSRange] = []
         var matches: [(range: NSRange, entryID: UUID)] = []
         for rule in rules {
@@ -145,9 +146,16 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
             _ = DictionaryReplacementProtection.replacingMatches(in: joined, regex: rule.regex,
                 template: rule.template, canonical: rule.canonical,
                 onReplacement: { range, _, _ in accepted.append(range) },
-                shouldReplace: { range, _, _ in
-                    !interior.contains(range.location) && !interior.contains(NSMaxRange(range))
-                        && !claimed.contains { NSIntersectionRange($0, range).length > 0 }
+                shouldReplace: { range, heard, replacement in
+                    guard !interior.contains(range.location), !interior.contains(NSMaxRange(range)),
+                          !claimed.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { return false }
+                    // Only here is the exact spelling still available. A refused compound protects
+                    // its interior just as it does in the final text, without recording a hit.
+                    guard !isRejected(rule.entryID, replacement, heard) else {
+                        if range.length > 1 { interior.insert(integersIn: (range.location + 1)..<NSMaxRange(range)) }
+                        return false
+                    }
+                    return true
                 })
             claimed += accepted
             matches += accepted.map { ($0, rule.entryID) }

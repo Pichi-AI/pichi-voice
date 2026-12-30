@@ -9,7 +9,7 @@ final class DictionaryTextRejectionStore {
             DictionaryTextRejectionStore(defaults: PrivateProfileDefaults.shared)
         }
     }
-    private struct Rejection: Codable, Hashable {
+    private nonisolated struct Rejection: Codable, Hashable, Sendable {
         let entryID: UUID
         let label: String
         let heard: String
@@ -25,14 +25,20 @@ final class DictionaryTextRejectionStore {
 
     /// One immutable view per text pass. No read or allocation for a pass without a match.
     func rejectionCheck() -> (UUID, String, String) -> Bool {
-        var rejected: Set<Rejection>?
+        var check: (@Sendable (UUID, String, String) -> Bool)?
         return { [self] id, label, heard in
-            if rejected == nil {
-                rejected = Set(self.load().map {
-                    Rejection(entryID: $0.entryID, label: $0.label, heard: DictionaryCorrectionEditPolicy.feedbackIdentity($0.heard))
-                })
-            }
-            guard let rejected, !rejected.isEmpty else { return false }
+            if check == nil { check = self.frozenRejectionCheck() }
+            return check?(id, label, heard) ?? false
+        }
+    }
+
+    /// A meeting may finish on a different queue after a profile change. Never capture defaults or the store.
+    func frozenRejectionCheck() -> @Sendable (UUID, String, String) -> Bool {
+        let rejected = Set(self.load().map {
+            Rejection(entryID: $0.entryID, label: $0.label, heard: DictionaryCorrectionEditPolicy.feedbackIdentity($0.heard))
+        })
+        return { id, label, heard in
+            guard !rejected.isEmpty else { return false }
             return rejected.contains(Rejection(entryID: id, label: label, heard: DictionaryCorrectionEditPolicy.feedbackIdentity(heard)))
         }
     }

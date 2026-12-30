@@ -5,7 +5,8 @@ nonisolated enum MeetingTranscriptNormalizer {
     static func normalize(
         _ segments: [MeetingTranscriptSegment],
         languageCode: String,
-        dictionaryEntries: [SettingsStore.CustomDictionaryEntry] = []
+        dictionaryEntries: [SettingsStore.CustomDictionaryEntry] = [],
+        isRejected: @escaping MeetingDictionaryRuleSnapshot.RejectionCheck = MeetingDictionaryRuleSnapshot.allowAll
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
         let worker = Task.detached(priority: .utility) {
@@ -18,7 +19,7 @@ nonisolated enum MeetingTranscriptNormalizer {
                 guard formatted[index].status == .final,
                       !formatted[index].text.contains("\0"),
                       formatted[index].text.utf8.count <= FluidTextNormalizer.maximumUTF8Length else { continue }
-                formatted[index].text = try DictionaryReplacementRule.apply(formatted[index].text, rules: rules) {
+                formatted[index].text = try DictionaryReplacementRule.apply(formatted[index].text, rules: rules, isRejected: isRejected) {
                     try Task.checkCancellation()
                 }
                 // Match dictation ordering: saved rules first, then quantity formatting.

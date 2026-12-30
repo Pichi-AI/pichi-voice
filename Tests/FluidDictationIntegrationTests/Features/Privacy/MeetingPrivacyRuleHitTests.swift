@@ -94,6 +94,36 @@ final class MeetingPrivacyRuleHitTests: XCTestCase {
         try await self.stop(raw, entries: entries, redactor: redactor, hits: [])
     }
 
+    func testRefusedHiddenPhraseAndShorterTriggerLeaveThePlaceholderOnBothPaths() async throws {
+        let rule = SettingsStore.CustomDictionaryEntry(triggers: ["обсудим Иван Тестов", "участник"], replacement: "Synthetic")
+        let entries = [rule, self.rule]
+        let rejected: MeetingDictionaryRuleSnapshot.RejectionCheck = { id, label, heard in
+            id == rule.id && label == rule.replacement && heard == "обсудим Иван Тестов"
+        }
+        let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
+        let raw = self.words(["участник,", "обсудим", "Иван Тестов"])
+        let snapshot = MeetingDictionaryRuleSnapshot(entries: entries, isRejected: rejected)
+        let ledger = try XCTUnwrap(MeetingPrivacyRuleHitLedger(snapshot: snapshot))
+        let protected = try await self.capture(raw, redactor: redactor, ledger: ledger)
+        XCTAssertTrue(ledger.recordedHits().isEmpty, "A shorter trigger cannot reclaim a refused compound")
+        for rows in [raw, protected] {
+            let result = try await MeetingProcessingPipeline.normalizedPublicationSegments(
+                rows,
+                speakers: [],
+                session: self.session(),
+                coverageGaps: [],
+                configuration: .init(customDictionaryRewritingEnabled: true, customDictionaryEntries: entries),
+                redactor: redactor,
+                privacyIdentity: nil,
+                privacyRuleHits: ledger.recordedHits(),
+                isRejected: rejected
+            )
+            let text = MeetingTranscriptExporter.DisplayParagraph(segments: result).text
+            XCTAssertEqual(text, "Synthetic, обсудим [ИМЯ]")
+            XCTAssertFalse(text.contains("Иван") || text.contains("Тестов"))
+        }
+    }
+
     func testOneHiddenPhraseReceivesSavedReplacementAtStop() async throws {
         let redactor = SyntheticPhraseRedactor([("Иван Тестов", Self.person)])
         let ledger = try self.ledger([self.rule])

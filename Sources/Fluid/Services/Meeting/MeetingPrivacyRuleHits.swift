@@ -4,13 +4,17 @@ import Foundation
 /// Stop-time normalization use the same entries, so a rule edited during a recording
 /// applies from the next recording on both paths.
 nonisolated struct MeetingDictionaryRuleSnapshot: Sendable {
+    typealias RejectionCheck = @Sendable (UUID, String, String) -> Bool
+    static let allowAll: RejectionCheck = { _, _, _ in false }
     let entries: [SettingsStore.CustomDictionaryEntry]
     let rules: [DictionaryReplacementRule]
+    let isRejected: RejectionCheck
     static let empty = MeetingDictionaryRuleSnapshot(entries: [])
 
-    init(entries: [SettingsStore.CustomDictionaryEntry]) {
+    init(entries: [SettingsStore.CustomDictionaryEntry], isRejected: @escaping RejectionCheck = Self.allowAll) {
         self.entries = entries
         self.rules = DictionaryReplacementRule.compile(for: entries)
+        self.isRejected = isRejected
     }
 }
 
