@@ -654,6 +654,63 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(remaining.flatMap(\.enrollments).compactMap(\.originalAudioID), [try XCTUnwrap(alternate).id])
     }
 
+    func testRejectedReplacementNeverNeedsToRecreateThePreviousAudio() async throws {
+        let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        self.settings.customDictionaryEntries.append(other)
+        let evidence = self.evidence("synthetic")
+        let first = try await self.save(evidence.modelKey)
+        let original = try XCTUnwrap(first)
+        let path = self.directory.appendingPathComponent("pronunciation-audio/\(original.id).json")
+        let audio = try Data(contentsOf: path)
+        let metadata = try Data(contentsOf: self.fileURL)
+        let failed = expectation(description: "Replacement declined")
+        let manager = FileManager.default
+        XCTAssertTrue(self.worker.enqueue(entry: other,
+            evidenceID: self.request,
+            isValid: { true },
+            publishTarget: {
+                // A rejected submission must never have removed the user's first recording.
+                if !manager.fileExists(atPath: path.path) {
+                    try? manager.createDirectory(at: path, withIntermediateDirectories: false)
+                }
+                XCTAssertEqual(try? Data(contentsOf: path), audio)
+                XCTAssertEqual(try? Data(contentsOf: self.fileURL), metadata)
+                return .rejected
+            },
+            didPersist: { _ in XCTFail("A rejected sample was reported saved") },
+            didFail: { failed.fulfill() },
+            prepare: { evidence }))
+        await fulfillment(of: [failed], timeout: 3)
+        let subsequent = try await self.save("second")
+        XCTAssertNotNil(subsequent)
+        let reader = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let profiles = await reader.allProfiles()
+        XCTAssertEqual(profiles.count, 2)
+        XCTAssertTrue(profiles.allSatisfy { $0.dictionaryEntryID == self.entry.id })
+        let capture = try XCTUnwrap(profiles.first { $0.modelKey == evidence.modelKey }?.enrollments.first)
+        let samples = try await reader.originalAudioSamples(for: capture, entryID: self.entry.id)
+        XCTAssertEqual(samples, [0.25, -0.25])
+        XCTAssertEqual(try Data(contentsOf: path), audio)
+    }
+
+    func testUnsupportedMetadataDoesNotLoopThroughTheExtractor() async throws {
+        try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        let future = Data(#"{"version":2,"profiles":[]}"#.utf8)
+        try future.write(to: self.fileURL)
+        var attempts = 0
+        self.extract = { sample in
+            attempts += 1
+            guard attempts == 1 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+            return .init(values: [1, 0], sourceFrameCount: 2, modelKey: sample.modelKey)
+        }
+        let receipt = try await self.save("synthetic")
+        XCTAssertNil(receipt)
+        XCTAssertLessThanOrEqual(attempts, 1)
+        XCTAssertEqual(self.worker.pendingCount, 0)
+        XCTAssertTrue(self.warmed.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: self.fileURL), future)
+    }
+
     func testFailedReplacementNeverRestoresAnExplicitlyUndoneSample() async throws {
         let other = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
         self.settings.customDictionaryEntries.append(other)
