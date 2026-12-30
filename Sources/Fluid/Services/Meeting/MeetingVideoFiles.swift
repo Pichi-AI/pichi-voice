@@ -138,4 +138,28 @@ nonisolated enum MeetingVideoFiles {
               unlinkat(tracks, "window.json", 0) == 0
         else { throw CocoaError(.fileWriteUnknown) }
     }
+
+    /// A movie in any state, or the index left behind by a removal that stopped halfway.
+    @concurrent
+    static func exists(in meeting: URL) async -> Bool {
+        let tracks = open(meeting.appendingPathComponent("tracks").path, self.directoryFlags)
+        guard tracks >= 0 else { return false }
+        defer { close(tracks) }
+        var info = stat()
+        return fstatat(tracks, "window.mov", &info, AT_SYMLINK_NOFOLLOW) == 0
+            || fstatat(tracks, "window.json", &info, AT_SYMLINK_NOFOLLOW) == 0
+    }
+
+    /// The movie goes first, so a failure leaves an index without a movie, and the removal can be repeated.
+    static func removeVideo(from meeting: URL) throws {
+        let tracks = open(meeting.appendingPathComponent("tracks").path, self.directoryFlags)
+        guard tracks >= 0 else {
+            if errno == ENOENT { return }
+            throw CocoaError(.fileWriteUnknown)
+        }
+        defer { close(tracks) }
+        for name in ["window.mov", "window.json"] {
+            guard unlinkat(tracks, name, 0) == 0 || errno == ENOENT else { throw CocoaError(.fileWriteUnknown) }
+        }
+    }
 }

@@ -987,6 +987,91 @@
         }
       }
     },
+    "Delete video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить видео"
+          }
+        }
+      }
+    },
+    "Delete video?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete video?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить видео?"
+          }
+        }
+      }
+    },
+    "The video will be permanently deleted from this Mac. The audio and transcript stay.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video will be permanently deleted from this Mac. The audio and transcript stay."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео будет безвозвратно удалено с этого Mac. Звук и расшифровка останутся."
+          }
+        }
+      }
+    },
+    "Could not delete the video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete the video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить видео."
+          }
+        }
+      }
+    },
+    "The meeting is being played, downloaded or shared. Close the player or wait, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting is being played, downloaded or shared. Close the player or wait, then try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Встречу сейчас проигрывают, скачивают или отправляют. Закройте плеер или подождите и попробуйте ещё раз."
+          }
+        }
+      }
+    },
     "Some audio may be missing. The original tracks are still available.": {
       "extractionState": "manual",
       "localizations": {
