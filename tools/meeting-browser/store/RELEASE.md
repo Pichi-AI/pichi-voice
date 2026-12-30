@@ -5,10 +5,10 @@ The [Chrome Web Store listing](https://chromewebstore.google.com/detail/pichi-vo
 ## Prepare an update
 
 1. Review the changes to meeting data and site access. Keep the [privacy policy](PRIVACY.md), panel text, disclosures and review instructions consistent. Check that no new permission is requested without a feature that needs it. Maintain both languages.
-2. Use a higher numeric Chrome version with up to four components. Run the [browser and connector tests](../README.md#для-разработчика). Build from a clean revision into a new file outside the repository. Use the actual previous uploaded version for an update. This example packages 0.3.5 after the 0.3.1 submission.
+2. Use a higher numeric Chrome version with up to four components. Run the [browser and connector tests](../README.md#для-разработчика). Build from a clean revision into a new file outside the repository. Use the actual previous uploaded version for an update. This example packages 0.3.7 after the 0.3.1 submission.
 
 ```sh
-python3 -B -S tools/meeting-browser/package.py --previous-version 0.3.1 --output "$HOME/Downloads/Pichi-Voice-0.3.5.zip"
+python3 -B -S tools/meeting-browser/package.py --previous-version 0.3.1 --output "$HOME/Downloads/Pichi-Voice-0.3.7.zip"
 ```
 
 3. Verify the printed digest, exact file list and root manifest. The archive contains the extension runtime, icons, locales, distribution notice and a verbatim copy of the [project license](../../../LICENSE). Keep the native host, helper installer, tests, editable artwork, credentials and private evidence out of the upload.

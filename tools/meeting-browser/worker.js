@@ -7,6 +7,9 @@ const receipts = new Map();
 // Swift counts both protocols by session, including older documents on
 // the same tab. A tab closing does not prove its final frame arrived.
 const activeSessions = new Map();
+// Display only. A neutral v1 ACK removes its competition fence, but the
+// panel still has to reject a late, lower sequence from that same session.
+const basicPanelSequences = new Map();
 let saturatedUntil = 0;
 const pending = [];
 const maximumAge = 1500;
@@ -148,6 +151,7 @@ async function drain() {
         timer = setTimeout(() => {
             rooms.clear();
             activeSessions.clear();
+            basicPanelSequences.clear();
             drop();
         }, 15000);
         return;
@@ -259,6 +263,19 @@ function accept(message, sender, verifiedRoom) {
     enqueue(checked, sender.tab.id, sender.documentId, verifiedRoom ? sender.origin : null);
 }
 
+function newerBasicStatus(event, now) {
+    const previous = basicPanelSequences.get(event.session);
+    if (previous && previous.expires > now && (previous.ended || previous.sequence >= event.sequence)) return false;
+    if (basicPanelSequences.size >= 24) {
+        for (const [key, entry] of basicPanelSequences) if (entry.expires <= now) basicPanelSequences.delete(key);
+        if (basicPanelSequences.size >= 24 && !basicPanelSequences.has(event.session)) return false;
+    }
+    basicPanelSequences.set(event.session, {
+        sequence: event.sequence, ended: event.phase === 'ended', expires: now + 10000
+    });
+    return true;
+}
+
 function enqueue(checked, tab, documentId, verifiedOrigin) {
     const { event, code } = checked;
     checks.delete(tab);
@@ -309,10 +326,18 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
     } else {
         forgetRoom(tab);
     }
+    const displayable = !!room || newerBasicStatus(event, started);
     if (event.phase === 'connected') {
         for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
         if (activeSessions.size === 24 && !activeSessions.has(event.session)) saturatedUntil = started + 10000;
-        else activeSessions.set(event.session, { sequence: event.sequence, expires: started + 10000 });
+        else {
+            activeSessions.set(event.session, {
+                sequence: event.sequence, expires: started + 10000,
+                tab: displayable && typeof documentId === 'string' && documentId ? tab : null,
+                provider: event.provider, mute: event.mute, generation: room?.generation,
+                sampled: event.sampledAtMs ?? started
+            });
+        }
         revokeContestedChoices();
         if (room) event.pinned = room.pinned;
     }
@@ -347,6 +372,9 @@ function forget(tab) {
     checks.delete(tab);
     receipts.delete(tab);
     forgetRoom(tab);
+    // Keep the existing competition fence, but a late ACK cannot make
+    // a closed or replaced tab visible in the panel again.
+    for (const entry of activeSessions.values()) if (entry.tab === tab) entry.tab = null;
 }
 chrome.tabs.onRemoved.addListener(forget);
 chrome.tabs.onReplaced.addListener((added, removed) => forget(removed));
@@ -384,17 +412,63 @@ async function bounded(operation) {
     } finally { clearTimeout(timeout); }
 }
 
-async function panel(message) {
+// No queries to meeting tabs. A receipt describes local delivery only.
+// The popup must never get a room code, session ID or a selection capability here.
+function backgroundPanel(currentTab) {
+    const now = Date.now();
+    const uncertain = { background: true, phase: 'unconfirmed' };
+    if (checks.size || pending.length || saturatedUntil > now) return uncertain;
+    let result = null;
+    for (const [session, entry] of activeSessions) {
+        if (entry.expires <= now) continue;
+        const { tab, provider, mute, sequence, sampled } = entry;
+        // The current tab can time out or change route during its own read.
+        if (tab === currentTab) return null;
+        const receipt = receipts.get(tab);
+        const room = rooms.get(tab);
+        if (tab == null || sampled > now + 2 || now - sampled >= 10000 ||
+            receipt?.session !== session || receipt.sequence !== sequence || receipt.seen > now ||
+            now - receipt.seen >= 10000 || room?.generation !== entry.generation ||
+            (room && (room.session !== session || room.sequence !== sequence || room.phase !== 'connected'))) {
+            return uncertain;
+        }
+        if (result) return { background: true, phase: 'multiple' };
+        result = {
+            background: true, provider, phase: 'connected', mute, delivered: true,
+            supportsSelection: !!room?.documentId, selected: !!(room?.pinned && receipt.pinned)
+        };
+    }
+    return result;
+}
+
+async function panelTab() {
     const active = await bounded(chrome.tabs.query({ active: true, currentWindow: true }));
     if (active?.length !== 1) return null;
     const [tab] = active;
     if (!tab?.active || tab.incognito !== false || !Number.isSafeInteger(tab.id) || tab.id < 0) return null;
+    return tab;
+}
+
+async function panel(message) {
+    const tab = await panelTab();
+    if (!tab) return null;
     if (message.select) return select(tab, message.select);
-    const state = await bounded(chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }));
-    if (!state) return null;
+    let state;
+    try {
+        state = await bounded(chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }));
+    } catch {
+        // Ordinary tabs have no content script to answer the panel.
+    }
+    // Both successful reads and missing receivers may finish after a tab
+    // switch. No detail or action from an earlier tab belongs on the new one.
+    if ((await panelTab())?.id !== tab.id) return null;
+    if (!state) return backgroundPanel(tab.id);
     const room = rooms.get(tab.id);
     const receipt = receipts.get(tab.id);
     const connected = state.phase === 'connected';
+    const basic = !room && basicPanelSequences.get(state.session);
+    if (connected && basic && basic.expires > Date.now() &&
+        (basic.ended || state.sequence < basic.sequence)) return null;
     const available = connected && room?.session === state.session && room.phase === 'connected' &&
         !!room.documentId && Date.now() - room.seen < 10000;
     const multiple = !!available && otherRoom(room.session);
