@@ -39,12 +39,13 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     /// Other places of this word were changed in the text.
     @Published var hasRepeats = false
     @Published private(set) var isSaveUndone = false
+    @Published private(set) var isUndoExpired = false
     @Published private(set) var isUndoIncomplete = false
     /// Answers whether every changed place is back.
     var onUndoRepeats: ((@escaping (Bool) -> Void) -> Void)?
     /// Nothing of the dictionary is left to undo, only the places in the text.
     var undoesOnlyRepeats: Bool { self.isSaveUndone || self.savedCorrection?.wasAlreadyPresent == true }
-    var canUndo: Bool { !self.didUndoSavedCorrection && (!self.undoesOnlyRepeats || self.hasRepeats) }
+    var canUndo: Bool { !self.isUndoExpired && !self.didUndoSavedCorrection && (!self.undoesOnlyRepeats || self.hasRepeats) }
     @Published private(set) var savedCorrection: DictionaryAudioLearningService.SavedCorrection?
     var isSavedCorrection: Bool { self.savedCorrection != nil }
 
@@ -118,14 +119,14 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
 
     func updateSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection) {
         guard receipt.id == self.savedCorrection?.id, !self.isCancelled, !self.isUndoingSavedCorrection,
-              !self.didUndoSavedCorrection, receipt.isCurrent else { return }
+              !self.didUndoSavedCorrection, !self.isUndoExpired, receipt.isCurrent else { return }
         self.savedCorrection = receipt
         self.successTitle = receipt.wasAlreadyPresent ? "Already in Dictionary" : "Saved to Dictionary"
     }
 
     func undoSavedCorrection() {
         guard let receipt = self.savedCorrection, receipt.isCurrent, self.isProfileVisible,
-              !self.isCancelled, !self.isUndoingSavedCorrection, !self.didUndoSavedCorrection else { return }
+              !self.isCancelled, !self.isUndoingSavedCorrection, !self.didUndoSavedCorrection, !self.isUndoExpired else { return }
         self.onInteraction?()
         self.isUndoingSavedCorrection = true
         self.isUndoIncomplete = false
@@ -141,11 +142,17 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             guard let self else { return }
             defer { self.undoTask = nil }
             do {
-                let removed = try await self.audioLearning.undoSavedCorrection(receipt)
+                let outcome = try await self.audioLearning.undoOutcome(receipt)
                 guard !Task.isCancelled, !self.isCancelled, self.isProfileVisible,
                       self.savedCorrection?.id == receipt.id else { return }
+                if outcome == .expired {
+                    self.isUndoingSavedCorrection = false
+                    self.isUndoExpired = true
+                    self.successTitle = "Undo expired. Open the dictionary to edit this word."
+                    return
+                }
                 self.isSaveUndone = true
-                self.successTitle = removed ? "Save undone" : "Save already removed"
+                self.successTitle = outcome == .undone ? "Save undone" : "Save already removed"
                 self.undoRepeats(of: receipt)
             } catch {
                 guard !Task.isCancelled, !self.isCancelled, self.isProfileVisible,

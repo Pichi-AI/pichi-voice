@@ -722,7 +722,9 @@ nonisolated extension MeetingTranscriptExporter {
         let endedAt: Date?
         let isComplete: Bool?
         let sidecar: MeetingResultSidecarReference?
-        let latestAttempt: MeetingProcessingAttempt?
+        private let attempt: MeetingProcessingAttempt?
+        private let labelsEnabled: Bool
+        private let tracks: [MeetingAudioTrackID: MeetingAudioTrackKind]
         let speakers: [MeetingSessionSpeaker]
         let segments: [MeetingTranscriptSegment]
         let gaps: [MeetingTranscriptCoverageGap]?
@@ -731,7 +733,14 @@ nonisolated extension MeetingTranscriptExporter {
             sessionID = session.id; ownership = session.profileOwnership
             state = session.state; endedAt = session.endedAt
             isComplete = session.transcriptIsComplete; sidecar = session.resultSidecarReference
-            latestAttempt = session.processingAttempts.last; speakers = session.speakers
+            // The progress banner reads the stage directly. While this attempt runs,
+            // stage changes alone cannot change its reading or enable legacy attribution.
+            var latest = session.processingAttempts.last
+            if session.state == .processing { latest?.stage = .pending }
+            attempt = latest
+            labelsEnabled = session.speakerLabelsEnabled != false
+            tracks = Dictionary(session.audioTracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
+            speakers = session.speakers
             segments = session.transcriptSegments; gaps = session.transcriptCoverageGaps
         }
     }

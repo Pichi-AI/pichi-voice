@@ -373,6 +373,25 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertFalse(geometry.isSettled)
     }
 
+    /// A newly attached SwiftUI view can yield a valid, entirely transparent PNG
+    /// before the first display pass, even when its fitting size is already final.
+    private func renderNotice(_ host: NSView) async throws -> NSBitmapImageRep {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while true {
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let center = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)
+            if (center?.alphaComponent ?? 0) > 0.1 { return image }
+            guard ContinuousClock.now < deadline else {
+                XCTFail("The correction panel never drew its background")
+                return image
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     func testOverlayVariants() async throws {
         let output = ProcessInfo.processInfo.environment["PICHI_CORRECTION_EVIDENCE"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
@@ -383,7 +402,7 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         SettingsStore.shared.customDictionaryEntries = entries
         for language in ["ru", "en"] {
             for scheme in [ColorScheme.light, .dark] {
-                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group", "repeated", "undoLeft"] {
+                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "expired", "failed", "group", "repeated", "undoLeft"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
                         let entry = entries[index], present = ["existing", "repeated", "undoLeft"].contains(mode)
@@ -394,7 +413,8 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                             profile: PrivateProfileStorage.current,
                             createdEntry: !present,
                             wasAlreadyPresent: present,
-                            audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode))
+                            audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode),
+                            savedAt: mode == "expired" ? .distantPast : Date())
                         receipt.protectedSpelling = mode.hasPrefix("protected")
                         if mode == "new" || mode == "group" { receipt.addedTrigger = examples[index].0 }
                         if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
@@ -420,14 +440,26 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                     window.contentView = host
                     defer { window.contentView = nil; window.close() }
+                    // Expiration happens after presentation, while the user can still see the row.
+                    if mode == "expired" {
+                        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+                        host.layoutSubtreeIfNeeded()
+                        window.setContentSize(host.fittingSize)
+                        _ = try await self.renderNotice(host)
+                        row.undoSavedCorrection()
+                        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                        while row.isUndoingSavedCorrection, ContinuousClock.now < deadline { await Task.yield() }
+                        XCTAssertTrue(row.isUndoExpired)
+                        XCTAssertFalse(row.canUndo)
+                        XCTAssertFalse(row.isSaveUndone)
+                    }
                     for _ in 0..<3 {
                         host.layoutSubtreeIfNeeded()
                         window.setContentSize(host.fittingSize)
                         try await Task.sleep(for: .milliseconds(20))
                     }
                     XCTAssertGreaterThan(host.bounds.height, 80)
-                    let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: image)
+                    let image = try await self.renderNotice(host)
                     let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
                     XCTAssertGreaterThan(data.count, 2_000)
                     if let output { try data.write(to: output.appendingPathComponent("\(language)-\(scheme)-\(mode).png")) }

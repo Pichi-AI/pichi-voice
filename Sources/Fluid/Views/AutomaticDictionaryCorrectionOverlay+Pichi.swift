@@ -312,11 +312,13 @@ extension DictionaryAudioLearningService.SavedCorrection {
 }
 
 extension AutomaticDictionaryTrainingSession {
-    var isNewlySaved: Bool { self.savedCorrection?.wasAlreadyPresent == false && !self.isSaveUndone && !self.didUndoSavedCorrection }
+    var isNewlySaved: Bool {
+        self.savedCorrection?.wasAlreadyPresent == false && !self.isSaveUndone && !self.isUndoExpired && !self.didUndoSavedCorrection
+    }
 
     /// The full outcome of a saved row. Pointing at the words shows it.
     var outcome: String {
-        if self.didUndoSavedCorrection || self.isSaveUndone { return self.successTitle }
+        if self.didUndoSavedCorrection || self.isSaveUndone || self.isUndoExpired { return self.successTitle }
         return self.savedCorrection?.noticeStatus ?? self.successTitle
     }
 

@@ -60007,6 +60007,23 @@
         }
       }
     },
+    "Undo expired. Open the dictionary to edit this word.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo expired. Open the dictionary to edit this word."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Время отмены истекло. Изменить слово можно в словаре."
+          }
+        }
+      }
+    },
     "Undo removes this dictionary save. Your text stays as edited.": {
       "extractionState": "manual",
       "localizations": {

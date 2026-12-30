@@ -6,11 +6,61 @@ import XCTest
 /// recognized, and survives a restart. Moved from the standalone history probe when the parent folded it into XCTest.
 @MainActor
 final class PichiHistoryWordCorrectionTests: XCTestCase {
+    /// One test can open several scenes, reload through a second connection or reuse a writer across stores.
+    @MainActor
+    final class HistoryDatabases {
+        private struct Connection {
+            let queue: DispatchQueue
+            weak var writer: TranscriptionHistoryWriter?
+        }
+
+        private var connections: [Connection] = []
+        private var stores: [TranscriptionHistoryStore] = []
+
+        func makeWriter(defaults: UserDefaults, url: URL) -> TranscriptionHistoryWriter {
+            let queue = DispatchQueue(label: "test.dictionary.history", qos: .utility)
+            let writer = TranscriptionHistoryWriter(defaults: defaults, url: url, queue: queue)
+            self.connections.append(Connection(queue: queue, writer: writer))
+            return writer
+        }
+
+        func makeStore(writer: TranscriptionHistoryWriter, audioStore: DictationAudioHistoryStore? = nil) -> TranscriptionHistoryStore {
+            let store = TranscriptionHistoryStore(writer: writer, audioStore: audioStore, removeDictionaryEvidence: { _ in })
+            self.stores.append(store)
+            return store
+        }
+
+        func removeDirectory(_ root: URL) async throws {
+            // A correction without a history row may never create its directory.
+            guard !self.connections.isEmpty || FileManager.default.fileExists(atPath: root.path) else { return }
+            var readyToRemove = true
+            while let store = self.stores.popLast() {
+                await store.finishPendingWrites()
+                do {
+                    try await store.prepareForProfileTransition()
+                } catch {
+                    XCTFail("Could not finish history in \(root.lastPathComponent): \(error)")
+                    readyToRemove = false
+                }
+            }
+            // load() and drain() resume inside a block that still owns the writer. Join its return, too.
+            while let connection = self.connections.popLast() {
+                await withCheckedContinuation { done in
+                    connection.queue.async { done.resume() }
+                }
+                if connection.writer != nil {
+                    XCTFail("History writer retained before removing \(root.lastPathComponent)")
+                    readyToRemove = false
+                }
+            }
+            if readyToRemove { try FileManager.default.removeItem(at: root) }
+        }
+    }
+
     private var root: URL!
     private var defaults: UserDefaults!
-    private var suiteName: String!
     private var url: URL!
-    private var writer: TranscriptionHistoryWriter!
+    private let databases = HistoryDatabases()
     private var store: TranscriptionHistoryStore!
     private let audio = DictationAudioMetadata(fileName: "test.wav", durationMilliseconds: 1000, byteCount: 32_000,
         sampleRate: 16_000, channels: 1, model: "synthetic")
@@ -22,21 +72,21 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
         try await super.setUp()
         self.root = FileManager.default.temporaryDirectory.appendingPathComponent("pichi-word-corrections-\(UUID())")
         try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
-        self.suiteName = "PichiHistoryWordCorrectionTests.\(UUID().uuidString)"
-        self.defaults = try XCTUnwrap(UserDefaults(suiteName: self.suiteName))
+        let suiteName = "PichiHistoryWordCorrectionTests.\(UUID().uuidString)"
+        self.addTeardownBlock { @MainActor [self] in
+            defer { self.defaults?.removePersistentDomain(forName: suiteName) }
+            self.store = nil
+            try await self.databases.removeDirectory(self.root)
+        }
+        self.defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         self.url = self.root.appendingPathComponent("word-corrections.sqlite3")
-        self.writer = TranscriptionHistoryWriter(defaults: self.defaults, url: self.url)
-        self.store = TranscriptionHistoryStore(writer: self.writer)
+        let writer = self.databases.makeWriter(defaults: self.defaults, url: self.url)
+        self.store = self.databases.makeStore(writer: writer)
         try await self.store.waitUntilLoaded()
     }
 
-    override func tearDown() async throws {
-        await self.store.finishPendingWrites()
-        self.store = nil
-        self.writer = nil
-        self.defaults.removePersistentDomain(forName: self.suiteName)
-        try? FileManager.default.removeItem(at: self.root)
-        try await super.tearDown()
+    private func reload() async throws -> [TranscriptionHistoryEntry] {
+        try await self.databases.makeWriter(defaults: self.defaults, url: self.url).load()
     }
 
     func testWordCorrectionKeepsIdentityModelBytesAndSearch() async throws {
@@ -96,7 +146,7 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
         XCTAssertTrue(attached.originalProcessedText == original.processedText && attached.processedText == second.processedText,
             "Later audio metadata updates preserve manual corrections")
         await self.store.finishPendingWrites()
-        let reloaded = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let reloaded = try await self.reload()
         XCTAssertTrue(reloaded == self.store.entries, "Edited text and exact original output survive SQLite reload")
         let backup = try JSONDecoder().decode([TranscriptionHistoryEntry].self, from: JSONEncoder().encode(self.store.makeBackupPayload()))
         XCTAssertTrue(backup == self.store.entries, "Backup export keeps both current final and original model output")
@@ -123,7 +173,7 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
             range: sourceRange, replacement: "Stale", profile: self.profile, isOriginal: true))
         self.store.attachAudio(self.laterAudio, to: sourceOriginal.id)
         await self.store.finishPendingWrites()
-        let sourceReloaded = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let sourceReloaded = try await self.reload()
         XCTAssertTrue(sourceReloaded == self.store.entries && sourceReloaded[0].correctedRawText == sourceEdited.correctedRawText,
             "Corrected source survives audio attachment and SQLite reload")
         let sourceBackup = try JSONDecoder().decode([TranscriptionHistoryEntry].self, from: JSONEncoder().encode(self.store.makeBackupPayload()))
@@ -179,24 +229,24 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
             appName: "Synthetic", windowTitle: "Synthetic", wasAIProcessed: true, audio: self.audio,
             correctedRawText: "Тут Pichi AI.")
         let legacyURL = self.root.appendingPathComponent("source-reconciliation.sqlite3")
-        let legacyWriter = TranscriptionHistoryWriter(defaults: self.defaults, url: legacyURL)
-        let legacyStore = TranscriptionHistoryStore(writer: legacyWriter)
+        let legacyWriter = self.databases.makeWriter(defaults: self.defaults, url: legacyURL)
+        let legacyStore = self.databases.makeStore(writer: legacyWriter)
         try await legacyStore.waitUntilLoaded()
         legacyStore.restore(from: [legacyCorrected])
         await legacyStore.finishPendingWrites()
         XCTAssertTrue(legacyStore.entries[0].processedText == "Тут Pichi AI!")
-        // Seed a genuinely old, mismatched row directly through the real self.writer.
+        // Seed a genuinely old, mismatched row directly through the legacy writer.
         legacyWriter.write(upserts: [legacyCorrected], deletes: [], replacing: true) { _ in }
         let migrationWriteError = await legacyWriter.drain()
         XCTAssertTrue(migrationWriteError == nil)
-        let repairedStore = TranscriptionHistoryStore(writer: legacyWriter)
+        let repairedStore = self.databases.makeStore(writer: legacyWriter)
         try await repairedStore.waitUntilLoaded()
         await repairedStore.finishPendingWrites()
         let repaired = repairedStore.entries[0]
         XCTAssertTrue(repaired.processedText == "Тут Pichi AI!" && repaired.rawText == legacyCorrected.rawText &&
             repaired.audio == legacyCorrected.audio && repaired.originalProcessedText == legacyCorrected.processedText &&
             repaired.searchRevision != nil, "Existing manual source edits reconcile on load without changing provenance")
-        let stableStore = TranscriptionHistoryStore(writer: legacyWriter)
+        let stableStore = self.databases.makeStore(writer: legacyWriter)
         try await stableStore.waitUntilLoaded()
         XCTAssertTrue(stableStore.entries[0] == repaired, "Reopening an already-repaired entry is a no-op")
     }
@@ -229,7 +279,7 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
             "Editing a component keeps the full group together")
         self.store.attachAudio(self.laterAudio, to: grouped.id)
         await self.store.finishPendingWrites()
-        let groupReload = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let groupReload = try await self.reload()
         XCTAssertTrue(groupReload == self.store.entries && groupReload[0].sourceFragments == changedGroup.sourceFragments,
             "Grouped terms survive audio attachment and persistence")
         let groupBackup = try JSONDecoder().decode([TranscriptionHistoryEntry].self, from: JSONEncoder().encode(self.store.makeBackupPayload()))
@@ -264,7 +314,7 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
         let original = (text as NSString).range(of: "Orbidesk", options: .backwards)
         XCTAssertTrue(self.store.applyWordCorrection(entryID: entry.id, expectedText: text, range: original, replacement: "Orbit", profile: self.profile, isOriginal: true))
         await self.store.finishPendingWrites()
-        let reloaded = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let reloaded = try await self.reload()
         let saved = try XCTUnwrap(reloaded.first)
         let view = HistoryTextComparisonView(entry: saved, copy: { _ in true }, historyStore: self.store)
         let selected = (saved.sourceTranscriptText as NSString).range(of: "Orbit", options: .backwards)
@@ -317,7 +367,7 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
         let sequential = self.store.entries[0]
         XCTAssertTrue(sequential.sourceFragments.contains { $0.correctionID == approval }, "A second distinct correction preserves the first approval")
         await self.store.finishPendingWrites()
-        let sequentialReload = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let sequentialReload = try await self.reload()
         XCTAssertTrue(sequentialReload == self.store.entries && sequentialReload[0].sourceFragments.contains { $0.correctionID == approval },
             "Approval identity and original occurrence survive persistence")
         let overwritten = sequential.sourceFragments.first { $0.correctionID == approval }!

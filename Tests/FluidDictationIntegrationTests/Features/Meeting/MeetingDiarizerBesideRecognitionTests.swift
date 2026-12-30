@@ -286,6 +286,12 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 3_600], chunk: 320_000, expectEarly: true)
     }
 
+    func testStopCanScoreTheActiveWindowBeforeItsFirstPreviewReturns() async throws {
+        // One growing window, no pause. The tail is the last 1.1 seconds of this very window.
+        try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, active: true)
+        try await self.stopDuringFirstPass(windows: [174_400, 32_001], chunk: 320_000, active: true)
+    }
+
     func testFailedOfferedFlushPreservesBothASRCheckpointsAndFailsStop() async throws {
         try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, failFlush: true)
     }
@@ -308,7 +314,8 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
     }
 
     private func stopDuringFirstPass(
-        windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false, protect: Bool = false
+        windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false,
+        protect: Bool = false, active: Bool = false
     ) async throws {
         let expectsFailure = failAppend || failFlush
         let first = windows[0], total = windows.reduce(0, +)
@@ -331,7 +338,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         flushed.isInverted = !expectEarly
         let (release, resume) = AsyncStream.makeStream(of: Void.self)
         let probe = PauseStopProbe(
-            entered: entered, release: release, flushed: flushed, failFlush: failFlush, failAt: failAppend ? first : nil
+            entered: entered, release: release, flushed: flushed, failFlush: failFlush, failAt: failAppend ? first : nil, active: active
         )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -377,9 +384,9 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         let controller = MeetingStreamingPCMController.deferred { body in try await body(session) }
         let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
             chunkSeconds: Double(chunk) / 16_000,
-            initialPreviewSeconds: 0.25,
+            initialPreviewSeconds: active ? Double(first) / 16_000 : 0.25,
             previewIntervalSeconds: 0.25,
-            confidentlyNonSpeech: { start, end in start > 0 && end == Double(first) / 16_000 },
+            confidentlyNonSpeech: { start, end in !active && start > 0 && end == Double(first) / 16_000 },
             endActivityInput: { stopped.fulfill() },
             pauseEndpointSilenceSeconds: 0.768,
             recognize: { window, offset in
@@ -605,6 +612,7 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     struct FlushFailure: Error {}
     private let failFlush: Bool
     private let failAt: Int?
+    private let active: Bool
     private let entered: XCTestExpectation
     private let release: AsyncStream<Void>
     private let flushed: XCTestExpectation
@@ -615,7 +623,8 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private var saved: [String] = []
     private var blocked = true
 
-    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool, failAt: Int?) {
+    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool, failAt: Int?, active: Bool) {
+        self.active = active
         self.failAt = failAt
         self.entered = entered
         self.release = release
@@ -623,7 +632,7 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
         self.failFlush = failFlush
     }
 
-    func allowsIntermediatePCMObservations() async -> Bool { false }
+    func allowsIntermediatePCMObservations() async -> Bool { self.active }
 
     func transcribeWithTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         self.recognized.append(samples)
@@ -689,9 +698,16 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
 
     func checkCompleted(speech: [Float], windows: [Int], protected: Bool) {
         XCTAssertEqual(self.terminals, self.failAt == nil ? [speech.count] : [])
+        XCTAssertTrue(self.scored.elementsEqual(speech))
+        if self.active {
+            XCTAssertEqual(self.recognized.map(\.count), [windows[0], speech.count])
+            XCTAssertTrue(self.recognized.first?.elementsEqual(speech.prefix(windows[0])) == true)
+            XCTAssertTrue(self.recognized.last?.elementsEqual(speech) == true)
+            XCTAssertEqual(self.saved, ["word2"], "Only the final pass reaches the checkpoint")
+            return
+        }
         XCTAssertEqual(self.recognized.map(\.count), windows)
         XCTAssertTrue(self.recognized.joined().elementsEqual(speech))
-        XCTAssertTrue(self.scored.elementsEqual(speech))
         XCTAssertEqual(self.saved, protected ? ["word1"] : windows.indices.map { "word\($0 + 1)" })
     }
 }

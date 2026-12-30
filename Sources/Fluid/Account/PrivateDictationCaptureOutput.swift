@@ -10,6 +10,7 @@ import Foundation
     let admission: DictationHistoryWriteAdmission?
     let savesAudio: Bool
     let transcriptionModel: String
+    private(set) var reservedAudioFileName: String?
     private var audioWrites: [Task<Void, Never>] = []
     private var dictionaryEvidenceWrites: [Task<Void, Never>] = []
     private let dictionaryEvidence: DictionaryNegativeExampleStore
@@ -67,6 +68,8 @@ import Foundation
             }
         }
         audioWrites.append(worker)
+        // Correction tracking runs on the next main-queue turn, often before metadata attaches.
+        reservedAudioFileName = audio.fileName
     }
 
     /// Features for a later explicit rejection follow the same capture/history

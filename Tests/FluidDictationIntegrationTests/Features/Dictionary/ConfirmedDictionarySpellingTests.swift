@@ -18,6 +18,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var panel: DictionaryCorrectionOverlayController!
     private var service: HistoryDictionaryAudioLearningService!
     private var now = Date()
+    private var advanceOnClockRead: TimeInterval = 0
     private var restoreRecognizer: (() -> Void)?
 
     override func setUp() async throws {
@@ -61,7 +62,10 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         self.worker = Worker(store: self.store,
             settings: self.settings,
             textRejections: self.rejections,
-            ownershipNow: { [unowned self] in self.now },
+            ownershipNow: { [unowned self] in
+                defer { self.now.addTimeInterval(self.advanceOnClockRead) }
+                return self.now
+            },
             extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
             canProcessHistory: { true })
         self.panel = DictionaryCorrectionOverlayController(audioLearning: self.worker, presentsPanel: false)
@@ -390,6 +394,31 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }
 
+    func testConfirmationCanRetractItsClipWhileWordExpiresDuringUndo() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(590)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        let audio = try await self.saveAudio(second.edit, acoustic: true)
+        XCTAssertTrue(self.history.applyWordCorrection(entryID: second.edit.entryID,
+            expectedText: "Open Zorbina",
+            range: NSRange(location: 5, length: 7),
+            replacement: "",
+            profile: PrivateProfileStorage.current,
+            isOriginal: true))
+        self.now.addTimeInterval(9)
+        self.advanceOnClockRead = 1
+        let retracted = try await self.worker.retractHistoryApproval(second.edit)
+        XCTAssertEqual(retracted?.id, audio.id)
+        let clips = try await self.samples()
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
     func testVoiceConfirmationAfterTransferKeepsItsOwnClipClockOnly() async throws {
         await Worker.prepareSpellingLookup()
         let first = try self.confirmSpelling(self.add("Open Zarbina"))
@@ -414,6 +443,110 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertTrue(clips.isEmpty)
         XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testExpiredSaveInAnOpenNoticeDoesNotClaimUndoOrChangeRepeatedText() async throws {
+        await Worker.prepareSpellingLookup()
+        let receipt = try self.field("пиччи", "Pichi")
+        var callbacks = 0
+        self.panel.showSavedCorrection(receipt) { finish in
+            callbacks += 1
+            finish(true)
+        }
+        self.panel.setRepeated(receiptID: receipt.id)
+        self.panel.setArchiveWarning("Fixture warning", receiptID: receipt.id)
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        self.now.addTimeInterval(600)
+        row.undoSavedCorrection()
+        let limit = ContinuousClock.now.advanced(by: .seconds(3))
+        while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertFalse(row.isUndoingSavedCorrection)
+        XCTAssertFalse(row.canUndo)
+        XCTAssertFalse(row.didUndoSavedCorrection)
+        XCTAssertFalse(row.isSaveUndone)
+        XCTAssertFalse(row.hasError, "Keep the Done button available.")
+        XCTAssertEqual(row.ownOutcome, "Undo expired. Open the dictionary to edit this word.")
+        row.undoSavedCorrection()
+        XCTAssertEqual(callbacks, 0)
+        XCTAssertEqual(self.worker.dictionaryEntries, [receipt.entry])
+        XCTAssertEqual(self.replay("пиччи"), "Pichi")
+    }
+
+    func testExpiredReceiptCannotDeleteAudioAfterAnotherSavePrunesWordReceipts() async throws {
+        await Worker.prepareSpellingLookup()
+        let original = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(original.word)
+        let receipt = try await self.saveAudio(original.edit)
+        let before = try await self.samples()
+        XCTAssertEqual(before.compactMap(\.originalAudioID), [receipt.id])
+        self.now.addTimeInterval(601)
+        let next = try self.field("пиччи", "Pichi")
+        let removed = try await self.worker.undoSavedCorrection(receipt)
+        XCTAssertFalse(removed)
+        let after = try await self.samples()
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, next.entry])
+    }
+
+    func testEarlierAndLaterApprovalsUseOneInstantWhenUndoCrossesExpiry() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        func confirm() throws -> Worker.SavedCorrection {
+            try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        }
+        let first = try confirm()
+        self.now.addTimeInterval(1)
+        _ = try confirm()
+        self.now.addTimeInterval(598)
+        let latest = try confirm()
+        let retired = try await self.worker.undoSavedCorrection(latest)
+        XCTAssertTrue(retired)
+        self.advanceOnClockRead = 2
+        _ = try await self.worker.undoSavedCorrection(first)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+    }
+
+    func testExpiredApprovalCannotDeleteAWordAfterNewerConfirmationIsUndone() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        func confirm() throws -> Worker.SavedCorrection {
+            try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        }
+        let first = try confirm()
+        self.now.addTimeInterval(1)
+        _ = try confirm()
+        self.now.addTimeInterval(598)
+        let latest = try confirm()
+        let retired = try await self.worker.undoSavedCorrection(latest)
+        XCTAssertTrue(retired)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+        self.now.addTimeInterval(2)
+        let stale = try await self.worker.undoSavedCorrection(first)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
+    }
+
+    func testNextBareWordCanBeUndoneAtExpiryWithoutAnUnrelatedSave() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        let first = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        self.now.addTimeInterval(599)
+        let current = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        XCTAssertNotEqual(first.id, current.id)
+        XCTAssertTrue(current.createdEntry)
+        XCTAssertTrue(current.entry.triggers.isEmpty)
+        self.now.addTimeInterval(1)
+        let reverted = try await self.worker.undoSavedCorrection(current)
+        XCTAssertTrue(reverted)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+
+    func testDuplicateRequestDoesNotReopenTheDeletionWindow() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        let request = UUID()
+        let first = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: request, isValid: { true }))
+        self.now.addTimeInterval(599)
+        let repeated = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: request, isValid: { true }))
+        self.now.addTimeInterval(1)
+        _ = try await self.worker.undoSavedCorrection(repeated)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
     }
 
     func testWordOnlyConfirmationCannotExtendDeletionOfAnEarlierSpelling() async throws {

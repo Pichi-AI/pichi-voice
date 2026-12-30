@@ -199,7 +199,13 @@ final class AppServices: ObservableObject {
                 try PichiMeetingProviderFactory.validateRecordingConfiguration($0, isAppleSilicon: CPUArchitecture.isAppleSilicon)
             }
         )
-        for publisher in [settings.objectWillChange, asr.objectWillChange, meetingSessionCoordinator.objectWillChange, self.requiredResources.objectWillChange] {
+        // Live words and pending speech do not change which resources a recording needs.
+        for publisher in [
+            settings.objectWillChange.eraseToAnyPublisher(),
+            asr.objectWillChange.eraseToAnyPublisher(),
+            meetingSessionCoordinator.changesOutsideLiveText,
+            self.requiredResources.objectWillChange.eraseToAnyPublisher(),
+        ] {
             publisher.sink { [weak self] in
                 Task { @MainActor in
                     // objectWillChange arrives before its new setting/activity is committed.
