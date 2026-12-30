@@ -69,9 +69,9 @@ private final class ReopenedCallFixture {
     func setManualMute(_ value: Bool) { self.control.setManuallyMuted(value) }
 
     /// Without a label the call window is not readable, as when its tab is in the background.
-    func poll(_ label: String? = nil, frame: Int = 1, muteOnly: Bool = false) async {
+    func poll(_ label: String? = nil, frame: Int = 1, muteOnly: Bool = false, document: String? = nil) async {
         let read = self.test.expectation(description: "Call window read")
-        self.probe.configure(label.map { [42: ($0, frame)] } ?? [:], muteOnly: muteOnly)
+        self.probe.configure(label.map { [42: ($0, frame)] } ?? [:], muteOnly: muteOnly, document: document)
         self.probe.onRead = { _ in read.fulfill() }
         self.observer.requestPoll()
         await self.test.fulfillment(of: [read], timeout: 2)
@@ -95,6 +95,7 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
     private var states: [Int32: (String, Int)] = [:]
     private var requests: [Int32] = []
     private var muteOnly = false
+    private var document: String?
     private let hostTime: @Sendable () -> UInt64
     var requiresFocusedWindow = false
     var simulateOwnedFocus = false
@@ -119,27 +120,31 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
         self.hostTime = hostTime
     }
 
-    func configure(_ values: [Int32: (String, Int)], muteOnly: Bool = false) {
+    func configure(_ values: [Int32: (String, Int)], muteOnly: Bool = false, document: String? = nil) {
         self.lock.withLock {
             self.states = values
             self.muteOnly = muteOnly
+            self.document = document
         }
     }
     var visited: [Int32] { self.lock.withLock { self.requests } }
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
         let pid = application.processID ?? 0
-        let value = self.lock.withLock { self.requests.append(pid); return self.states[pid] }
+        let (value, url) = self.lock.withLock {
+            self.requests.append(pid)
+            return (self.states[pid], self.document ?? self.url)
+        }
         self.beforeAnswer?()
         if self.requiresFocusedWindow && !allowFocusedBrowserWindow { completion([]) }
         else if pid == self.unavailablePID { completion(nil) }
         else if let (label, frameID) = value {
-            let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: self.url,
+            let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: url,
                 controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
             if let evidence = modules.resolve(snapshot) {
                 // Stand-in AX identities distinguish two documents with exactly the same URL.
                 let frame = AXUIElementCreateApplication(pid_t(frameID))
-                let version = MeetingAXDocumentVersion(urlFingerprint: self.url.hashValue, frames: [frame])
+                let version = MeetingAXDocumentVersion(urlFingerprint: url.hashValue, frames: [frame])
                 completion([.init(
                     snapshot: snapshot,
                     evidence: evidence,
@@ -986,6 +991,88 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             }
             await call.poll()
             XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
+    func testWindowCanVetoACompetingOpenWithoutPermanentlyClaimingTheCall() async {
+        let call = ReopenedCallFixture(self)
+        call.start("muted")
+        await call.poll()
+        call.clock.set(3)
+        call.source.receive(42, data: call.page.event(2, "unmuted"))
+        await call.poll()
+        call.clock.set(3.1)
+        call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+        await call.poll()
+        let other = BrowserMuteFixture(konturRoom: "other/second")
+        call.clock.set(3.2)
+        call.source.receive(42, data: other.event(1, "unmuted"))
+        await call.poll("Turn on microphone", frame: 2, document: "https://other.ktalk.ru/second")
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+        call.clock.set(3.3)
+        call.source.receive(42, data: other.event(2, "unmuted", pinned: true))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "Selection cannot cancel a native mute")
+        call.clock.set(3.4)
+        call.source.receive(42, data: other.event(3, "unknown", phase: "ended"))
+        await call.poll()
+        call.clock.set(5.7)
+        call.source.receive(42, data: call.page.event(4, "unmuted"))
+        await call.poll("Turn off microphone")
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+        await call.finish()
+    }
+
+    @MainActor
+    func testCompetitorCannotClaimAWindowOnContradictionOrAfterLeavingDuringARead() async throws {
+        for scenario in ["conflict", "pin", "leftDuringRead", "duplicate", "confirmed"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+
+            let duplicate = scenario == "duplicate"
+            let other = BrowserMuteFixture(konturRoom: duplicate ? call.page.room : "other/second")
+            let url = duplicate ? call.probe.url : "https://other.ktalk.ru/second"
+            call.clock.set(3.2)
+            call.source.receive(42, data: other.event(1, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+            call.clock.set(3.25)
+            let left = other.event(2, "unknown", phase: "ended")
+            if scenario == "leftDuringRead" || duplicate {
+                let sample = try XCTUnwrap(MeetingBrowserMuteSample(
+                    pid: 42, signal: JSONDecoder().decode(MeetingBrowserSignal.self, from: left), data: left, received: call.host()
+                ))
+                call.probe.beforeAnswer = { [observer = call.observer] in observer.receiveBrowser(sample) }
+            }
+            let agrees = scenario == "confirmed"
+            await call.poll(agrees ? "Turn on microphone" : "Turn off microphone", frame: 2, document: url)
+            call.probe.beforeAnswer = nil
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, scenario)
+            call.clock.set(3.3)
+            if agrees {
+                // A genuine pair may transfer the call. Its next unmute must work without a window.
+                call.source.receive(42, data: other.event(2, "unmuted"))
+            } else {
+                call.source.receive(42, data: left)
+                await call.poll()
+                call.clock.set(5.7)
+                call.source.receive(42, data: call.page.event(4, "unmuted", pinned: scenario == "pin" || scenario == "leftDuringRead"))
+                if scenario == "conflict" || duplicate { await call.poll("Turn off microphone") }
+            }
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted], scenario)
             await call.finish()
         }
     }
