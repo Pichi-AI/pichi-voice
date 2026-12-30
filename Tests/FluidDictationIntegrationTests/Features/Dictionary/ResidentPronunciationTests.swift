@@ -4,6 +4,31 @@ import XCTest
 #if arch(arm64)
 @MainActor
 final class ResidentPronunciationTests: XCTestCase {
+    func testTrainingAudioChoiceIsIndependentOfDiagnostics() throws {
+        let guest = try PichiMeetingGuestProfile()
+        defer { guest.restore() }
+        let settings = PrivateProfileDefaults.shared
+        let learningKey = "DictionarySharedFeatureMatcherEnabled"
+        let debug = "DictionaryPronunciationDebugCapture"
+        let previous = [learningKey, debug].map { settings.object(forKey: $0) }
+        defer {
+            for (key, value) in zip([learningKey, debug], previous) { settings.set(value, forKey: key) }
+        }
+        settings.set(true, forKey: learningKey)
+        settings.removeObject(forKey: debug)
+        XCTAssertFalse(DictionaryPronunciationExperiment.captureEnabled)
+        XCTAssertTrue(DictionaryPronunciationExperiment.keepTrainingExample)
+        settings.set(false, forKey: debug)
+        XCTAssertFalse(DictionaryPronunciationExperiment.captureEnabled)
+        XCTAssertFalse(DictionaryPronunciationExperiment.keepTrainingExample)
+        settings.set(true, forKey: debug)
+        XCTAssertTrue(DictionaryPronunciationExperiment.captureEnabled)
+        XCTAssertTrue(DictionaryPronunciationExperiment.keepTrainingExample)
+        settings.set(false, forKey: learningKey)
+        XCTAssertFalse(DictionaryPronunciationExperiment.captureEnabled)
+        XCTAssertFalse(DictionaryPronunciationExperiment.keepTrainingExample)
+    }
+
     func testRemovingTheLastWordRetiresWarmupAtTheNextAdmission() async throws {
         let guest = try PichiMeetingGuestProfile()
         defer { guest.restore() }

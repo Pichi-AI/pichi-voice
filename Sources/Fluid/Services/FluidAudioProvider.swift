@@ -511,7 +511,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             pronunciationModelKey: modelKey,
             collectNegatives: DictionaryMatcherExperiment.collectNegatives,
             compareNegatives: DictionaryMatcherExperiment.compareNegatives,
-            captureInspection: DictionaryPronunciationExperiment.captureEnabled,
+            captureInspection: DictionaryPronunciationExperiment.keepTrainingExample,
             vocabularyStore: vocabularyStore,
             vocabulary: vocabulary,
             pronunciation: pronunciation,
@@ -550,7 +550,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.dictationCaptureOptions?.compareNegatives ?? DictionaryMatcherExperiment.compareNegatives
     }
     private var captureInspectionEnabled: Bool {
-        self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.captureEnabled
+        self.dictationCaptureOptions?.captureInspection ?? DictionaryPronunciationExperiment.keepTrainingExample
     }
     private func storedPronunciationProfiles(hiddenSize: Int? = nil) async -> [PronunciationDictionaryProfile] {
         if let capture = self.dictationCaptureOptions {
@@ -1195,6 +1195,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             )
         }
         let shouldCapture = capturePronunciation && self.sharedFeaturesEnabled
+        let keepAudio = shouldCapture && self.captureInspectionEnabled
         await manager.setPronunciationCustomizationEnabled(shouldCapture)
         do {
             let result = try await Self.readable(manager.transcribe(samples, source: AudioSource.microphone))
@@ -1202,7 +1203,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             await manager.setPronunciationCustomizationEnabled(false)
             let captureIsCurrent = shouldCapture && self.sharedFeaturesEnabled
                 && self.pronunciationGeneration == pronunciationGeneration
-            var capture = captureIsCurrent ? self.makeEnrollment(result: result, features: features, samples: samples) : nil
+            var capture = captureIsCurrent ? self.makeEnrollment(result: result, features: features, samples: samples, keepAudio: keepAudio) : nil
             if capture != nil, self.sharedFeaturesEnabled,
                let range = DictionaryPronunciationExperiment.trimmedRange(samples)
             {
@@ -2133,7 +2134,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private func makeEnrollment(
         result: ASRResult,
         features: EncoderFeatureSequence?,
-        samples: [Float]
+        samples: [Float],
+        keepAudio: Bool
     ) -> PronunciationEnrollmentCapture? {
         guard let features,
               let timings = result.tokenTimings,
@@ -2150,9 +2152,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             sourceFrameCount: embedding.sourceFrameCount,
             modelKey: self.pronunciationModelKey
         )
-        if samples.count <= 16_000 * 15,
-           self.captureInspectionEnabled || self.sharedFeaturesEnabled
-        {
+        if keepAudio, samples.count <= 16_000 * 15 {
             capture.pendingInspection = DictionaryAudioInspection(
                 samples: samples,
                 recordedSampleCount: samples.count,

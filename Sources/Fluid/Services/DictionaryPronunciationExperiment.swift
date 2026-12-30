@@ -10,6 +10,15 @@ nonisolated enum DictionaryPronunciationExperiment {
         enabled && PrivateProfileDefaults.shared.bool(forKey: "DictionaryPronunciationDebugCapture")
     }
 
+    /// Saved training recordings are used to match the word and to train another
+    /// compatible recognizer. A saved refusal still applies to new examples.
+    /// The separate diagnostics archive always requires an explicit opt-in.
+    static var keepTrainingExample: Bool {
+        guard enabled else { return false }
+        guard let choice = PrivateProfileDefaults.shared.object(forKey: "DictionaryPronunciationDebugCapture") else { return true }
+        return choice as? Bool == true
+    }
+
     /// Only the outer quiet edges are removed. Internal pauses and low-energy consonants remain.
     static func trimmedRange(_ samples: [Float], within range: Range<Int>? = nil) -> Range<Int>? {
         let range = range ?? 0..<samples.count
