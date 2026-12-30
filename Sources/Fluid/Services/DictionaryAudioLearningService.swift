@@ -111,7 +111,13 @@ final class DictionaryAudioLearningService {
     private var publishingEdit: HistoryEdit?
     // A replay can move the audio boundaries while the original approval still owns its own clip.
     private typealias RecentCorrection = (receipt: SavedCorrection, savedAt: Date)
-    private var recentCorrections: [String: RecentCorrection] = [:]
+    private struct Occurrence: Hashable {
+        let recordingID: UUID
+        let modelKey: String
+        let words: Range<Int>
+        let samples: Range<Int>
+    }
+    private var recentCorrections: [Occurrence: RecentCorrection] = [:]
     private var acousticApprovals: [UUID: RecentCorrection] = [:]
     // The latest correction of a word range can change while an older clip still has a live Undo.
     // The logical ID can be learned again after eviction. Don't extend the lifetime of its receipt.
@@ -852,14 +858,22 @@ final class DictionaryAudioLearningService {
                 let evidence = try await request.prepare()
                 try Task.checkCancellation()
                 guard let evidence, !evidence.samples.isEmpty, evidence.samples.count <= 238_080 else { return }
-                guard !self.wasRemoved(evidence, request: request) else { return }
+                guard let samples = evidence.sourceFocalRange,
+                      !self.wasRemoved(evidence, samples: samples, request: request) else { return }
                 guard canPersistRequest() else { return }
                 let revision = await self.store.revision(for: request.entry.id)
                 preparedRevision = revision
                 let capture = try await self.extract(evidence)
                 try Task.checkCancellation()
-                let occurrence = "\(evidence.recordingID):\(evidence.modelKey):\(evidence.sourceWordRange.lowerBound):\(evidence.sourceWordRange.upperBound)"
-                let previous = self.recentCorrections[occurrence].flatMap { $0.receipt.entry.id == request.entry.id ? nil : $0.receipt }
+                let occurrence = Occurrence(recordingID: evidence.recordingID,
+                    modelKey: evidence.modelKey,
+                    words: evidence.sourceWordRange,
+                    samples: samples)
+                let previous: SavedCorrection? = self.recentCorrections[occurrence].flatMap { save in
+                    guard !save.receipt.ownership.ended, save.receipt.entry.id != request.entry.id,
+                          self.ownershipNow().timeIntervalSince(save.savedAt) < 600 else { return nil }
+                    return save.receipt
+                }
                 if let previous, let undo = self.undoTasks[previous.id] { _ = try? await undo.value }
                 try Task.checkCancellation()
                 guard canPersistRequest() else { return }
@@ -1017,11 +1031,10 @@ final class DictionaryAudioLearningService {
         self.pruneRemovedOccurrences()
     }
 
-    private func wasRemoved(_ evidence: DictionaryLearningAudioEvidence, request: Request) -> Bool {
-        let focalRange = (evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.lowerBound)..<(evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.upperBound)
-        return self.removedOccurrences.contains {
+    private func wasRemoved(_ evidence: DictionaryLearningAudioEvidence, samples: Range<Int>, request: Request) -> Bool {
+        self.removedOccurrences.contains {
             $0.entryID == request.entry.id && $0.modelKey == evidence.modelKey &&
-                $0.recordingID == evidence.recordingID && $0.focalRange == focalRange && request.admission <= $0.throughAdmission
+                $0.recordingID == evidence.recordingID && $0.focalRange == samples && request.admission <= $0.throughAdmission
         }
     }
 

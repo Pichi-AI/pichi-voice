@@ -536,6 +536,27 @@ extension ConfirmedDictionarySpellingTests {
         XCTAssertTrue(self.rejections.rejects(entryID: entry.id, label: entry.replacement, heard: "Zarbina"))
     }
 
+    func testRecordingIntervalIgnoresPaddingAndRejectsInconsistentRanges() {
+        func interval(_ context: Range<Int>, _ focal: Range<Int>) -> Range<Int>? {
+            DictionaryLearningAudioEvidence(recordingID: UUID(),
+                modelKey: "synthetic",
+                observedText: "Zarbina",
+                sourceWordRange: 0..<1,
+                sourceSampleRange: context,
+                focalSampleRange: focal,
+                samples: [0, 0.25, -0.25]).sourceFocalRange
+        }
+
+        XCTAssertEqual(interval(40..<43, 1..<3), 41..<43)
+        XCTAssertEqual(interval(41..<44, 0..<2), 41..<43)
+        XCTAssertNil(interval(41..<44, 0..<4))
+        XCTAssertNil(interval(41..<44, 0..<0))
+        XCTAssertNil(interval(41..<44, -1..<2))
+        XCTAssertNil(interval(40..<42, 0..<2))
+        XCTAssertNil(interval(-1..<2, 0..<2))
+        XCTAssertNil(interval((Int.max - 1)..<Int.max, 0..<3))
+    }
+
     func testReplayingTheSameModelWithANewCutDoesNotTakeOverUndo() async throws {
         let entry = Entry(triggers: [], replacement: "Pichhii")
         let recognizer = HistoryRecognizer()

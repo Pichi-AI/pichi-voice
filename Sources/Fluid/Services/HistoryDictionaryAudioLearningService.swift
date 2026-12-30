@@ -149,11 +149,13 @@ final class HistoryDictionaryAudioLearningService {
         }
         guard !replay, let approvalID, let original = confirmation?.originalRange,
               history.originalSourceRange(for: confirmedRange) == original,
-              !history.dictionaryReplacements.contains(where: { NSIntersectionRange($0.range, original).length > 0 }),
-              selection.heardText == candidate.heardText,
-              DictionaryCorrectionReplacementPlan.exactTermRanges(of: candidate.heardText, in: selection.sourceText, scope: selection.range) == [selection.range]
+              !history.dictionaryReplacements.contains(where: { NSIntersectionRange($0.range, original).length > 0 })
         else { return enqueueAudio(nil) }
         let edit = DictionaryAudioLearningService.HistoryEdit(entryID: history.id, original: original, approvalID: approvalID, requestID: requestID, history: self.historyStore ?? .shared)
+        // A normalized acoustic spelling (e.g. R&D) can own its clip, never a text rule.
+        guard selection.heardText == candidate.heardText,
+              DictionaryCorrectionReplacementPlan.exactTermRanges(of: candidate.heardText, in: selection.sourceText, scope: selection.range) == [selection.range]
+        else { return enqueueAudio(nil, edit: edit) }
         let sampleID = requestID.flatMap { id in modelKey.map { Self.sampleID(for: id, modelKey: $0) } } ?? approvalID
         return worker.enqueueHistoryEdit {
             guard approved() else { return }
