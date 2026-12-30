@@ -765,6 +765,263 @@ test('a Web Crypto failure does not downgrade v2 or poison the next sample', asy
 
 const openMic = { ...call, mute: 'unmuted' };
 
+// Background page timers and the worker run in separate event loops.
+async function advanceBoth(page, ms) {
+    page.time.advance(ms);
+    page.host.time.advance(ms);
+    await settle(page);
+}
+
+async function briefMute(t, { initial = false, pinned = false, duration = 250 } = {}) {
+    const page = tab(t, { snapshot: initial ? call : openMic });
+    await settle(page);
+    if (pinned) assert.equal(await page.host.click(), true);
+    page.document.hidden = true;
+    page.host.show([{ ...sender.tab, id: 333 }]);
+    if (!initial) {
+        page.snapshot = call;
+        page.mutate(micChange('aria-label'));
+        await settle(page);
+    }
+    await advanceBoth(page, duration);
+    page.snapshot = openMic;
+    page.mutate(micChange('aria-label'));
+    await settle(page);
+    return page;
+}
+
+test('a short unpinned mute gets one fresh read after the Mac wait and keeps its normal heartbeat', async t => {
+    for (const initial of [false, true]) {
+        const page = await briefMute(t, { initial });
+        const { host } = page;
+        const open = host.sent.at(-1);
+        assert.equal(open.mute, 'unmuted');
+        await advanceBoth(page, 1849);
+        assert.equal(host.calls.length, 0);
+        assert.equal(host.sent.at(-1), open);
+        await advanceBoth(page, 1);
+        assert.equal(host.calls.length, 1);
+        assert.deepEqual(host.calls[0].target, { frameId: 0, documentId: sender.documentId });
+        assert.deepEqual(host.sent.at(-1), frame(packet(open.sequence + 1, openMic, session(1), 2100)));
+        await advanceBoth(page, 2150);
+        assert.deepEqual(host.sent.at(-1), frame(packet(open.sequence + 2, openMic, session(1), 4250)));
+        await advanceBoth(page, 4000);
+        assert.equal(host.calls.length, 1);
+    }
+});
+
+test('a selected call, a long mute and a call without a document never issue a quick recheck', async t => {
+    for (const page of [await briefMute(t, { pinned: true }), await briefMute(t, { duration: 3200 })]) {
+        const before = page.host.calls.length;
+        await advanceBoth(page, 3000);
+        assert.equal(page.host.calls.length, before);
+    }
+    const host = worker(t);
+    const anonymous = { ...sender, documentId: undefined };
+    host.deliver(packet(1), anonymous);
+    await host.flush();
+    host.deliver(packet(2, openMic), anonymous);
+    await host.flush();
+    host.time.advance(2100);
+    assert.equal(host.calls.length, 0);
+});
+
+test('a recheck stays with the original Telemost child and the verified Kontur session', async t => {
+    for (const replace of [false, true]) {
+        const stage = stageFixture(t);
+        const { page } = stage;
+        stage.sample();
+        await settle(page);
+        await advanceBoth(page, 250);
+        page.snapshot = openMic;
+        page.mutate(micChange('aria-label', { root: stage.child }));
+        await settle(page);
+        assert.equal(page.host.sent.length, 2);
+        if (replace) stage.mount(stage.iframe);
+        await advanceBoth(page, 1850);
+        assert.equal(page.host.sent.length, replace ? 2 : 3);
+        if (!replace) {
+            const sample = { ...packet(3, openMic, session(1), 2190), provider: 'yandex-telemost' };
+            assert.deepEqual(page.host.sent.at(-1), frame(sample, '12345678'));
+        }
+    }
+    const page = tab(t, { href: 'https://team.ktalk.ru/First' });
+    await settle(page);
+    page.snapshot = openMic;
+    page.mutate();
+    await advanceBoth(page, 90);
+    await advanceBoth(page, 2010);
+    const sample = { ...packet(3, openMic, session(1), 2100), provider: 'kontur-talk' };
+    assert.deepEqual(page.host.sent.at(-1), frame(sample, 'team/First'));
+});
+
+test('a Telemost frame replacing a shadow stage during a recheck keeps a single live heartbeat', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe, child } = fixture;
+    const shadowRoot = {};
+    fixture.frames = [];
+    fixture.hosts = [{ shadowRoot }];
+    fixture.sample();
+    await settle(page);
+    await advanceBoth(page, 250);
+    page.snapshot = openMic;
+    page.mutate(micChange('aria-label', { root: shadowRoot }));
+    await settle(page);
+    await advanceBoth(page, 1810);
+    // The worker asks for a fresh read before the DOM mutation timer fires.
+    fixture.hosts = [];
+    fixture.frames = [iframe];
+    page.mutate();
+    await advanceBoth(page, 40);
+    assert.equal(page.scans.at(-1).page, child);
+    assert.deepEqual(page.host.sent.map(x => x.phase), ['connected', 'connected', 'unknown', 'connected']);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    await advanceBoth(page, 3999);
+    assert.equal(page.host.sent.length, 4);
+    await advanceBoth(page, 1);
+    assert.equal(page.host.sent.length, 5);
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 6190);
+    page.snapshot = call;
+    page.mutate(micChange('aria-label', { root: child }));
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).mute, 'muted');
+});
+
+test('the Mac wait starts at the first mute ACK, never at sampling or a later muted roster update', async t => {
+    const host = worker(t, { autoReply: false });
+    host.deliver(packet(1));
+    await host.flush();
+    host.time.advance(100);
+    const ack = () => host.ports[0].onMessage.fire({ ok: true });
+    ack();
+    host.time.advance(120);
+    host.deliver(packet(2, { ...call, participants: 3 }, session(1), 220));
+    ack();
+    host.time.advance(30);
+    host.deliver(packet(3, openMic, session(1), 250));
+    ack();
+    host.time.advance(1949);
+    assert.equal(host.calls.length, 0);
+    host.time.advance(1);
+    assert.equal(host.calls.length, 1);
+    assert.deepEqual(host.calls[0].body, { recheck: { session: session(1), sequence: 3 } });
+    await host.flush();
+    assert.equal(host.sent.length, 3, 'a missing reply cannot produce a new unmute');
+});
+
+test('both deliveries need an ACK and a later explicit choice supersedes a pending recheck', async t => {
+    for (const missing of ['open', 'mute']) {
+        const host = worker(t, { autoReply: false });
+        host.deliver(packet(1));
+        await host.flush();
+        if (missing === 'open') host.ports[0].onMessage.fire({ ok: true });
+        host.deliver(packet(2, openMic));
+        host.time.advance(4000);
+        assert.equal(host.calls.length, 0);
+    }
+    const page = await briefMute(t);
+    assert.equal(await page.host.click(), true);
+    const selection = page.host.sent.at(-1);
+    assert.equal(selection.pinned, true);
+    await advanceBoth(page, 1850);
+    assert.equal(page.host.sent.at(-1), selection);
+    assert.equal(page.host.calls.some(call => call.body.recheck), false);
+});
+
+function brieflyCompete(host) {
+    const peer = { ...sender, url: 'https://teams.live.com/v2/', tab: { ...sender.tab, id: 991 } };
+    for (const [n, state] of [[1, call], [2, empty]]) {
+        host.deliver({ ...plain(n, state, session(3)), provider: 'microsoft-teams' }, peer);
+    }
+}
+
+test('retiring the active call or losing exclusive ownership cancels the scheduled check', async t => {
+    for (const retire of [
+        page => page.host.lifecycle.onRemoved.fire(sender.tab.id),
+        page => page.host.lifecycle.onReplaced.fire(999, sender.tab.id),
+        page => page.host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' }),
+        page => page.host.ports[0].disconnect(),
+        page => brieflyCompete(page.host),
+        page => page.fire('freeze'),
+        page => page.fire('pagehide'),
+        page => { page.location.pathname = '/settings'; page.fire('currententrychange'); },
+        page => { page.snapshot = { ...empty, phase: 'ended' }; page.mutate(); },
+        page => { page.snapshot = call; page.mutate(micChange('aria-label')); },
+        page => page.host.deliver(packet(4, openMic, session(1), 250), { ...sender, documentId: 'other' }),
+        page => page.host.deliver(packet(1, openMic, session(4), 250))
+    ]) {
+        const page = await briefMute(t);
+        retire(page);
+        await advanceBoth(page, 100);
+        await advanceBoth(page, 1750);
+        assert.equal(page.host.calls.length, 0, String(retire));
+        assert.equal(page.host.sent.filter(s => s.session === session(1) && s.mute === 'unmuted').length, 2);
+    }
+});
+
+test('an in-flight reply cannot erase a newer mute, session change, contention or port loss', async t => {
+    for (const reject of ['mute', 'remove', 'disconnect', 'competing', 'old', 'stale', 'timeout', 'wrong session', 'wrong provider']) {
+        const page = await briefMute(t);
+        let finish;
+        page.host.delay(new Promise(resolve => { finish = resolve; }));
+        await advanceBoth(page, 1850);
+        assert.equal(page.host.calls.length, 1);
+        let reply = packet(4, openMic, session(1), 2100);
+        if (reject === 'mute') {
+            page.snapshot = call;
+            page.mutate(micChange('aria-label'));
+            assert.equal(page.host.sent.at(-1).mute, 'muted');
+        }
+        if (reject === 'remove') page.host.lifecycle.onRemoved.fire(sender.tab.id);
+        if (reject === 'disconnect') page.host.ports[0].disconnect();
+        if (reject === 'competing') brieflyCompete(page.host);
+        if (reject === 'old') reply.sampledAtMs -= 100;
+        if (reject === 'stale') await advanceBoth(page, 600);
+        if (reject === 'timeout') await advanceBoth(page, 900);
+        if (reject === 'wrong session') reply.session = session(8);
+        if (reject === 'wrong provider') reply.provider = 'yandex-telemost';
+        const before = page.host.sent.length;
+        finish(reply);
+        await settle(page);
+        assert.equal(page.host.sent.length, before, reject);
+    }
+});
+
+test('a recheck reads the current button, including a missed mute, without granting a pin', async t => {
+    const page = await briefMute(t);
+    page.snapshot = call;
+    await advanceBoth(page, 1850);
+    assert.deepEqual(page.host.sent.at(-1), frame(packet(4, call, session(1), 2100)));
+    assert.equal(page.host.sent.length, 4);
+    await advanceBoth(page, 4000);
+    assert.equal(page.host.calls.length, 1);
+    assert.equal(page.host.sent.at(-1).mute, 'muted');
+});
+
+test('a dropped recheck leaves the normal heartbeat alone and a late wake cannot replay an old open', async t => {
+    for (const failure of ['failure', 'late wake', 'route changed', 'away and back']) {
+        const page = await briefMute(t);
+        if (failure === 'failure') {
+            const refused = Promise.reject(Error('document is gone'));
+            refused.catch(() => {});
+            page.host.delay(refused);
+        } else if (failure === 'route changed') {
+            page.location.pathname = '/xyz-abcd-xyz';
+        } else if (failure === 'away and back') {
+            page.location.pathname = '/xyz-abcd-xyz';
+            page.fire('currententrychange');
+            page.location.pathname = '/abc-defg-hij';
+            page.fire('currententrychange');
+        }
+        await advanceBoth(page, failure === 'late wake' ? 2600 : 1850);
+        assert.equal(page.host.sent.length, 3, failure);
+        if (failure !== 'route changed') {
+            await advanceBoth(page, 4250 - (page.time.Date.now() - epoch));
+            assert.deepEqual(page.host.sent.at(-1), frame(packet(4, openMic, session(1), 4250)), failure);
+        }
+    }
+});
+
 async function awaitingOpen(t) {
     const host = worker(t, { autoReply: false });
     host.deliver(packet(1, openMic));
@@ -954,7 +1211,9 @@ function stageFixture(t, { realDOM = false, href = 'https://telemost.yandex.ru/j
             top: page.window, parent: page.window, frameElement: iframe,
             location: new URL(actual), navigation: new EventTarget()
         });
-        const child = { URL: actual, defaultView: view, readyState: 'complete', querySelectorAll: () => [] };
+        const child = Object.assign(new EventTarget(), {
+            URL: actual, defaultView: view, readyState: 'complete', querySelectorAll: () => []
+        });
         view.document = child;
         iframe.contentWindow = view;
         iframe.contentDocument = child;
@@ -1207,6 +1466,310 @@ test('New call in Telemost home confirms a live child when Chrome retains the or
     }
 });
 
+test('Telemost joins from home as soon as the verified child is interactive, before frame load', async t => {
+    for (const event of ['readystatechange', 'DOMContentLoaded']) {
+        const stage = stageFixture(t, { href: home, initialURL: true });
+        const { page, child } = stage;
+        child.readyState = 'loading';
+        page.location.pathname = '/j/12345678';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        assert.equal(page.scans.length, 0);
+        assert.ok(!page.observed.has(child));
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event(event));
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+        assert.equal(page.scans[0].page, child);
+        assert.ok(page.observed.has(child));
+        assert.deepEqual(page.host.sent[0], frame(page.messages[0], '12345678'));
+        assert.equal(page.host.sent[0].sampledAtMs, epoch + 90);
+        child.readyState = 'complete';
+        child.dispatchEvent(new Event('readystatechange'));
+        stage.load();
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+        assert.equal(page.host.calls.length, 1);
+        assert.equal(page.time.pending(), 1, 'one normal heartbeat only');
+    }
+});
+
+test('an early Telemost read cannot confirm or pin a room that becomes ambiguous before the worker asks', async t => {
+    for (const event of ['readystatechange', 'DOMContentLoaded']) {
+        for (const introduce of [
+            s => { s.frames.push(s.makeFrame()); },
+            s => { s.hosts.push({ shadowRoot: {} }); }
+        ]) {
+            const fixture = stageFixture(t, { href: home, initialURL: true });
+            const { page, child } = fixture;
+            child.readyState = 'loading';
+            page.location.pathname = '/j/12345678';
+            page.fire('currententrychange');
+            page.time.advance(90);
+            child.readyState = 'interactive';
+            child.dispatchEvent(new Event(event));
+            introduce(fixture);
+            await settle(page);
+            assert.equal(page.host.calls.length, 1);
+            assert.equal(page.scans.length, 1, 'confirmation does not scan or publish a new state');
+            assert.equal(page.messages.length, 1);
+            assert.deepEqual(page.host.sent, []);
+            assert.equal(await page.host.click(), false);
+            assert.equal(page.host.hosts.length, 0);
+        }
+    }
+});
+
+test('a second Telemost source blocks selection even after the first frame was confirmed', async t => {
+    for (const readiness of ['load', 'interactive']) {
+        for (const introduce of [
+            s => { s.frames.push(s.makeFrame()); },
+            s => { s.hosts.push({ shadowRoot: {} }); }
+        ]) {
+            const fixture = stageFixture(t, { href: home, initialURL: true });
+            const { page, child } = fixture;
+            child.readyState = 'loading';
+            page.location.pathname = '/j/12345678';
+            page.fire('currententrychange');
+            page.time.advance(90);
+            child.readyState = readiness === 'load' ? 'complete' : 'interactive';
+            if (readiness === 'load') fixture.load();
+            else child.dispatchEvent(new Event('readystatechange'));
+            await settle(page);
+            assert.equal(page.host.sent.length, 1);
+            introduce(fixture);
+            assert.equal(await page.host.click(), false);
+            await settle(page);
+            assert.ok(page.host.sent.every(message => !message.pinned));
+            assert.equal(page.host.sent.filter(message => message.phase === 'connected').length, 1);
+        }
+    }
+});
+
+test('a loading Telemost document must pass the same room and unique direct child checks again when ready', async t => {
+    for (const invalidate of [
+        s => { s.child.URL = 'https://telemost.yandex.ru/private-join/87654321'; },
+        s => { s.child.defaultView.location = new URL('https://example.invalid/private-join/12345678'); },
+        s => { s.iframe.src = 'https://telemost.yandex.com/private-join/12345678'; },
+        s => { s.iframe.isConnected = false; },
+        s => { s.iframe.contentDocument = null; },
+        s => { s.iframe.contentWindow = {}; },
+        s => { s.frames.push(s.makeFrame()); },
+        s => { s.hosts.push({ shadowRoot: {} }); },
+        s => { s.page.location.pathname = '/j/87654321'; }
+    ]) {
+        const fixture = stageFixture(t);
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        fixture.sample();
+        child.dispatchEvent(new Event('readystatechange'));
+        assert.equal(page.messages.length, 0);
+        invalidate(fixture);
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        await settle(page);
+        assert.ok(!page.scans.some(s => s.page === child));
+        assert.equal(page.observed.has(child), false);
+        assert.deepEqual(page.host.sent, []);
+    }
+});
+
+test('an unverified pending child never gets a readiness subscription or a control read', t => {
+    for (const disallow of [
+        s => { s.child.URL = 'https://example.invalid/private-join/12345678'; },
+        s => { s.iframe.hasAttribute = key => key === 'srcdoc'; },
+        s => { s.child.defaultView.top = {}; },
+        s => { s.iframe.contentWindow = {}; },
+        s => { s.containers.push({}); },
+        s => { s.frames.push(s.makeFrame()); }
+    ]) {
+        const fixture = stageFixture(t);
+        const { child, page } = fixture;
+        child.readyState = 'loading';
+        let subscriptions = 0;
+        child.addEventListener = child.defaultView.addEventListener = () => subscriptions++;
+        disallow(fixture);
+        fixture.sample();
+        assert.equal(subscriptions, 0);
+        assert.equal(page.time.pending(), 0);
+        assert.ok(!page.scans.some(s => s.page === child));
+    }
+});
+
+test('Telemost defers a pending child after pagehide until the actual frame load', async t => {
+    const fixture = stageFixture(t);
+    const { child, page, iframe } = fixture;
+    child.readyState = 'loading';
+    fixture.sample();
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    child.readyState = 'interactive';
+    child.dispatchEvent(new Event('readystatechange'));
+    const next = fixture.mount(iframe);
+    fixture.sample();
+    next.dispatchEvent(new Event('DOMContentLoaded'));
+    assert.equal(page.messages.length, 0);
+    assert.equal(page.time.pending(), 0);
+    fixture.load();
+    await settle(page);
+    assert.equal(page.host.sent.length, 1);
+    assert.ok(page.observed.has(next));
+});
+
+test('a parent freeze or a temporary second frame cannot bypass a child pagehide', async t => {
+    for (const mode of ['freeze', 'second frame']) {
+        const fixture = stageFixture(t);
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        fixture.sample();
+        child.defaultView.dispatchEvent(new Event('pagehide'));
+        child.readyState = 'interactive';
+        if (mode === 'freeze') {
+            page.fire('freeze');
+            page.fire('resume');
+        } else {
+            fixture.frames.push(fixture.makeFrame());
+            fixture.sample();
+            fixture.frames.pop();
+            fixture.sample();
+        }
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        await settle(page);
+        assert.equal(page.host.sent.length, 0, mode);
+        assert.equal(page.observed.has(child), false);
+        fixture.mount(fixture.iframe);
+        fixture.load();
+        await settle(page);
+        assert.equal(page.host.sent.length, 1);
+    }
+});
+
+test('a frame load captured during ambiguity lets the replacement join only when it becomes unique', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe, child } = fixture;
+    fixture.sample();
+    await settle(page);
+    assert.equal(await page.host.click(), true);
+    child.defaultView.dispatchEvent(new Event('pagehide'));
+    fixture.frames.push(fixture.makeFrame());
+    fixture.sample();
+    const next = fixture.mount(iframe);
+    page.fire('load', { target: iframe });
+    assert.equal(page.observed.has(next), false);
+    fixture.frames.pop();
+    fixture.sample();
+    await settle(page);
+    assert.equal(page.observed.has(next), true);
+    assert.equal(page.host.sent.at(-1).session, session(2));
+    assert.equal(page.host.sent.at(-1).pinned, false);
+});
+
+test('the blank-to-loading transition waits for real controls after DOMContentLoaded', async t => {
+    const fixture = stageFixture(t, { href: home, initialURL: true });
+    const { page, iframe } = fixture;
+    fixture.mount(iframe, 'about:blank');
+    page.snapshot = empty;
+    page.location.pathname = '/j/12345678';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    const child = fixture.mount(iframe);
+    child.readyState = 'loading';
+    page.time.advance(250);
+    assert.equal(page.time.pending(), 0);
+    assert.equal(page.observed.has(child), false);
+    child.readyState = 'interactive';
+    child.dispatchEvent(new Event('DOMContentLoaded'));
+    assert.equal(page.observed.has(child), true);
+    assert.equal(page.host.sent.length, 0);
+    page.snapshot = call;
+    page.mutate(micChange('aria-label', { root: child }));
+    await settle(page);
+    assert.deepEqual(page.host.sent, [frame(page.messages[0], '12345678')]);
+    assert.equal(page.host.sent[0].sampledAtMs, epoch + 340);
+});
+
+test('a replacement Telemost document can become ready without load but cannot inherit a pin', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe } = fixture;
+    fixture.sample();
+    await settle(page);
+    assert.equal(await page.host.click(), true);
+    const loading = fixture.mount(iframe);
+    loading.readyState = 'loading';
+    fixture.sample();
+    assert.equal(page.host.sent.at(-1).phase, 'unknown');
+    const next = fixture.mount(iframe);
+    next.readyState = 'loading';
+    fixture.sample();
+    const scans = page.scans.length;
+    loading.readyState = 'interactive';
+    loading.dispatchEvent(new Event('readystatechange'));
+    assert.equal(page.scans.length, scans);
+    next.readyState = 'interactive';
+    next.dispatchEvent(new Event('DOMContentLoaded'));
+    await settle(page);
+    assert.equal(page.scans.at(-1).page, next);
+    assert.equal(page.host.sent.at(-1).session, session(2));
+    assert.equal(page.host.sent.at(-1).pinned, false);
+});
+
+test('closing, freezing or navigating away cancels pending Telemost reads, including a late resource load', async t => {
+    for (const action of ['pagehide', 'freeze', 'navigate', 'replace']) {
+        const fixture = stageFixture(t, { href: home, initialURL: true });
+        const { page, child } = fixture;
+        child.readyState = 'loading';
+        page.location.pathname = '/j/12345678';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        if (action === 'navigate') {
+            page.location.pathname = '/';
+            page.fire('currententrychange');
+            page.time.advance(90);
+        } else if (action === 'replace') {
+            fixture.frames = [fixture.makeFrame()];
+            fixture.sample();
+        } else page.fire(action);
+        child.readyState = 'interactive';
+        child.dispatchEvent(new Event('DOMContentLoaded'));
+        fixture.load();
+        child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
+        await settle(page);
+        assert.equal(page.scans.length, 0, action);
+        assert.equal(page.time.pending(), 0, action);
+        assert.deepEqual(page.host.sent, [], action);
+        if (action === 'freeze') {
+            page.fire('resume');
+            await settle(page);
+            assert.equal(page.host.sent.length, 1);
+        }
+    }
+});
+
+test('an initial about:blank may wake once, never spins or reads the blank document', async t => {
+    for (const outcome of ['wait', 'replace', 'close', 'blocked']) {
+        const fixture = stageFixture(t);
+        const { page, iframe } = fixture;
+        const blank = fixture.mount(iframe, 'about:blank');
+        fixture.sample();
+        assert.equal(page.time.pending(), 1);
+        assert.equal(page.observed.has(blank), false);
+        page.time.advance(249);
+        const next = outcome === 'replace' ? fixture.mount(iframe) : null;
+        if (outcome === 'close') page.fire('pagehide');
+        if (outcome === 'blocked') iframe.contentDocument = null;
+        page.time.advance(1);
+        await settle(page);
+        assert.equal(page.scans.some(s => s.page === blank), false);
+        if (next) {
+            assert.ok(page.observed.has(next));
+            assert.equal(page.host.sent.length, 1);
+        } else {
+            page.time.advance(60000);
+            assert.equal(page.time.pending(), 0);
+            assert.equal(page.messages.length, 0);
+        }
+    }
+});
+
 test('no bare host, settings, other origin, detached frame, forged session or stale attestation can grant a room', async t => {
     const host = worker(t);
     for (const patch of [{ url: home + 'settings' }, { origin: 'https://telemost.yandex.com' },
@@ -1228,6 +1791,8 @@ test('no bare host, settings, other origin, detached frame, forged session or st
     }
     for (const change of [
         s => { s.iframe.isConnected = false; },
+        s => { s.frames.push(s.makeFrame()); },
+        s => { s.hosts.push({ shadowRoot: {} }); },
         s => { s.page.location.pathname = '/j/87654321'; },
         s => { s.child.defaultView.location.pathname = '/private-join/12345679'; },
         s => { s.page.fire('freeze'); },
@@ -1325,6 +1890,216 @@ test('the panel only reports delivery for the matching acknowledged sequence', a
     assert.equal(expired.selectable, null);
 });
 
+const unrelatedTab = { id: 941, incognito: false, active: true };
+const uncertainBackground = { background: true, phase: 'unconfirmed' };
+
+test('an unrelated tab gets only the acknowledged service and mute, never a choice or a background refresh', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    host.deliver(packet(1));
+    await host.flush();
+    host.delay(Promise.reject(Error('no content script')));
+    const state = await host.panel({ panel: 'refresh' });
+    assert.deepEqual(state, {
+        background: true, provider: 'google-meet', phase: 'connected', mute: 'muted',
+        delivered: true, supportsSelection: true, selected: false
+    });
+    assert.equal(await host.panel({ select: session(1) }), false);
+    assert.deepEqual(host.calls, [{ id: unrelatedTab.id, target: { frameId: 0 }, body: { panel: 'refresh' } }]);
+    assert.deepEqual(host.sent, [frame(packet(1))]);
+});
+
+test('a background status needs the latest ACK and expires from the original observation', async t => {
+    const host = worker(t, { autoReply: false });
+    host.show([unrelatedTab]);
+    const read = () => host.panel({ panel: 'read' });
+    host.time.advance(200);
+    host.deliver(packet(1));
+    await host.flush();
+    assert.deepEqual(await read(), uncertainBackground);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).mute, 'muted');
+    host.deliver(packet(2, openMic));
+    assert.deepEqual(await read(), uncertainBackground);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).mute, 'unmuted');
+    host.time.advance(9800);
+    assert.deepEqual(await read(), uncertainBackground);
+    host.time.advance(200);
+    assert.equal(await read(), null);
+});
+
+test('a pending document, conflicting room or lost connector hides status without changing the active choice', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    host.show([unrelatedTab]);
+    const read = () => host.panel({ panel: 'read' });
+    host.holdConfirmation(new Promise(() => {}));
+    host.deliver({ navigated: { ...telemost(1), session: session(2) } },
+        { ...homeSender, tab: { ...sender.tab, id: 433 } });
+    assert.deepEqual(await read(), uncertainBackground);
+    host.time.advance(600);
+    assert.equal((await read()).provider, 'google-meet');
+    const peer = { ...sender, url: 'https://teams.live.com/v2/', tab: { ...sender.tab, id: 822 } };
+    host.deliver({ ...plain(1, call, session(3)), provider: 'microsoft-teams' }, peer);
+    assert.deepEqual(await read(), { background: true, phase: 'multiple' });
+    host.deliver({ ...plain(2, empty, session(3)), provider: 'microsoft-teams' }, peer);
+    assert.equal((await read()).mute, 'muted');
+    host.ports[0].disconnect();
+    assert.deepEqual(await read(), uncertainBackground);
+    host.show([{ ...unrelatedTab, incognito: true }]);
+    assert.equal(await read(), null);
+});
+
+test('neither a late ACK nor a retained session can restore a closed or replaced tab', async t => {
+    for (const basic of [false, true]) {
+        for (const invalidate of [
+            host => host.lifecycle.onRemoved.fire(sender.tab.id),
+            host => host.lifecycle.onReplaced.fire(889, sender.tab.id),
+            host => host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' })
+        ]) {
+            const host = worker(t, { autoReply: false });
+            host.show([unrelatedTab]);
+            if (basic) host.deliver({ ...plain(1), provider: 'microsoft-teams' }, { ...sender, url: 'https://teams.live.com/v2/' });
+            else host.deliver(packet(1));
+            await host.flush();
+            invalidate(host);
+            host.ports[0].onMessage.fire({ ok: true });
+            assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+        }
+    }
+});
+
+test('a missing script on the call tab does not turn that tab into a background meeting', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    assert.equal(await host.panel({ panel: 'read' }), null);
+    host.show([unrelatedTab]);
+    host.deliver(packet(2, openMic), { ...sender, documentId: 'different-document' });
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    assert.equal(host.sent.length, 1);
+});
+
+test('a late v1 event may reach the port but cannot replace the newer background status', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    const from = { ...sender, url: 'https://teams.live.com/v2/' };
+    host.deliver({ ...plain(2), provider: 'microsoft-teams' }, from);
+    assert.equal((await host.panel({ panel: 'read' })).mute, 'muted');
+    host.deliver({ ...plain(1, openMic), provider: 'microsoft-teams' }, from);
+    assert.deepEqual(host.sent.map(event => event.sequence), [2, 1]);
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    host.deliver({ ...plain(3, openMic), provider: 'microsoft-teams' }, from);
+    assert.equal((await host.panel({ panel: 'read' })).mute, 'unmuted');
+});
+
+test('no background status crosses an active tab change during the foreground read', async t => {
+    const host = worker(t);
+    host.deliver(packet(1));
+    await host.flush();
+    host.show([unrelatedTab]);
+    let finish;
+    host.delay(new Promise(resolve => { finish = resolve; }));
+    const request = host.panel({ panel: 'read' });
+    await new Promise(setImmediate);
+    host.show([{ ...sender.tab, active: true }]);
+    finish(undefined);
+    assert.equal(await request, null);
+});
+
+test('an answer from a previously active meeting cannot expose its choice or counts on the new tab', async t => {
+    for (const method of ['read', 'refresh']) {
+        const host = worker(t);
+        host.deliver(packet(1));
+        await host.flush();
+        let finish;
+        host.delay(new Promise(resolve => { finish = resolve; }));
+        const response = host.panel({ panel: method });
+        await new Promise(setImmediate);
+        host.show([unrelatedTab]);
+        finish(packet(1));
+        assert.equal(await response, null);
+        assert.deepEqual(host.sent, [frame(packet(1))]);
+    }
+});
+
+test('a v1 neutral ACK ends competition while an older connected frame stays unconfirmed in the panel', async t => {
+    for (const [provider, url] of [['microsoft-teams', 'https://teams.live.com/v2/'], ['zoom', 'https://zoom.us/wc/12345678/join']]) {
+        for (const phase of ['unknown', 'ended']) {
+            const host = worker(t);
+            host.show([unrelatedTab]);
+            const from = { ...sender, url };
+            const event = (sequence, snapshot) => host.deliver({ ...plain(sequence, snapshot), provider }, from);
+            const read = () => host.panel({ panel: 'read' });
+            event(1, call);
+            assert.equal((await read()).mute, 'muted');
+            event(3, { ...empty, phase });
+            assert.equal(await read(), null);
+            event(2, openMic);
+            assert.deepEqual(await read(), uncertainBackground);
+            assert.deepEqual(host.sent.map(x => x.sequence), [1, 3, 2]);
+            host.show([{ ...sender.tab, active: true }]);
+            host.delay(Promise.resolve({ ...plain(2, openMic), provider }));
+            assert.equal(await read(), null);
+            host.delay(null);
+            host.show([unrelatedTab]);
+            event(4, openMic);
+            if (phase === 'unknown') {
+                assert.equal((await read()).mute, 'unmuted');
+            } else {
+                assert.deepEqual(await read(), uncertainBackground);
+            }
+        }
+    }
+});
+
+test('v1 panel history is bounded and cannot keep a retired call in competition', async t => {
+    const page = tab(t);
+    await settle(page);
+    const { host } = page;
+    const from = { ...sender, tab: { ...sender.tab, id: 774 }, url: 'https://teams.live.com/v2/' };
+    const send = (id, sequence, snapshot) => host.deliver({ ...plain(sequence, snapshot, session(id)), provider: 'microsoft-teams' }, from);
+    for (let id = 2; id <= 25; id++) {
+        send(id, 1, call);
+        send(id, 2, empty);
+    }
+    assert.equal((await host.panel({ panel: 'read' })).multiple, false);
+    assert.equal(await host.panel({ select: session(1) }), true);
+    host.show([unrelatedTab]);
+    host.delay(Promise.resolve(undefined));
+    page.fire('pagehide');
+    await settle(page);
+    send(26, 1, call);
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    page.time.advance(10000);
+    send(26, 2, openMic);
+    assert.equal((await host.panel({ panel: 'read' })).provider, 'microsoft-teams');
+});
+
+test('background status distinguishes selectable rooms from basic calls and requires a known document', async t => {
+    for (const [provider, url, timed] of [
+        ['google-meet', meet, true],
+        ['yandex-telemost', 'https://telemost.yandex.ru/j/12345678', true],
+        ['kontur-talk', 'https://team.ktalk.ru/First', true],
+        ['microsoft-teams', 'https://teams.live.com/v2/', false],
+        ['zoom', 'https://zoom.us/wc/12345678/join', false]
+    ]) {
+        for (const documentId of [undefined, 'current']) {
+            const host = worker(t);
+            host.show([unrelatedTab]);
+            host.deliver({ ...(timed ? packet(1) : plain(1)), provider }, { ...sender, url, documentId });
+            await host.flush();
+            const result = await host.panel({ panel: 'read' });
+            assert.deepEqual(result, documentId ? {
+                background: true, phase: 'connected', provider, mute: 'muted',
+                delivered: true, selected: false, supportsSelection: timed
+            } : uncertainBackground, provider);
+        }
+    }
+});
+
 function popup(t, page, locale = 'en', send = request => page.host.panel(structuredClone(request))) {
     const contents = load('popup.html');
     const messages = JSON.parse(load('_locales/' + locale + '/messages.json'));
@@ -1372,6 +2147,103 @@ function popup(t, page, locale = 'en', send = request => page.host.panel(structu
     return { node: byID, requests, time, close: () => events.pagehide(),
         click: () => byID('action').click(), text: id => byID(id).textContent };
 }
+
+test('the background popup follows only delivered mic changes and clears its view after expiry in both languages', async t => {
+    for (const [locale, service, mic, unmuted, hint] of [
+        ['ru', 'Google Meet · В другой вкладке', 'Микрофон выключен', 'Микрофон включён', /Откройте вкладку звонка/],
+        ['en', 'Google Meet · In another tab', 'Microphone off', 'Microphone on', /Open the meeting tab/]
+    ]) {
+        const host = worker(t);
+        host.show([unrelatedTab]);
+        host.deliver(packet(1));
+        await host.flush();
+        const ui = popup(t, { host }, locale);
+        await settle({ host });
+        assert.equal(ui.text('service'), service);
+        assert.equal(ui.text('headline'), mic);
+        assert.match(ui.text('hint'), hint);
+        assert.equal(ui.node('connection').dataset.state, 'online');
+        assert.equal(ui.node('roster').hidden, true);
+        assert.equal(ui.node('activity').hidden, true);
+        assert.equal(ui.node('action').disabled, true);
+        assert.equal(ui.node('action').hidden, true);
+        ui.click();
+        assert.equal(ui.requests.length, 1);
+        host.deliver(packet(2, openMic));
+        ui.time.advance(1500);
+        await settle({ host });
+        assert.equal(ui.text('headline'), unmuted);
+        assert.equal(host.sent.length, 2);
+        assert.ok(host.calls.every(row => row.id === unrelatedTab.id && !row.body.select));
+        host.time.advance(10000);
+        ui.time.advance(1500);
+        await settle({ host });
+        assert.equal(ui.node('service').hidden, true);
+        assert.equal(ui.node('metrics').hidden, true);
+        assert.equal(ui.node('action').hidden, false);
+        assert.equal(ui.time.pending(), 0);
+        ui.close();
+    }
+});
+
+test('returning to the actual tab restores selection and switching away never reselects a meeting', async t => {
+    const page = tab(t);
+    await settle(page);
+    const { host } = page;
+    function switchToOtherTab() {
+        host.show([unrelatedTab]);
+        host.delay(Promise.resolve(undefined));
+    }
+    switchToOtherTab();
+    const ui = popup(t, page);
+    await settle(page);
+    assert.equal(ui.node('action').hidden, true);
+    host.show([{ ...sender.tab, active: true }]);
+    host.delay(null);
+    ui.time.advance(1500);
+    await settle(page);
+    assert.equal(ui.node('action').hidden, false);
+    assert.equal(ui.node('action').dataset.state, 'choose');
+    ui.click();
+    await settle(page);
+    assert.equal(host.sent.at(-1).pinned, true);
+    const sent = host.sent.length;
+    switchToOtherTab();
+    ui.time.advance(1500);
+    await settle(page);
+    assert.match(ui.text('hint'), /Meeting tab selected/);
+    assert.equal(ui.node('action').hidden, true);
+    ui.click();
+    assert.equal(host.sent.length, sent);
+    assert.equal(ui.requests.filter(r => r.select).length, 1);
+    ui.close();
+});
+
+test('the popup never suggests choosing a basic provider or shows a microphone in an ambiguous call', async t => {
+    const host = worker(t);
+    host.show([unrelatedTab]);
+    host.deliver({ ...plain(1), provider: 'microsoft-teams' }, { ...sender, url: 'https://teams.live.com/v2/' });
+    const ui = popup(t, { host });
+    await settle({ host });
+    assert.equal(ui.text('service'), 'Microsoft Teams · In another tab');
+    assert.match(ui.text('hint'), /microphone control/);
+    assert.equal(ui.node('action').hidden, true);
+    host.deliver(packet(1, openMic, session(2)), { ...sender, tab: { ...sender.tab, id: 922 } });
+    await host.flush();
+    ui.time.advance(1500);
+    await settle({ host });
+    assert.equal(ui.text('headline'), 'Several meetings detected');
+    assert.equal(ui.node('service').hidden, true);
+    assert.equal(ui.node('metrics').hidden, true);
+    assert.equal(ui.node('action').hidden, true);
+    host.ports[0].disconnect();
+    ui.time.advance(1500);
+    await settle({ host });
+    assert.equal(ui.text('headline'), 'Meeting status unconfirmed');
+    assert.equal(ui.node('action').disabled, true);
+    ui.close();
+    assert.equal(ui.time.pending(), 0);
+});
 
 test('the actual RU and EN popup selects the current page, follows mute and releases timers on close', async t => {
     for (const [locale, mic, selected, on] of [

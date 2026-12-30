@@ -6,6 +6,14 @@ import XCTest
 /// that ends no list and no page may show the old title again.
 @MainActor
 final class MeetingTypedTitleTests: XCTestCase {
+    func testPastedTitleKeepsNamesOnOneLineAndPreservesTheRestOfTheText() {
+        XCTAssertEqual(EditableTitleDraft.singleLine("Встреча\r\n№1\nЁлка\u{2028}🎙️"), "Встреча №1 Ёлка 🎙️")
+        XCTAssertEqual(EditableTitleDraft.singleLine("Plan   #2 - 会议"), "Plan   #2 - 会议")
+        XCTAssertEqual(EditableTitleDraft.singleLine("Тема\tкоманды"), "Тема команды")
+        XCTAssertEqual(EditableTitleDraft.singleLine("\r\n"), " ")
+        XCTAssertEqual(EditableTitleDraft.singleLine(""), "")
+    }
+
     private struct Refused: Error {}
 
     private func loaded(_ sessions: [MeetingSession]) async -> MeetingHistorySnapshot {
