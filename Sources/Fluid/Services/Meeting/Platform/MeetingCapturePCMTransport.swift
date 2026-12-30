@@ -279,8 +279,19 @@ final nonisolated class MeetingCapturePCMConverter {
         }
         // Matching mono PCM already has the required frame contract. Avoid a rate converter's
         // priming delay and finite short-epoch loss when no resampling is needed.
-        if let packet = clockPacket, buffer.format == self.targetFormat {
+        if buffer.format == self.targetFormat {
             self.sourceFormat = buffer.format
+            guard let packet = clockPacket else {
+                // The microphone path without a mapped clock uses the same continuous
+                // sample timeline as the converter, independent of tap delivery jitter.
+                let base = self.origin ?? presentationTime
+                let pts = base + CMTime(value: self.producedFrames, timescale: CMTimeScale(self.targetSampleRate.rounded()))
+                let sample = try Self.sampleBuffer(buffer: buffer, presentationTime: pts, sampleRate: self.targetSampleRate)
+                self.clockMode = false
+                self.producedFrames += Int64(buffer.frameLength)
+                self.acceptedInputFrames = self.producedFrames
+                return sample
+            }
             try self.appendClockPacket(packet, frames: Int64(buffer.frameLength))
             self.clockMode = true
             let mapping = try self.outputClockMapping(frames: Int64(buffer.frameLength), nativeFramesPerOutput: 1)
