@@ -336,6 +336,92 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         }
     }
 
+    func testMovingTheRegistrationAtEitherExchangeRestoresTheOriginalOwnerAndLeavesTheNewOwnerUntouched() throws {
+        for movedAt in ["pichi-meeting-host", "installed.sha256"] {
+            let f = try self.fixture()
+            try f.prepareUpgrade()
+            let original = f.support.appendingPathComponent("previous")
+            let oldHost = try Data(contentsOf: f.host)
+            let oldReceipt = try Data(contentsOf: f.receipt)
+            let oldManifest = try Data(contentsOf: f.manifest)
+            let newHost = Data("independent installation".utf8)
+            let newReceipt = Data("different receipt".utf8)
+            var changed = false
+            XCTAssertThrowsError(try f.updater.updateIfNeeded { name in
+                guard name == movedAt else { return }
+                try FileManager.default.moveItem(at: f.bridge, to: original)
+                try f.directory(f.bridge)
+                try newHost.write(to: f.host)
+                try newReceipt.write(to: f.receipt)
+                changed = true
+            })
+            XCTAssertTrue(changed, movedAt)
+            XCTAssertEqual(try Data(contentsOf: f.host), newHost)
+            XCTAssertEqual(try Data(contentsOf: f.receipt), newReceipt)
+            XCTAssertEqual(try Data(contentsOf: f.manifest), oldManifest)
+            XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent(f.host.lastPathComponent)), oldHost)
+            XCTAssertEqual(try Data(contentsOf: original.appendingPathComponent(f.receipt.lastPathComponent)), oldReceipt)
+            for directory in [original, f.bridge] {
+                XCTAssertEqual(try f.files(directory), ["installed.sha256", "pichi-meeting-host"])
+            }
+        }
+    }
+
+    func testReceiptFailureAfterTheBinaryExchangeRollsBackAndPermitsRetry() throws {
+        let f = try self.fixture()
+        try f.prepareUpgrade()
+        let pair = try [f.host, f.receipt].map { try Data(contentsOf: $0) }
+        var sawExchange = false
+        XCTAssertThrowsError(try f.updater.updateIfNeeded { name in
+            guard name == "installed.sha256" else { return }
+            sawExchange = try Data(contentsOf: f.host) == Data(contentsOf: f.source)
+            throw CocoaError(.fileWriteOutOfSpace)
+        })
+        XCTAssertTrue(sawExchange)
+        XCTAssertEqual(try [f.host, f.receipt].map { try Data(contentsOf: $0) }, pair)
+        XCTAssertEqual(try f.files(f.bridge), ["installed.sha256", "pichi-meeting-host"])
+        XCTAssertEqual(f.registration.status(), .ready)
+        try f.updater.updateIfNeeded()
+        XCTAssertEqual(try Data(contentsOf: f.host), try Data(contentsOf: f.source))
+    }
+
+    func testInterruptedRotationOnlyCompletesAProvenPairForTheExactBundledVersion() throws {
+        for phase in ["prepared", "binary", "receipt", "foreign", "changed version"] {
+            let f = try self.fixture()
+            try f.prepareUpgrade()
+            let oldHost = try Data(contentsOf: f.host)
+            let oldReceipt = try Data(contentsOf: f.receipt)
+            let replacement = try Data(contentsOf: f.source)
+            let config = try Data(contentsOf: f.manifest)
+            let digest = Data(SHA256.hash(data: replacement + config).map { String(format: "%02x", $0) }.joined().utf8)
+            let names = try Registration.rotationNames(for: digest)
+            let otherHost = f.bridge.appendingPathComponent(names.host)
+            let otherReceipt = f.bridge.appendingPathComponent(names.receipt)
+            try (phase == "prepared" ? replacement : oldHost).write(to: otherHost)
+            try (phase == "receipt" ? oldReceipt : digest).write(to: otherReceipt)
+            if phase != "prepared" { try replacement.write(to: f.host) }
+            if phase == "receipt" { try digest.write(to: f.receipt) }
+            if phase == "foreign" { try Data("unknown".utf8).write(to: otherReceipt) }
+            if phase == "changed version" { try Data("different".utf8).write(to: f.source) }
+            for url in [f.host, otherHost] { XCTAssertEqual(chmod(url.path, 0o700), 0) }
+            for url in [f.receipt, otherReceipt] { XCTAssertEqual(chmod(url.path, 0o600), 0) }
+            if phase == "foreign" || phase == "changed version" {
+                let paths = [f.host, f.receipt, otherHost, otherReceipt]
+                let expected = try paths.map { try Data(contentsOf: $0) }
+                _ = try? f.updater.updateIfNeeded()
+                XCTAssertEqual(try paths.map { try Data(contentsOf: $0) }, expected)
+                XCTAssertEqual(f.registration.status(), .otherInstallation)
+            } else {
+                try f.updater.updateIfNeeded()
+                XCTAssertEqual(f.registration.status(), .ready, phase)
+                XCTAssertEqual(try Data(contentsOf: f.host), replacement)
+                XCTAssertEqual(try Data(contentsOf: f.receipt), digest)
+                XCTAssertEqual(try f.files(f.bridge), ["installed.sha256", "pichi-meeting-host"])
+            }
+            XCTAssertEqual(try Data(contentsOf: f.manifest), config)
+        }
+    }
+
     func testCancelledHostRefreshKeepsBothFilesAndReleasesTheLock() async throws {
         let f = try self.fixture()
         try f.prepareUpgrade()
