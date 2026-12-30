@@ -1015,14 +1015,9 @@ actor PronunciationDictionaryStore {
               capture.values.allSatisfy(\.isFinite), capture.sourceFrameCount > 0,
               !evidence.samples.isEmpty, evidence.samples.count <= 238_080,
               evidence.samples.allSatisfy(\.isFinite),
-              evidence.focalSampleRange.lowerBound >= 0,
-              evidence.focalSampleRange.upperBound <= evidence.samples.count,
-              !evidence.focalSampleRange.isEmpty,
-              evidence.sourceSampleRange.lowerBound >= 0,
               evidence.sourceSampleRange.upperBound <= DictionaryLearningRecording.maximumSamples,
-              evidence.sourceSampleRange.count == evidence.samples.count
+              let focalRange = evidence.sourceFocalRange
         else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
-        let focalRange = (evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.lowerBound)..<(evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.upperBound)
         for profile in self.document?.profiles ?? [] {
             if profile.dictionaryEntryID == entryID, profile.label.caseInsensitiveCompare(label) != .orderedSame {
                 throw PronunciationDictionaryStoreError.staleEvidence

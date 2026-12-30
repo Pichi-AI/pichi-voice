@@ -110,6 +110,17 @@ nonisolated struct DictionaryLearningAudioEvidence {
     let sourceSampleRange: Range<Int>
     let focalSampleRange: Range<Int>
     let samples: [Float]
+
+    /// A provider can cut the same words differently on replay. The dictionary
+    /// stores the spoken interval in the recording, independent of its padding.
+    var sourceFocalRange: Range<Int>? {
+        guard sourceSampleRange.lowerBound >= 0, sourceSampleRange.count == samples.count,
+              focalSampleRange.lowerBound >= 0, focalSampleRange.upperBound <= samples.count,
+              !focalSampleRange.isEmpty else { return nil }
+        let offset = sourceSampleRange.lowerBound
+        return (offset + focalSampleRange.lowerBound)..<(offset + focalSampleRange.upperBound)
+    }
+
     /// At most one bounded feature window; its offset is relative to `samples`, not the recording.
     var featureFrames: [DictionaryLearningFeatureFrames] = []
 }

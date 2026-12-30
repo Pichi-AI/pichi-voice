@@ -11,23 +11,39 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var settings: SettingsStore!
     private var rejections: DictionaryTextRejectionStore!
     private var history: TranscriptionHistoryStore!
+    private let historyQueue = DispatchQueue(label: "test.confirmed.spelling.history", qos: .utility)
+    private weak var writer: TranscriptionHistoryWriter?
     private var store: PronunciationDictionaryStore!
     private var worker: Worker!
     private var panel: DictionaryCorrectionOverlayController!
     private var service: HistoryDictionaryAudioLearningService!
     private var now = Date()
+    private var restoreRecognizer: (() -> Void)?
 
     override func setUp() async throws {
         try await super.setUp()
         // A first-use logger must bind to the test host's profile. Otherwise
         // the first diagnostic pins this temporary guest after its teardown.
         _ = FileLogger.shared
-        let guest = try PichiMeetingGuestProfile()
+        let previous = (PrivateProfileStorage.current, PrivateProfileStorage.acceptsNewWork)
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory))
         addTeardownBlock { @MainActor [self] in
             await self.worker?.prepareForPrivateProfileTransition()
+            self.restoreRecognizer?()
             self.panel?.concealPrivatePresentation()
+            defer {
+                PrivateProfileStorage.select(previous.0)
+                if !previous.1 { PrivateProfileStorage.closeAdmission() }
+            }
             await self.history?.finishPendingWrites()
-            guest.restore()
+            try await self.history?.prepareForProfileTransition()
+            self.service = nil
+            self.history = nil
+            // A continuation can resume before the queue releases its final block.
+            await withCheckedContinuation { done in
+                self.historyQueue.async { done.resume() }
+            }
+            guard self.writer == nil else { return XCTFail("History writer retained after fixture teardown") }
             if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
         }
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
@@ -35,7 +51,11 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         self.settings = SettingsStore(defaults: defaults, initializeDesktop: false)
         self.settings.automaticDictionaryLearningEnabled = true
         self.rejections = DictionaryTextRejectionStore(defaults: defaults)
-        self.history = TranscriptionHistoryStore(writer: TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3")))
+        let writer = TranscriptionHistoryWriter(defaults: defaults,
+            url: self.directory.appendingPathComponent("history.sqlite3"),
+            queue: self.historyQueue)
+        self.writer = writer
+        self.history = TranscriptionHistoryStore(writer: writer)
         try await self.history.waitUntilLoaded()
         self.store = PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("audio.json"))
         self.worker = Worker(store: self.store,
@@ -250,10 +270,10 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         return (edit, receipt)
     }
 
-    private func saveAudio(_ edit: Worker.HistoryEdit) async throws -> Worker.SavedCorrection {
+    private func saveAudio(_ edit: Worker.HistoryEdit, target: Entry? = nil, acoustic: Bool = false) async throws -> Worker.SavedCorrection {
         let request = try XCTUnwrap(edit.requestID)
         let sample = HistoryDictionaryAudioLearningService.sampleID(for: request, modelKey: "synthetic")
-        let target = try XCTUnwrap(self.worker.dictionaryEntries.first)
+        let target = try XCTUnwrap(target ?? self.worker.dictionaryEntries.first)
         let evidence = DictionaryLearningAudioEvidence(recordingID: edit.entryID,
             modelKey: "synthetic",
             observedText: "Zarbina",
@@ -265,6 +285,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         var saved: Worker.SavedCorrection?
         XCTAssertTrue(self.worker.enqueue(entry: target,
             evidenceID: request,
+            acousticEdit: acoustic ? edit : nil,
             isValid: { true },
             didPersist: { saved = $0; done.fulfill() },
             didFail: { done.fulfill() },
@@ -275,6 +296,158 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertFalse(receipt.wasAlreadyPresent)
         XCTAssertEqual(receipt.id, sample)
         return receipt
+    }
+
+    func testLateAudioDoesNotRestartTheLifetimeOfTheTextRule() async throws {
+        await Worker.prepareSpellingLookup()
+        let original = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(original.word)
+        self.now.addTimeInterval(10)
+        let first = try await self.saveAudio(original.edit)
+        XCTAssertEqual(first.id, word.id)
+        self.now.addTimeInterval(591)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(original.edit))
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        self.settings.customDictionaryEntries.append(other)
+        let next = Worker.HistoryEdit(entryID: original.edit.entryID, original: original.edit.original, approvalID: UUID(), requestID: UUID())
+        let second = try await self.saveAudio(next, target: other)
+        let clips = try await self.samples()
+        XCTAssertEqual(Set(clips.compactMap(\.originalAudioID)), [first.id, second.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, other])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testLateConfirmationMayRemoveOnlyItsOwnAudioAfterTheRuleExpires() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let repeated = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(repeated.word)
+        self.now.addTimeInterval(2)
+        let added = try await self.saveAudio(repeated.edit, acoustic: true)
+        XCTAssertNil(added.addedTrigger)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(repeated.edit))
+        _ = try self.edit(repeated.edit.entryID, "Zorbina", "")
+        let remaining = try await self.samples()
+        XCTAssertEqual(remaining.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testExpiryBetweenStagingAndPublicationCannotRetireTheOldRule() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        self.settings.customDictionaryEntries.append(other)
+        let evidence = DictionaryLearningAudioEvidence(recordingID: first.edit.entryID,
+            modelKey: "synthetic",
+            observedText: "Zarbina",
+            sourceWordRange: 0..<1,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.25, -0.25])
+        var confirmed = false
+        XCTAssertTrue(self.worker.enqueue(entry: other,
+            evidenceID: UUID(),
+            isValid: { true },
+            publishTarget: {
+                confirmed = true
+                self.now.addTimeInterval(1)
+                return .unchanged
+            },
+            didPersist: { _ in XCTFail("Ownership expired before commit") },
+            prepare: { evidence }))
+        let clips = try await self.samples()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, other])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testIndependentAudioOutlivesTheOlderTextApprovalButDoesNotOwnItsSpelling() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(599)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        _ = try await self.saveAudio(second.edit, acoustic: true)
+        self.now.addTimeInterval(1)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        _ = try self.edit(second.edit.entryID, "Zorbina", "")
+        let clips = try await self.samples()
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testVoiceConfirmationAfterTransferKeepsItsOwnClipClockOnly() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        _ = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(590)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        self.now.addTimeInterval(2)
+        _ = try self.edit(first.edit.entryID, "Zorbina", "")
+        let before = try await self.samples()
+        XCTAssertTrue(before.isEmpty)
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        self.now.addTimeInterval(3)
+        let audio = try await self.saveAudio(second.edit, acoustic: true)
+        self.now.addTimeInterval(5)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(first.edit))
+        XCTAssertTrue(self.worker.ownsHistoryApproval(second.edit))
+        XCTAssertNil(audio.addedTrigger)
+        _ = try self.edit(second.edit.entryID, "Zorbina", "")
+        let clips = try await self.samples()
+        XCTAssertTrue(clips.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testWordOnlyConfirmationCannotExtendDeletionOfAnEarlierSpelling() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.field("пиччи", "Pichi")
+        XCTAssertEqual(first.addedTrigger, "пиччи")
+        self.now.addTimeInterval(599)
+        let fresh = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(
+            candidate: .init(heardText: "пиччи", correctedText: "Pichi"),
+            evidenceID: UUID(),
+            isValid: { true }))
+        XCTAssertEqual(fresh.entry, first.entry)
+        self.now.addTimeInterval(2)
+        let another = try self.field("Zarbina", "Zorbina")
+        let undone = try await self.worker.undoSavedCorrection(fresh)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry, another.entry])
+        XCTAssertEqual(self.replay("пиччи"), "Pichi")
+    }
+
+    func testNewSpellingDoesNotExtendTheOriginalEntryDeletionRight() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.field("пиччи", "Pichi")
+        XCTAssertTrue(first.createdEntry)
+        self.now.addTimeInterval(599)
+        let second = try self.field("Pichhii", "Pichi")
+        XCTAssertEqual(second.addedTrigger, "Pichhii")
+        XCTAssertEqual(first.entry.id, second.entry.id)
+        self.now.addTimeInterval(1)
+        let another = try self.field("Zarbina", "Zorbina")
+        let reverted = try await self.worker.undoSavedCorrection(second)
+        XCTAssertTrue(reverted)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry, another.entry])
+        XCTAssertEqual(self.replay("пиччи Pichhii"), "Pichi Pichhii")
     }
 
     func testManualRemovalOfBothSamplesDoesNotGiveTheReplayTheTransferredSpelling() async throws {
@@ -458,6 +631,312 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertTrue(try self.edit(self.add("Zarbina"), "Zarbina", "Zorbina"))
         await self.worker.prepareForPrivateProfileTransition()
         XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+    }
+}
+
+extension ConfirmedDictionarySpellingTests {
+    private final class HistoryRecognizer: TranscriptionProvider {
+        let name = "Synthetic history"
+        let isAvailable = true
+        let isReady = true
+        var key = "synthetic"
+        var wordStart = 0.4
+        var observed = "Zarbina"
+        var pronunciationProfileModelKey: String? { self.key }
+
+        func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {}
+        func modelsExistOnDisk() -> Bool { true }
+        func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+            let words = [ASRWordTiming(text: "Open", start: 0, end: 0.3),
+                         ASRWordTiming(text: self.observed, start: self.wordStart, end: 0.9)]
+            return ASRTranscriptionResult(text: "Open " + self.observed, dictionaryLearningAlignment: .init(modelKey: self.key, words: words))
+        }
+    }
+
+    private func samples() async throws -> [PronunciationEnrollmentCapture] {
+        await self.worker.finishHistoryEdits()
+        let limit = ContinuousClock.now.advanced(by: .seconds(5))
+        while self.worker.pendingCount > 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(self.worker.pendingCount, 0)
+        return await self.store.allProfiles().flatMap(\.enrollments)
+    }
+
+    private func correctRecording(_ recognizer: HistoryRecognizer, entry: Entry) async throws -> (UUID, PronunciationEnrollmentCapture) {
+        let asr = AppServices.shared.asr
+        let model = SettingsStore.shared.selectedSpeechModel
+        let previous = asr.modelProvidersForTesting[model]
+        self.restoreRecognizer = { asr.modelProvidersForTesting[model] = previous }
+        asr.modelProvidersForTesting[model] = recognizer
+        self.settings.customDictionaryEntries = [entry]
+        let text = "Open " + recognizer.observed
+        let row = TranscriptionHistoryEntry(rawText: text, processedText: text, appName: "Fixture", windowTitle: "", wasAIProcessed: false)
+        let recordings = DictationAudioHistoryStore.shared
+        let audio = try recordings.save(snapshot: .init(samples: Array(repeating: 0.25, count: 16_000), sampleRate: 16_000, channels: 1),
+            entryID: row.id,
+            timestamp: row.timestamp,
+            model: recognizer.name)
+        self.history.restore(from: [row.replacingAudio(audio)])
+        recordings.completePendingSave(fileName: audio.fileName)
+        XCTAssertTrue(try self.edit(row.id, recognizer.observed, entry.replacement))
+        let saved = try await self.samples()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertTrue(self.panel.presentedSessions.isEmpty)
+        return (row.id, try XCTUnwrap(saved.first))
+    }
+
+    func testAcousticOnlyHistoryReversalKeepsIndependentSampleAndOtherModelReplay() async throws {
+        let entry = Entry(triggers: ["existing"], replacement: "Pichhii")
+        let recognizer = HistoryRecognizer()
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        let other = try await self.saveAudio(.init(entryID: UUID(), original: NSRange(location: 5, length: 7), approvalID: UUID(), requestID: UUID()))
+        recognizer.key = "synthetic-other"
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        let replay = try XCTUnwrap(before.first { $0.modelKey == recognizer.key })
+        XCTAssertEqual(before.count, 3)
+        XCTAssertTrue(before.contains(first))
+        XCTAssertTrue(self.rejections.remember(entryID: entry.id, label: entry.replacement, heard: "Zarbina"))
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let after = try await self.samples()
+        XCTAssertEqual(Set(after.compactMap(\.originalAudioID)), [other.id, try XCTUnwrap(replay.originalAudioID)])
+        XCTAssertEqual(self.history.entries.first?.sourceTranscriptText, "Open Zarbina")
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertTrue(self.rejections.rejects(entryID: entry.id, label: entry.replacement, heard: "Zarbina"))
+    }
+
+    func testRecordingIntervalIgnoresPaddingAndRejectsInconsistentRanges() {
+        func interval(_ context: Range<Int>, _ focal: Range<Int>) -> Range<Int>? {
+            DictionaryLearningAudioEvidence(recordingID: UUID(),
+                modelKey: "synthetic",
+                observedText: "Zarbina",
+                sourceWordRange: 0..<1,
+                sourceSampleRange: context,
+                focalSampleRange: focal,
+                samples: [0, 0.25, -0.25]).sourceFocalRange
+        }
+
+        XCTAssertEqual(interval(40..<43, 1..<3), 41..<43)
+        XCTAssertEqual(interval(41..<44, 0..<2), 41..<43)
+        XCTAssertNil(interval(41..<44, 0..<4))
+        XCTAssertNil(interval(41..<44, 0..<0))
+        XCTAssertNil(interval(41..<44, -1..<2))
+        XCTAssertNil(interval(40..<42, 0..<2))
+        XCTAssertNil(interval(-1..<2, 0..<2))
+        XCTAssertNil(interval((Int.max - 1)..<Int.max, 0..<3))
+    }
+
+    func testReplayingTheSameModelWithANewCutDoesNotTakeOverUndo() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let recognizer = HistoryRecognizer()
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        recognizer.wordStart = 0.5
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        XCTAssertEqual(before.count, 2)
+        let other = try XCTUnwrap(before.first { $0.originalAudioID != first.originalAudioID })
+        XCTAssertNotEqual(other.sourceFocalRange, first.sourceFocalRange)
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let after = try await self.samples()
+        XCTAssertEqual(after, [other])
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testAnotherWordOnlyReplacesTheApprovedCutOnTheSameRecording() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        let recognizer = HistoryRecognizer()
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        recognizer.wordStart = 0.5
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        XCTAssertEqual(before.count, 2)
+        let replay = try XCTUnwrap(before.first { $0.originalAudioID != first.originalAudioID })
+        XCTAssertNotEqual(replay.sourceFocalRange, first.sourceFocalRange)
+
+        recognizer.wordStart = 0.4
+        self.settings.customDictionaryEntries.append(other)
+        XCTAssertTrue(try self.edit(id, entry.replacement, other.replacement))
+        let after = try await self.samples()
+        XCTAssertEqual(after.count, 2)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.first { $0.dictionaryEntryID == entry.id }?.enrollments, [replay])
+        let replaced = try XCTUnwrap(profiles.first { $0.dictionaryEntryID == other.id }?.enrollments.first)
+        XCTAssertEqual(replaced.sourceFocalRange, first.sourceFocalRange)
+        XCTAssertNotEqual(replaced.originalAudioID, first.originalAudioID)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry, other])
+    }
+
+    func testIdempotentReplayDoesNotExtendOwnershipOfAnExpiredClip() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        self.now.addTimeInterval(600)
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        XCTAssertEqual(before, [first])
+        self.settings.customDictionaryEntries.append(other)
+        XCTAssertTrue(try self.edit(id, entry.replacement, other.replacement))
+        let after = try await self.samples()
+        XCTAssertEqual(after.count, 2)
+        XCTAssertTrue(after.contains(first))
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.first { $0.dictionaryEntryID == other.id }?.enrollments.count, 1)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry, other])
+    }
+
+    func testNormalizedObservationCanBeRetractedWithoutLearningItsText() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let recognizer = HistoryRecognizer()
+        recognizer.observed = "R&D"
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        XCTAssertEqual(first.observedText, "R D")
+        _ = try self.edit(id, entry.replacement, "")
+        let kept = try await self.samples()
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertEqual(self.replay("R D"), "R D")
+    }
+
+    func testRetractionAtPublicationWaitsForTheExactAcousticReceipt() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        self.settings.customDictionaryEntries = [entry]
+        let request = UUID(), rowID = self.add("Open Zarbina")
+        let range = NSRange(location: 5, length: 7)
+        let profile = PrivateProfileStorage.current
+        XCTAssertTrue(self.history.applyWordCorrection(entryID: rowID,
+            expectedText: "Open Zarbina",
+            range: range,
+            replacement: entry.replacement,
+            profile: profile,
+            isOriginal: true,
+            confirmationRange: range))
+        let approved = try XCTUnwrap(self.history.entries.first)
+        let approval = try XCTUnwrap(approved.sourceFragments.first?.correctionID)
+        let edit = Worker.HistoryEdit(entryID: rowID, original: range, approvalID: approval, requestID: request, history: self.history)
+        let evidence = DictionaryLearningAudioEvidence(recordingID: rowID,
+            modelKey: "synthetic",
+            observedText: "Zarbina",
+            sourceWordRange: 1..<2,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.25, -0.25])
+        var visited = false
+        var persisted = false
+        XCTAssertTrue(self.worker.enqueue(entry: entry,
+            evidenceID: request,
+            acousticEdit: edit,
+            isValid: { true },
+            publishTarget: {
+                // The UI can reverse the correction while the admission still owns the disk write.
+                visited = true
+                // A stale range must not occupy the slot for the real retraction.
+                let other = Worker.HistoryEdit(entryID: rowID,
+                    original: NSRange(location: 0, length: 4),
+                    approvalID: approval,
+                    requestID: nil,
+                    history: self.history)
+                self.worker.enqueueRetraction(other) { XCTFail("A neighbour cannot retract this approval") }
+                XCTAssertTrue(self.history.applyWordCorrection(entryID: rowID,
+                    expectedText: "Open Pichhii",
+                    range: range,
+                    replacement: "Zarbina",
+                    profile: profile,
+                    isOriginal: true))
+                self.service.retractReplacedApproval(previous: approved, range: range, profile: profile)
+                self.worker.enqueueRetraction(edit) { XCTFail("Do not retract the same approval twice") }
+                return .unchanged
+            },
+            didPersist: { _ in persisted = true },
+            prepare: { evidence }))
+        _ = try await self.samples()
+        await self.worker.finishHistoryEdits()
+        let kept = try await self.samples()
+        XCTAssertTrue(visited)
+        XCTAssertTrue(persisted)
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testPublicationFailureHasNoAcousticApprovalToRetract() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        self.settings.customDictionaryEntries = [entry]
+        let row = self.add("Open Zarbina")
+        let request = UUID()
+        let edit = Worker.HistoryEdit(entryID: row,
+            original: NSRange(location: 5, length: 7),
+            approvalID: UUID(),
+            requestID: request,
+            history: self.history)
+        let evidence = DictionaryLearningAudioEvidence(recordingID: row,
+            modelKey: "synthetic",
+            observedText: "Zarbina",
+            sourceWordRange: 1..<2,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.25, -0.25])
+        var visited = false
+        XCTAssertTrue(self.worker.enqueue(entry: entry,
+            evidenceID: request,
+            acousticEdit: edit,
+            isValid: { true },
+            publishTarget: {
+                visited = true
+                self.worker.enqueueRetraction(edit) { XCTFail("A rejected save cannot own an acoustic receipt") }
+                return .rejected
+            },
+            didPersist: { _ in XCTFail("The target was rejected") },
+            prepare: { evidence }))
+        let kept = try await self.samples()
+        await self.worker.finishHistoryEdits()
+        XCTAssertTrue(visited)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(edit))
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testManualRemovalEndsAcousticHistoryOwnershipBeforeRelearning() async throws {
+        let entry = Entry(triggers: ["Zarbina"], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        try await self.worker.removeSavedSample(first, dictionaryEntryID: entry.id, expectedProfileLabel: entry.replacement)
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let replay = try await self.samples()
+        XCTAssertEqual(replay.count, 1)
+        XCTAssertNotEqual(replay.first?.originalAudioID, first.originalAudioID)
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let after = try await self.samples()
+        XCTAssertEqual(after, replay)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testExpiredAcousticHistoryApprovalCannotRevokeTheSample() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        let fragment = try XCTUnwrap(self.history.entries.first?.sourceFragments.first)
+        let approval = try XCTUnwrap(fragment.correctionID)
+        let range = try XCTUnwrap(fragment.originalRange)
+        let edit = Worker.HistoryEdit(entryID: id, original: range, approvalID: approval, requestID: nil, history: self.history)
+        self.now.addTimeInterval(599)
+        XCTAssertTrue(self.worker.ownsHistoryApproval(edit))
+        XCTAssertFalse(self.worker.ownsHistoryApproval(.init(entryID: id, original: range, approvalID: UUID(), requestID: nil)))
+        self.now.addTimeInterval(1)
+        XCTAssertFalse(self.worker.ownsHistoryApproval(edit))
+        _ = try self.edit(id, "Pichhii", "Zarbina")
+        let expired = try await self.samples()
+        XCTAssertEqual(expired, [first])
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testDeletingTheRecordingDoesNotRevokeItsAcousticApproval() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        let previous = try XCTUnwrap(self.history.entries.first)
+        let range = try XCTUnwrap(previous.sourceFragments.first?.range)
+        self.history.deleteEntry(id: id)
+        self.service.retractReplacedApproval(previous: previous, range: range, profile: PrivateProfileStorage.current)
+        let remaining = try await self.samples()
+        XCTAssertEqual(remaining, [first])
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
     }
 }
 #endif
