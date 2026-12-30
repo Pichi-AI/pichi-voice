@@ -59,9 +59,9 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
     }
 
     private func save(_ key: String, history: Bool = true, publishing: DictionaryAudioLearningService.TargetPublication = .unchanged,
-                      entry: SettingsStore.CustomDictionaryEntry? = nil, request: UUID? = nil) async throws -> Receipt? {
+                      entry: SettingsStore.CustomDictionaryEntry? = nil, request: UUID? = nil, recordingID: UUID? = nil) async throws -> Receipt? {
         let completed = expectation(description: "History approval resolved")
-        let evidence = self.evidence(key)
+        let evidence = self.evidence(key, recordingID: recordingID)
         var receipt: Receipt?
         let accepted = self.worker.enqueue(
             entry: entry ?? self.entry,
@@ -171,6 +171,51 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         return (receipt, capture)
     }
 
+    private func evict(_ sample: Receipt, modelKey: String) async throws -> [PronunciationEnrollmentCapture] {
+        var newer: [UUID] = []
+        for _ in 0..<10 {
+            let result = try await self.save(modelKey, entry: sample.entry, request: UUID(), recordingID: UUID())
+            let saved = try XCTUnwrap(result)
+            XCTAssertFalse(saved.wasAlreadyPresent)
+            newer.append(saved.id)
+        }
+        let profiles = await self.store.allProfiles()
+        let kept = try XCTUnwrap(profiles.first { $0.dictionaryEntryID == sample.entry.id && $0.modelKey == modelKey })
+        XCTAssertEqual(kept.enrollments.compactMap(\.originalAudioID), newer)
+        XCTAssertFalse(kept.enrollments.contains { $0.originalAudioID == sample.id })
+        return kept.enrollments
+    }
+
+    func testUndoAfterEvictionCannotDeleteTheRelearnedSampleOrAnotherModel() async throws {
+        let key = "parakeet-v3"
+        let first = try await self.savedSample(key)
+        let other = try await self.savedSample("synthetic-gigaam")
+        let kept = try await self.evict(first.receipt, modelKey: key)
+        let fresh = try await self.savedSample(key)
+        XCTAssertEqual(fresh.receipt.id, first.receipt.id)
+        XCTAssertNotEqual(fresh.capture, first.capture)
+        let repeated = try await self.save(key)
+        let duplicate = try XCTUnwrap(repeated)
+        XCTAssertTrue(duplicate.wasAlreadyPresent)
+        for stale in [first.receipt, duplicate] {
+            let undone = try await self.worker.undoSavedCorrection(stale)
+            XCTAssertFalse(undone)
+        }
+        let profiles = await self.store.allProfiles()
+        let retained = Array(kept.dropFirst())
+        XCTAssertEqual(profiles.first { $0.modelKey == key }?.enrollments, retained + [fresh.capture])
+        XCTAssertEqual(profiles.first { $0.modelKey == other.capture.modelKey }?.enrollments, [other.capture])
+        let clip = try await self.store.originalAudioSamples(for: fresh.capture, entryID: self.entry.id)
+        XCTAssertEqual(clip, [0.25, -0.25])
+        for current in [fresh.receipt, other.receipt] {
+            let undone = try await self.worker.undoSavedCorrection(current)
+            XCTAssertTrue(undone)
+        }
+        let remaining = await self.store.allProfiles()
+        XCTAssertEqual(remaining.flatMap(\.enrollments), retained)
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry])
+    }
+
     func testManualRemovalEndsOnlyTheDeletedSamplesUndoAfterRelearningTheSameID() async throws {
         let key = "parakeet-v3"
         let first = try await self.savedSample(key)
@@ -243,9 +288,8 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         self.worker.discardPendingEvidence(self.request)
     }
 
-    func testManualRemovalEndsBothCopiesOfACombinedSaveWithoutGivingItsSpellingToTheReplay() async throws {
+    private func saveSpelling(for key: String) throws -> Receipt {
         self.settings.automaticDictionaryLearningEnabled = true
-        let key = "synthetic-gigaam"
         let id = HistoryDictionaryAudioLearningService.sampleID(for: self.request, modelKey: key)
         let edit = DictionaryAudioLearningService.HistoryEdit(entryID: self.recording,
             original: NSRange(location: 0, length: 5),
@@ -258,6 +302,57 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
             history: edit,
             isValid: { true }))
         XCTAssertEqual(word.addedTrigger, "пиччи")
+        return word
+    }
+
+    func testRelearningAnEvictedCombinedSaveCannotReuseEitherOldReceipt() async throws {
+        let key = "synthetic-gigaam"
+        let word = try self.saveSpelling(for: key)
+        let combined = try await self.savedSample(key, entry: word.entry)
+        XCTAssertEqual(combined.receipt.addedTrigger, word.addedTrigger)
+        let kept = try await self.evict(combined.receipt, modelKey: key)
+        let replay = try await self.savedSample(key, entry: word.entry)
+        XCTAssertEqual(replay.receipt.id, word.id)
+        XCTAssertNil(replay.receipt.addedTrigger)
+        for previous in [word, combined.receipt] {
+            let stale = try await self.worker.undoSavedCorrection(previous)
+            XCTAssertFalse(stale)
+        }
+        let before = await self.store.allProfiles()
+        XCTAssertEqual(before.flatMap(\.enrollments), Array(kept.dropFirst()) + [replay.capture])
+        let undone = try await self.worker.undoSavedCorrection(replay.receipt)
+        XCTAssertTrue(undone)
+        let after = await self.store.allProfiles()
+        XCTAssertEqual(after.flatMap(\.enrollments), Array(kept.dropFirst()))
+        XCTAssertEqual(self.worker.dictionaryEntries, [self.entry, word.entry])
+    }
+
+    func testUnchangedAudioAndALaterSpellingWithTheSameIDKeepSeparateUndoRights() async throws {
+        let key = "synthetic-gigaam"
+        let existing = SettingsStore.CustomDictionaryEntry(triggers: ["manual"], replacement: "Pichi")
+        self.settings.customDictionaryEntries = [existing]
+        for audioFirst in [false, true] {
+            let audio = try await self.savedSample(key, entry: existing)
+            let spelling = try self.saveSpelling(for: key)
+            XCTAssertEqual(spelling.id, audio.receipt.id)
+            let repeated = try await self.save(key, entry: spelling.entry)
+            XCTAssertTrue(try XCTUnwrap(repeated).wasAlreadyPresent)
+            let first = try await self.worker.undoSavedCorrection(audioFirst ? audio.receipt : spelling)
+            XCTAssertTrue(first)
+            let remaining = await self.store.allProfiles()
+            XCTAssertEqual(remaining.flatMap(\.enrollments), audioFirst ? [] : [audio.capture])
+            XCTAssertEqual(self.worker.dictionaryEntries, [audioFirst ? spelling.entry : existing])
+            let second = try await self.worker.undoSavedCorrection(audioFirst ? spelling : audio.receipt)
+            XCTAssertTrue(second)
+            let empty = await self.store.allProfiles()
+            XCTAssertTrue(empty.isEmpty)
+            XCTAssertEqual(self.worker.dictionaryEntries, [existing])
+        }
+    }
+
+    func testManualRemovalEndsBothCopiesOfACombinedSaveWithoutGivingItsSpellingToTheReplay() async throws {
+        let key = "synthetic-gigaam"
+        let word = try self.saveSpelling(for: key)
         let combined = try await self.savedSample(key, entry: word.entry)
         XCTAssertEqual(combined.receipt.addedTrigger, word.addedTrigger)
         try await self.worker.removeSavedSample(combined.capture, dictionaryEntryID: word.entry.id, expectedProfileLabel: word.entry.replacement)
