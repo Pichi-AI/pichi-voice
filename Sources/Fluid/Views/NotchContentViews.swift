@@ -1132,7 +1132,6 @@ struct NotchExpandedView: View {
 
                     if self.contentState.canRetryAIProcessingFailure {
                         Button {
-                            self.contentState.clearAIProcessingFailure()
                             self.contentState.onReprocessLastRequested?()
                         } label: {
                             Image(systemName: "arrow.clockwise")
