@@ -38,6 +38,12 @@ extension PichiDictionaryCorrectionFlowTests {
         first.complete()
         XCTAssertEqual(retry.fileName, first.fileName)
         XCTAssertThrowsError(try audio.admitSave(for: original, timestamp: time))
+        let pcm = DictationAudioSnapshot(samples: [0.125, -0.25], sampleRate: 16_000, channels: 1)
+        let metadata = try retry.save(snapshot: pcm, model: "synthetic")
+        // A filename-only completion has no ownership of the new attempt.
+        audio.completePendingSave(fileName: first.fileName)
+        XCTAssertTrue(audio.audioFileExists(fileName: retry.fileName))
+        XCTAssertTrue(audio.claimMetadata(metadata, from: retry, history: original))
         retry.complete()
         try await writer.finish(original)
         let later = try writer.admitRecordingWrite(entryID: entryID, saveGeneration: 0)
