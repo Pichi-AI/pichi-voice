@@ -472,14 +472,15 @@ extension ConfirmedDictionarySpellingTests {
         let isReady = true
         var key = "synthetic"
         var wordStart = 0.4
+        var observed = "Zarbina"
         var pronunciationProfileModelKey: String? { self.key }
 
         func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {}
         func modelsExistOnDisk() -> Bool { true }
         func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
             let words = [ASRWordTiming(text: "Open", start: 0, end: 0.3),
-                         ASRWordTiming(text: "Zarbina", start: self.wordStart, end: 0.9)]
-            return ASRTranscriptionResult(text: "Open Zarbina", dictionaryLearningAlignment: .init(modelKey: self.key, words: words))
+                         ASRWordTiming(text: self.observed, start: self.wordStart, end: 0.9)]
+            return ASRTranscriptionResult(text: "Open " + self.observed, dictionaryLearningAlignment: .init(modelKey: self.key, words: words))
         }
     }
 
@@ -498,7 +499,8 @@ extension ConfirmedDictionarySpellingTests {
         self.restoreRecognizer = { asr.modelProvidersForTesting[model] = previous }
         asr.modelProvidersForTesting[model] = recognizer
         self.settings.customDictionaryEntries = [entry]
-        let row = TranscriptionHistoryEntry(rawText: "Open Zarbina", processedText: "Open Zarbina", appName: "Fixture", windowTitle: "", wasAIProcessed: false)
+        let text = "Open " + recognizer.observed
+        let row = TranscriptionHistoryEntry(rawText: text, processedText: text, appName: "Fixture", windowTitle: "", wasAIProcessed: false)
         let recordings = DictationAudioHistoryStore.shared
         let audio = try recordings.save(snapshot: .init(samples: Array(repeating: 0.25, count: 16_000), sampleRate: 16_000, channels: 1),
             entryID: row.id,
@@ -506,7 +508,7 @@ extension ConfirmedDictionarySpellingTests {
             model: recognizer.name)
         self.history.restore(from: [row.replacingAudio(audio)])
         recordings.completePendingSave(fileName: audio.fileName)
-        XCTAssertTrue(try self.edit(row.id, "Zarbina", entry.replacement))
+        XCTAssertTrue(try self.edit(row.id, recognizer.observed, entry.replacement))
         let saved = try await self.samples()
         XCTAssertEqual(saved.count, 1)
         XCTAssertEqual(self.worker.dictionaryEntries, [entry])
@@ -548,6 +550,62 @@ extension ConfirmedDictionarySpellingTests {
         let after = try await self.samples()
         XCTAssertEqual(after, [other])
         XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+
+    func testAnotherWordOnlyReplacesTheApprovedCutOnTheSameRecording() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        let recognizer = HistoryRecognizer()
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        recognizer.wordStart = 0.5
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        XCTAssertEqual(before.count, 2)
+        let replay = try XCTUnwrap(before.first { $0.originalAudioID != first.originalAudioID })
+        XCTAssertNotEqual(replay.sourceFocalRange, first.sourceFocalRange)
+
+        recognizer.wordStart = 0.4
+        self.settings.customDictionaryEntries.append(other)
+        XCTAssertTrue(try self.edit(id, entry.replacement, other.replacement))
+        let after = try await self.samples()
+        XCTAssertEqual(after.count, 2)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.first { $0.dictionaryEntryID == entry.id }?.enrollments, [replay])
+        let replaced = try XCTUnwrap(profiles.first { $0.dictionaryEntryID == other.id }?.enrollments.first)
+        XCTAssertEqual(replaced.sourceFocalRange, first.sourceFocalRange)
+        XCTAssertNotEqual(replaced.originalAudioID, first.originalAudioID)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry, other])
+    }
+
+    func testIdempotentReplayDoesNotExtendOwnershipOfAnExpiredClip() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let other = Entry(triggers: [], replacement: "Qqtemix")
+        let (id, first) = try await self.correctRecording(HistoryRecognizer(), entry: entry)
+        self.now.addTimeInterval(600)
+        XCTAssertEqual(self.service.enqueueSavedCorrection(entryID: id, fragmentIndex: 0, expectedSourceText: "Open Pichhii"), 1)
+        let before = try await self.samples()
+        XCTAssertEqual(before, [first])
+        self.settings.customDictionaryEntries.append(other)
+        XCTAssertTrue(try self.edit(id, entry.replacement, other.replacement))
+        let after = try await self.samples()
+        XCTAssertEqual(after.count, 2)
+        XCTAssertTrue(after.contains(first))
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.first { $0.dictionaryEntryID == other.id }?.enrollments.count, 1)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry, other])
+    }
+
+    func testNormalizedObservationCanBeRetractedWithoutLearningItsText() async throws {
+        let entry = Entry(triggers: [], replacement: "Pichhii")
+        let recognizer = HistoryRecognizer()
+        recognizer.observed = "R&D"
+        let (id, first) = try await self.correctRecording(recognizer, entry: entry)
+        XCTAssertEqual(first.observedText, "R D")
+        _ = try self.edit(id, entry.replacement, "")
+        let kept = try await self.samples()
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+        XCTAssertEqual(self.replay("R D"), "R D")
     }
 
     func testRetractionAtPublicationWaitsForTheExactAcousticReceipt() async throws {
