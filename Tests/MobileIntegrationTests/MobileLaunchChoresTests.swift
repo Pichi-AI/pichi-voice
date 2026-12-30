@@ -161,8 +161,13 @@ final class MobileLaunchChoresTests: XCTestCase {
 
     func testIdlePreparationRefreshesOnceForLanguageOnlyChange() async throws {
         let original = MeetingRecordingDefaults(
-            isConfigured: true, mode: .inRoom, applicationBundleIdentifier: nil,
-            microphoneCaptureDeviceID: nil, microphoneCoreAudioUID: nil, microphoneRole: .shared, languageCode: "ru")
+            isConfigured: true,
+            mode: .inRoom,
+            applicationBundleIdentifier: nil,
+            microphoneCaptureDeviceID: nil,
+            microphoneCoreAudioUID: nil,
+            microphoneRole: .shared,
+            languageCode: "ru")
         let (defaults, settings, _) = try makeIdleFixture { settings in
             settings.selectedSpeechModel = .whisperTiny
             settings.meetingRecordingDefaults = original
