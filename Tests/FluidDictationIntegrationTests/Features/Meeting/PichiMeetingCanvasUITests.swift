@@ -463,18 +463,24 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     func testAFailedMeetingIsRenamedOnItsPageLikeAnyOther() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
         let session = PichiMeetingUIFixtures.session("Lost call", state: .failed)
-        var renamed: [String] = []
-        let canvas = MeetingFailureCanvas(session: session, message: "Synthetic failure", isRetrying: false, onRetrySession: { _ in },
-                                          onRevealAudio: { _ in }, onRecordAgain: { _ in }, onClose: nil,
-                                          notes: MeetingNotesModel { _, _ in throw CancellationError() }, onRename: { renamed.append($0) })
-        let host = PichiMeetingUIHost(canvas, size: NSSize(width: 700, height: 600))
+        // The meeting window supplies the page's editor and the rename permission.
+        // A standalone failure view would use the shared AppKit field editor.
+        let page = TitlePage(.failed(session: session, message: "Synthetic failure"))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 700, height: 600))
         defer { host.close() }
         await host.settle()
         try await self.openTitleField(showing: session.displayTitle, in: host, replacingWith: "Budget call")
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertFalse(editor.isFieldEditor)
+        XCTAssertTrue(page.renamed.isEmpty)
         host.pressReturn()
-        await host.settle(timeout: 1) { !renamed.isEmpty }
-        XCTAssertEqual(renamed, ["Budget call"])
+        await host.settle(timeout: 1) { !page.renamed.isEmpty && editor.window == nil }
+        XCTAssertEqual(page.renamed, ["Lost call: Budget call"])
+        XCTAssertNil(editor.window, "Return ends the edit")
     }
 
     // MARK: - A title being typed
