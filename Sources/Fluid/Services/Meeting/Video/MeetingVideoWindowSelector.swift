@@ -43,10 +43,13 @@ nonisolated struct MeetingVideoWindowSelector {
     private(set) var status = MeetingVideoWindowStatus.waiting
     private var lastRequest = -Double.infinity
     private var searchingSince: TimeInterval?
+    /// Where the detector saw the recorded call. It can be any window of the program, so its buttons still have to show a call.
+    private var hintedWindowID: UInt32?
 
     init(application: MeetingApplicationIdentity?, modules: MeetingCommunicationModuleSnapshot) {
         self.application = application
         self.modules = modules
+        self.hintedWindowID = application?.capturesAllInstances == true ? nil : application?.windowID
     }
 
     var window: MeetingCallWindow? {
@@ -105,6 +108,19 @@ nonisolated struct MeetingVideoWindowSelector {
         }
     }
 
+    func hint(among applications: [MeetingApplicationIdentity]) -> (application: MeetingApplicationIdentity, windowID: UInt32)? {
+        guard self.window == nil, let windowID = self.hintedWindowID, let processID = self.application?.processID,
+              let application = applications.first(where: { $0.processID == processID }) else { return nil }
+        return (application, windowID)
+    }
+
+    /// False means that the hinted window shows no call and is not asked first again.
+    mutating func confirmsHint(_ rows: [MeetingCommunicationObservation]) -> Bool {
+        if rows.contains(where: self.isRecordableCall) { return true }
+        self.hintedWindowID = nil
+        return false
+    }
+
     mutating func accept(_ answer: Answer) {
         let wasDenied = self.status == .accessibilityDenied
         switch answer {
@@ -122,7 +138,8 @@ nonisolated struct MeetingVideoWindowSelector {
                 }
             } else {
                 let calls = rows.filter(self.isRecordableCall)
-                self.status = calls.count == 1 ? .source(.window(Self.window(of: calls[0]))) : .waiting
+                let call = calls.count == 1 ? calls[0] : calls.first(where: self.isHinted)
+                self.status = call.map { .source(.window(Self.window(of: $0))) } ?? .waiting
             }
         }
         if self.window != nil { self.searchingSince = nil } else if wasDenied { self.searchingSince = self.lastRequest }
@@ -148,6 +165,10 @@ nonisolated struct MeetingVideoWindowSelector {
     private func isRecordableCall(_ row: MeetingCommunicationObservation) -> Bool {
         [.inCall, .onHold].contains(row.evidence.callState) && self.allows(row.snapshot.bundleIdentifier)
             && self.allows(row.evidence.moduleID, row.snapshot.bundleIdentifier)
+    }
+
+    private func isHinted(_ row: MeetingCommunicationObservation) -> Bool {
+        row.snapshot.windowID == self.hintedWindowID && row.snapshot.processID == self.application?.processID
     }
 
     private static func window(of row: MeetingCommunicationObservation) -> MeetingCallWindow {

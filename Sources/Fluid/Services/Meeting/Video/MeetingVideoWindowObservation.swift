@@ -140,6 +140,10 @@ final class MeetingVideoWindowObservation {
         switch lookup {
         case let .answered(answer): return answer
         case let .read(applications):
+            if let hint = selector.hint(among: applications),
+               let found = await self.rows(of: hint.application, windowID: hint.windowID), self.selector.confirmsHint(found) {
+                return .rows(found)
+            }
             var rows: [MeetingCommunicationObservation] = []
             for application in applications {
                 guard !self.stopped, let found = await self.rows(of: application, windowID: selector.window?.windowID) else { return .unknown }
