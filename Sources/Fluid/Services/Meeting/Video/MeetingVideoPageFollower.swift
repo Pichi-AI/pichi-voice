@@ -13,10 +13,10 @@ extension MeetingPendingJoinFocus: MeetingCallPageWatching {}
 
 /// Whoever captures the page: takes what is known of it and says how often it has to be known.
 nonisolated protocol MeetingCallPageUser: AnyObject, Sendable {
-    /// Pictures of the page wait, or its capture is about to open.
     var needsPageChecks: Bool { get }
     func pageChanged(at time: CMTime, isTitle: Bool)
     func pageChecked(_ check: MeetingCallPageCheck)
+    func sharingChecked(_ check: MeetingCallPageCheck)
 }
 
 /// Follows one page while it is recorded. The ticks come from `MeetingCallObservationService`, the rest from the browser itself.
@@ -30,6 +30,8 @@ final class MeetingVideoPageFollower {
     private let onWatched: @MainActor (Bool) -> Void
     private let onCheck: @MainActor (MeetingCallPageCheck) -> Void
     private let onChange: @MainActor (CMTime, _ isTitle: Bool) -> Void
+    private static let mostUrgentChecks = 10
+    private var urgentChecks: [CMTime] = []
     private var isCheckedAgain = false
     private var isUnanswered = false
     private var stopped = false
@@ -73,16 +75,29 @@ final class MeetingVideoPageFollower {
     /// An urgent check begins after what asked for it, so one that already runs does not count.
     func checkNow(isUrgent: Bool = false) {
         guard !self.stopped, self.isWatched else { return }
-        guard self.check == nil else {
-            if isUrgent { self.isCheckedAgain = true }
-            return
+        if isUrgent {
+            guard self.admitsUrgentCheck() else { return }
+            guard self.check == nil else {
+                self.isCheckedAgain = true
+                return
+            }
         }
+        guard self.check == nil else { return }
         self.check = Task { [weak self, sources, page] in
             let check = await withCheckedContinuation { continuation in
                 sources.reader.readPage(page, now: sources.now) { continuation.resume(returning: $0) }
             }
             self?.finish(check)
         }
+    }
+
+    /// In one second. A page that renames itself without end is then checked by the schedule alone, which can only lose pictures.
+    private func admitsUrgentCheck() -> Bool {
+        let now = self.sources.now()
+        self.urgentChecks.removeAll { (now - $0).seconds >= 1 }
+        guard self.urgentChecks.count < Self.mostUrgentChecks else { return false }
+        self.urgentChecks.append(now)
+        return true
     }
 
     private func finish(_ check: MeetingCallPageCheck) {

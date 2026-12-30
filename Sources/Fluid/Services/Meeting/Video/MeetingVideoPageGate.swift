@@ -43,7 +43,6 @@ nonisolated struct MeetingVideoPageGate<Picture> {
 
     var isWaiting: Bool { !self.waiting.isEmpty }
 
-    /// Where to capture the page. Nil until it has been there long enough.
     var readyPlace: Place? {
         guard let since = self.since, let last = self.lastCheck, self.shiftedSince == nil,
               (last - since).seconds >= Self.margin else { return nil }

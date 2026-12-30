@@ -4,6 +4,7 @@ import XCTest
 final class MeetingVideoBrowserShareSelectorTests: XCTestCase {
     private typealias Fixture = MeetingVideoWindowFixture
     private static let area = CGRect(x: 300, y: 80, width: 1000, height: 700)
+    private static let callArea = CGRect(x: 9, y: 30, width: 1305, height: 913)
     private let window = MeetingVideoSource.window(Fixture.shared)
     private var selector = MeetingVideoBrowserShareSelector()
 
@@ -27,113 +28,186 @@ final class MeetingVideoBrowserShareSelectorTests: XCTestCase {
             "calls.example.com.evil teilt", "calls.example.company teilt", "calls.example.com-evil teilt", "calls.example.com:8443 teilt",
         ] {
             self.selector = .init()
-            for second in 0...5 {
-                XCTAssertNil(self.source([Fixture.sharingBar(title)] + self.marked(), at: Double(second)), title ?? "no title")
-                XCTAssertNil(self.source([Fixture.sharingBar(title)], at: Double(second)), title ?? "no title")
-            }
+            XCTAssertNil(self.source([Fixture.picker()], at: 0), title ?? "no title")
+            XCTAssertNil(self.source([Fixture.sharingBar(title)], at: 1), title ?? "no title")
+            XCTAssertNil(self.source([Fixture.sharingBar(title)] + self.marked(), at: 2), title ?? "no title")
         }
     }
 
     func testWithoutExactlyOneBarNothingIsShared() {
-        let foreign = Fixture.sharingBar(processID: 71), low = self.moved(Fixture.sharingBar(), layer: 0)
+        let foreign = Fixture.sharingBar(processID: 71), low = self.changed(Fixture.sharingBar(), layer: 0)
         for bars in [[], [foreign], [low], [Fixture.sharingBar(), Fixture.sharingBar("other.example.com", number: 41)]] {
+            self.selector = .init()
             for second in 0...4 { XCTAssertNil(self.source(bars + self.marked(), at: Double(second)), "\(bars.count)") }
         }
     }
 
-    func testAnyDoubtAboutTheMarkedWindowKeepsThePage() {
-        let bar = Fixture.sharingBar(), row = Fixture.sharedRow(Self.area)
-        let twin = MeetingVideoListedWindow(
-            window: .init(windowID: 95, processID: Fixture.shared.processID, bundleIdentifier: Fixture.shared.bundleIdentifier),
-            layer: 0,
-            frame: Self.area,
-            title: nil,
-            isOnScreen: true
+    func testTheMarkIsFoundInTheCornerWhateverItsDistance() {
+        for distance in [CGFloat(16), 10, 6] {
+            self.selector = .init()
+            XCTAssertNil(self.source([Fixture.sharedRow(Self.area)], at: 0))
+            XCTAssertNil(self.source([Fixture.sharingBar(), Fixture.sharedRow(Self.area)], at: 1), "The mark can be late")
+            let mark = Fixture.mark(at: Self.area, distance: distance)
+            XCTAssertEqual(self.source([Fixture.sharingBar(), Fixture.sharedRow(Self.area), mark], at: 2), self.window, "\(distance)")
+        }
+        for distance in [CGFloat(0), 30, -10] {
+            self.selector = .init()
+            XCTAssertNil(self.source([Fixture.sharingBar(), Fixture.sharedRow(Self.area), Fixture.mark(at: Self.area, distance: distance)], at: 0))
+        }
+    }
+
+    func testOurOwnMarkOnTheCallWindowIsNotSharing() {
+        let ours = [self.callRow(), self.callMark()], bar = Fixture.sharingBar()
+        XCTAssertNil(self.source(ours, at: 0))
+        XCTAssertNil(self.source(ours + [bar], at: 1))
+        XCTAssertNil(self.source([self.callRow(), self.callMark(number: 61), bar], at: 2), "Another capture of the page has another mark")
+        XCTAssertEqual(self.source(ours + [bar] + self.marked(), at: 3), self.window)
+
+        self.selector = .init()
+        XCTAssertNil(self.source(ours + [Fixture.picker()], at: 0))
+        XCTAssertEqual(self.source(ours + [bar], at: 1), Fixture.browserScreen, "It does not rule the screen out")
+
+        self.selector = .init()
+        let twin = self.browserRow(18, Self.callArea)
+        XCTAssertNil(self.source(ours + [twin, bar], at: 0))
+        let away = self.callRow(Self.callArea.offsetBy(dx: 300, dy: 0))
+        XCTAssertNil(self.source([away, twin, self.callMark(), bar], at: 1), "Our mark that stays behind is not of the window under it")
+    }
+
+    func testAnotherWindowOfTheBrowserIsShared() {
+        let other = CGRect(x: 200, y: 120, width: 1100, height: 750), ours = [self.callRow(), self.callMark()]
+        let mark = Fixture.mark(at: other, distance: 10, number: 70, processID: 70)
+        XCTAssertEqual(
+            self.source(ours + [self.browserRow(18, other), mark, Fixture.sharingBar()], at: 0),
+            .window(.init(windowID: 18, processID: 70, bundleIdentifier: Fixture.browser))
         )
-        let lists: [[MeetingVideoListedWindow]] = [
-            [row, twin, Fixture.mark(at: Self.area)],
-            [row, Fixture.mark(at: Self.area, processID: 78)],
-            [row, Fixture.mark(at: Self.area.offsetBy(dx: 4, dy: 0))],
-            [Fixture.mark(at: Self.area)],
+    }
+
+    func testAnyDoubtAboutTheMarkedWindowKeepsThePage() {
+        let bar = Fixture.sharingBar(), row = Fixture.sharedRow(Self.area), other = Self.area.offsetBy(dx: 50, dy: 200)
+        let lists = [
+            [row, self.twin(Self.area), Fixture.mark(at: Self.area)],
+            [row, self.twin(other), Fixture.mark(at: Self.area), Fixture.mark(at: other, number: 93)],
         ]
         for (index, list) in lists.enumerated() {
             self.selector = .init()
-            for second in 0...5 { XCTAssertNil(self.source([bar] + list, at: Double(second)), "\(index)") }
-            for second in 6...12 { XCTAssertNil(self.source([bar, row], at: Double(second)), "\(index): a window is shared, so never the screen") }
+            XCTAssertNil(self.source([Fixture.picker()], at: 0))
+            XCTAssertNil(self.source([bar] + list, at: 1), "\(index)")
+            XCTAssertNil(self.source([bar, row], at: 2), "\(index): a window is shared, so never the screen")
         }
-        let other = Self.area.offsetBy(dx: 50, dy: 200), second = self.moved(twin, frame: other)
         self.selector = .init()
-        XCTAssertNil(self.source([bar, row, second, Fixture.mark(at: Self.area), Fixture.mark(at: other, number: 93)], at: 0), "Two marks")
-        self.selector = .init()
-        XCTAssertEqual(self.source([bar, row, Fixture.mark(at: Self.area.offsetBy(dx: 3, dy: -3))], at: 0), self.window)
+        XCTAssertNil(self.source([bar, row, Fixture.mark(at: Self.area, processID: 78)], at: 0), "A mark of another program")
     }
 
-    func testAMovedWindowIsKeptByItsNumberWhileItsMarkIsThere() {
-        let bar = Fixture.sharingBar(), far = Self.area.offsetBy(dx: 200, dy: 100)
+    func testAMarkMadeBeforeTheBarIsNotOfThisSharing() {
+        XCTAssertNil(self.source(self.marked(), at: 0))
+        XCTAssertNil(self.source([Fixture.sharingBar()] + self.marked(), at: 1))
+        self.selector = .init()
+        XCTAssertNil(self.source([Fixture.picker()] + self.marked(), at: 0))
+        XCTAssertEqual(self.source([Fixture.sharingBar()] + self.marked(), at: 1), Fixture.browserScreen)
+    }
+
+    func testAMovedWindowIsKeptByItsMark() {
+        let bar = Fixture.sharingBar(), far = Self.area.offsetBy(dx: 200, dy: 100), under = self.twin(Self.area.offsetBy(dx: 2, dy: 2))
         XCTAssertEqual(self.source([bar] + self.marked(), at: 0), self.window)
         XCTAssertEqual(self.source([bar, Fixture.sharedRow(far), Fixture.mark(at: Self.area)], current: self.window, at: 1), self.window)
-        XCTAssertNil(self.source([bar, Fixture.sharedRow(far), Fixture.mark(at: Self.area, processID: 78)], current: self.window, at: 2))
-        XCTAssertNil(self.source([Fixture.sharedRow(far), Fixture.mark(at: Self.area)], current: self.window, at: 3), "The sharing is over")
+        XCTAssertNil(self.source([bar, Fixture.sharedRow(far), under, Fixture.mark(at: Self.area)], current: self.window, at: 2), "Over another window")
+        XCTAssertEqual(self.source([bar, Fixture.sharedRow(far), under, Fixture.mark(at: far)], at: 3), self.window)
+        XCTAssertNil(self.source([Fixture.sharedRow(far), Fixture.mark(at: far)], current: self.window, at: 4), "The sharing is over")
     }
 
-    func testTheScreenIsTakenOnlyAfterTwoSecondsWithoutAMark() {
+    func testTheScreenIsTakenOnlyAfterItsPicker() {
         let bar = Fixture.sharingBar(), row = Fixture.sharedRow(Self.area)
-        for second in [0.0, 1, 1.9] { XCTAssertNil(self.source([bar, row], at: second)) }
-        XCTAssertEqual(self.source([bar, row], at: 2), Fixture.browserScreen)
-        XCTAssertEqual(self.source([bar, row], current: Fixture.browserScreen, at: 3), Fixture.browserScreen)
-        XCTAssertNil(self.source([row], current: Fixture.browserScreen, at: 4))
-        XCTAssertNil(self.source([Fixture.sharingBar(number: 41), row], at: 5), "Another bar starts from the beginning")
+        for second in [0.0, 1] { XCTAssertNil(self.source([row, Fixture.picker()], at: second)) }
+        for second in 2...8 { XCTAssertEqual(self.source([row, bar], at: Double(second)), Fixture.browserScreen) }
+        XCTAssertNil(self.source([row], current: Fixture.browserScreen, at: 9))
 
         self.selector = .init()
-        for second in [0.0, 1] { XCTAssertNil(self.source([bar, row], at: second)) }
-        self.selector.noAnswer()
-        for second in [2.0, 3] { XCTAssertNil(self.source([bar, row], at: second), "The lists have to follow each other") }
-        XCTAssertNil(self.source([bar, row], at: 8))
-        XCTAssertNil(self.source([bar, row], at: 9))
-        XCTAssertEqual(self.source([bar, row], at: 10), Fixture.browserScreen)
+        for second in 0...8 { XCTAssertNil(self.source([row, bar], at: Double(second)), "The sharing began before the recording, or the picker was missed") }
+        self.selector = .init()
+        XCTAssertNil(self.source([Fixture.picker()], at: 0))
+        XCTAssertNil(self.source([bar], at: 2.1), "Too long ago")
+        self.selector = .init()
+        XCTAssertEqual(self.source([bar, Fixture.picker()], at: 0), Fixture.browserScreen, "Both in one list")
+        XCTAssertNil(self.source([Fixture.sharingBar(number: 41)], at: 1), "The picker belongs to one bar")
     }
 
-    func testAMarkSeenOnceRulesTheScreenOutUntilTheBarIsGone() {
-        let bar = Fixture.sharingBar(), row = Fixture.sharedRow(Self.area)
-        XCTAssertNil(self.source([bar, row], at: 0))
-        XCTAssertEqual(self.source([bar] + self.marked(), at: 1.8), self.window, "The mark can be late")
-        for second in 2...30 { XCTAssertNil(self.source([bar], current: self.window, at: Double(second)), "Minimized, closed or in full screen") }
-        XCTAssertNil(self.source([], at: 31))
-        for second in [32.0, 33] { XCTAssertNil(self.source([bar], at: second)) }
-        XCTAssertEqual(self.source([bar], at: 34), Fixture.browserScreen)
-    }
-
-    func testTheScreenIsNotTakenOnAnOlderSystemOrWithSeveralMonitors() {
-        let second = MeetingVideoMonitor(displayID: 2, frame: .init(x: 1920, y: 0, width: 1920, height: 1080))
-        for (system, monitors) in [(26, [Fixture.monitor]), (27, [Fixture.monitor, second]), (27, [])] {
+    func testAnythingElseIsNotThePicker() {
+        let monitor = Fixture.monitor.frame
+        for other in [
+            Fixture.picker(monitor.insetBy(dx: 1, dy: 0)), Fixture.picker(bundle: "com.example.notes"), self.changed(Fixture.picker(), layer: 497),
+        ] {
             self.selector = .init()
-            for time in 0...6 { XCTAssertNil(self.source([Fixture.sharingBar()], at: Double(time), system: system, monitors: monitors)) }
-            XCTAssertEqual(self.source([Fixture.sharingBar()] + self.marked(), at: 7, system: system, monitors: monitors), self.window)
+            XCTAssertNil(self.source([other], at: 0))
+            XCTAssertNil(self.source([Fixture.sharingBar()], at: 1))
         }
+    }
+
+    func testThePickerNamesTheMonitor() {
+        let second = MeetingVideoMonitor(displayID: 2, frame: .init(x: 1920, y: 0, width: 1920, height: 1080)), monitors = [Fixture.monitor, second]
+        XCTAssertNil(self.source([Fixture.picker()], at: 0, monitors: monitors))
+        XCTAssertNil(self.source([Fixture.picker(second.frame)], at: 1, monitors: monitors))
+        let shared = MeetingVideoSource.display(.init(displayID: 2, callProcessID: 70, callBundleIdentifier: Fixture.browser, hidesCall: false))
+        XCTAssertEqual(self.source([Fixture.sharingBar()], at: 2, monitors: monitors), shared)
+        XCTAssertNil(self.source([Fixture.sharingBar()], at: 3), "The monitor is gone")
+
         self.selector = .init()
-        for time in 0...1 { XCTAssertNil(self.source([Fixture.sharingBar()], at: Double(time), system: 28)) }
-        XCTAssertEqual(self.source([Fixture.sharingBar()], at: 2, system: 28), Fixture.browserScreen)
+        XCTAssertNil(self.source([Fixture.picker(), Fixture.picker(second.frame, number: 81)], at: 0, monitors: monitors))
+        XCTAssertNil(self.source([Fixture.sharingBar()], at: 1, monitors: monitors), "Either of them")
+    }
+
+    func testAMarkedWindowRulesTheScreenOutUntilTheEndOfTheSharing() {
+        let bar = Fixture.sharingBar()
+        XCTAssertNil(self.source([Fixture.picker()], at: 0))
+        XCTAssertEqual(self.source([bar] + self.marked(), at: 1), self.window)
+        for second in 2...9 { XCTAssertNil(self.source([bar], current: self.window, at: Double(second)), "Minimized, closed or in full screen") }
+        XCTAssertNil(self.source([Fixture.picker()], at: 10))
+        XCTAssertEqual(self.source([Fixture.sharingBar(number: 41)], at: 11), Fixture.browserScreen)
+    }
+
+    func testTheSharingIsRememberedWhenItsBarIsMissingOnce() {
+        let bar = Fixture.sharingBar(), second = Fixture.sharingBar("other.example.com", number: 41)
+        XCTAssertNil(self.source([Fixture.picker()], at: 0))
+        XCTAssertEqual(self.source([bar], at: 1), Fixture.browserScreen)
+        for (time, list) in [(2.0, []), (4, [bar, second])] {
+            XCTAssertNil(self.source(list, at: time))
+            XCTAssertEqual(self.source([bar], at: time + 1), Fixture.browserScreen)
+        }
+
+        self.selector = .init()
+        XCTAssertNil(self.source([Fixture.picker()], at: 0))
+        XCTAssertEqual(self.source([bar] + self.marked(), at: 1), self.window)
+        XCTAssertNil(self.source([], at: 2))
+        XCTAssertNil(self.source([bar], at: 3), "Still a window")
+        XCTAssertEqual(self.source([bar] + self.marked(), at: 4), self.window)
     }
 
     private func marked() -> [MeetingVideoListedWindow] { [Fixture.sharedRow(Self.area), Fixture.mark(at: Self.area)] }
 
-    private func moved(_ window: MeetingVideoListedWindow, layer: Int? = nil, frame: CGRect? = nil) -> MeetingVideoListedWindow {
-        .init(window: window.window, layer: layer ?? window.layer, frame: frame ?? window.frame, title: window.title, isOnScreen: true)
+    private func callRow(_ area: CGRect = callArea) -> MeetingVideoListedWindow { self.browserRow(Fixture.browserWindow.windowID, area) }
+
+    private func callMark(number: UInt32 = 60) -> MeetingVideoListedWindow { Fixture.mark(at: Self.callArea, distance: 10, number: number, processID: 70) }
+
+    private func browserRow(_ number: UInt32, _ area: CGRect) -> MeetingVideoListedWindow {
+        .init(window: .init(windowID: number, processID: 70, bundleIdentifier: Fixture.browser), layer: 0, frame: area, title: nil, isOnScreen: true)
+    }
+
+    private func twin(_ area: CGRect) -> MeetingVideoListedWindow {
+        let window = MeetingCallWindow(windowID: 95, processID: Fixture.shared.processID, bundleIdentifier: Fixture.shared.bundleIdentifier)
+        return .init(window: window, layer: 0, frame: area, title: nil, isOnScreen: true)
+    }
+
+    private func changed(_ window: MeetingVideoListedWindow, layer: Int) -> MeetingVideoListedWindow {
+        .init(window: window.window, layer: layer, frame: window.frame, title: window.title, isOnScreen: true)
     }
 
     private func source(
         _ windows: [MeetingVideoListedWindow],
         current: MeetingVideoSource? = nil,
         at uptime: Double,
-        system: Int = 27,
         monitors: [MeetingVideoMonitor] = [MeetingVideoWindowFixture.monitor]
     ) -> MeetingVideoSource? {
         guard let signs = MeetingCallPageBrowser.chrome.sharing else { return nil }
-        return self.selector.source(
-            page: Fixture.page,
-            signs: signs,
-            current: current,
-            at: .init(uptime: uptime, windows: windows, monitors: monitors, systemVersion: system)
-        )
+        return self.selector.source(page: Fixture.page, signs: signs, current: current, at: .init(uptime: uptime, windows: windows, monitors: monitors))
     }
 }

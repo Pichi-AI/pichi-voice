@@ -25,6 +25,8 @@ nonisolated extension MeetingCommunicationModuleSnapshot {
 nonisolated enum MeetingVideoWindowStatus: Equatable {
     case source(MeetingVideoSource)
     case shared(MeetingVideoSource)
+    /// Its pictures wait for a check that the page still shares it.
+    case sharedFromPage(MeetingVideoSource)
     case waiting
     case accessibilityDenied
 }
@@ -46,6 +48,7 @@ nonisolated struct MeetingVideoWindowSelector {
     private var searchingSince: TimeInterval?
     /// False while the found page is not in its window: another tab is open, or the page moved to a window of its own.
     private(set) var isPageShown = true
+    private var pageModuleID: String?
     /// Where the detector saw the recorded call. It can be any window of the program, so its buttons still have to show a call.
     private var hintedWindowID: UInt32?
 
@@ -67,11 +70,10 @@ nonisolated struct MeetingVideoWindowSelector {
         if case let .source(.page(page)) = self.status { page } else { nil }
     }
 
-    /// How the browser of the found page shows that the page shares something.
     var sharingSigns: MeetingBrowserSharingSigns? {
-        guard let bundleIdentifier = self.page?.window.bundleIdentifier else { return nil }
-        return self.modules.registrations.lazy.filter(\.allowsCallPageVideo).flatMap(\.callPageVideoBrowsers)
-            .first { $0.bundleIdentifier == bundleIdentifier }?.sharing
+        guard let page = self.page, let moduleID = self.pageModuleID else { return nil }
+        return self.modules.registration(id: moduleID)?.callPageVideoBrowsers
+            .first { $0.bundleIdentifier == page.window.bundleIdentifier }?.sharing
     }
 
     private var isSearching: Bool { self.window == nil || !self.isPageShown }
@@ -79,7 +81,6 @@ nonisolated struct MeetingVideoWindowSelector {
     /// Whether the program of the call window, or while there is none any that is searched, draws a frame with a known title.
     var canFollowSharing: Bool {
         guard self.status != .accessibilityDenied else { return false }
-        if self.page != nil { return self.sharingSigns != nil }
         let bundleIdentifiers = self.window.map { [$0.bundleIdentifier] }
             ?? self.modules.registrations.flatMap { $0.module.descriptor.nativeBundleIdentifiers }
         return bundleIdentifiers.contains { self.sharingFrameTitle(of: $0) != nil }
@@ -185,6 +186,7 @@ nonisolated struct MeetingVideoWindowSelector {
                     let calls = rows.filter(self.isRecordableCall)
                     if calls.count == 1, let found = self.page(of: calls[0]), found.document == page.document, !found.isSamePage(as: page) {
                         self.status = .source(.page(found))
+                        self.pageModuleID = calls[0].evidence.moduleID
                         self.isPageShown = true
                     }
                 }
@@ -192,6 +194,7 @@ nonisolated struct MeetingVideoWindowSelector {
                 let calls = rows.filter(self.isRecordableCall)
                 let call = calls.count == 1 ? calls[0] : calls.first(where: self.isHinted)
                 self.status = call.map { .source(self.source(of: $0)) } ?? .waiting
+                self.pageModuleID = call?.evidence.moduleID
                 self.isPageShown = true
             }
         }

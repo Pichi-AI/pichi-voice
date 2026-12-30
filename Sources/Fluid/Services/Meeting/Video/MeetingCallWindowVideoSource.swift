@@ -82,7 +82,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
         case .accessibilityDenied: return .accessibilityDenied
         case .waiting: return .windowNotFound
         case .source: return self.failure ?? .windowHidden
-        case .shared: return self.failure ?? .starting
+        case .shared, .sharedFromPage: return self.failure ?? .starting
         }
     }
 
@@ -178,7 +178,7 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             if !keepsGate { self.gate = nil }
             guard !self.isOver, !self.isPaused else { return (old, nil, nil) }
             switch self.found {
-            case .source(.page), .shared(.page):
+            case .source(.page), .shared(.page), .sharedFromPage:
                 if self.gate == nil { self.gate = .init() }
                 return (old, nil, self.observation)
             case let .source(source), let .shared(source):
@@ -254,7 +254,10 @@ final nonisolated class MeetingCallWindowVideoSource: MeetingWindowVideoSource, 
             case .userDeclined:
                 return (self.input, .permission)
             case .noCaptureSource:
-                if case .shared = self.found { self.failure = .failed } else { self.failure = .windowNotFound }
+                switch self.found {
+                case .shared, .sharedFromPage: self.failure = .failed
+                default: self.failure = .windowNotFound
+                }
             default:
                 self.failure = .failed
             }
@@ -283,11 +286,31 @@ nonisolated extension MeetingCallWindowVideoSource: MeetingCallPageUser {
         self.lock.withLock { self.gate.map { $0.isWaiting || (self.openedAt == nil && self.retryAt == nil) } ?? false }
     }
 
-    func pageChanged(at time: CMTime, isTitle: Bool) { self.lock.withLock { self.gate?.noteChange(at: time, isTitle: isTitle) } }
+    func pageChanged(at time: CMTime, isTitle: Bool) {
+        self.lock.withLock {
+            if case .source(.page) = self.found { self.gate?.noteChange(at: time, isTitle: isTitle) }
+        }
+    }
 
     func pageChecked(_ check: MeetingCallPageCheck) {
+        self.accept(check) { found, place in
+            guard case .source(.page(var page)) = found else { return nil }
+            page.windowSize = place?.windowSize ?? .zero
+            page.area = place?.area ?? .zero
+            return .page(page)
+        }
+    }
+
+    func sharingChecked(_ check: MeetingCallPageCheck) {
+        self.accept(check) { found, _ in
+            if case let .sharedFromPage(source) = found { source } else { nil }
+        }
+    }
+
+    /// `source` gives nil when the check is about something else than what is found now.
+    private func accept(_ check: MeetingCallPageCheck, source: (MeetingVideoWindowStatus, MeetingVideoPageGate<CVPixelBuffer>.Place?) -> MeetingVideoSource?) {
         let step = self.lock.withLock { () -> Step in
-            guard case .source(.page(var page)) = self.found, let decision = self.gate?.accept(check) else { return .nothing }
+            guard source(self.found, nil) != nil, let decision = self.gate?.accept(check) else { return .nothing }
             switch decision {
             case .wait: break
             case .lost: if self.openedAt != nil { return .renew }
@@ -298,11 +321,10 @@ nonisolated extension MeetingCallWindowVideoSource: MeetingCallPageUser {
                 }
                 if self.gate?.isWaiting == true { self.input?.beganCheckingPicture() }
             }
-            guard self.openedAt == nil, self.retryAt == nil, let place = self.gate?.readyPlace else { return .nothing }
+            guard self.openedAt == nil, self.retryAt == nil, let place = self.gate?.readyPlace,
+                  let next = source(self.found, place) else { return .nothing }
             self.openedAt = self.now()
-            page.windowSize = place.windowSize
-            page.area = place.area
-            return .open(.page(page), attempt: self.attempt)
+            return .open(next, attempt: self.attempt)
         }
         switch step {
         case .nothing: break

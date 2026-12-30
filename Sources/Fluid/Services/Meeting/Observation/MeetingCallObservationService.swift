@@ -281,7 +281,7 @@ final class MeetingCallObservationService {
         let scheduler = self.scheduler
         self.scheduler = nil
         self.scheduledIntervalNanoseconds = nil
-        let pageCheck = self.videoWindow?.pageCheck
+        let pageChecks = self.videoWindow?.pageChecks ?? []
         self.videoWindow?.stop()
         self.detectionPoll?.cancel()
         let poll = self.detectionPoll
@@ -289,7 +289,7 @@ final class MeetingCallObservationService {
         for id in ids { await self.stopMicrophone(id: id) }
         await poll?.value
         await self.videoWindowPoll?.value
-        await pageCheck?.value
+        for check in pageChecks { await check.value }
         await scheduler?.value
         MeetingCommunicationAXProbe.shared.invalidate()
         self.shuttingDown = false

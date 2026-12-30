@@ -221,8 +221,6 @@ final class MeetingVideoCaptureTests: XCTestCase {
         }
     }
 
-    // MARK: - A page
-
     func testOnlyTheAreaOfThePageIsCapturedAndKeepsItsPlace() throws {
         let page = MeetingVideoWindowFixture.placedPage
         let capture = SystemCapture(of: .page(page), windows: [page.window], size: page.windowSize)

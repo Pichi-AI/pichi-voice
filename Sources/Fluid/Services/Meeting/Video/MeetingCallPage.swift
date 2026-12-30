@@ -7,9 +7,7 @@ nonisolated struct MeetingCallPage: Equatable {
     let window: MeetingCallWindow
     let document: String
     let version: MeetingAXDocumentVersion
-    /// Empty until a check of the page gives them.
     var windowSize = CGSize.zero
-    /// The page inside its window, from the top left corner.
     var area = CGRect.zero
 
     func isSamePage(as other: Self) -> Bool {
@@ -21,6 +19,9 @@ nonisolated enum MeetingCallPageReading: Equatable, Sendable {
     case shown(windowSize: CGSize, area: CGRect)
     case elsewhere
     case unanswered
+
+    /// The gate wants a place of whatever it lets out. What a page shares has none.
+    static let stillShared = Self.shown(windowSize: .init(width: 1, height: 1), area: .init(x: 0, y: 0, width: 1, height: 1))
 }
 
 /// The page was as the reading says at some moment between the two times.

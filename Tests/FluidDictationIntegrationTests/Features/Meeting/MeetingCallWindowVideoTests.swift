@@ -710,8 +710,6 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         }
     }
 
-    // MARK: - A page in a browser
-
     func testOnlyThePageOfTheCallIsInTheFileAndItsLastPictureStays() async throws {
         let call = try CallVideo(self, isPage: true)
         try await call.openPage(at: 1)
@@ -844,25 +842,53 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.show(.blue, at: 3.5)
         call.world.windows = [Fixture.sharingBar(), Fixture.sharedRow(area), Fixture.mark(at: area)]
         try await call.checkPage(at: 3.6)
+        XCTAssertEqual(call.system.opened.count, 1, "The sharing is checked first")
+        try await call.openPage(at: 3.85)
         XCTAssertEqual(call.system.opened.last, Fixture.shared)
-        XCTAssertFalse(call.source.needsPageChecks)
-        try await call.show(.green, at: 4)
-        try await call.tick(at: 5)
+        try await call.showPage(.green, at: 5)
+        try await call.tick(at: 6)
         try await call.wait { call.states.last == .recording }
-        try await call.tick(at: 6.5)
+        try await call.tick(at: 7.5)
+
+        try await call.show(.blue, at: 8)
+        try await call.checkPage(at: 8.2)
+        try await call.show(.blue, at: 8.3)
         call.world.windows = []
-        try await call.checkPage(at: 7)
+        try await call.checkPage(at: 8.45)
         XCTAssertEqual(call.system.opened.count, 2, "The page is checked first")
         XCTAssertEqual(call.system.stops, 2)
-        try await call.openPage(at: 7.1)
+        try await call.openPage(at: 8.6)
         XCTAssertEqual(call.system.opened.last, Fixture.browserWindow)
-        try await call.showPage(.red, at: 8)
+        try await call.showPage(.red, at: 10)
+        try await call.tick(at: 11)
+        try await call.wait { call.states.last == .recording }
+        try await call.tick(at: 12.5)
+        let status = await call.finish(at: 13)
+        XCTAssertEqual(status, .completed)
+        try await call.assertShown([.red, .green, .red])
+    }
+
+    func testAFailedCaptureDropsThePictureThatWaits() async throws {
+        let call = try CallVideo(self, isPage: true)
+        try await call.openPage(at: 1)
+        try await call.showPage(.red, at: 2)
+        try await call.wait { call.states.last == .recording }
+        try await call.show(.blue, at: 4)
+        try await call.checkPage(at: 4.2)
+        XCTAssertTrue(call.source.needsPageChecks)
+        call.system.end(NSError(domain: "Private", code: 5))
+        XCTAssertEqual(call.source.reason, .failed)
+        for time in [4.5, 4.8, 5.1] { try await call.checkPage(at: time) }
+        try await call.tick(at: 7)
+        try await call.openPage(at: 7.1)
+        try await call.showPage(.green, at: 8)
         try await call.tick(at: 9)
         try await call.wait { call.states.last == .recording }
         try await call.tick(at: 10.5)
         let status = await call.finish(at: 11)
         XCTAssertEqual(status, .completed)
-        try await call.assertShown([.red, .green, .red])
+        let pictures = try await call.assertShown([.red, .green])
+        XCTAssertGreaterThan(try XCTUnwrap(pictures.last { $0.color == .red }).time, 3, "The last picture stays through the failure")
     }
 
     func testAFailedCaptureOfAPageIsTriedAgainLater() async throws {
@@ -1307,13 +1333,11 @@ private final class CallVideo {
         await self.observed.settle()
     }
 
-    /// Checks that see the page for long enough to capture it.
     func openPage(at seconds: Double) async throws {
         try await self.wait { self.service.pollingIntervalNanoseconds != nil }
         for time in [seconds, seconds + 0.25, seconds + 0.55] { try await self.checkPage(at: time) }
     }
 
-    /// A picture of the page and the checks that let it out.
     func showPage(_ color: Color, at seconds: Double) async throws {
         try await self.show(color, at: seconds)
         for time in [seconds + 0.3, seconds + 0.6] { try await self.checkPage(at: time) }
@@ -1392,7 +1416,7 @@ private final class ObservedPage {
     func settle() async {
         for _ in 0..<20 {
             await Task.yield()
-            await self.observation?.pageCheck?.value
+            for check in self.observation?.pageChecks ?? [] { await check.value }
         }
     }
 }

@@ -494,8 +494,6 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
-    // MARK: - The recorded page
-
     private struct Page: MeetingCallPageElementReading {
         var tree = Tree(links: ["window": ["group"], "group": ["frameCall"], "frameCall": ["buttonLeave"]], urls: [:])
         var windowDocument: String?

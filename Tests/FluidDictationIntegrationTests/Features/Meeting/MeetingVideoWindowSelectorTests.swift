@@ -172,8 +172,6 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertEqual(selector.status, .accessibilityDenied)
     }
 
-    // MARK: - A page in a browser
-
     func testAnInventedCallWithTheFlagIsFoundInItsBrowser() throws {
         for phase in [CommunicationCallState.inCall, .onHold] {
             var selector = try self.pageSelector()
@@ -204,7 +202,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
         XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), [])
-        XCTAssertTrue(builtIn.registrations.allSatisfy { $0.callPageVideoBrowsers.map(\.bundleIdentifier) == ["com.google.Chrome"] })
+        XCTAssertEqual(builtIn.registrations.flatMap(\.callPageVideoBrowsers), [])
     }
 
     func testTwoCallsInWindowsOfTheBrowserWait() throws {
@@ -284,12 +282,22 @@ nonisolated enum MeetingVideoWindowFixture {
         return .init(window: window, layer: 25, frame: .init(x: 700, y: 1000, width: 500, height: 50), title: title, isOnScreen: true)
     }
 
-    static func mark(at area: CGRect, number: UInt32 = 92, processID: Int32 = shared.processID) -> MeetingVideoListedWindow {
+    static func picker(_ area: CGRect = monitor.frame, number: UInt32 = 80, bundle: String = "com.apple.controlcenter") -> MeetingVideoListedWindow {
+        let window = MeetingCallWindow(windowID: number, processID: 30, bundleIdentifier: bundle)
+        return .init(window: window, layer: 498, frame: area, title: nil, isOnScreen: true)
+    }
+
+    static func mark(
+        at area: CGRect,
+        distance: CGFloat = 16,
+        number: UInt32 = 92,
+        processID: Int32 = shared.processID
+    ) -> MeetingVideoListedWindow {
         let window = MeetingCallWindow(windowID: number, processID: processID, bundleIdentifier: shared.bundleIdentifier)
         return .init(
             window: window,
             layer: 0,
-            frame: .init(x: area.minX + 16, y: area.minY + 16, width: 66, height: 20),
+            frame: .init(x: area.minX + distance, y: area.minY + distance, width: 66, height: 20),
             title: nil,
             isOnScreen: true
         )
