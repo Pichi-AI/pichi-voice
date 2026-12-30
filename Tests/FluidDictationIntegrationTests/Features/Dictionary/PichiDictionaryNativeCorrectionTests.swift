@@ -373,6 +373,25 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertFalse(geometry.isSettled)
     }
 
+    /// A newly attached SwiftUI view can yield a valid, entirely transparent PNG
+    /// before the first display pass, even when its fitting size is already final.
+    private func renderNotice(_ host: NSView) async throws -> NSBitmapImageRep {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while true {
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let center = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)
+            if (center?.alphaComponent ?? 0) > 0.1 { return image }
+            guard ContinuousClock.now < deadline else {
+                XCTFail("The correction panel never drew its background")
+                return image
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     func testOverlayVariants() async throws {
         let output = ProcessInfo.processInfo.environment["PICHI_CORRECTION_EVIDENCE"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
@@ -436,8 +455,7 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                         try await Task.sleep(for: .milliseconds(20))
                     }
                     XCTAssertGreaterThan(host.bounds.height, 80)
-                    let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: image)
+                    let image = try await self.renderNotice(host)
                     let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
                     XCTAssertGreaterThan(data.count, 2_000)
                     if let output { try data.write(to: output.appendingPathComponent("\(language)-\(scheme)-\(mode).png")) }
