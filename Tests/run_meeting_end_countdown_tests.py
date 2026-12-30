@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from Standalone.ProbeContractDependencies import declaration, communication_metadata
+from Standalone.ProbeContractDependencies import communication_metadata
 
 from swift_source import declaration
 
@@ -19,7 +19,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="fluidvoice-meeting-end-") as directory:
         work = Path(directory)
         signals = (ROOT / "Sources/Fluid/Services/Meeting/MeetingAutoDetectSignals.swift").read_text().split("// MARK: - Live implementations")[0]
-        (work / "Signals.swift").write_text(signals)
+        # The end watch compares the known page with the first readable tab.
+        # Keep the real matcher and invitation parser even without live audio.
+        mute = (ROOT / "Sources/Fluid/Services/Meeting/Observation/MeetingBrowserMuteSample.swift").read_text()
+        room_match = declaration(mute, "extension MeetingBrowserSignal.Room")
+        (work / "Signals.swift").write_text("import CryptoKit\n" + signals + "\n" + room_match + "\n")
         fixtures = (ROOT / "Tests/FluidDictationIntegrationTests/MeetingAutoDetectorTests.swift").read_text().split("@MainActor\nfinal class MeetingAutoDetectorTests")[0]
         fixtures = fixtures.replace("@testable import FluidVoice_Debug\n", "").replace("import XCTest\n", "").replace("private final class", "final class")
         (work / "Fixtures.swift").write_text(fixtures)
@@ -76,11 +80,13 @@ def main() -> None:
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAutoDetector.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingAppRegistry.swift",
             ROOT / "Sources/Fluid/Services/Meeting/MeetingBrowserCallEvidence.swift",
+            ROOT / "Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift",
             work / "Signals.swift", work / "Fixtures.swift", work / "Controller.swift", work / "SessionGate.swift",
             work / "Tests.swift", ROOT / "Tests/MeetingEndCountdownTests+PichiEndWatch.swift",
         ]
         executable = work / "tests"
-        subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-I", str(work), *map(str, sources), "-o", str(executable)], check=True, env=env)
+        subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-D", "PICHI_MEETING_MODELS_STANDALONE",
+                        "-I", str(work), *map(str, sources), "-o", str(executable)], check=True, env=env)
         subprocess.run([str(executable)], check=True, env=env)
 
 
