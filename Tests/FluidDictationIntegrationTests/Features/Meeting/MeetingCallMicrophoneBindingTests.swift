@@ -891,6 +891,43 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testHiddenPageThatRestoredAudioStillClosesItWhenAnUnconfirmedTabAppears() async {
+        for room in ["other/new-room", "team/sample-room"] {
+            let call = ReopenedCallFixture(self)
+            call.start("muted")
+            await call.poll()
+            call.clock.set(3)
+            call.source.receive(42, data: call.page.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .unmuted)
+            call.clock.set(3.1)
+            call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+            await call.poll()
+            let other = BrowserMuteFixture(konturRoom: room)
+            call.clock.set(3.2)
+            call.source.receive(42, data: other.event(1, "unmuted"))
+            // Let B reach the observer while it is the sole visible page.
+            await call.poll()
+            call.clock.set(3.3)
+            call.source.receive(42, data: call.page.event(4, "muted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted, "The original document still owns its mute")
+            call.clock.set(6)
+            call.source.receive(42, data: other.event(2, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes.last, .muted)
+            call.clock.set(6.1)
+            call.source.receive(42, data: other.event(3, "unknown", phase: "ended"))
+            await call.poll()
+            call.clock.set(6.2)
+            call.source.receive(42, data: call.page.event(5, "unmuted"))
+            await call.poll()
+            XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+            await call.finish()
+        }
+    }
+
+    @MainActor
     func testOtherRoomCannotDisplaceTheHiddenPagesNextMute() async {
         let call = ReopenedCallFixture(self)
         call.start(nil)
