@@ -136,6 +136,33 @@ final class MeetingBrowserTabTreeTests: XCTestCase {
 
     private let signs = MeetingVideoWindowFixture.signs
 
+    func testOnlyAWindowAboveAllOthersIsLeftOut() {
+        let small = CGRect(x: 1469, y: 602, width: 410, height: 384), browser = CGRect(x: 0, y: 40, width: 1400, height: 900)
+        func record(_ id: Int, _ frame: CGRect, layer: Int, processID: Int = 70) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowOwnerPID as String: processID,
+                kCGWindowLayer as String: layer,
+                kCGWindowBounds as String: frame.dictionaryRepresentation as? [String: Any] ?? [:],
+            ]
+        }
+        func isFloating(_ frame: CGRect, _ records: [[String: Any]]) throws -> Bool {
+            let listed = try XCTUnwrap(MeetingCommunicationAXProbe.windowDescriptors(
+                records,
+                application: .init(bundleIdentifier: "com.google.Chrome", processID: 70, displayName: "Chrome"),
+                processID: 70,
+                boundWindowID: nil
+            ))
+            return MeetingBrowserTabTree.isFloating(frame, records, processID: 70, listed: listed)
+        }
+        let records = [record(1, browser, layer: 0), record(2, small, layer: 3)]
+        XCTAssertTrue(try isFloating(small, records))
+        XCTAssertFalse(try isFloating(browser, records))
+        XCTAssertFalse(try isFloating(small, [record(1, browser, layer: 0)]), "An unknown window is not left out")
+        XCTAssertFalse(try isFloating(small, records + [record(3, small, layer: 0)]))
+        XCTAssertFalse(try isFloating(small, [record(2, small, layer: 3, processID: 71)]))
+    }
+
     func testTheBarOfASharedTabHasTwoButtonsAndOfOthersMore() throws {
         var browser = Browser()
         XCTAssertEqual(try self.bar(&browser), .ofSharing)

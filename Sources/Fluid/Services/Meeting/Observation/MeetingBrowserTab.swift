@@ -139,6 +139,18 @@ nonisolated enum MeetingBrowserTabTree {
         return found.element == page && found.bar == .ofSharing ? found.reading : .elsewhere
     }
 
+    /// A small window of the call above all others has a page, but no tabs.
+    static func isFloating(_ frame: CGRect, _ records: [[String: Any]], processID: Int32, listed: [MeetingMuteControlLocator.WindowDescriptor]) -> Bool {
+        guard !listed.contains(where: { MeetingMuteControlLocator.sameWindow(frame, $0.frame) }) else { return false }
+        return records.contains { row in
+            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID,
+                  let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue, layer != 0,
+                  let bounds = row[kCGWindowBounds as String] as? [String: Any],
+                  let other = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return MeetingMuteControlLocator.sameWindow(frame, other)
+        }
+    }
+
     /// One budget for all windows. Nil when any of them gives no clear answer: it could show a second shared tab.
     static func windows(
         of call: MeetingCallPage,
@@ -159,9 +171,11 @@ nonisolated enum MeetingBrowserTabTree {
             let windows = try reader.elements(AXUIElementCreateApplication(processID), kAXWindowsAttribute as String)
             guard !windows.isEmpty else { return nil }
             for window in windows where MeetingWindowFocus.owned(window, pid: processID) != nil {
+                guard let frame = try reader.tabFrame(window) else { return nil }
+                if self.isFloating(frame, records, processID: processID, listed: listed) { continue }
                 let found = try self.read(window, signs, reader: &reader)
                 if case .other = found { continue }
-                guard let frame = try reader.tabFrame(window), let windowID = MeetingMuteControlLocator.matchingWindow(
+                guard let windowID = MeetingMuteControlLocator.matchingWindow(
                     processID: processID,
                     frame: frame,
                     title: try reader.string(window, kAXTitleAttribute as String),
