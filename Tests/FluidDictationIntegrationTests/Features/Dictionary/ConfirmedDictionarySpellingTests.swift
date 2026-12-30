@@ -394,6 +394,31 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
     }
 
+    func testConfirmationCanRetractItsClipWhileWordExpiresDuringUndo() async throws {
+        await Worker.prepareSpellingLookup()
+        let first = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(first.word)
+        let original = try await self.saveAudio(first.edit)
+        self.now.addTimeInterval(590)
+        let second = try self.confirmSpelling(self.add("Open Zarbina"))
+        XCTAssertNil(second.word)
+        let audio = try await self.saveAudio(second.edit, acoustic: true)
+        XCTAssertTrue(self.history.applyWordCorrection(entryID: second.edit.entryID,
+            expectedText: "Open Zorbina",
+            range: NSRange(location: 5, length: 7),
+            replacement: "",
+            profile: PrivateProfileStorage.current,
+            isOriginal: true))
+        self.now.addTimeInterval(9)
+        self.advanceOnClockRead = 1
+        let retracted = try await self.worker.retractHistoryApproval(second.edit)
+        XCTAssertEqual(retracted?.id, audio.id)
+        let clips = try await self.samples()
+        XCTAssertEqual(clips.compactMap(\.originalAudioID), [original.id])
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
+        XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
     func testVoiceConfirmationAfterTransferKeepsItsOwnClipClockOnly() async throws {
         await Worker.prepareSpellingLookup()
         let first = try self.confirmSpelling(self.add("Open Zarbina"))
