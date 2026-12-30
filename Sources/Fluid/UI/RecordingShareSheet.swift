@@ -128,6 +128,7 @@ struct RecordingSharePanel: View {
                 }
                 HStack {
                     Button(AppLocalization.text("Back")) { flow.back() }
+                        .accessibilityIdentifier("recordingShare.backToSelection")
                     Spacer()
                     Button(AppLocalization.text("Save to Pichi")) { flow.save() }
                         .disabled(!flow.canSave)
@@ -269,6 +270,7 @@ private extension RecordingShareFlow.Problem {
         case .changed: AppLocalization.text("This recording changed or was removed. Reopen it before saving.")
         case .invalid: AppLocalization.text("Pichi could not verify this recording or access request.")
         case .tooLarge: AppLocalization.text("The media file exceeds the 500 MB limit.")
+        case .quota: AppLocalization.text("Your organization has too little storage left. Go back to change what you save or ask an administrator to raise the quota.")
         case .unavailable: AppLocalization.text("Could not complete this action. Try again.")
         case .uncertain: AppLocalization.text("No confirmation received. Retry the same request or cancel it. Check Pichi before starting over.")
         case .cancellation: AppLocalization.text("Cancellation is unconfirmed. Retry cancellation or check Pichi.")
