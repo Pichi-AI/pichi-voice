@@ -1,6 +1,6 @@
 {
   "description": {
-    "message": "Check your microphone and meeting status in Chrome and send changes to Pichi Voice on your Mac."
+    "message": "Check your meeting microphone in Chrome, even from another tab, and send status changes to Pichi Voice on your Mac."
   },
   "actionTitle": {
     "message": "Pichi Voice"
@@ -25,6 +25,27 @@
   },
   "idleHint": {
     "message": "Open a call in Google Meet, Yandex Telemost, Kontur Talk, Microsoft Teams or Zoom, then check this tab again."
+  },
+  "otherTab": {
+    "message": "In another tab"
+  },
+  "backgroundChooseHint": {
+    "message": "Open the meeting tab and click the Pichi Voice icon there to select the meeting."
+  },
+  "backgroundSelectedHint": {
+    "message": "Meeting tab selected. Check microphone sync in Pichi Voice on your Mac."
+  },
+  "backgroundMultipleTitle": {
+    "message": "Several meetings detected"
+  },
+  "backgroundMultipleHint": {
+    "message": "Open the tab for the meeting you want to check. Leave other calls before selecting it."
+  },
+  "backgroundUnknownTitle": {
+    "message": "Meeting status unconfirmed"
+  },
+  "backgroundUnknownHint": {
+    "message": "Open the meeting tab and check the connection to Pichi Voice on your Mac."
   },
   "lobbyTitle": {
     "message": "Waiting for you to join"
