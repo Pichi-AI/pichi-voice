@@ -150,6 +150,7 @@
             session = crypto.randomUUID();
             sequence = 0;
         }
+        const previous = request === 'recheck' ? { session, frame, stage } : null;
         const root = meetingRoot();
         const sampledAtMs = Date.now();
         const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
@@ -159,7 +160,10 @@
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
         // Keep the ordinary heartbeat on its original deadline. If the controls
         // now say muted, the regular channel must deliver that change immediately.
-        if (request === 'recheck' && connected && snapshot.mute === 'unmuted') return observation(snapshot, sampledAtMs);
+        // meetingRoot can retire a Telemost stage and its heartbeat during this
+        // read. Its replacement needs the ordinary initial update and timer.
+        if (previous && previous.session === session && previous.frame === frame && previous.stage === stage &&
+            connected && snapshot.mute === 'unmuted') return observation(snapshot, sampledAtMs);
         // A selection response goes back to its requesting worker, never to the
         // normal delivery queue before the worker rechecks the active choice.
         if (request === 'select' && connected) {

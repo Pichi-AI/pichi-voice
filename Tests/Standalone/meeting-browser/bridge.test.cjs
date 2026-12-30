@@ -855,6 +855,38 @@ test('a recheck stays with the original Telemost child and the verified Kontur s
     assert.deepEqual(page.host.sent.at(-1), frame(sample, 'team/First'));
 });
 
+test('a Telemost frame replacing a shadow stage during a recheck keeps a single live heartbeat', async t => {
+    const fixture = stageFixture(t);
+    const { page, iframe, child } = fixture;
+    const shadowRoot = {};
+    fixture.frames = [];
+    fixture.hosts = [{ shadowRoot }];
+    fixture.sample();
+    await settle(page);
+    await advanceBoth(page, 250);
+    page.snapshot = openMic;
+    page.mutate(micChange('aria-label', { root: shadowRoot }));
+    await settle(page);
+    await advanceBoth(page, 1810);
+    // The worker asks for a fresh read before the DOM mutation timer fires.
+    fixture.hosts = [];
+    fixture.frames = [iframe];
+    page.mutate();
+    await advanceBoth(page, 40);
+    assert.equal(page.scans.at(-1).page, child);
+    assert.deepEqual(page.host.sent.map(x => x.phase), ['connected', 'connected', 'unknown', 'connected']);
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    await advanceBoth(page, 3999);
+    assert.equal(page.host.sent.length, 4);
+    await advanceBoth(page, 1);
+    assert.equal(page.host.sent.length, 5);
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 6190);
+    page.snapshot = call;
+    page.mutate(micChange('aria-label', { root: child }));
+    await settle(page);
+    assert.equal(page.host.sent.at(-1).mute, 'muted');
+});
+
 test('the Mac wait starts at the first mute ACK, never at sampling or a later muted roster update', async t => {
     const host = worker(t, { autoReply: false });
     host.deliver(packet(1));
