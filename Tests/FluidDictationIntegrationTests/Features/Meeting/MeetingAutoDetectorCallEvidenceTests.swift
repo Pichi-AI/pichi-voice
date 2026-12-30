@@ -55,11 +55,17 @@ private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
     var duringRead: (() -> Void)?
     var waitForDrain = false
     var recovery: (@MainActor () -> Void)?
+    var waitingForRecovery: (() -> Void)?
     var requests = 0
 
     func retryWhenAvailable(_ wake: (@MainActor () -> Void)?) {
         if wake != nil { self.requests += 1 }
-        if self.waitForDrain { self.recovery = wake } else { wake?() }
+        if self.waitForDrain {
+            self.recovery = wake
+            if wake != nil { self.waitingForRecovery?() }
+        } else {
+            wake?()
+        }
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
@@ -666,6 +672,42 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
         XCTAssertNil(h.audioProcessActivity.recovery)
         XCTAssertNil(h.detector.resolvedTarget(for: try XCTUnwrap(h.prompts.first).episodeID))
+    }
+
+    func testDrainAloneTriggersExactlyOneManagedReadOfTheBackgroundRoom() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h, managed: true)
+        h.workspace.frontmostProcessID = 45
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        defer { service.detachDetection(h.detector) }
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        let pending = expectation(description: "The blocked input is waiting for a fresh sample")
+        h.audioProcessActivity.waitingForRecovery = { pending.fulfill() }
+        let shown = expectation(description: "A new read after drain confirms the current room")
+        h.detector.onPromptRequested = { [weak h] request in
+            h?.prompts.append(request)
+            shown.fulfill()
+        }
+        service.attachDetection(h.detector)
+        let session = UUID()
+        source.receive(8, data: page(session, 1))
+        await fulfillment(of: [pending], timeout: 2)
+        XCTAssertTrue(h.prompts.isEmpty)
+        let attempts = h.audioProcessActivity.snapshots
+        let resume = try XCTUnwrap(h.audioProcessActivity.recovery)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        resume()
+        // No tick, second page signal, focus change or synthetic audio edge.
+        await fulfillment(of: [shown], timeout: 2)
+        XCTAssertEqual(h.audioProcessActivity.snapshots, attempts + 1)
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, session)
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertEqual(h.prompts.first?.cta, .setup)
+        XCTAssertNil(h.detector.automaticTarget)
+        await service.shutdown()
     }
 
     func testRepeatedUnavailableReadsDoNotCreateARetryLoopOrSurviveStop() async throws {
