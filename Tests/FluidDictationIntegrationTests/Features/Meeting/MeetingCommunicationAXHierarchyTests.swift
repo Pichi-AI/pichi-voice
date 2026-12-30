@@ -441,4 +441,70 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             XCTAssertFalse(tree.containersRead.contains("frameOther"))
         }
     }
+
+    // MARK: - The recorded page
+
+    private struct Page: MeetingCallPageElementReading {
+        var tree = Tree(links: ["window": ["group"], "group": ["frameCall"], "frameCall": ["buttonLeave"]], urls: [:])
+        var windowDocument: String?
+        var frames = ["window": CGRect(x: 100, y: 50, width: 1400, height: 900), "frameCall": CGRect(x: 100, y: 137, width: 1400, height: 813)]
+        var documentsRead = 0
+
+        mutating func role(_ node: String) -> String { self.tree.role(node) }
+        mutating func documentURL(_ node: String) -> String? { self.tree.documentURL(node) }
+        mutating func children(_ node: String) -> [String] { self.tree.children(node) }
+        mutating func identifier(_ node: String) -> String? { self.tree.identifier(node) }
+        mutating func windowDocument(_ window: String) -> String? {
+            self.documentsRead += 1
+            return self.windowDocument
+        }
+        mutating func frame(_ node: String) -> CGRect? { self.frames[node] }
+    }
+
+    private func page() throws -> (page: Page, read: (inout Page) throws -> MeetingCallPageReading) {
+        var page = Page()
+        page.tree.urls["frameCall"] = self.room
+        page.windowDocument = self.room
+        let path = try XCTUnwrap(Hierarchy.outerDocument(in: "window", reader: &page))
+        let surface = try XCTUnwrap(Hierarchy.surface(prefix: path, browserURL: self.room, reader: &page) { _, _ in true })
+        page.tree.containersRead = []
+        return (page, { try MeetingCallPageReader.reading(of: surface, at: path, reader: &$0) })
+    }
+
+    func testThePinnedPageGivesItsPlaceInsideTheWindow() throws {
+        var (page, read) = try self.page()
+        let area = CGRect(x: 0, y: 87, width: 1400, height: 813), size = CGSize(width: 1400, height: 900)
+        XCTAssertEqual(try read(&page), .shown(windowSize: size, area: area))
+        page.windowDocument = self.room + "?joined=1#chat"
+        page.frames = page.frames.mapValues { $0.offsetBy(dx: -300, dy: 40) }
+        XCTAssertEqual(try read(&page), .shown(windowSize: size, area: area), "The window may move")
+        page.frames["frameCall"] = nil
+        XCTAssertEqual(try read(&page), .unanswered)
+
+        (page, read) = try self.page()
+        page.tree.links["group"] = []
+        XCTAssertEqual(try read(&page), .unanswered, "An incomplete tree is not another tab")
+    }
+
+    func testTheSameAddressInAnotherElementIsAnotherPage() throws {
+        var (page, read) = try self.page()
+        page.tree.links["group"] = ["frameOther"]
+        page.tree.urls["frameOther"] = self.room
+        XCTAssertEqual(try read(&page), .elsewhere)
+
+        (page, read) = try self.page()
+        page.tree.urls["frameCall"] = "https://telemost.yandex.ru/j/another"
+        XCTAssertEqual(try read(&page), .elsewhere, "The element is reused for another address")
+    }
+
+    func testWhileAnotherTabIsOpenOnlyTheAddressOfTheWindowIsRead() throws {
+        var (page, read) = try self.page()
+        for document in ["https://example.com/private", "https://telemost.yandex.ru/j/another", nil] {
+            page.windowDocument = document
+            page.documentsRead = 0
+            XCTAssertEqual(try read(&page), .elsewhere)
+            XCTAssertEqual(page.documentsRead, 1)
+        }
+        XCTAssertEqual(page.tree.containersRead, [])
+    }
 }

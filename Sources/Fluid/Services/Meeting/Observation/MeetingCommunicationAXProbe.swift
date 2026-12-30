@@ -2,6 +2,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreMedia
 import Foundation
 import PichiCallObservation
 
@@ -87,6 +88,7 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
                  allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
+    func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void)
 }
 
 extension MeetingCommunicationObservationReading {
@@ -133,6 +135,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
+    private let pages = MeetingCallPageReader()
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
@@ -163,7 +166,22 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         }
     }
 
-    func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
+    func invalidate() {
+        self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() }
+        self.pages.invalidate()
+    }
+
+    func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void) {
+        self.pages.read(page, now: now, find: { self.elements(of: page) }, completion: completion)
+    }
+
+    func window(of page: MeetingCallPage) -> AXUIElement? { self.pages.window(of: page) { self.elements(of: page) } }
+
+    private func elements(of page: MeetingCallPage) -> MeetingCallPageReader.Elements? {
+        guard let found = self.queue.sync(execute: { self.cache["\(page.window.processID):\(page.window.windowID)"] }),
+              let path = found.areaPath else { return nil }
+        return (path, found.surface)
+    }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                       allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
