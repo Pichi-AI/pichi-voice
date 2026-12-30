@@ -266,6 +266,16 @@ final class MeetingLibraryReadsTests: XCTestCase {
 
     @MainActor
     func testVisitAfterAnEditInAnotherWindowCannotJoinTheOlderCatalog() async {
+        await self.checkVisitWhileAnotherWindowEdits(afterJoin: false)
+    }
+
+    @MainActor
+    func testAnEditAfterJoiningAReadStillInvalidatesTheResult() async {
+        await self.checkVisitWhileAnotherWindowEdits(afterJoin: true)
+    }
+
+    @MainActor
+    private func checkVisitWhileAnotherWindowEdits(afterJoin: Bool) async {
         let original = self.meeting("Before")
         var edited = original
         edited.title = "Another window saved this"
@@ -288,11 +298,12 @@ final class MeetingLibraryReadsTests: XCTestCase {
         let first = Task { await snapshot.refreshIfStale() }
         await fulfillment(of: [reading], timeout: 5)
         let otherWindow = MeetingHistorySnapshot(load: { [original] }, recent: { [original] })
-        otherWindow.applyCommitted(saved)
+        if !afterJoin { otherWindow.applyCommitted(saved) }
         XCTAssertEqual(snapshot.sessions, [original], "Windows have separate projections")
-        let entering = expectation(description: "Return after the edit")
+        let entering = expectation(description: "Returning while the catalog is being read")
         let visit = Task { entering.fulfill(); await snapshot.refreshIfStale() }
         await fulfillment(of: [entering], timeout: 5)
+        if afterJoin { otherWindow.applyCommitted(saved) }
         gate.continuation.finish()
         await first.value
         await visit.value
