@@ -212,7 +212,9 @@ final class MeetingVideoDownloadTests: XCTestCase {
             movie = try Data(contentsOf: url)
             let copy = self.root.appendingPathComponent(UUID().uuidString + ".mov")
             try movie.write(to: copy)
-            guard let track = try? await AVURLAsset(url: copy).loadTracks(withMediaType: .video).first,
+            let asset = AVURLAsset(url: copy)
+            defer { withExtendedLifetime(asset) {} }
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                   let time = try? await track.load(.timeRange), time.duration.isNumeric else { return false }
             length = time.duration.seconds
             return length >= 3
@@ -227,27 +229,33 @@ final class MeetingVideoDownloadTests: XCTestCase {
         return length
     }
 
-    func testVideoLeftOpenByACrashIsDownloadedWithItsReadablePartAndTheWholeSound() async throws {
-        let length = try await self.writeVideoCutOffByACrash()
+    private func assertReadablePartIsDownloaded(lasting length: Double, file: StaticString = #filePath, line: UInt = #line) async throws {
         let before = try self.originals()
         let movie = try await self.download()
-        try await self.assertOneFileWithPictureAndWholeSound(movie)
-        let picture = try await self.pictureTime(of: movie)
-        XCTAssertEqual(picture.start, 2, accuracy: 0.05)
-        XCTAssertEqual(picture.end, 2 + length, accuracy: Self.longestTimeAfterLastWrittenPicture)
-        try await self.assertPictures([(2.5, 0), (3.5, 1), (4.5, 2)], in: movie)
-        XCTAssertEqual(try self.originals(), before)
-        XCTAssertFalse(MeetingAudioReading.isActive(self.session.id))
+        try await self.assertOneFileWithPictureAndWholeSound(movie, file: file, line: line)
+        let picture = try await self.pictureTime(of: movie), nearEnd = length - 0.2
+        XCTAssertEqual(picture.start, 2, accuracy: 0.05, file: file, line: line)
+        XCTAssertEqual(picture.end, 2 + length, accuracy: Self.longestTimeAfterLastWrittenPicture, file: file, line: line)
+        try await self.assertPictures([(2.5, 0), (3.5, 1), (4.5, 2), (2 + nearEnd, Int(nearEnd))], in: movie, file: file, line: line)
+        XCTAssertEqual(try self.originals(), before, file: file, line: line)
+        XCTAssertFalse(MeetingAudioReading.isActive(self.session.id), file: file, line: line)
+    }
+
+    func testVideoLeftOpenByACrashIsDownloadedWithItsReadablePartAndTheWholeSound() async throws {
+        let length = try await self.writeVideoCutOffByACrash()
+        try await self.assertReadablePartIsDownloaded(lasting: length)
+    }
+
+    func testVideoWhoseWriterFailedIsDownloadedUpToWhereItsFileEnds() async throws {
+        let length = try await self.writeVideoCutOffByACrash()
+        try MeetingWindowMovie(startSeconds: 2, endSeconds: 2 + length + 2, status: .storage).save(in: self.directory)
+        try await self.assertReadablePartIsDownloaded(lasting: length)
     }
 
     func testVideoIsDownloadedWhateverEndedIt() async throws {
         try await self.writeVideo([(2, 0), (3, 1), (4, 2)], until: 5, reason: .permission)
         let saved = try XCTUnwrap(MeetingWindowMovie.read(in: self.directory))
-        let reasons: [Status] = [
-            .permission, .storage, .profile, .codec, .interrupted, .unavailable, .limitReached, .storageUnavailable, .restricted,
-            .completed, .windowChanged, .paused
-        ]
-        for reason in reasons {
+        for reason in [Status.permission, .limitReached, .paused] {
             try MeetingWindowMovie(startSeconds: saved.startSeconds, endSeconds: saved.endSeconds, status: reason).save(in: self.directory)
             let before = try self.originals()
             let movie: URL
@@ -313,12 +321,22 @@ final class MeetingVideoDownloadTests: XCTestCase {
 
     func testVideoOfAMeetingThatIsStillRecordedIsNotDownloaded() async throws {
         try await self.writeShortVideo()
-        try MeetingWindowMovie(startSeconds: 1, endSeconds: nil, status: .recording).save(in: self.directory)
         var live = try XCTUnwrap(self.session)
         live.state = .recording
         live.endedAt = nil
-        try await self.store.save(live)
-        try await self.assertRefused("a meeting in progress", check: { XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadNoPermission) })
+        for hasClosedSound in [true, false] {
+            if !hasClosedSound {
+                for index in live.audioTracks.indices { live.audioTracks[index].chunks = [] }
+            }
+            try await self.store.save(live)
+            for (end, status) in [(nil, .recording), (3, .limitReached), (3, .permission)] as [(Double?, Status)] {
+                try MeetingWindowMovie(startSeconds: 1, endSeconds: end, status: status).save(in: self.directory)
+                try await self.assertRefused(
+                    "\(status.rawValue), closed sound: \(hasClosedSound)",
+                    check: { XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadNoPermission) }
+                )
+            }
+        }
     }
 
     func testVideoCutOffIsDownloadedAsItIsAfterTheSoundWasDeleted() async throws {

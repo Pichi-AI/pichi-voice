@@ -58,15 +58,16 @@ nonisolated enum MeetingScreenHistory {
         return url
     }
 
-    private static func windowMovie(of session: MeetingSession, in directory: URL) async throws -> (timing: RecordingShareMovie, source: URL) {
+    private static func windowMovie(in directory: URL) async throws -> (timing: RecordingShareMovie, source: URL) {
         let movie = try self.movie(in: directory)
         guard let saved = MeetingWindowMovie.read(in: directory) else { throw CocoaError(.fileReadCorruptFile) }
         let end: Double
         if let closed = saved.endSeconds {
             end = closed
         } else {
-            guard session.endedAt != nil else { throw CocoaError(.fileReadNoPermission) }
-            let tracks = try await self.asset(at: movie).loadTracks(withMediaType: .video)
+            let asset = self.asset(at: movie)
+            defer { withExtendedLifetime(asset) {} }
+            let tracks = try await asset.loadTracks(withMediaType: .video)
             guard let duration = try await tracks.first?.load(.timeRange).duration, duration.isNumeric, duration > .zero
             else { throw CocoaError(.fileReadCorruptFile) }
             end = saved.startSeconds + duration.seconds
@@ -89,6 +90,7 @@ nonisolated enum MeetingScreenHistory {
         defer { withExtendedLifetime(reading) {} }
         guard let source = try await store.loadExistingSource(id: selected.id, expectedOwnership: selected.profileOwnership ?? .guest),
               source.session.id == selected.id, source.session.isScreenRecording == selected.isScreenRecording,
+              source.session.endedAt != nil,
               source.session.audioStorageMode == .retainedFiles, source.session.requiresEncryptedPersistence != true,
               source.session.retention.meetingDeletedAt == nil, source.session.maskSavedVoices != true,
               source.session.piiRedactionEnabled != true else { throw CocoaError(.fileReadNoPermission) }
@@ -98,7 +100,7 @@ nonisolated enum MeetingScreenHistory {
                 of: source.session,
                 from: source.directory,
                 into: folder,
-                window: try await self.windowMovie(of: source.session, in: source.directory),
+                window: try await self.windowMovie(in: source.directory),
                 copyItem: copyItem,
                 validatePublication: check
             )

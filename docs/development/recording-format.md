@@ -21,11 +21,11 @@ For meetings and room recordings with a microphone, the separate silent
 movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
 The automatic call window writes the same two files. Its movie can show several windows of the call one
 after another on one 1920 x 1080 canvas, and the last picture during a pause.
-Automatic audio retention preserves both files. Download uses the meeting mix while sound
-is available. A video cut off by a crash or a stop reason is downloaded with its readable part in its place
-and the whole sound; without `endSeconds` the length of the movie file gives the end. This needs a settled meeting
-and never changes the source files. Sending to Pichi still takes only `completed`, `windowChanged` and `paused`.
-After audio deletion, download checks that the staged file has one video
+Automatic audio retention preserves both files. Download needs a meeting with an end time, so it refuses a
+running one, and never changes the source files. It uses the meeting mix while sound is available. A video
+cut off by a crash or a stop reason is downloaded with its readable part in its place and the whole sound;
+without `endSeconds` the length of the movie file gives the end. Sending to Pichi still takes only
+`completed`, `windowChanged` and `paused`. After audio deletion, download checks that the staged file has one video
 track and no sound before it is delivered. Full meeting deletion removes the directory.
 Manual video cleanup lists completed videos older than seven days, oldest first. The user selects the files
 and confirms the count and size. Only the selected unchanged files of completed, unprotected meetings with
