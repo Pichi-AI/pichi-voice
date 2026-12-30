@@ -1333,8 +1333,14 @@ final class MeetingSavedTranscriptPresentationTests: XCTestCase {
         let track = UUID()
         current.state = .processing
         current.processingAttempts = [.init(id: UUID(), startedAt: current.startedAt, stage: .pending, pipelineVersion: 13)]
-        current.audioTracks = [.init(id: track, kind: .microphone, sourceIdentifier: "fixture",
-            sourceDisplayName: "Fixture", format: nil, timebase: current.timebase, health: .waiting, chunks: [])]
+        current.audioTracks = [.init(id: track,
+            kind: .microphone,
+            sourceIdentifier: "fixture",
+            sourceDisplayName: "Fixture",
+            format: nil,
+            timebase: current.timebase,
+            health: .waiting,
+            chunks: [])]
         current.speakerLabelsEnabled = true
         current.transcriptSegments = [segment("Текст", track: track, start: 0)]
         let reference = Input(current)

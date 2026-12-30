@@ -55,8 +55,14 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         var source = self.session()
         source.state = .processing
         source.processingAttempts = [.init(id: UUID(), startedAt: source.startedAt, stage: .pending, pipelineVersion: 14)]
-        source.audioTracks = [.init(id: source.transcriptSegments[0].sourceTrackID, kind: .microphone, sourceIdentifier: "fixture",
-                                    sourceDisplayName: "Fixture", format: nil, timebase: source.timebase, health: .waiting, chunks: [])]
+        source.audioTracks = [.init(id: source.transcriptSegments[0].sourceTrackID,
+            kind: .microphone,
+            sourceIdentifier: "fixture",
+            sourceDisplayName: "Fixture",
+            format: nil,
+            timebase: source.timebase,
+            health: .waiting,
+            chunks: [])]
         let projection = try await self.projection(source)
         let shown = try XCTUnwrap(projection.document(matching: Input(source), includeEchoes: false))
         source.processingAttempts[0].stage = .transcribing
