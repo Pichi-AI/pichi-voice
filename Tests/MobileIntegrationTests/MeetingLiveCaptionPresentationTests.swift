@@ -1327,6 +1327,48 @@ final class MeetingSavedTranscriptPresentationTests: XCTestCase {
         catch is CancellationError { }
     }
 
+    func testReadingIsStableDuringOneAttemptAndChangesWhenItsSourcesDo() {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        var current = session()
+        let track = UUID()
+        current.state = .processing
+        current.processingAttempts = [.init(id: UUID(), startedAt: current.startedAt, stage: .pending, pipelineVersion: 13)]
+        current.audioTracks = [.init(id: track, kind: .microphone, sourceIdentifier: "fixture",
+            sourceDisplayName: "Fixture", format: nil, timebase: current.timebase, health: .waiting, chunks: [])]
+        current.speakerLabelsEnabled = true
+        current.transcriptSegments = [segment("Текст", track: track, start: 0)]
+        let reference = Input(current)
+        let stages: [MeetingProcessingStage] = [.transcribing, .identifyingSpeakers, .finalizing, .saving, .completed]
+        for stage in stages {
+            current.processingAttempts[0].stage = stage
+            XCTAssertEqual(Input(current), reference, "The progress banner changes independently of reading paragraphs")
+        }
+        var changed = current
+        changed.processingAttempts[0].id = UUID()
+        XCTAssertNotEqual(Input(changed), reference, "A second attempt must never reuse the first one")
+        changed = current
+        changed.speakerLabelsEnabled = false
+        XCTAssertNotEqual(Input(changed), reference, "Fallback participants depend on the recording option")
+        changed = current
+        changed.audioTracks[0].kind = .applicationAudio
+        XCTAssertNotEqual(Input(changed), reference, "Fallback ownership depends on the track kind")
+        changed = current
+        changed.audioTracks[0].health.level = 0.8
+        XCTAssertEqual(Input(changed), reference)
+
+        current.state = .completed
+        current.endedAt = current.startedAt.addingTimeInterval(1)
+        current.processingAttempts[0].completedAt = current.endedAt
+        let done = Input(current)
+        XCTAssertNotEqual(done, reference)
+        changed = current
+        changed.processingAttempts[0].stage = .finalizing
+        XCTAssertNotEqual(Input(changed), done, "Legacy attribution needs an actual completed attempt")
+        changed = current
+        changed.processingAttempts[0].errorCode = "failed"
+        XCTAssertNotEqual(Input(changed), done)
+    }
+
     func testReadingCacheIgnoresMetersButInvalidatesAliasesWordsAndEvidence() {
         var source = session()
         source.speakers = [.init(id: UUID(), displayName: "Анна", diarizationClusterID: nil,
