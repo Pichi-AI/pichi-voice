@@ -1584,6 +1584,54 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         }
     }
 
+    func testManualStartAlreadyMutedRequiresTheOriginalMeetBeforeAnyInput() async {
+        for path in ["page", "matchingWindow", "otherWindow", "replacement", "competing", "conflictAtStart"] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            _ = prepare(h)
+            defer { h.detector.stop() }
+            h.gate.isIdle = false
+            var session = recording(of: chrome)
+            session.capturedApplication?.capturesAllInstances = false
+            session.capturedApplication?.processID = 8
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            let original = BrowserMuteFixture(), other = BrowserMuteFixture()
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            source.receive(8, data: original.event(1, "muted"))
+            if path == "competing" { source.receive(8, data: other.event(1, "muted")) }
+            var foreign = call
+            foreign.path = "/zyx-wvut-srq"
+            if path == "conflictAtStart" { h.browserReader.result = foreign }
+            await h.detector.pollTick()
+            XCTAssertNil(h.detector.browserObservation(for: 8))
+            h.advance(MeetingBrowserSignals.lifetime + 1)
+            if path == "page" {
+                source.receive(8, data: original.event(2, "unknown", phase: "ended"))
+            } else if path == "replacement" {
+                h.audioProcessActivity.reading = snapshot(chrome)
+                source.receive(8, data: other.event(1, "muted"))
+                await h.detector.pollTick()
+                source.receive(8, data: other.event(2, "unknown", phase: "ended"))
+            } else {
+                h.browserReader.result = path == "matchingWindow" ? call : foreign
+                await h.detector.pollTick()
+                h.advance(2)
+                h.browserReader.result?.callState = .ended
+                h.browserReader.result?.communicationCallState = .ended
+            }
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0, path)
+            h.advance(3)
+            await h.detector.pollTick()
+            let shouldAsk = path == "page" || path == "matchingWindow"
+            XCTAssertEqual(h.nudges, shouldAsk ? 1 : 0, path)
+            XCTAssertEqual(h.detector.canStopAfterEndConfirmation(sessionID: session.id), shouldAsk, path)
+            XCTAssertTrue(h.prompts.isEmpty)
+            XCTAssertNil(h.detector.automaticTarget)
+        }
+    }
+
     func testChromeProcessExitStillAsksAfterAPageOnlyCall() async {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)

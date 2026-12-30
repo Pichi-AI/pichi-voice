@@ -746,6 +746,11 @@ final class MeetingAutoDetector {
         for (pid, record) in self.records where record.tier == .browserTier2 {
             guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
             guard self.needsWindow(record) else { continue }
+            // A manual capture may precede its first input. Pin the page restriction
+            // before asking AX, which may already be looking at a different tab.
+            if self.watchedRecording?.pid == pid, self.watchedRecording?.browserCallEvidenceKey == nil {
+                self.observeChromeEnd(record, at: now)
+            }
             // Prefer an independently observed AX call. A page alone can offer setup
             // but never authorizes capture or selects a source. A stale hint
             // cannot block current controls or prove a browser hangup.
@@ -1444,7 +1449,7 @@ final class MeetingAutoDetector {
               watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
         else { return }
         let joinedReplacementCall = state == .inCall && watched.browserCallEvidenceKey != key
-        if watched.needsBrowserEndProof, let previous = watched.browserCallEvidenceKey, previous != key {
+        if watched.needsBrowserEndProof, watched.browserCallEvidenceKey != key {
             // Releasing and reacquiring the browser input does not identify a room.
             // A post-call screen may be the first readable AX result after a page-only join.
             guard state != .unknown, key.hasPrefix("url:"), let page = watched.watchedPage,
@@ -1965,13 +1970,20 @@ final class MeetingAutoDetector {
         }
         switch self.pageSignals?.evidence(for: record.pid) ?? .absent {
         case .connected(let signal):
-            watched.needsBrowserEndProof = true
             watched.browserCallEndedAt = nil
-            if watched.browserCallEvidenceKey == nil, record.hasLiveWindow, record.windowEvidenceKey == signal.key {
-                watched.browserCallEvidenceKey = signal.key
+            if watched.browserCallEvidenceKey == nil, !watched.needsBrowserEndProof || watched.watchedPage == signal.room {
+                if record.hasLiveWindow, record.windowEvidenceKey == signal.key {
+                    watched.browserCallEvidenceKey = signal.key
+                } else if !record.hasLiveWindow, record.processAudioWasActive || (signal.mute == .muted && signal.room.tag != nil) {
+                    // Only this page or a matching AX room may end the recording.
+                    // This is not a live window, a start offer or a microphone grant.
+                    watched.watchedPage = signal.room
+                }
             }
+            watched.needsBrowserEndProof = true
             let key = watched.browserCallEvidenceKey ?? ""
-            let samePage = key == signal.key && (watched.watchedPage == nil || watched.watchedPage == signal.room)
+            let samePage = key.isEmpty ? watched.watchedPage == signal.room
+                : key == signal.key && (watched.watchedPage == nil || watched.watchedPage == signal.room)
             let sameRoom = key.hasPrefix("url:") && signal.room.matches(document: "https://" + String(key.dropFirst(4))) == true
             // A competing document cancels the countdown. Do not let its departure
             // revive the old page's cached end or attach its own end by PID alone.
