@@ -87,6 +87,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     let field = CorrectionTestField()
     let clock = CorrectionTestClock()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let databases = PichiHistoryWordCorrectionTests.HistoryDatabases()
     lazy var learning = DictionaryAudioLearningService(store: PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("test.json")), canProcess: { false })
     lazy var panel = DictionaryCorrectionOverlayController(audioLearning: self.learning, presentsPanel: false)
     lazy var tracker = AutomaticDictionaryCorrectionTracker(editor: self.field, learning: self.learning, overlay: self.panel, schedule: self.clock.schedule)
@@ -109,15 +110,25 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             await self.tracker.prepareForPrivateProfileTransition()
             self.panel.concealPrivatePresentation()
             await self.learning.prepareForPrivateProfileTransition()
-            PrivateProfileStorage.select(profile)
-            settings.customDictionaryEntries = entries
-            settings.automaticDictionaryLearningEnabled = enabled
-            settings.automaticDictionaryPromptDelay = delay
-            settings.onboardingCompleted = completed
-            ASRService.invalidateDictionaryCache()
-            if !admitting { PrivateProfileStorage.closeAdmission() }
-            try? FileManager.default.removeItem(at: self.directory)
+            defer {
+                PrivateProfileStorage.select(profile)
+                settings.customDictionaryEntries = entries
+                settings.automaticDictionaryLearningEnabled = enabled
+                settings.automaticDictionaryPromptDelay = delay
+                settings.onboardingCompleted = completed
+                ASRService.invalidateDictionaryCache()
+                if !admitting { PrivateProfileStorage.closeAdmission() }
+            }
+            try await self.databases.removeDirectory(self.directory)
         }
+    }
+
+    func makeHistory(in folder: URL) async throws -> TranscriptionHistoryStore {
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let writer = self.databases.makeWriter(defaults: defaults, url: folder.appendingPathComponent("history.sqlite3"))
+        let history = self.databases.makeStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: folder))
+        try await history.waitUntilLoaded()
+        return history
     }
 
     func insert(_ text: String, prefix: String = "", suffix: String = "") {
@@ -280,12 +291,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testTypedPhraseEndsWithPauseOrCaretDeparture() async throws {
-        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer,
-            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
-            removeDictionaryEvidence: { _ in })
-        try await history.waitUntilLoaded()
+        let history = try await self.makeHistory(in: self.directory)
         for pause in [60, 2_950] {
             for (heard, typed, learned, suffix) in [
                 ("Orbidesk", "Orbit Desk", true, " now."), ("Desk", "Orbit Desk", false, " now."),
@@ -400,12 +406,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testHistoryEditorKeepsAnExtendedLabelLocalWithoutRejectingTheRule() async throws {
-        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
-        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer,
-            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
-            removeDictionaryEvidence: { _ in })
-        try await history.waitUntilLoaded()
+        let history = try await self.makeHistory(in: self.directory)
         let hit = DictionaryHistoryReplacement(id: UUID(),
             entryID: UUID(),
             label: "Orbit",
