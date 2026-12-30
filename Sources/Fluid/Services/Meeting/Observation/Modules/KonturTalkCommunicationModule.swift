@@ -14,6 +14,8 @@ nonisolated enum KonturTalkCommunicationModule {
             allowsSubdomains: true
         )
         var registration = ScopedConferenceModule.webPair(profile)
+        registration?.allowsCallPageVideo = true
+        registration?.callPageVideoBrowsers = [.chrome]
         // Camera and microphone share the device wrapper. Only the action label establishes mute.
         registration?.toolbar = .init(root: "toolbar-buttons", localMicrophone: "_with-toggler", leave: "_negative", requiredSectionClass: "_center")
         return registration

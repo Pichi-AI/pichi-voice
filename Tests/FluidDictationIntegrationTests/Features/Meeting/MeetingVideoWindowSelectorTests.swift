@@ -139,8 +139,8 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
     func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom", "Microsoft Teams", "Cisco Webex"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост"])
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.sharingVideoApplications, ["Zoom", "Google Meet", "Microsoft Teams", "Яндекс Телемост", "Контур.Толк"])
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callPageVideoServices, ["Google Meet", "Яндекс Телемост", "Контур.Толк"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false, sharingFrameTitle: Fixture.frameTitle).sharingVideoApplications, [])
         XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
@@ -204,7 +204,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertFalse(try self.pageSelector(Fixture.selection(Fixture.other)).allowsPage(Fixture.browser), "Another program is recorded")
 
         let builtIn = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost"])
+        XCTAssertEqual(builtIn.registrations.filter(\.allowsCallPageVideo).map(\.module.descriptor.id), ["google-meet", "yandex-telemost", "kontur-talk"])
         for registration in builtIn.registrations {
             XCTAssertEqual(registration.callPageVideoBrowsers, registration.allowsCallPageVideo ? [.chrome] : [], registration.module.descriptor.id)
         }
@@ -225,6 +225,49 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         let zoom = Fixture.page(.init(windowID: 17, processID: 70, bundleIdentifier: "com.google.Chrome"), document: "https://app.zoom.us/wc/1/start")
         selector.accept(.rows([Fixture.pageRow(.inCall, zoom, module: "zoom")]))
         XCTAssertEqual(selector.status, .waiting, "Zoom in a browser stays out")
+    }
+
+    func testOnlyAConfirmedCallOfTheServiceIsRecordedInChrome() throws {
+        func button(_ label: String, id: String? = nil, role: String = "AXButton") -> CommunicationControlSnapshot {
+            .init(role: role, identifier: id, labels: [label])
+        }
+        let microphone = button("Выключить микрофон")
+        typealias Case = (module: String, document: String, call: [CommunicationControlSnapshot], others: [[CommunicationControlSnapshot]])
+        let calls: [Case] = [
+            (
+                "kontur-talk",
+                "https://team.ktalk.ru/room",
+                [button("Покинуть комнату"), microphone],
+                [[button("Присоединиться"), microphone], [button("Присоединиться"), button("Покинуть комнату"), microphone], [button("Покинуть комнату")]]
+            ),
+            // calls end
+        ]
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for (module, document, call, others) in calls {
+            func status(_ controls: [CommunicationControlSnapshot], _ document: String, bundle: String = "com.google.Chrome") -> MeetingVideoWindowStatus {
+                let window = MeetingCallWindow(windowID: 17, processID: 70, bundleIdentifier: bundle), page = Fixture.page(window, document: document)
+                let snapshot = CommunicationObservationSnapshot(
+                    bundleIdentifier: bundle,
+                    processID: 70,
+                    windowID: 17,
+                    documentURL: document,
+                    controls: controls
+                )
+                var selector = MeetingVideoWindowSelector(application: nil, modules: modules)
+                selector.accept(.rows(modules.forCallVideo.resolve(snapshot).map {
+                    [Fixture.pageRow($0.callState, page, module: $0.moduleID)]
+                } ?? []))
+                return selector.status
+            }
+            guard case let .source(.page(page)) = status(call, document) else {
+                XCTFail("The call is not found: \(module)")
+                continue
+            }
+            XCTAssertEqual(page.document, document)
+            for controls in others + [[], [microphone]] { XCTAssertEqual(status(controls, document), .waiting, "\(module) \(controls)") }
+            XCTAssertEqual(status(call, "https://example.com/room"), .waiting, module)
+            for bundle in ["com.apple.Safari", "com.microsoft.edgemac"] { XCTAssertEqual(status(call, document, bundle: bundle), .waiting, module) }
+        }
     }
 
     func testTwoCallsInWindowsOfTheBrowserWait() throws {
