@@ -968,6 +968,62 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertTrue(self.warmed.isEmpty)
     }
 
+    func testCancellationAtPublicationCannotRecreateARemovedDestination() async throws {
+        self.settings.customDictionaryEntries = []
+        let next = self.expectation(description: "The queue moved to the next approval")
+        let evidence = self.evidence("synthetic")
+        var confirmations = 0
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                confirmations += 1
+                let result = self.worker.publishHistoryTarget(self.entry)
+                if confirmations == 1 {
+                    self.settings.customDictionaryEntries = []
+                    self.worker.cancelForRecording()
+                }
+                return result
+            },
+            didPersist: { _ in XCTFail("A removed destination was published") },
+            didFail: { XCTFail("A revoked edit cannot offer a spelling fallback") },
+            prepare: { evidence }))
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            prepare: { next.fulfill(); return nil }))
+        await fulfillment(of: [next], timeout: 3)
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+        XCTAssertTrue(self.warmed.isEmpty)
+        let profiles = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertTrue(profiles.isEmpty)
+    }
+
+    func testRecordingPreemptionCanStillRetryAnUnchangedDestinationAfterConfirmation() async throws {
+        let received = self.expectation(description: "The unchanged destination was saved")
+        let evidence = self.evidence("synthetic")
+        var attempts = 0
+        XCTAssertTrue(self.worker.enqueue(entry: self.entry,
+            evidenceID: self.request,
+            isValid: { true },
+            publishTarget: {
+                attempts += 1
+                if attempts == 1 { self.worker.cancelForRecording() }
+                return .unchanged
+            },
+            didPersist: { _ in received.fulfill() },
+            didFail: { XCTFail("An unchanged entry can be retried") },
+            prepare: { evidence }))
+        await fulfillment(of: [received], timeout: 3)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(self.warmed, [evidence.modelKey])
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.flatMap(\.enrollments).count, 1)
+    }
+
     func testPreemptedPreparationReturningNilRetriesWithoutFallback() async {
         let evidence = self.evidence("parakeet-v3")
         let finished = expectation(description: "Preempted preparation resolved")
