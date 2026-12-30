@@ -50,7 +50,7 @@ extension DictationTextTarget {
         recordingFocus: TypingService.CapturedFocusTarget?,
         repeatedEditor: RepeatedEditor? = nil,
         window: NSWindow? = NSApp.keyWindow,
-        isStillFocused: @MainActor (TypingService.CapturedFocusTarget) -> Bool = TypingService.isExactFocusTargetActive
+        isStillFocused: @MainActor (TypingService.CapturedFocusTarget) -> Bool = { TypingService.isExactFocusTargetActive($0) }
     ) -> TextDeliveryFailure? {
         guard let window, let editor = window.firstResponder as? NSTextView, editor.isEditable else { return .noEditableTarget }
         if let repeatedEditor {

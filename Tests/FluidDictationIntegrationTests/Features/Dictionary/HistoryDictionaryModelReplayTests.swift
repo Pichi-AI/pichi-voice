@@ -693,6 +693,42 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: path), audio)
     }
 
+    func testProfileWriteFailureAfterApprovalRevokesOnlyTheProvisionalWord() async throws {
+        for edit in [false, true] {
+            let word = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "New")
+            let modified = SettingsStore.CustomDictionaryEntry(id: word.id, triggers: ["manual"], replacement: word.replacement)
+            let evidence = self.evidence("synthetic")
+            let failed = expectation(description: "Failed publication finishes")
+            XCTAssertTrue(self.worker.enqueue(entry: word,
+                evidenceID: UUID(),
+                isValid: { true },
+                isCurrentBeforePreparation: { true },
+                publishTarget: {
+                    let result = self.worker.publishHistoryTarget(word)
+                    if edit { self.settings.customDictionaryEntries = [self.entry, modified] }
+                    do {
+                        try FileManager.default.createDirectory(at: self.fileURL, withIntermediateDirectories: false)
+                    } catch { XCTFail("Could not simulate blocked metadata write: \(error)") }
+                    return result
+                },
+                didPublishTarget: { XCTFail("An unsuccessful write was announced") },
+                didPersist: { _ in XCTFail("An unsuccessful write was acknowledged") },
+                didFail: { failed.fulfill() },
+                prepare: { evidence }))
+            await fulfillment(of: [failed], timeout: 3)
+            XCTAssertEqual(self.worker.dictionaryEntries, edit ? [self.entry, modified] : [self.entry])
+            XCTAssertTrue(self.warmed.isEmpty)
+            XCTAssertEqual(self.worker.pendingCount, 0)
+            let audio = self.directory.appendingPathComponent("pronunciation-audio")
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: audio.path).isEmpty)
+            try FileManager.default.removeItem(at: self.fileURL)
+        }
+        let next = try await self.save("synthetic")
+        XCTAssertNotNil(next)
+        let profiles = await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+        XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
+    }
+
     func testUnsupportedMetadataDoesNotLoopThroughTheExtractor() async throws {
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         let future = Data(#"{"version":2,"profiles":[]}"#.utf8)

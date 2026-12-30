@@ -4915,7 +4915,7 @@ struct ContentView: View {
     static func routeRepeatedDictation(
         _ text: String,
         to target: TypingService.RecordingTargetContext?,
-        isStillFocused: @MainActor (TypingService.CapturedFocusTarget) -> Bool = TypingService.isExactFocusTargetActive,
+        isStillFocused: @MainActor (TypingService.CapturedFocusTarget) -> Bool = { TypingService.isExactFocusTargetActive($0) },
         deliverInApp: (String, TypingService.CapturedFocusTarget?) -> TextDeliveryFailure?
     ) -> (shouldTypeExternally: Bool, failure: TextDeliveryFailure?) {
         guard let target else { return (false, .targetRestoreFailed) }

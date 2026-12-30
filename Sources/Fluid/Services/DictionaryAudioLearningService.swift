@@ -770,15 +770,15 @@ final class DictionaryAudioLearningService {
             guard let self else { return }
             var retry = false
             var notifyPublication = false
-            var rollbackEntry: [SettingsStore.CustomDictionaryEntry]?
+            var rollbackEntries: [SettingsStore.CustomDictionaryEntry] = []
             var persisted: SavedCorrection?
             var warmModelKey: String?
             defer {
                 // Clean up only the exact append made by this publication. A later
                 // manual edit, profile change or retraction must win.
-                if let rollbackEntry, !self.retired, PrivateProfileStorage.isReadable(self.profile),
-                   self.dictionaryEntries == rollbackEntry {
-                    self.settings.customDictionaryEntries = Array(rollbackEntry.dropLast())
+                if !rollbackEntries.isEmpty, !self.retired, PrivateProfileStorage.isReadable(self.profile),
+                   self.dictionaryEntries == rollbackEntries {
+                    self.settings.customDictionaryEntries = Array(rollbackEntries.dropLast())
                 }
                 // A retraction can replace this admission while the store is suspended.
                 // Release only our slot before a callback can enqueue the same ID again.
@@ -799,7 +799,7 @@ final class DictionaryAudioLearningService {
             }
             guard self.activeRequest?.admission == request.admission, !self.retired, request.isCurrentBeforePreparation(),
                   request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
-            @MainActor @Sendable func canPersistRequest() -> Bool {
+            let canPersistRequest: @MainActor @Sendable () -> Bool = {
                 request.expiresAt > Date() && request.isCurrentForPersistence() && request.isValid() &&
                     request.pronunciationGeneration == DictionaryMatcherExperiment.generation
             }
@@ -827,17 +827,18 @@ final class DictionaryAudioLearningService {
                           PrivateProfileStorage.isReadable(self.profile), canPersistRequest() else {
                         throw CancellationError()
                     }
+                    replaced = didReplace
+                    guard let publish = request.publishTarget else { return }
                     let entries = self.dictionaryEntries
-                    switch request.publishTarget?() {
+                    switch publish() {
                     case .rejected: throw CancellationError()
                     case .created:
                         notifyPublication = true
                         if !entries.contains(where: { $0.id == request.entry.id }) {
-                            rollbackEntry = entries + [request.entry]
+                            rollbackEntries = entries + [request.entry]
                         }
-                    case .unchanged, nil: break
+                    case .unchanged: break
                     }
-                    replaced = didReplace
                 }
                 self.replacingSample = previous?.id
                 defer { self.replacingSample = nil }
@@ -855,7 +856,7 @@ final class DictionaryAudioLearningService {
                 // Existing evidence has no new files to stage. It still needs the
                 // same decision before it can be acknowledged or replace a word.
                 if !inserted { try confirm(false) }
-                rollbackEntry = nil
+                rollbackEntries = []
                 if inserted {
                     let ownershipDate = self.ownershipNow()
                     self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
