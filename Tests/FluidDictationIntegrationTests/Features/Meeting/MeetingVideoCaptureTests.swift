@@ -217,6 +217,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         for configuration in capture.system.configurations {
             XCTAssertEqual(configuration.width, 1920)
             XCTAssertEqual(configuration.pixelFormat, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+            XCTAssertFalse(configuration.includeChildWindows)
         }
     }
 
@@ -259,6 +260,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         XCTAssertEqual(capture.system.places, [place, .init(x: 240, y: 0, width: 1440, height: 1080)], "Another resolution of the monitor")
         for configuration in capture.system.configurations {
             XCTAssertTrue(configuration.showsCursor)
+            XCTAssertTrue(configuration.includeChildWindows)
             XCTAssertEqual(configuration.width, 1920)
             XCTAssertEqual(configuration.height, 1080)
             XCTAssertEqual(configuration.minimumFrameInterval, CMTime(value: 1, timescale: 5))
@@ -357,7 +359,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
         func stopCapture(completionHandler: (@Sendable ((any Error)?) -> Void)?) {
             self.system.lock.withLock { self.system.stopped += 1 }
             self.system.onStop()
-            completionHandler?(nil)
+            if self.system.answersStop { completionHandler?(nil) }
         }
     }
 
@@ -379,6 +381,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
     var makeError: (any Error)?
     var answersFind = true
     var answersStart = true
+    var answersStop = true
     var onStop: @Sendable () -> Void = {}
 
     init(

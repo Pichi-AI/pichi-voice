@@ -74,7 +74,7 @@ nonisolated struct MeetingVideoSystemContent {
     typealias Find = @Sendable (@escaping @Sendable (Self, (any Error)?) -> Void) -> Void
     typealias Subject = (
         size: CGSize,
-        showsCursor: Bool,
+        isDisplay: Bool,
         makeStream: (SCStreamConfiguration, MeetingVideoSystemCapture) throws -> any MeetingVideoSystemStream
     )
 
@@ -164,7 +164,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
     private var isRunning = false
     private var isOver = false
     private var place = CGRect(origin: .zero, size: MeetingVideoCapture.pictureSize)
-    private var showsCursor = false
+    private var isDisplay = false
 
     private init(report: @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) { self.report = report }
 
@@ -178,7 +178,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         }
     }
 
-    static func configuration(place: CGRect, showsCursor: Bool) -> SCStreamConfiguration {
+    static func configuration(place: CGRect, isDisplay: Bool) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(MeetingVideoCapture.pictureSize.width)
         configuration.height = Int(MeetingVideoCapture.pictureSize.height)
@@ -190,8 +190,8 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         // Otherwise the part of the window beyond the edge of the screen is black.
         configuration.ignoreGlobalClipSingleWindow = true
         configuration.backgroundColor = .black
-        configuration.showsCursor = showsCursor
-        configuration.includeChildWindows = false
+        configuration.showsCursor = isDisplay
+        configuration.includeChildWindows = isDisplay
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         // The curve that players expect. With the one of `itur_709` they show the picture too light.
         configuration.colorSpaceName = CGColorSpace.coreMedia709
@@ -221,8 +221,8 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
         guard let found else { return self.fail(error ?? SCStreamError(.noCaptureSource)) }
         do {
             self.place = MeetingVideoCapture.placement(of: found.size) ?? self.place
-            self.showsCursor = found.showsCursor
-            let stream = try found.makeStream(Self.configuration(place: self.place, showsCursor: self.showsCursor), self)
+            self.isDisplay = found.isDisplay
+            let stream = try found.makeStream(Self.configuration(place: self.place, isDisplay: self.isDisplay), self)
             let isWanted = self.lock.withLock {
                 if !self.isOver { self.stream = stream }
                 return !self.isOver
@@ -274,7 +274,7 @@ final nonisolated class MeetingVideoSystemCapture: NSObject, MeetingVideoCapture
               abs(place.width - self.place.width) > 2 || abs(place.height - self.place.height) > 2,
               let stream = self.lock.withLock({ self.isRunning ? self.stream : nil }) else { return }
         self.place = place
-        stream.updateConfiguration(Self.configuration(place: place, showsCursor: self.showsCursor), completionHandler: nil)
+        stream.updateConfiguration(Self.configuration(place: place, isDisplay: self.isDisplay), completionHandler: nil)
     }
 }
 

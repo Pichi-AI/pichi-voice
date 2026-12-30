@@ -768,6 +768,14 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         _ = self.lock.withLock { self.state.buttons.updateValue(buttons, forKey: processID) }
     }
 
+    /// The program of the call hides its window and draws a frame. Nil ends the sharing.
+    func share(_ windows: [MeetingVideoListedWindow]?) {
+        self.lock.withLock {
+            self.state.isOnScreen = windows == nil
+            self.state.windows = windows ?? []
+        }
+    }
+
     func holdAnswers(onRequest: @escaping @Sendable () -> Void) { self.lock.withLock { self.state.onRequest = onRequest } }
 
     func releaseAnswers() {
