@@ -26,12 +26,15 @@ Audio may follow a call across windows and processes. Video uses a fixed
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
 start and title even if either sound input is off. A closed window or another
-process ends window video. A different title only holds it: no new picture is
-taken, the last admitted one stays, and recording continues when the title
-returns or the user confirms what the window shows now. Google Meet renames its
-own page during a call, so its titles count as one page. A window on another
-Space remains selected. The recording shows a held or missing video, and the
-diagnostics log names its state without the title.
+process ends window video. A different title puts video on hold. The last
+admitted picture stays until the title returns or the user confirms the visible
+window's new, nonempty title. This also applies to Google Meet. A shared title
+prefix cannot prove that two pages belong to the same room.
+Check a picture on the video callback queue before putting it in the mailbox.
+A hold survives frame replacement and asynchronous storage checks. After a
+hold, reopen the stream and discard queued pictures from before the return.
+A window on another Space remains selected. The recording shows a held or
+missing video, and the diagnostics log names its state without the title.
 A window ID and title cannot distinguish two browser tabs with the same title.
 Use a dedicated window when only one tab should be visible. When computer sound is off,
 call mute does not control the room microphone. Warn before recording it with video.

@@ -21,12 +21,15 @@ nonisolated protocol MeetingWindowVideoSource: Sendable {
 final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
     typealias Status = MeetingWindowMovie.Status
     struct Frame: @unchecked Sendable {
+        enum Admission: Sendable { case unchecked, allowed, held }
         let pixels: CVPixelBuffer?
         let time: CMTime
+        let admission: Admission
     }
     private let lock = NSLock()
     private var terminal: (Status, CMTime)?
     private var pending: Frame?
+    private var changes: UInt64 = 0
     private var titleAccepted: (@Sendable () -> Void)?
     private let wake = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     var frames: AsyncCompactMapSequence<AsyncStream<Void>, Frame> {
@@ -38,15 +41,34 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
         }
     }
     var end: (Status, CMTime)? { lock.withLock { terminal } }
+    var holdRevision: UInt64 { lock.withLock { changes } }
 
-    func offer(_ pixels: CVPixelBuffer?, at time: CMTime) {
+    /// Inspect on the video callback queue, before another tab can replace the picture
+    /// while the writer is suspended. Never call the window server under the mailbox lock.
+    func offer(_ pixels: CVPixelBuffer?, at time: CMTime, from source: (any MeetingWindowVideoSource)? = nil,
+               isCurrent: () -> Bool = { true }) {
         guard time.isNumeric else { return }
+        var admission = Frame.Admission.unchecked
+        if let source, pixels != nil {
+            do {
+                try source.verify()
+                admission = .allowed
+            } catch Status.waiting {
+                admission = .held
+            } catch {
+                if isCurrent() { stop(error as? Status ?? .unavailable, at: time) }
+                return
+            }
+        }
+        guard isCurrent() else { return }
         lock.withLock {
             // An idle screen may never send this slide again. A timer can
             // refresh a previous tick, but only a real frame can replace pixels.
             guard terminal == nil, pixels != nil || pending?.pixels == nil else { return }
             let shouldWake = pending == nil
-            pending = Frame(pixels: pixels, time: time)
+            // This edge survives replacement of the pending frame, including by a timer.
+            if admission == .held { changes &+= 1 }
+            pending = Frame(pixels: admission == .held ? nil : pixels, time: time, admission: admission)
             if shouldWake { wake.continuation.yield(()) }
         }
     }
@@ -224,11 +246,15 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
     }
 
     func acceptCurrentTitle() {
-        guard let title = currentTitle() else { return }
+        guard let row = currentRow(), row[kCGWindowIsOnscreen as String] as? Bool == true,
+              let title = row[kCGWindowName as String] as? String else { return }
         accept(title: title)
     }
 
-    func accept(title: String) { lock.withLock { acceptedTitle = title } }
+    func accept(title: String) {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        lock.withLock { acceptedTitle = title }
+    }
 
     private func selection(in content: SCShareableContent) throws -> (filter: SCContentFilter, size: CGSize) {
         if let target = window.display {
@@ -327,7 +353,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         switch status {
         case .complete:
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
-            input.offer(frame, at: sample.presentationTimeStamp)
+            input.offer(frame, at: sample.presentationTimeStamp, from: self) { self.input(of: stream) === input }
         case .idle, .started: break
         // A minimized or hidden window has no picture for a while. The last one stays until it returns.
         case .blank, .suspended:
@@ -472,6 +498,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
                 waiting = false
                 // Frames taken while the window showed something else stay out also after it returns.
                 var admittedFrom = origin
+                var observedChange: UInt64 = 0
                 var nextCheck = started + CMTime(seconds: 5, preferredTimescale: 600)
                 ticker = Task {
                     while !Task.isCancelled {
@@ -482,32 +509,52 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
                 for await frame in input.frames {
                     guard input.end == nil else { break }
                     let current = now()
-                    if current >= nextCheck {
+                    let checkedStorage = current >= nextCheck
+                    if checkedStorage {
                         nearLimit = try await storage()
                         nextCheck = current + CMTime(seconds: 5, preferredTimescale: 600)
-                        if writer != nil { await progress(waiting ? .waiting : .recording, nearLimit) }
                     }
-                    guard admitted() else { throw Status.profile }
+                    guard input.end == nil, admitted() else { throw Status.profile }
+                    let revision = input.holdRevision
+                    let newHold = revision != observedChange && !waiting
+                    if revision != observedChange { waiting = true }
+                    observedChange = revision
+                    if newHold || (writer != nil && checkedStorage) {
+                        await progress(waiting ? .waiting : .recording, nearLimit)
+                        guard input.end == nil, admitted() else { throw Status.profile }
+                    }
+                    if frame.admission == .held {
+                        try writer?.append(nil, at: frame.time)
+                        continue
+                    }
                     do {
-                        try source.verify()
+                        // A fresh picture was checked on arrival. Recheck after a suspension,
+                        // for idle ticks and for all attempts to come back from a hold.
+                        if frame.admission == .unchecked || checkedStorage || waiting { try source.verify() }
                         if waiting {
                             // The title can change before the picture does.
                             try? await Task.sleep(for: .milliseconds(300))
+                            guard input.end == nil, admitted() else { throw Status.profile }
                             try source.verify()
                         }
                     } catch Status.waiting {
                         if !waiting { await progress(.waiting, nearLimit) }
                         waiting = true
+                        guard input.end == nil, admitted() else { throw Status.profile }
                         try writer?.append(nil, at: frame.time)
                         continue
                     }
-                    guard input.end == nil else { break }
+                    guard input.end == nil, admitted() else { throw Status.profile }
+                    guard input.holdRevision == revision else { continue }
                     if waiting {
                         waiting = false
                         admittedFrom = now()
                         started = admittedFrom
                         try await source.restart(input)
+                        guard input.end == nil, admitted() else { throw Status.profile }
+                        guard input.holdRevision == revision else { continue }
                         await progress(writer == nil ? .starting : .recording, nearLimit)
+                        continue
                     }
                     let pixels = frame.time >= admittedFrom ? frame.pixels : nil
                     if writer == nil {
