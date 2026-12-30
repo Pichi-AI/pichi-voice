@@ -1033,6 +1033,41 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testEndingHiddenPageCannotTurnADisputedWindowMuteIntoAThirdWindowsGrant() async {
+        let call = ReopenedCallFixture(self)
+        call.start("muted")
+        await call.poll()
+        call.clock.set(3)
+        call.source.receive(42, data: call.page.event(2, "unmuted"))
+        await call.poll()
+        call.clock.set(3.1)
+        call.source.receive(42, data: call.page.event(3, "unknown", phase: "unknown"))
+        await call.poll()
+        let second = BrowserMuteFixture(konturRoom: "other/second")
+        let url = "https://other.ktalk.ru/second"
+        call.clock.set(3.2)
+        call.source.receive(42, data: second.event(1, "unmuted"))
+        await call.poll("Turn on microphone", frame: 2, document: url)
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted])
+        call.clock.set(3.3)
+        call.source.receive(42, data: call.page.event(4, "unknown", phase: "ended"))
+        await call.poll()
+        call.clock.set(5.5)
+        await call.poll("Turn off microphone", frame: 3, document: "https://third.ktalk.ru/foreign")
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "The first page ending does not resolve another window's mute")
+        call.clock.set(5.7)
+        call.source.receive(42, data: second.event(2, "unmuted", pinned: true))
+        await call.poll()
+        XCTAssertEqual(call.changes.last, .muted, "Selection alone cannot undo a disputed mute")
+        await call.poll("Turn off microphone", frame: 2, document: url)
+        await call.poll()
+        XCTAssertEqual(call.changes, [.unmuted, .muted, .unmuted, .muted, .unmuted])
+        await call.finish()
+    }
+
+    @MainActor
     func testCompetitorCannotClaimAWindowOnContradictionOrAfterLeavingDuringARead() async throws {
         for scenario in ["conflict", "pin", "leftDuringRead", "duplicate", "confirmed"] {
             let call = ReopenedCallFixture(self)
