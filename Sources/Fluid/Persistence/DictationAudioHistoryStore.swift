@@ -141,8 +141,9 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
         try self.pendingSaveLock.withLock {
             guard !self.retired else { throw CancellationError() }
             let name = self.audioFileName(entryID: entryID, timestamp: timestamp)
-            // A reservation owns a unique path even when caller-supplied entry prefixes collide.
-            let fileName = history == nil ? name : String(name.dropLast(4)) + "_" + UUID().uuidString + ".wav"
+            // A retry keeps the file identity. Each worker still owns a fresh save admission.
+            let fileName = history.map { String(name.dropLast(4)) + "_" + $0.audioFileID.uuidString + ".wav" } ?? name
+            guard history == nil || !self.pendingSaveFileNames.contains(fileName) else { throw CancellationError() }
             let admission = DictationAudioSaveAdmission(store: self, entryID: entryID,
                 fileName: fileName, history: history, profile: profile)
             self.pendingSaves[admission.id] = PendingSave(admission: admission)
