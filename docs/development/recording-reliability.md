@@ -72,12 +72,22 @@ the window is found. If the recorded application has no such module, the search 
 the recording says so. The window is identified by number, process and bundle, never by title,
 because a call renames its window. Ambiguous calls are not recorded.
 
-The source plugs into the same capture loop, mailbox and writer. Each window, pause or
+While the person shares and the call window is hidden or not found yet, the source captures what is
+shared. The module's optional `sharingFrameTitle` names the frame that the call program draws around it.
+Without that title, sharing is not recorded. The check runs on the same schedule, at most once a
+second. A frame that matches one window gives that window alone. Otherwise a frame that
+matches one display gives the display with the pointer, without the windows of the call program and
+Notification Center. Anything else is not captured, and the last picture stays.
+A window already shared stays the source while it is visible, because the frame lags behind a moved
+window. The frame cannot tell a window that fills the display from the display itself.
+[Privacy](../product/privacy.md#call-video-on-mac) says what can get into the picture.
+
+The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
 failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
 are ignored. `verify` throws `waiting` until the current stream has a picture. The movie keeps
 the last admitted picture meanwhile, and `restart` gives it the first one of the new stream. The
 times given to the loop always rise, so a picture taken just before a restart is not lost. One
-file therefore holds several windows. A minimized window keeps its last picture. A failed
+file therefore holds several windows and displays. A minimized window keeps its last picture. A failed
 stream is tried again after 2, 4, 8 and at most 60 seconds. Stopping screen recording in macOS
 ends the video. Otherwise it ends with the recording, not with the call: the next call goes into
 the same file.

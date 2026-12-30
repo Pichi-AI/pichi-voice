@@ -19,8 +19,9 @@ remove the movie. Download copies the original bytes. Import leaves the source a
 For meetings and room recordings with a microphone, the separate silent
 `tracks/window.mov` counts toward the current profile's video limit, including an interrupted
 movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
-The automatic call window writes the same two files. Its movie can show several windows of the call one
-after another on one 1920 x 1080 canvas, and the last picture during a pause.
+The automatic call window writes the same two files. Its movie can show several windows of the call, and
+the screen or window shared in it, one after another on one 1920 x 1080 canvas. The last picture stays during a
+pause and a change of source. `window.json` does not say which source is shown.
 Automatic audio retention preserves both files. Download uses the meeting mix while sound
 is available. After audio deletion, download checks that the staged file has one video
 track and no sound before it is delivered. Full meeting deletion removes the directory.
