@@ -24,6 +24,111 @@ final class OwnWindowDictationTests: XCTestCase {
         return editor
     }
 
+    /// The production repeat route with an opaque AX handle and the offscreen window as the focus source.
+    private func repeatWords(
+        _ text: String, in window: NSWindow, duringProcessing: () -> Void = {}
+    ) async -> TextDeliveryFailure? {
+        let target = TypingService.RecordingTargetContext(
+            id: UUID(), pid: self.focus.pid, bundleIdentifier: nil, window: nil, element: self.focus.element
+        )
+        let original = window.firstResponder
+        await Task.yield()
+        duringProcessing()
+        let output = ContentView.routeRepeatedDictation(text, to: target) { words, focus in
+            DictationTextTarget.deliver(words, recordingFocus: focus, window: window) {
+                $0.element === self.focus.element && window.firstResponder === original
+            }
+        }
+        XCTAssertFalse(output.shouldTypeExternally)
+        return output.failure
+    }
+
+    func testRepeatWritesOnceToAMarkedEditorButRefusesAnotherMarkedEditor() async throws {
+        var answer = "Second"
+        let host = PichiMeetingUIHost(VStack {
+            TextEditor(text: .constant("First")).background(DictationTextTarget())
+            TextEditor(text: Binding(get: { answer }, set: { answer = $0 })).background(DictationTextTarget())
+        }, size: NSSize(width: 400, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        let second = try self.editor(showing: "Second", in: host)
+        let first = try self.editor(showing: "First", in: host)
+        let failure = await self.repeatWords("private", in: host.window) {
+            XCTAssertTrue(host.window.makeFirstResponder(second))
+        }
+        XCTAssertEqual(failure, .targetUnavailable)
+        XCTAssertEqual(first.string, "First")
+        XCTAssertEqual(second.string, "Second")
+        second.setSelectedRange(NSRange(location: 6, length: 0))
+        let delivered = await self.repeatWords(" once", in: host.window)
+        XCTAssertNil(delivered)
+        XCTAssertEqual(second.string, "Second once")
+        XCTAssertEqual(answer, "Second once")
+    }
+
+    func testRepeatDoesNotOverwriteManualChangesOrFollowTheSharedFieldEditor() async throws {
+        var word = "First"
+        var replacement = "Second"
+        let host = PichiMeetingUIHost(VStack {
+            TextField("", text: Binding(get: { word }, set: { word = $0 }))
+                .dictionaryDictationInput(focused: true)
+            TextField("", text: Binding(get: { replacement }, set: { replacement = $0 }))
+                .dictionaryDictationInput(focused: true)
+        }.environmentObject(AppServices.shared), size: NSSize(width: 400, height: 200))
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        let first = try self.editor(showing: word, in: host)
+        let second = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.stringValue == replacement })
+        let changed = await self.repeatWords("repeat", in: host.window) {
+            first.insertText(" manual", replacementRange: first.selectedRange())
+        }
+        XCTAssertEqual(changed, .targetUnavailable)
+        XCTAssertEqual(first.string, "First manual")
+        let switched = await self.repeatWords("private", in: host.window) {
+            XCTAssertTrue(host.window.makeFirstResponder(second))
+        }
+        XCTAssertEqual(switched, .targetUnavailable)
+        XCTAssertEqual(word, "First manual")
+        XCTAssertEqual(replacement, "Second")
+        XCTAssertEqual(second.currentEditor()?.string, "Second")
+    }
+
+    func testDictionaryReceivesOnlyTheRepeatThroughItsNativeEditor() async throws {
+        var word = "Old word"
+        var phrases = "Old phrase"
+        let host = PichiMeetingUIHost(VStack {
+            TextField("", text: Binding(get: { word }, set: { word = $0 }))
+                .textFieldStyle(.plain)
+                .dictionaryDictationInput(focused: true)
+            TextEditor(text: Binding(get: { phrases }, set: { phrases = $0 }))
+                .dictionaryDictationInput(focused: true)
+        }.environmentObject(AppServices.shared), size: NSSize(width: 400, height: 260))
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        for original in [word, phrases] {
+            let editor = try self.editor(showing: original, in: host)
+            editor.setSelectedRange(NSRange(location: 0, length: 3))
+            XCTAssertNil(DictationTextTarget.deliver("live", recordingFocus: self.focus, window: host.window) { _ in true })
+            XCTAssertEqual(editor.string, original, "The field already has its own live finalText subscriber")
+            let failure = await self.repeatWords("New", in: host.window)
+            XCTAssertNil(failure)
+            XCTAssertEqual(editor.string, original.replacingOccurrences(of: "Old", with: "New"))
+        }
+        await host.settle { word == "New word" && phrases == "New phrase" }
+        XCTAssertEqual(word, "New word")
+        XCTAssertEqual(phrases, "New phrase")
+    }
+
+    func testRepeatCannotSilentlySkipAnUnmarkedField() async throws {
+        let host = PichiMeetingUIHost(TextEditor(text: .constant("Own")).padding(20), size: NSSize(width: 400, height: 200))
+        defer { host.close() }
+        await host.settle(timeout: 0.5)
+        let editor = try self.editor(showing: "Own", in: host)
+        let failure = await self.repeatWords("private", in: host.window)
+        XCTAssertEqual(failure, .noEditableTarget)
+        XCTAssertEqual(editor.string, "Own")
+    }
+
     func testFeedbackMessageTakesDictationAtTheCursor() async throws {
         let model = FeedbackFormModel(delivery: .email("hello@example.com")) { _, _, _ in true }
         model.message = "It stops"
