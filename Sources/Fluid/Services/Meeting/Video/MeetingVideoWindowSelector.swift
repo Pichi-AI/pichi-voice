@@ -46,6 +46,8 @@ nonisolated struct MeetingVideoWindowSelector {
     private var searchingSince: TimeInterval?
     /// Where the detector saw the recorded call. It can be any window of the program, so its buttons still have to show a call.
     private var hintedWindowID: UInt32?
+    /// How many searches wait for a hinted window without an answer before another window can be taken.
+    private var hintWaits = 2
 
     init(application: MeetingApplicationIdentity?, modules: MeetingCommunicationModuleSnapshot) {
         self.application = application
@@ -113,8 +115,21 @@ nonisolated struct MeetingVideoWindowSelector {
         application.processID == self.application?.processID ? self.hintedWindowID : nil
     }
 
+    mutating func waitsForHint() -> Bool {
+        guard self.hintWaits > 0 else { return false }
+        self.hintWaits -= 1
+        return true
+    }
+
+    /// The chosen window was read and shows no phase of a call. Only a call in another window makes this a loss.
+    func lostCall(in rows: [MeetingCommunicationObservation]) -> Bool {
+        guard let window = self.window else { return false }
+        let own = rows.filter { Self.shows(window, $0) }
+        return !own.isEmpty && own.allSatisfy { $0.evidence.callState == .indeterminate }
+    }
+
     /// The windows of a program that can be read one by one. Nil when only a reading of all of them can tell them apart:
-    /// the reader finds a window by its frame, and by its title only among several.
+    /// the reader finds a window by its frame, and among several with one frame by its title.
     static func separateWindows(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? {
         let ordinary = windows.filter { $0.layer == 0 }
         let large = ordinary.filter { $0.frame.width >= 200 && $0.frame.height >= 150 }
@@ -124,7 +139,7 @@ nonisolated struct MeetingVideoWindowSelector {
                 abs($0.frame.minX - window.frame.minX) <= 4 && abs($0.frame.minY - window.frame.minY) <= 4
                     && abs($0.frame.width - window.frame.width) <= 4 && abs($0.frame.height - window.frame.height) <= 4
             }
-            guard alike.count == 1 else { return nil }
+            guard alike.count == 1 || (window.title?.isEmpty == false && alike.filter { $0.title == window.title }.count == 1) else { return nil }
         }
         return large.map(\.window.windowID)
     }
@@ -150,6 +165,9 @@ nonisolated struct MeetingVideoWindowSelector {
             if let window = self.window {
                 if rows.contains(where: { Self.shows(window, $0) && [.ended, .prejoin, .ringing].contains($0.evidence.callState) }) {
                     self.status = .waiting
+                } else if self.lostCall(in: rows) {
+                    let calls = rows.filter { self.isRecordableCall($0) && $0.snapshot.processID == window.processID }
+                    if calls.count == 1 { self.status = .source(.window(Self.window(of: calls[0]))) }
                 }
             } else {
                 let calls = rows.filter(self.isRecordableCall)

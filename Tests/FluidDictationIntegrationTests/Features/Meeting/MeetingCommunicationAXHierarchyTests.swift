@@ -215,6 +215,41 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
+    func testButtonsBelongToAWindowOnlyWhenItsFrameOrTitleTellsItFromTheOthers() {
+        let area = CGRect(x: 0, y: 30, width: 1920, height: 1050), side = area.offsetBy(dx: 400, dy: 0)
+        func listed(_ id: UInt32, _ frame: CGRect, _ title: String?) -> MeetingMuteControlLocator.WindowDescriptor {
+            .init(windowID: id, processID: 42, bundleIdentifier: "com.microsoft.teams2", frame: frame, title: title)
+        }
+        func match(
+            _ id: UInt32,
+            _ shown: [(CGRect, String?)],
+            _ descriptors: [MeetingMuteControlLocator.WindowDescriptor]
+        ) -> MeetingCommunicationAXProbe.WindowMatch {
+            MeetingCommunicationAXProbe.match(id, among: shown.map { (frame: $0.0, title: $0.1) }, descriptors: descriptors)
+        }
+        let chats = listed(1, area, "Chats"), call = listed(2, area, "Call")
+        let both: [(CGRect, String?)] = [(area, "Call"), (area, "Chats")]
+        XCTAssertEqual(match(1, both, [chats, call]), .found(1))
+        XCTAssertEqual(match(2, both, [chats, call]), .found(0))
+        XCTAssertEqual(match(1, [(area, "Call")], [chats, call]), .unclear, "The chats are not listed, the call covers their place")
+        XCTAssertEqual(match(1, both, [chats, listed(2, side, "Call")]), .unclear, "The call moved after the list was read")
+        for title in [nil, "", "Teams"] {
+            XCTAssertEqual(match(1, [(area, title), (area, title)], [listed(1, area, title), listed(2, area, title)]), .unclear)
+        }
+        XCTAssertEqual(match(1, [(area, nil), (side, nil)], [listed(1, area, nil), listed(2, side, nil)]), .found(0))
+        XCTAssertEqual(match(1, [(side, "Call")], [chats, listed(2, side, "Call")]), .unclear)
+        XCTAssertEqual(match(1, [(area, "Call")], [chats, listed(2, side, "Call")]), .unclear, "Only the moved call is shown")
+        XCTAssertEqual(match(1, [(area, "Chats, renamed")], [chats, listed(2, side, "Call")]), .found(0))
+        XCTAssertEqual(match(3, both, [chats, call]), .absent)
+        XCTAssertEqual(
+            MeetingMuteControlLocator.matchingWindow(processID: 42, frame: area, title: "Call", windows: [chats])?.windowID,
+            1,
+            "One listed window is matched by its frame alone"
+        )
+        XCTAssertTrue(MeetingCommunicationAXProbe.callWindow.comparesAllWindows)
+        XCTAssertFalse(MeetingCommunicationAXProbe.shared.comparesAllWindows)
+    }
+
     func testPageIdentifiersAreReadOnlyOnRequestAndFallBackToTheNativeOne() {
         func identifier(_ attributes: [String: String], readsDOM: Bool) -> String? {
             MeetingCommunicationAXProbe.identifier(readsDOMIdentifiers: readsDOM) { attributes[$0] }

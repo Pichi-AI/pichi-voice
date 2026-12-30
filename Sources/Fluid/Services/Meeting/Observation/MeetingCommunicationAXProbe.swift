@@ -122,6 +122,8 @@ nonisolated enum MeetingCommunicationAXValue {
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
     typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
+    /// A single window of an app is told from the other windows of the app, not only found by its frame.
+    let comparesAllWindows: Bool
     private let queue = DispatchQueue(label: "meeting.communication.ax", qos: .utility)
     private let admissionLock = NSLock()
     private var admitted = 0
@@ -133,6 +135,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
+
+    init(comparesAllWindows: Bool = false) { self.comparesAllWindows = comparesAllWindows }
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
@@ -173,9 +177,12 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
         guard !candidates.isEmpty else { return [] }
         let began = mach_absolute_time()
-        let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
-        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
-        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: boundWindowID) else { return nil }
+        let compared = self.comparesAllWindows && !candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
+            ? boundWindowID : nil
+        let listedWindowID = compared == nil ? boundWindowID : nil
+        let options: CGWindowListOption = listedWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
+        guard let records = CGWindowListCopyWindowInfo(options, listedWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
+        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: listedWindowID) else { return nil }
         if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
@@ -213,6 +220,16 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
             }
             guard windows.count <= 16 else { return nil }
+            if let compared {
+                let shown = try windows.compactMap { window in
+                    try reader.frame(window).map { (window: window, frame: $0, title: try reader.string(window, kAXTitleAttribute as String)) }
+                }
+                switch Self.match(compared, among: shown.map { ($0.frame, $0.title) }, descriptors: descriptors) {
+                case .absent: return []
+                case .unclear: return nil
+                case let .found(index): windows = [shown[index].window]
+                }
+            }
             var results: [MeetingCommunicationObservation] = []
             var candidateDocument: String?
             for window in windows {
@@ -229,7 +246,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
                 guard let frame = try reader.frame(window),
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
-                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
+                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors),
+                      compared == nil || compared == descriptor.windowID else { continue }
                 let key = "\(pid):\(descriptor.windowID)"
                 let rediscover = Self.discoveryInterval(
                     browser: browser && (allowFocusedBrowserWindow || otherWindows),
@@ -390,6 +408,30 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                          frame: frame, title: row[kCGWindowName as String] as? String)
         }
         return descriptors.count <= 512 ? descriptors : nil
+    }
+
+    enum WindowMatch: Equatable { case absent, unclear, found(Int) }
+
+    /// Two windows of an app can have one frame. A window whose title does not tell it from the others is unclear.
+    static func match(
+        _ windowID: UInt32,
+        among windows: [(frame: CGRect, title: String?)],
+        descriptors: [MeetingMuteControlLocator.WindowDescriptor]
+    ) -> WindowMatch {
+        guard let wanted = descriptors.first(where: { $0.windowID == windowID }) else { return .absent }
+        let found = windows.indices.filter { index in
+            MeetingMuteControlLocator.matchingWindow(
+                processID: wanted.processID,
+                frame: windows[index].frame,
+                title: windows[index].title,
+                windows: descriptors
+            )?.windowID == windowID
+        }
+        guard found.count == 1 else { return .unclear }
+        // A window can move after the list is read. The title of another window then shows that the frame is out of date.
+        if let title = windows[found[0]].title, !title.isEmpty, title != wanted.title,
+           descriptors.contains(where: { $0.title == title }) { return .unclear }
+        return .found(found[0])
     }
 
     static func discoveryInterval(browser: Bool, document: String?, windowID: UInt32?) -> TimeInterval {
