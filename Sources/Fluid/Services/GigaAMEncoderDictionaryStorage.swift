@@ -101,6 +101,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
     private struct Supplement {
         let source: PronunciationDictionaryProfile
         let captures: [PronunciationEnrollmentCapture]
+        let reserve: PronunciationEnrollmentCapture?
     }
 
     /// A single persisted donor owns feedback. Never pool partial donors or count a second
@@ -127,14 +128,18 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             let legacy = source.modelKey == legacyKey
             guard legacy || ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: source.modelKey) != nil else { continue }
             var selected: [PronunciationEnrollmentCapture] = [], seen = used
+            var reserve: PronunciationEnrollmentCapture?
             for capture in read.matchingEnrollments(for: source) {
                 let ids = identities(capture)
                 guard capture.modelKey == source.modelKey, self.usableDonor(capture, legacyKey: legacyKey), seen.isDisjoint(with: ids) else { continue }
+                // Keep just the next independent Parakeet clip in reserve. It consumes
+                // no encoder work or contrast slots if the minimum set calibrates.
+                if !legacy && selected.count == needed { reserve = capture; break }
                 seen.formUnion(ids)
                 selected.append(capture)
-                if selected.count == (legacy ? 3 : needed) { break }
+                if legacy && selected.count == 3 { break }
             }
-            if selected.count >= needed { return Supplement(source: source, captures: selected) }
+            if selected.count >= needed { return Supplement(source: source, captures: selected, reserve: reserve) }
         }
         return nil
     }
@@ -161,6 +166,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         }
         var terms: [GigaAMEncoderDictionary.Term] = [], diagnostics: [GigaAMEncoderDictionary.Diagnostic] = []
         var feedback: [UUID: String] = [:], bytes = 0
+        var reserves: [UUID: PronunciationEnrollmentCapture] = [:]
         for id in complete + remaining {
             try Task.checkCancellation()
             guard let entry = entries[id], terms.count < GigaAMEncoderDictionary.maximumTerms else {
@@ -260,11 +266,39 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         !(supplement?.captures.contains(where: \.isManualReference) ?? false)
                 ))
                 feedback[id] = feedbackKey
+                reserves[id] = supplement?.reserve
             } catch is CancellationError { throw CancellationError() }
             catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
             catch { diagnostics.append(.init(.invalidReferences, id)) }
         }
-        let prepared = try GigaAMEncoderDictionary.prepare(terms: terms, modelKey: snapshot.modelKey)
+        let baseline = try GigaAMEncoderDictionary.calibrate(terms: terms, modelKey: snapshot.modelKey)
+        var extras: [UUID: GigaAMEncoderFeatures] = [:]
+        // Charge optional work only after every baseline term and its negatives.
+        for retry in baseline.retries {
+            try Task.checkCancellation()
+            let id = retry.term.entryID
+            guard let capture = reserves[id], let reencode else { continue }
+            let remaining = GigaAMEncoderDictionary.maximumReferenceBytes - bytes
+            guard remaining >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
+                diagnostics.append(.init(.capacityExceeded, id)); continue
+            }
+            do {
+                let extra = try await self.transferredReference(capture, entryID: id, read: read, snapshot: snapshot, reencode: reencode)
+                let size = extra.values.count * MemoryLayout<Float>.size
+                guard size <= remaining else {
+                    diagnostics.append(.init(.capacityExceeded, id)); continue
+                }
+                bytes += size
+                extras[id] = extra
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch PronunciationDictionaryStoreError.staleEvidence {
+                throw PronunciationDictionaryStoreError.staleEvidence
+            } catch {
+                diagnostics.append(.init(.invalidReferences, id))
+            }
+        }
+        let prepared = try GigaAMEncoderDictionary.finish(baseline, extras: extras)
         return .init(words: prepared.words, diagnostics: diagnostics + prepared.diagnostics, feedbackProfileKeys: feedback)
     }
 

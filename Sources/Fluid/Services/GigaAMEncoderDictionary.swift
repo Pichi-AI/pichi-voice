@@ -8,12 +8,13 @@ nonisolated enum GigaAMEncoderDictionary {
     static let maximumReferenceBytes = 32 * 1_024 * 1_024
     static let maximumWindowBytes = 128 * 1_024 * 1_024
     static let maximumAbsoluteFrames = 22_500
+    private static let maximumContrasts = 128
 
     struct Term: Sendable {
         let entryID: UUID
         let label: String
         let modelKey: String
-        let references: [GigaAMEncoderFeatures]
+        var references: [GigaAMEncoderFeatures]
         let observedVariants: [String]
         var negatives: [GigaAMEncoderFeatures] = []
         /// Exact misspellings from successfully prepared independent corrections.
@@ -215,19 +216,29 @@ nonisolated enum GigaAMEncoderDictionary {
     }
 
     static func prepare(terms: [Term], modelKey: String) throws -> Preparation {
+        try self.finish(self.calibrate(terms: terms, modelKey: modelKey))
+    }
+
+    struct Calibration: Sendable {
+        let words: [PreparedTerm]
+        let diagnostics: [Diagnostic]
+        var retries: [(term: Term, contrasts: [GigaAMEncoderFeatures])] = []
+    }
+
+    static func calibrate(terms: [Term], modelKey: String) throws -> Calibration {
         try Task.checkCancellation()
         guard !modelKey.isEmpty, modelKey.utf8.count <= 1_024, terms.count <= self.maximumTerms else {
-            return Preparation(words: [], diagnostics: [.init(.capacityExceeded)])
+            return Calibration(words: [], diagnostics: [.init(.capacityExceeded)])
         }
         guard Set(terms.map(\.entryID)).count == terms.count else {
-            return Preparation(words: [], diagnostics: [.init(.duplicateEntryID)])
+            return Calibration(words: [], diagnostics: [.init(.duplicateEntryID)])
         }
         var bytes = 0
         for term in terms {
             for features in term.references + term.negatives {
                 let size = features.values.count * MemoryLayout<Float>.size
                 guard size <= self.maximumReferenceBytes - bytes else {
-                    return Preparation(words: [], diagnostics: [.init(.capacityExceeded)])
+                    return Calibration(words: [], diagnostics: [.init(.capacityExceeded)])
                 }
                 bytes += size
             }
@@ -249,6 +260,7 @@ nonisolated enum GigaAMEncoderDictionary {
             valid.append(term)
         }
         var result: [PreparedTerm] = []
+        var retries: [(term: Term, contrasts: [GigaAMEncoderFeatures])] = []
         for term in valid {
             try Task.checkCancellation()
             // All enrolled contrasts are used where possible. Above the native
@@ -262,16 +274,44 @@ nonisolated enum GigaAMEncoderDictionary {
             var contrasts = others.compactMap { $0.references.first }
             contrasts += term.negatives
             contrasts += others.flatMap { Array($0.references.dropFirst()) }
-            if contrasts.count > 128 { diagnostics.append(.init(.contrastBudget, term.entryID)) }
+            if contrasts.count > self.maximumContrasts { diagnostics.append(.init(.contrastBudget, term.entryID)) }
             // Every possible three-reference cohort is bounded by the ten
             // retained references (at most 120). Each is independently subject
             // to the existing leave-one-out and training-contrast calibration.
             // The baseline manual cohort is included without special thresholds.
+            let selected = Array(contrasts.prefix(self.maximumContrasts))
+            let cohorts = try GigaAMAcousticMatcher.calibrateEncoderCohorts(references: term.references, contrastReferences: selected)
+            if cohorts.isEmpty {
+                diagnostics.append(.init(.uncalibrated, term.entryID))
+                if term.supplemented && term.references.count == 3 { retries.append((term, selected)) }
+            } else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
+        }
+        return Calibration(words: result, diagnostics: diagnostics, retries: retries)
+    }
+
+    /// Keep every baseline cohort intact. A retry sees its original ordered contrasts
+    /// (including failed competitors and vetoes) before any other word's extra sample.
+    static func finish(_ baseline: Calibration, extras: [UUID: GigaAMEncoderFeatures] = [:]) throws -> Preparation {
+        var result = baseline.words, diagnostics = baseline.diagnostics
+        for retry in baseline.retries {
+            try Task.checkCancellation()
+            var term = retry.term
+            guard let extra = extras[term.entryID] else { continue }
+            term.references.append(extra)
+            var contrasts = retry.contrasts
+            for other in baseline.retries where other.term.entryID != term.entryID {
+                if let feature = extras[other.term.entryID] { contrasts.append(feature) }
+            }
+            if contrasts.count > self.maximumContrasts && !diagnostics.contains(where: { $0.entryID == term.entryID && $0.reason == .contrastBudget }) {
+                diagnostics.append(.init(.contrastBudget, term.entryID))
+            }
             let cohorts = try GigaAMAcousticMatcher.calibrateEncoderCohorts(
-                references: term.references, contrastReferences: Array(contrasts.prefix(128))
+                references: term.references,
+                contrastReferences: Array(contrasts.prefix(self.maximumContrasts))
             )
-            if cohorts.isEmpty { diagnostics.append(.init(.uncalibrated, term.entryID)) }
-            else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
+            guard !cohorts.isEmpty else { continue }
+            diagnostics.removeAll { $0.entryID == term.entryID && $0.reason == .uncalibrated }
+            result.append(PreparedTerm(term: term, cohorts: cohorts))
         }
         // A sibling name can be absent from the acoustic shortlist. Compare
         // the calibrated vocabulary once, outside the window search.

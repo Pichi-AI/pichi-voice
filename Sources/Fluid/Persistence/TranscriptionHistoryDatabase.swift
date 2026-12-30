@@ -218,6 +218,8 @@ nonisolated final class TranscriptionHistoryDatabase {
 /// admitted recording; replacing its owner/generation or finishing it revokes further writes.
 nonisolated final class TranscriptionHistoryWriteAdmission: @unchecked Sendable {
     let entryID: UUID
+    // One random WAV suffix per admitted recording, including a retry of its retained PCM.
+    let audioFileID = UUID()
     let saveGeneration: UInt64
     let profile: PrivateProfileSnapshot
     fileprivate let writerID: UUID
