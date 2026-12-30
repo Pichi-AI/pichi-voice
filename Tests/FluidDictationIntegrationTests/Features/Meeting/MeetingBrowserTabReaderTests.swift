@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import XCTest
 
 /// Accessibility reads of the browser are replaced by a scripted sequence of outcomes.
@@ -29,6 +30,79 @@ private final class ReaderClock {
 @MainActor
 final class MeetingBrowserTabReaderTests: XCTestCase {
     private let meeting = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
+
+    func testBlockedFocusReleasesTheCallerButKeepsTheSlotUntilTheReadDrains() async throws {
+        let entered = expectation(description: "First lookup entered AX")
+        let drained = expectation(description: "Expired AX lookup actually returned")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let counts = OSAllocatedUnfairLock(initialState: [Int32: Int]())
+        let legacy = AXBrowserTabReader(
+            read: { pid in
+                let value = counts.withLock { values in
+                    values[pid, default: 0] += 1
+                    return values[pid]
+                }
+                if pid == 8, value == 1 {
+                    entered.fulfill()
+                    XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                    drained.fulfill()
+                    return .found(BrowserTabURL(host: "expired.example", path: "/"))
+                }
+                return .found(BrowserTabURL(host: "current.example", path: "/"))
+            },
+            log: { _ in },
+            independentProcesses: true
+        )
+        let reader = MeetingModuleBrowserTabReader(legacy: legacy, budget: .milliseconds(200))
+        func read(_ pid: Int32) async -> BrowserTabURL? {
+            await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: pid)
+        }
+        let first = Task { await read(8) }
+        await fulfillment(of: [entered], timeout: 2)
+        let expired = await first.value
+        XCTAssertNil(expired)
+        XCTAssertFalse(legacy.focusUnavailable(bundleIdentifier: "com.google.Chrome", processID: 8))
+        for _ in 0..<30 {
+            let duplicate = await read(8)
+            XCTAssertNil(duplicate)
+        }
+        let other = await read(9)
+        XCTAssertEqual(other?.host, "current.example")
+        XCTAssertEqual(counts.withLock { $0 }, [8: 1, 9: 1])
+        release.signal()
+        await fulfillment(of: [drained], timeout: 2)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        var fresh = await read(8)
+        while fresh == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+            fresh = await read(8)
+        }
+        XCTAssertEqual(fresh?.host, "current.example")
+        XCTAssertEqual(counts.withLock { $0[8] }, 2)
+    }
+
+    func testCancellationRetiresTheCallerWithoutAcceptingALateWindow() async {
+        let entered = expectation(description: "Focus lookup started")
+        let returned = expectation(description: "Cancelled read drained")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let legacy = AXBrowserTabReader(read: { _ in
+            entered.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 4), .success)
+            returned.fulfill()
+            return .missingFocusedWindow
+        }, log: { _ in })
+        let reader = MeetingModuleBrowserTabReader(legacy: legacy, budget: .seconds(10))
+        let pending = Task { await reader.inputOwnerTab(bundleIdentifier: "com.google.Chrome", processID: 8) }
+        await fulfillment(of: [entered], timeout: 2)
+        pending.cancel()
+        let result = await pending.value
+        XCTAssertNil(result)
+        release.signal()
+        await fulfillment(of: [returned], timeout: 2)
+        XCTAssertFalse(legacy.focusUnavailable(bundleIdentifier: "com.google.Chrome", processID: 8))
+    }
 
     func testOneFrozenChromeCannotHideAnotherProcessInTheSameBundle() async {
         let clock = ReaderClock()

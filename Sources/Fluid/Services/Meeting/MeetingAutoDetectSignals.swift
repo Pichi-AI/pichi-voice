@@ -1465,9 +1465,8 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
     }
 }
 
-/// Reads the frontmost tab/window URL via Accessibility. All AX calls run on a dedicated serial
-/// queue with a short messaging timeout so a frozen browser cannot stall detection; a 2-timeout
-/// circuit breaker pauses only the affected process. A single probe decides when to resume.
+/// Dictation keeps its serial reader. Meeting discovery limits concurrency by
+/// process and shares one deadline across the document and toolbar probes.
 @MainActor
 final class AXBrowserTabReader: BrowserTabReading {
     private static let messagingTimeoutSeconds: Float = 0.3
@@ -1484,7 +1483,7 @@ final class AXBrowserTabReader: BrowserTabReading {
     /// call page loads still gets its single probe in time to confirm that call.
     nonisolated static let circuitBreakerCooldownSeconds: TimeInterval = 15
 
-    private let queue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax", qos: .utility)
+    private let queue: DispatchQueue
     private struct Browser: Hashable {
         let bundle: String
         let pid: Int32
@@ -1510,7 +1509,17 @@ final class AXBrowserTabReader: BrowserTabReading {
     private let read: @Sendable (Int32) -> ReadOutcome
     private let log: (String) -> Void
 
-    init(now: (() -> Date)? = nil, read: (@Sendable (Int32) -> ReadOutcome)? = nil, log: ((String) -> Void)? = nil) {
+    init(
+        now: (() -> Date)? = nil,
+        read: (@Sendable (Int32) -> ReadOutcome)? = nil,
+        log: ((String) -> Void)? = nil,
+        independentProcesses: Bool = false
+    ) {
+        self.queue = DispatchQueue(
+            label: "com.fluidvoice.meeting.autodetect.ax",
+            qos: independentProcesses ? .userInitiated : .utility,
+            attributes: independentProcesses ? .concurrent : []
+        )
         self.now = now ?? { Date() }
         self.read = read ?? { Self.readFrontmostTabURL(processID: $0) }
         self.log = log ?? { DebugLogger.shared.log($0, source: "MeetingAutoDetector") }
@@ -1604,36 +1613,40 @@ final class AXBrowserTabReader: BrowserTabReading {
             return .notFound("focused-window status=\(windowStatus.rawValue)")
         }
 
-        let document = self.stringAttribute(windowElement, attribute: "AXDocument")
+        // The timeout of an app element does not cover each child of its
+        // focused window. Reuse the bounded reader for the document walk.
+        var reader = MeetingMuteControlLocator.Reader()
+        let document: String?
+        do { document = try reader.string(windowElement, "AXDocument") } catch { return .timedOut }
         let documentURL = document.flatMap(self.parse)
         if let url = documentURL, !MeetingBrowserCallEvidence.supports(url) {
             return .found(url)
         }
 
-        var timedOut = false
         var budget = Self.maxVisitedElements
-        if let found = self.findWebAreaURL(root: windowElement, depth: 0, budget: &budget, timedOut: &timedOut) {
-            return .found(found)
-        }
+        do {
+            if let found = try self.findWebAreaURL(root: windowElement, depth: 0, budget: &budget, reader: &reader) {
+                return .found(found)
+            }
+        } catch { return .timedOut }
         if let documentURL { return .found(documentURL) }
-        return timedOut ? .timedOut : .notFound("document=\(document == nil ? "nil" : "set") webarea=miss")
+        return .notFound("document=\(document == nil ? "nil" : "set") webarea=miss")
     }
 
     /// Depth-first over container roles only; each level checks its own children for a web area first.
-    private nonisolated static func findWebAreaURL(root: AXUIElement, depth: Int, budget: inout Int, timedOut: inout Bool) -> BrowserTabURL? {
+    private nonisolated static func findWebAreaURL(
+        root: AXUIElement, depth: Int, budget: inout Int, reader: inout MeetingMuteControlLocator.Reader
+    ) throws -> BrowserTabURL? {
         guard depth < self.maxDepth, budget > 0 else { return nil }
-        var childrenValue: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenValue)
-        if status == .cannotComplete { timedOut = true; return nil }
-        guard status == .success, let children = childrenValue as? [AXUIElement] else { return nil }
+        guard let children = try reader.value(root, kAXChildrenAttribute as String) as? [AXUIElement] else { return nil }
 
         var containers: [AXUIElement] = []
         for child in children.prefix(Self.maxChildrenPerLevel) {
             budget -= 1
             guard budget > 0 else { return nil }
-            let role = self.stringAttribute(child, attribute: kAXRoleAttribute as String) ?? ""
+            let role = try reader.string(child, kAXRoleAttribute as String) ?? ""
             if role == "AXWebArea" {
-                if let urlString = self.stringAttribute(child, attribute: "AXURL"), var url = self.parse(urlString) {
+                if let urlString = try reader.string(child, "AXURL"), var url = self.parse(urlString) {
                     url.callState = MeetingBrowserCallAXReader.state(webArea: child, url: url)
                     return url
                 }
@@ -1642,20 +1655,11 @@ final class AXBrowserTabReader: BrowserTabReading {
             if !Self.skippedRoles.contains(role) { containers.append(child) }
         }
         for child in containers {
-            if let found = self.findWebAreaURL(root: child, depth: depth + 1, budget: &budget, timedOut: &timedOut) {
+            if let found = try self.findWebAreaURL(root: child, depth: depth + 1, budget: &budget, reader: &reader) {
                 return found
             }
-            if timedOut || budget <= 0 { return nil }
+            if budget <= 0 { return nil }
         }
-        return nil
-    }
-
-    private nonisolated static func stringAttribute(_ element: AXUIElement, attribute: String) -> String? {
-        var value: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard status == .success else { return nil }
-        if let string = value as? String { return string }
-        if let url = value as? URL { return url.absoluteString }
         return nil
     }
 

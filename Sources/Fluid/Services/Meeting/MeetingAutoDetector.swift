@@ -670,6 +670,10 @@ final class MeetingAutoDetector {
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
         if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
+        if !bound, self.matchesRoom(signal.room, record: record) == false {
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            return true
+        }
         if bound {
             self.noteBrowserCallState(.inCall, key: signal.key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
         }
@@ -734,6 +738,13 @@ final class MeetingAutoDetector {
             // cannot block current controls or prove a browser hangup.
             if record.windowEvidenceKey?.hasPrefix("page:") == true || self.pageSignals?.evidence(for: pid) == .ambiguous {
                 if self.observePage(record, at: now) { continue }
+            }
+            // A new offer needs reliable audio. A slow read of a browser
+            // that cannot confirm yet would also block the fresh audio wakeup.
+            // Keep tracking existing calls, including a manually started one.
+            if self.inputListening, self.audioQueryUnknown, self.watchedRecording?.pid != pid,
+               self.recordingAwaitingCall == nil, !self.episodesByKey.values.contains(where: { $0.pid == pid }) {
+                continue
             }
             let lastPoll = self.lastBrowserPollAt[pid]
             guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }

@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import PichiCallObservation
 import XCTest
 
@@ -194,6 +195,55 @@ private final class DetectorHarness {
 
 @MainActor
 final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
+    private nonisolated final class HeldToolbar: MeetingCommunicationObservationReading, Sendable {
+        private let pending = OSAllocatedUnfairLock<MeetingCommunicationAXProbe.Completion?>(initialState: nil)
+        var waiting: Bool { self.pending.withLock { $0 != nil } }
+
+        func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
+                     allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
+                     completion: @escaping MeetingCommunicationAXProbe.Completion) {
+            let admitted = self.pending.withLock {
+                if $0 != nil { return false }
+                $0 = completion
+                return true
+            }
+            if !admitted {
+                XCTFail("A second request cannot queue behind the first")
+                completion(nil)
+            }
+        }
+
+        func release() {
+            let completion = self.pending.withLock { stored in
+                defer { stored = nil }
+                return stored
+            }
+            completion?([])
+        }
+
+        func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?,
+                       documentVersion: MeetingAXDocumentVersion?) -> Bool { true }
+    }
+
+    func testAnUnresponsiveToolbarCannotHoldTheSchedulerOrReturnThePreviousCall() async {
+        let h = DetectorHarness()
+        h.browserReader.result = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij", callState: .inCall)
+        let probe = HeldToolbar()
+        let limit = Task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            probe.release()
+        }
+        defer { limit.cancel(); probe.release() }
+        let reader = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: probe, budget: .milliseconds(150))
+        let result = await reader.inputOwnerTab(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertTrue(probe.waiting)
+        XCTAssertNil(result)
+        let overlap = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertNil(overlap)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        probe.release()
+    }
+
     private nonisolated struct TabProbe: MeetingCommunicationObservationReading {
         let snapshots: [CommunicationObservationSnapshot]
         var unavailable = false
@@ -641,6 +691,31 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         """.utf8)
     }
 
+    func testUnconfirmedInputDoesNotStartAnotherTabReadOrDelayFreshConfirmation() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        h.advance(3)
+        h.audioProcessActivity.waitForDrain = true
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let resume = try XCTUnwrap(h.audioProcessActivity.recovery)
+        resume()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.browserReader.readPIDs, [8, 8])
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
     func testRecoveryRechecksTheCurrentRoomAndNeverReusesOldApproval() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
@@ -984,6 +1059,15 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         await h.detector.pollTick()
         XCTAssertTrue(h.prompts.isEmpty)
         XCTAssertNil(h.detector.automaticTarget)
+        // If the next AX lookup times out, a previously mismatched page
+        // still cannot borrow this browser's audio for an offer.
+        let conflictingRoom = h.browserReader.result
+        h.browserReader.result = nil
+        h.advance(2)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertNil(h.detector.automaticTarget)
+        h.browserReader.result = conflictingRoom
         source.receive(8, data: room.event(2, "unknown", phase: "unknown"))
         await h.detector.pollTick()
         let offered = try XCTUnwrap(h.prompts.first)

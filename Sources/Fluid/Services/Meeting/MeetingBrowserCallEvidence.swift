@@ -51,6 +51,9 @@ nonisolated enum MeetingBrowserCallAXReader {
             guard ContinuousClock.now < deadline else { return .unknown }
             let (element, depth) = pending[index]
             index += 1
+            // A timeout on the application is not inherited by these
+            // descendants. Keep a stalled control inside the scan budget.
+            _ = AXUIElementSetMessagingTimeout(element, 0.025)
             guard let role = self.string(element, attribute: kAXRoleAttribute as String) else { return .unknown }
             if role == "AXHeading" || role == "AXButton" {
                 let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
