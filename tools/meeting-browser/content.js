@@ -227,7 +227,10 @@
     // conflicting controls and ownership of the local toolbar on every transition.
     const unrelated = 'aside,[role=row],[role=listitem],[role=log],.oZRSLe';
     const micGroup = '[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]';
-    function candidate(target) {
+    function candidate(target, added = false) {
+        if (provider === 'microsoft-teams' || provider === 'zoom') {
+            return PichiMeetingSensors.isToolbarMicrophone(target, provider, added);
+        }
         if (!target?.matches?.('button,[role=button],[role=switch]') || target.closest(unrelated)) return false;
         if (provider === 'yandex-telemost') {
             return target.getRootNode() === (stage || document) && !!target.closest(micGroup);
@@ -240,6 +243,11 @@
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
     }
     function microphoneChange({ type, attributeName, target, addedNodes }) {
+        if ((provider === 'microsoft-teams' || provider === 'zoom') &&
+            (type === 'characterData' || type === 'childList')) {
+            // A direct text label can be replaced without changing aria-label.
+            if (candidate(type === 'characterData' ? target?.parentElement : target)) return true;
+        }
         if (type === 'attributes') {
             return ['aria-label', 'title', 'data-is-muted'].includes(attributeName) && candidate(target);
         }
@@ -255,7 +263,7 @@
             const node = addedNodes[i];
             if (provider === 'kontur-talk' && (node?.matches?.('conference-toolbar,.toolbar-buttons,conference-device-button') ||
                 node?.querySelector?.('conference-toolbar'))) return true;
-            if (candidate(node) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
+            if (candidate(node, true) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
                 node.getRootNode() === (stage || document))) return true;
         }
         return false;
@@ -266,7 +274,7 @@
             refresh();
             return;
         }
-        if ((provider === 'google-meet' || provider === 'yandex-telemost' || provider === 'kontur-talk') && changes.some(microphoneChange)) {
+        if (provider && changes.some(microphoneChange)) {
             refresh();
             return;
         }

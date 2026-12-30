@@ -297,7 +297,27 @@
         }
     }
 
-    const api = Object.freeze({ inspect });
+    // A scheduling hint only. The actual reading must still validate the
+    // current toolbar, visibility, competitors and the local leave button.
+    function isToolbarMicrophone(node, provider, added = false) {
+        if ((provider !== 'microsoft-teams' && provider !== 'zoom') || !node?.closest?.(toolbar)) return false;
+        const profile = providers[provider];
+        // A local toolbar can replace a wrapper and its button together.
+        // Never walk a full meeting subtree or read a wrapper's text.
+        const nodes = [node];
+        for (const item of nodes) {
+            if (item.matches?.('button,[role=button],[role=switch]') &&
+                !item.closest(excluded) && !item.closest('aside') &&
+                captions(item).some(value => profile.muted.has(value) || profile.unmuted.has(value))) return true;
+            if (!added || nodes.length >= 24) continue;
+            for (let child = item.firstElementChild; child && nodes.length < 24; child = child.nextElementSibling) {
+                nodes.push(child);
+            }
+        }
+        return false;
+    }
+
+    const api = Object.freeze({ inspect, isToolbarMicrophone });
     globalThis.PichiMeetingSensors = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
