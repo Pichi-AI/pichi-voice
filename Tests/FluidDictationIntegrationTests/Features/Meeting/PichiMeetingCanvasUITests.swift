@@ -585,6 +585,126 @@ final class PichiMeetingCanvasUITests: XCTestCase {
 
     /// Saving, transcription and the result replace each other while a person types the meeting's name. The field
     /// stays open with its text and its cursor, also when a page locks the title for a moment.
+    func testMeetingTitleOwnsItsEditorAndEscapeDoesNotReopenADiscardedDraft() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("Call", state: .processing)
+        let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "Call", in: host, replacingWith: "План 🎙️")
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertFalse(editor.isFieldEditor, "A page change must not tear down the shared window editor")
+        XCTAssertTrue(DictationTextTarget.accepts(editor))
+        await host.settle(timeout: 0.2)
+        page.state = .processing(session: session, stage: .transcribing)
+        try await self.typeOn(" №2", after: "План 🎙️", in: host)
+        let resumed = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertEqual(resumed.string, "План 🎙️ №2")
+        XCTAssertFalse(resumed.isFieldEditor)
+        XCTAssertTrue(DictationTextTarget.accepts(resumed))
+        host.press(53, "\u{1b}")
+        let closed = await host.settle(timeout: 1) { host.textView(showing: "План 🎙️ №2", editable: true) == nil }
+        XCTAssertTrue(closed)
+        page.canRename = false
+        await host.settle(timeout: 0.15)
+        page.canRename = true
+        await host.settle(timeout: 0.2)
+        XCTAssertNil(host.textView(showing: "План 🎙️ №2", editable: true))
+        XCTAssertTrue(page.renamed.isEmpty)
+    }
+
+    func testMeetingTitleSelectsTheOriginalNameAndTabDoesNotBecomeText() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let name = "Встреча команды"
+        let session = PichiMeetingUIFixtures.session(name, state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800), dark: true)
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: name, in: host)
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        let selected = await host.settle(timeout: 1) { editor.selectedRange() == NSRange(location: 0, length: (name as NSString).length) }
+        XCTAssertTrue(selected)
+        editor.insertText("Встреча\r\n№2", replacementRange: editor.selectedRange())
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "Встреча №2")
+        host.press(48, "\t")
+        let closed = await host.settle(timeout: 1) { host.window.firstResponder !== editor }
+        XCTAssertTrue(closed)
+        XCTAssertFalse(editor.string.contains("\t"))
+        XCTAssertTrue(page.renamed.isEmpty)
+    }
+
+    func testMeetingTitlePasteInTheMiddleKeepsCaretUndoAndRedo() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("АБ и команда", state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "АБ и команда", in: host)
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.insertText("X\r\nY", replacementRange: editor.selectedRange())
+        editor.breakUndoCoalescing()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АX YБ и команда")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 4, length: 0))
+        let history = try XCTUnwrap(editor.undoManager)
+        XCTAssertTrue(history.canUndo)
+        history.undo()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АБ и команда")
+        XCTAssertTrue(history.canRedo)
+        history.redo()
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(editor.string, "АX YБ и команда")
+        host.pressReturn()
+        await host.settle(timeout: 1) { !page.renamed.isEmpty }
+        XCTAssertEqual(page.renamed, ["АБ и команда: АX YБ и команда"])
+    }
+
+    func testMeetingTitleReopensOnlyInItsOwnWindowWhileAnotherIsEdited() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let session = PichiMeetingUIFixtures.session("Договор", state: .processing)
+        let page = TitlePage(.processing(session: session, stage: .transcribing))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        try await self.openTitleField(showing: "Договор", in: host, replacingWith: "Черновик")
+        await host.settle(timeout: 0.2)
+        page.canRename = false
+        await host.settle(timeout: 0.25)
+
+        let second = PichiMeetingUIFixtures.session("Другое", state: .processing)
+        let other = TitlePage(.processing(session: second, stage: .transcribing))
+        let next = PichiMeetingUIHost(TitlePageCanvas(page: other, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { next.close() }
+        await next.settle()
+        try await self.openTitleField(showing: "Другое", in: next, replacingWith: "Ещё одно")
+        let untouched = try XCTUnwrap(next.window.firstResponder as? NSTextView)
+        let selection = NSRange(location: 1, length: 3)
+        untouched.setSelectedRange(selection)
+        page.canRename = true
+        await host.settle(timeout: 0.4)
+        let resumed = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertEqual(resumed.string, "Черновик")
+        XCTAssertTrue(next.window.firstResponder === untouched)
+        XCTAssertEqual(untouched.string, "Ещё одно")
+        XCTAssertEqual(untouched.selectedRange(), selection)
+        XCTAssertTrue(page.renamed.isEmpty)
+        XCTAssertTrue(other.renamed.isEmpty)
+    }
+
     func testATitleBeingTypedSurvivesTheEndOfTheTranscription() async throws {
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
