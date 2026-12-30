@@ -18,6 +18,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
     private var panel: DictionaryCorrectionOverlayController!
     private var service: HistoryDictionaryAudioLearningService!
     private var now = Date()
+    private var advanceOnClockRead: TimeInterval = 0
     private var restoreRecognizer: (() -> Void)?
 
     override func setUp() async throws {
@@ -61,7 +62,10 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         self.worker = Worker(store: self.store,
             settings: self.settings,
             textRejections: self.rejections,
-            ownershipNow: { [unowned self] in self.now },
+            ownershipNow: { [unowned self] in
+                defer { self.now.addTimeInterval(self.advanceOnClockRead) }
+                return self.now
+            },
             extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
             canProcessHistory: { true })
         self.panel = DictionaryCorrectionOverlayController(audioLearning: self.worker, presentsPanel: false)
@@ -414,6 +418,66 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertTrue(clips.isEmpty)
         XCTAssertEqual(self.worker.dictionaryEntries, [word.entry])
         XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+    }
+
+    func testExpiredSaveInAnOpenNoticeDoesNotClaimUndoOrChangeRepeatedText() async throws {
+        await Worker.prepareSpellingLookup()
+        let receipt = try self.field("пиччи", "Pichi")
+        var callbacks = 0
+        self.panel.showSavedCorrection(receipt) { finish in
+            callbacks += 1
+            finish(true)
+        }
+        self.panel.setRepeated(receiptID: receipt.id)
+        self.panel.setArchiveWarning("Fixture warning", receiptID: receipt.id)
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        self.now.addTimeInterval(600)
+        row.undoSavedCorrection()
+        let limit = ContinuousClock.now.advanced(by: .seconds(3))
+        while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertFalse(row.isUndoingSavedCorrection)
+        XCTAssertFalse(row.canUndo)
+        XCTAssertFalse(row.didUndoSavedCorrection)
+        XCTAssertFalse(row.isSaveUndone)
+        XCTAssertFalse(row.hasError, "Keep the Done button available.")
+        XCTAssertEqual(row.ownOutcome, "Undo expired. Open the dictionary to edit this word.")
+        row.undoSavedCorrection()
+        XCTAssertEqual(callbacks, 0)
+        XCTAssertEqual(self.worker.dictionaryEntries, [receipt.entry])
+        XCTAssertEqual(self.replay("пиччи"), "Pichi")
+    }
+
+    func testExpiredReceiptCannotDeleteAudioAfterAnotherSavePrunesWordReceipts() async throws {
+        await Worker.prepareSpellingLookup()
+        let original = try self.confirmSpelling(self.add("Open Zarbina"))
+        let word = try XCTUnwrap(original.word)
+        let receipt = try await self.saveAudio(original.edit)
+        let before = try await self.samples()
+        XCTAssertEqual(before.compactMap(\.originalAudioID), [receipt.id])
+        self.now.addTimeInterval(601)
+        let next = try self.field("пиччи", "Pichi")
+        let removed = try await self.worker.undoSavedCorrection(receipt)
+        XCTAssertFalse(removed)
+        let after = try await self.samples()
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(self.worker.dictionaryEntries, [word.entry, next.entry])
+    }
+
+    func testEarlierAndLaterApprovalsUseOneInstantWhenUndoCrossesExpiry() async throws {
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "Ownrship", correctedText: "OwnershipRenewalE2E")
+        func confirm() throws -> Worker.SavedCorrection {
+            try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(candidate: candidate, evidenceID: UUID(), isValid: { true }))
+        }
+        let first = try confirm()
+        self.now.addTimeInterval(1)
+        _ = try confirm()
+        self.now.addTimeInterval(598)
+        let latest = try confirm()
+        let retired = try await self.worker.undoSavedCorrection(latest)
+        XCTAssertTrue(retired)
+        self.advanceOnClockRead = 2
+        _ = try await self.worker.undoSavedCorrection(first)
+        XCTAssertEqual(self.worker.dictionaryEntries, [first.entry])
     }
 
     func testExpiredApprovalCannotDeleteAWordAfterNewerConfirmationIsUndone() async throws {
