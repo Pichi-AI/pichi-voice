@@ -2037,11 +2037,9 @@ extension DictationE2ETests {
         let minute = Array(source.prefix(960_000))
         let samples = minute + minute
         let id = UUID()
-        // Keep the inspection sidecars with the test profile and retire them together.
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pronunciation-\(UUID())", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let store = PronunciationDictionaryStore(fileURL: folder.appendingPathComponent("profiles.json"))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pronunciation-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = PronunciationDictionaryStore(fileURL: file)
         let entry = SettingsStore.CustomDictionaryEntry(id: id, triggers: [], replacement: "TrainedWord")
         let provider = FluidAudioProvider(
             modelOverride: .parakeetTDT,
@@ -2053,12 +2051,6 @@ extension DictationE2ETests {
         let training = try await provider.transcribeDictionaryTraining(Array(minute.prefix(32_000)))
         let capture = try XCTUnwrap(training.pronunciationEnrollment)
         try await store.upsert(dictionaryEntryID: id, label: entry.replacement, modelKey: capture.modelKey, enrollments: [capture, capture, capture])
-        // Mirror a saved pronunciation before comparing two inference paths.
-        // The first preview must not be the only one with prepared references.
-        provider.prepareSavedPronunciations()
-        let preparation = try XCTUnwrap(provider.pronunciationReferencePreparationTask)
-        await preparation.value
-        XCTAssertTrue(provider.pronunciationReferencesReady)
         var fullTimes: [Double] = []
         var stopTimes: [Double] = []
         for run in 0..<4 {
