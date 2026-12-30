@@ -1469,13 +1469,13 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 /// process and shares one deadline across the document and toolbar probes.
 @MainActor
 final class AXBrowserTabReader: BrowserTabReading {
-    private static let messagingTimeoutSeconds: Float = 0.3
+    private nonisolated static let messagingTimeoutSeconds: Float = 0.3
     /// Safari nests its web area about six levels below the window (split group, tab group,
     /// groups, scroll area); Chrome and Edge sit shallower. Chrome-side subtrees are skipped by role.
-    private static let maxDepth = 9
-    private static let maxChildrenPerLevel = 24
+    private nonisolated static let maxDepth = 9
+    private nonisolated static let maxChildrenPerLevel = 24
     /// Upper bound on elements visited per read; keeps a sprawling window from stalling the poll loop.
-    private static let maxVisitedElements = 300
+    private nonisolated static let maxVisitedElements = 300
     private nonisolated static let skippedRoles: Set<String> = ["AXToolbar", "AXMenuBar", "AXMenu", "AXPopUpButton", "AXButton", "AXTextField", "AXStaticText", "AXImage"]
     private nonisolated static let circuitBreakerThreshold = 2
 

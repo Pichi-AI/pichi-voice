@@ -696,6 +696,7 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         let events = prepare(h)
         defer { h.detector.stop() }
         h.audioProcessActivity.reading = snapshot(chrome)
+        events.changed?()
         await h.detector.pollTick()
         XCTAssertTrue(h.prompts.isEmpty)
         XCTAssertEqual(h.browserReader.readPIDs, [8])

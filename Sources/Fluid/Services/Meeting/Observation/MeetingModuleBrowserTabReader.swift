@@ -50,7 +50,9 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
     }
 
     private func boundedRead(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {
-        guard !Task.isCancelled, processID > 1 else { return nil }
+        // The live AX adapter validates PIDs. Injected readers also support
+        // URL-only metadata without a running browser.
+        guard !Task.isCancelled else { return nil }
         let previous = self.inFlight[processID]
         // A user can press Record while a normal poll is running. Allow one
         // follow-up inside its own budget. The poll cannot approve that click.
