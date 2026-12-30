@@ -35,6 +35,8 @@ final class DictionaryAudioLearningService {
         var protectedSpelling = false
         /// History prepares the acoustic model after queuing the approved fragment.
         var historyRequestID: UUID? = nil
+        /// Only a fresh edit of an existing term can own a sample without owning a spelling.
+        private(set) var acousticEdit: HistoryEdit? = nil
         /// A later save of the same speech can reuse both the ID and the word. Copies of one receipt share this.
         private(set) var ownership = Ownership()
 
@@ -52,6 +54,7 @@ final class DictionaryAudioLearningService {
         let admission: UInt64
         let entry: SettingsStore.CustomDictionaryEntry
         let evidenceID: UUID
+        let acousticEdit: HistoryEdit?
         let prepare: @MainActor () async throws -> DictionaryLearningAudioEvidence?
         let isValid: @MainActor () -> Bool
         let isCurrentBeforePreparation: @MainActor () -> Bool
@@ -265,14 +268,16 @@ final class DictionaryAudioLearningService {
             let parent = self.confirmations.first {
                 $0.value[id] != nil && self.wordOnlyCorrections[$0.key]?.entry.id == request.entry.id
             }
+            let edit = parent == nil ? request.acousticEdit : nil
             receipt = SavedCorrection(
                 id: id,
                 entry: request.entry,
                 heardText: heardText,
                 correctedText: request.entry.replacement,
                 profile: self.profile,
-                createdEntry: self.createdEntries[request.entry.id]?.entry == request.entry,
+                createdEntry: edit == nil && self.createdEntries[request.entry.id]?.entry == request.entry,
                 historyRequestID: request.explicitHistory ? request.evidenceID : nil,
+                acousticEdit: edit,
                 ownership: parent?.value[id]?.ownership ?? Ownership()
             )
         }
@@ -326,12 +331,13 @@ final class DictionaryAudioLearningService {
         return try await self.retractHistoryApproval(previous)
     }
 
-    private func historySave(_ edit: HistoryEdit, exactApproval: Bool = true) -> WordSave? {
-        func matches(_ history: HistoryEdit?) -> Bool {
-            history?.sameOccurrence(as: edit) == true && (!exactApproval || history?.approvalID == edit.approvalID)
+    private func historySave(_ edit: HistoryEdit, exactApproval: Bool = true) -> (receipt: SavedCorrection, history: HistoryEdit)? {
+        func matches(_ history: HistoryEdit) -> Bool {
+            history.sameOccurrence(as: edit) && (!exactApproval || history.approvalID == edit.approvalID)
         }
-        for (id, save) in self.wordOnlyCorrections where self.ownershipNow().timeIntervalSince(save.savedAt) < 600 {
-            if matches(save.history) { return save }
+        let now = self.ownershipNow()
+        for (id, save) in self.wordOnlyCorrections where now.timeIntervalSince(save.savedAt) < 600 {
+            if let history = save.history, matches(history) { return (save.receipt, history) }
             guard let (sample, confirmation) = self.confirmations[id]?.first(where: { matches($0.value.edit) }) else { continue }
             // The repeated approval owns its own audio and pending request only.
             // It cannot undo the first approval's trigger or remove its word.
@@ -344,7 +350,15 @@ final class DictionaryAudioLearningService {
                 audioWasSaved: false,
                 historyRequestID: confirmation.edit.requestID,
                 ownership: confirmation.ownership)
-            return WordSave(receipt: receipt, expected: save.expected, savedAt: save.savedAt, history: confirmation.edit)
+            return (receipt, confirmation.edit)
+        }
+        // A decoder spelling is never the basis for a revised text rule. Only the
+        // explicit retraction of this exact approval can use its acoustic receipt.
+        guard exactApproval else { return nil }
+        for (receipt, savedAt) in self.recentCorrections.values where now.timeIntervalSince(savedAt) < 600 {
+            if let history = receipt.acousticEdit, matches(history), receipt.isCurrent, !receipt.ownership.ended {
+                return (receipt, history)
+            }
         }
         return nil
     }
@@ -702,6 +716,7 @@ final class DictionaryAudioLearningService {
     @discardableResult
     func enqueue(
         entry: SettingsStore.CustomDictionaryEntry, evidenceID: UUID, explicitHistory: Bool = true,
+        acousticEdit: HistoryEdit? = nil,
         retainedEvidenceBytes: Int = 0,
         isValid: @escaping @MainActor () -> Bool,
         isCurrentBeforePreparation: (@MainActor () -> Bool)? = nil,
@@ -742,6 +757,7 @@ final class DictionaryAudioLearningService {
             admission: self.admission,
             entry: entry,
             evidenceID: evidenceID,
+            acousticEdit: explicitHistory && acousticEdit?.requestID == evidenceID ? acousticEdit : nil,
             prepare: prepare,
             isValid: isValid,
             isCurrentBeforePreparation: isCurrentBeforePreparation ?? current,
@@ -876,12 +892,12 @@ final class DictionaryAudioLearningService {
                         self.createdEntries.removeValue(forKey: oldest)
                     }
                     let receipt = self.claimSample(sampleID, request: request, heardText: evidence.observedText, replacing: previous)
-                    self.recentCorrections = self.recentCorrections.filter { Date().timeIntervalSince($0.value.savedAt) < 600 }
+                    self.recentCorrections = self.recentCorrections.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
                     if self.recentCorrections.count >= 128,
                        let oldest = self.recentCorrections.min(by: { $0.value.savedAt < $1.value.savedAt })?.key {
                         self.recentCorrections.removeValue(forKey: oldest)
                     }
-                    self.recentCorrections[occurrence] = (receipt, Date())
+                    self.recentCorrections[occurrence] = (receipt, ownershipDate)
                     if let previous { await self.finishReplacement(of: previous, sampleWasReplaced: replaced) }
                     persisted = receipt
                     warmModelKey = evidence.modelKey
