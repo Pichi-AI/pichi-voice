@@ -318,7 +318,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 var video: MeetingWindowMovie.Status?
                 if session.audioStorageMode == .retainedFiles, session.requiresEncryptedPersistence != true,
                    session.retention.audioDeletedAt == nil, !session.isLocalContentConcealed {
-                    video = await MeetingWindowMovie.attach(in: session, directory: directory, to: sound.composition, stretches: sound.stretches)
+                    video = await MeetingWindowMovie.attach(in: directory, to: sound.composition, stretches: sound.stretches)
                 }
                 #endif
                 try Task.checkCancellation()

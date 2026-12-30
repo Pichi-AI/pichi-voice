@@ -987,91 +987,6 @@
         }
       }
     },
-    "Delete video": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete video"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить видео"
-          }
-        }
-      }
-    },
-    "Delete video?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete video?"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить видео?"
-          }
-        }
-      }
-    },
-    "The video will be permanently deleted from this Mac. The audio and transcript stay.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The video will be permanently deleted from this Mac. The audio and transcript stay."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Видео будет безвозвратно удалено с этого Mac. Звук и расшифровка останутся."
-          }
-        }
-      }
-    },
-    "Could not delete the video.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not delete the video."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось удалить видео."
-          }
-        }
-      }
-    },
-    "The meeting is being played, downloaded or shared. Close the player or wait, then try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The meeting is being played, downloaded or shared. Close the player or wait, then try again."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Встречу сейчас проигрывают, скачивают или отправляют. Закройте плеер или подождите и попробуйте ещё раз."
-          }
-        }
-      }
-    },
     "Some audio may be missing. The original tracks are still available.": {
       "extractionState": "manual",
       "localizations": {
@@ -10632,51 +10547,15 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "variations": {
-            "device": {
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
-                }
-              },
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "This may permanently delete audio and call videos from earlier recordings right away. Transcripts will be kept."
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "This may permanently delete audio from earlier recordings right away. Transcripts will be kept."
           }
         },
         "ru": {
-          "variations": {
-            "device": {
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
-                }
-              },
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио и видео звонков из прошлых записей без возможности восстановления. Текст сохранится."
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение может сразу удалить аудио прошлых записей без возможности восстановления. Текст сохранится."
           }
         }
       }
@@ -10685,51 +10564,15 @@
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "variations": {
-            "device": {
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
-                }
-              },
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Audio and call videos older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept."
           }
         },
         "ru": {
-          "variations": {
-            "device": {
-              "ipad": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
-                }
-              },
-              "iphone": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Приложение может сразу удалить аудио и видео звонков старше этого срока, даже если расшифровка неполная. Восстановить их будет нельзя. Текст сохранится."
-                }
-              }
-            }
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение может сразу удалить аудио старше этого срока, даже если расшифровка неполная. Восстановить аудио будет нельзя. Текст сохранится."
           }
         }
       }
@@ -33630,13 +33473,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Includes past meetings and their call videos. Transcripts and videos whose source you chose are kept separately."
+            "value": "Includes past meetings. Video and transcripts are kept separately."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Включая прошедшие встречи и видео звонков. Расшифровки и видео с выбранным вами источником хранятся отдельно."
+            "value": "Включая прошедшие встречи. Видео и расшифровки хранятся отдельно."
           }
         }
       }
@@ -56575,13 +56418,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The transcript stays. The audio files and the call video, if there is one, are deleted from this Mac."
+            "value": "The transcript stays; the audio files are deleted from this Mac."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расшифровка останется. Аудиофайлы и видео звонка, если оно есть, будут удалены с этого Mac."
+            "value": "Расшифровка останется, а аудиофайлы будут удалены с этого Mac."
           }
         }
       }

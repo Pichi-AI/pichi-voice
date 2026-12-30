@@ -44,7 +44,7 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
     }
 
     static func exists(in directory: URL) async -> Bool {
-        MeetingVideoPlaybackSource.exists(in: directory)
+        self.read(in: directory) != nil && self.isRegular(self.url(in: directory))
     }
 
     func save(in directory: URL) throws {
@@ -53,17 +53,13 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
 
     /// Only consumed from a completed meeting. An open marker after a crash allows
     /// playback of the readable fragments, without finalizing or editing a live file.
-    static func attach(in session: MeetingSession, directory: URL, to composition: AVMutableComposition,
+    static func attach(in directory: URL, to composition: AVMutableComposition,
                        stretches: [MeetingSegmentPlaybackPlan.Stretch]) async -> Status? {
-        guard !Task.isCancelled else { return nil }
-        let record: MeetingVideoPlaybackSource
-        switch await MeetingVideoPlaybackSource.find(in: session, directory: directory) {
-        case .absent: return nil
-        case .damaged: return .unavailable
-        case let .video(source): record = source
-        }
+        guard !Task.isCancelled, let record = self.read(in: directory) else { return nil }
+        let url = self.url(in: directory)
+        guard self.isRegular(url) else { return .unavailable }
+        let asset = AVURLAsset(url: url)
         do {
-            let asset = try await record.pictures()
             let tracks = try await asset.load(.tracks)
             guard tracks.count == 1, let source = tracks.first, source.mediaType == .video,
                   try await source.load(.isPlayable) else { return .unavailable }
@@ -89,7 +85,7 @@ nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
                 previous = at + duration
             }
             keep = previous > .zero
-            return keep ? record.status : nil
+            return keep ? (record.status == .recording ? .interrupted : record.status) : nil
         } catch {
             return .unavailable
         }

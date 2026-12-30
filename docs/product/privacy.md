@@ -100,13 +100,3 @@ The video is stored on this Mac in the folder of the recording and is not encryp
 The receiving app or service controls retention, indexing and synchronization of exported files. Deleting a local recording does not delete copies you exported or uploaded elsewhere.
 
 Review diagnostics and screenshots before sharing. Use synthetic examples in public issues. Never post private voice profiles, recordings, API keys or verification codes. Record and share only conversations you are authorized to process, with any required participant notice.
-
-## Watching, downloading and deleting a meeting's video on Mac
-
-A meeting on this Mac can have a video of the call without sound, stored next to its audio. **Play recording with video** shows it together with the sound of the meeting. Playing it sends nothing, and saving a meeting to Pichi does not include this video.
-
-**Download video** saves one file with the picture and the sound of the meeting in the folder you choose. The video in the meeting stays. The downloaded copy is yours to manage: it remains where you saved it after you delete the video, the audio or the whole meeting in Pichi Voice.
-
-**Delete video** asks for confirmation and then removes only this video. The audio and the transcript stay. Close the player first: the video cannot be deleted while the meeting is being played or downloaded, or while a copy with sound is being prepared for sharing. Deleting the audio also deletes this video, whether you do it yourself or the audio retention period ends. Deleting the meeting removes it too.
-
-This section does not cover a video whose source you chose yourself, such as a screen or a window. That one stays when the audio is deleted.
