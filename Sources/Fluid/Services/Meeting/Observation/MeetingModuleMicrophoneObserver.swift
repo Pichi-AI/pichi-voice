@@ -43,6 +43,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     /// A self-restored page still owes the next closing edge even if its controls disappear.
     /// Unlike a binding this gives the page no permission to open the microphone.
     private var restoredWithoutWindow = false
+    /// A disagreeing window may close the gate, but cannot claim a different call.
+    /// Until a page and a window agree, selecting a tab alone is insufficient.
+    private var disputedWindowMute = false
     private var pageEnded: Bool { (self.boundPage ?? self.unverifiedMute)?.signal.phase == .ended }
     private var pageMuted = false
     private var pageConfirmedByWindow = false
@@ -189,15 +192,11 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             if selectedChrome, confirmation == nil, !competing {
                 self.followedPage = sample
             }
-            let verified = confirmation.map {
-                $0.evidence.callState == .inCall && $0.acquiredAtHostTime >= sample.sampledAt &&
-                    (($0.evidence.microphoneState == .muted && signal.mute == .muted) ||
-                     ($0.evidence.microphoneState == .unmuted && signal.mute == .unmuted))
-            } ?? false
+            let verified = confirmation.map { Self.agrees($0, with: sample) } ?? false
             // A selection identifies the page, but cannot override an independent
             // mute in a window that has never agreed with that page.
             let windowVeto = self.moduleID != nil && self.transition.state == .muted && self.ownMuteSince == nil
-            let userPicked = selectedChrome && sample.pinned && self.reopened == nil && !windowVeto
+            let userPicked = selectedChrome && sample.pinned && self.reopened == nil && !windowVeto && !self.disputedWindowMute
             // A mute can still close the gate, but an old sample cannot bind to
             // a different tab that opened the same room while AX was reading.
             let current = sample.activity == nil || sample.currentPairRevision != nil
@@ -215,6 +214,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.pendingPage = nil
             self.unverifiedMute = nil
             self.restoredWithoutWindow = false
+            self.disputedWindowMute = false
             self.followedPage = sample
             if self.moduleID == nil { self.onStatus(.bound) }
         }
@@ -361,6 +361,26 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
         }
     }
 
+    private static func agrees(_ observation: MeetingCommunicationObservation, with page: MeetingBrowserMuteSample) -> Bool {
+        observation.evidence.callState == .inCall && observation.acquiredAtHostTime >= page.sampledAt &&
+            ((observation.evidence.microphoneState == .muted && page.signal.mute == .muted) ||
+             (observation.evidence.microphoneState == .unmuted && page.signal.mute == .unmuted))
+    }
+
+    /// Run before storing the AX document. A late answer for another tab must
+    /// not become permanent just because that tab left while AX was reading.
+    private func canBindWindow(_ observation: MeetingCommunicationObservation, application: MeetingApplicationIdentity) -> Bool {
+        guard self.restoredWithoutWindow, let followed = self.followedPage, self.unverifiedMute == nil else { return true }
+        if let pendingPage {
+            if pendingPage.samePage(as: followed), !self.disputedWindowMute { return true }
+            return Self.agrees(observation, with: pendingPage)
+                && MeetingMicrophoneMuteMonitor.elapsed(since: pendingPage.sampledAt, until: self.hostTime()) < MeetingBrowserSignals.lifetime
+        }
+        guard !self.pageMuted, !self.disputedWindowMute else { return false }
+        return followed.matches(application, moduleID: observation.evidence.moduleID, document: observation.snapshot.documentURL)
+            || followed.activity?.isQuiet(at: observation.acquiredAtHostTime) == true
+    }
+
     private func consume(_ allPositive: [MeetingCommunicationObservation]) {
         let connected = allPositive.filter { $0.evidence.callState == .inCall || $0.evidence.callState == .onHold }
         // Until an all-audio source is bound, ringing in another application is unrelated.
@@ -393,6 +413,16 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 else { return }
             } else if self.reopened != nil {
                 return // Without a page nothing says that this window shows the same call.
+            }
+            guard self.canBindWindow(observation, application: bound) else {
+                if observation.evidence.microphoneState == .muted || observation.evidence.callState == .onHold {
+                    self.disputedWindowMute = true
+                    self.reportMuteIfShown(observation.evidence)
+                    if self.transition.observe(.muted, at: observation.acquiredAtHostTime) {
+                        self.publish(.muted, at: observation.acquiredAtHostTime)
+                    }
+                }
+                return
             }
             self.application = bound
             self.moduleID = observation.evidence.moduleID

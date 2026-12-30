@@ -139,8 +139,13 @@ final nonisolated class BindingProbe: MeetingCommunicationObservationReading, @u
         if self.requiresFocusedWindow && !allowFocusedBrowserWindow { completion([]) }
         else if pid == self.unavailablePID { completion(nil) }
         else if let (label, frameID) = value {
-            let snapshot = CommunicationObservationSnapshot(bundleIdentifier: self.bundle, processID: pid, windowID: 7, documentURL: url,
-                controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])])
+            let snapshot = CommunicationObservationSnapshot(
+                bundleIdentifier: self.bundle,
+                processID: pid,
+                windowID: 7,
+                documentURL: url,
+                controls: [.init(role: "AXButton", labels: [self.leave]), .init(role: "AXButton", labels: [label])]
+            )
             if let evidence = modules.resolve(snapshot) {
                 // Stand-in AX identities distinguish two documents with exactly the same URL.
                 let frame = AXUIElementCreateApplication(pid_t(frameID))
