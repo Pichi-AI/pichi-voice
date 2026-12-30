@@ -163,6 +163,62 @@ final class DictationHistoryAdmissionPichiTests: XCTestCase {
         XCTAssertEqual(history.admittedRecordingWriteCount, 0, "Finishing releases the admission")
     }
 
+    func testRetrySavesTheOriginalDictationBeforeItCanReprocess() async throws {
+        let owner = try self.profile("repeat")
+        PrivateProfileStorage.select(owner)
+        let folder = self.root.appendingPathComponent("blocked")
+        try Data("blocked".utf8).write(to: folder)
+        let writer = TranscriptionHistoryWriter(defaults: try self.defaults(), url: folder.appendingPathComponent("history.sqlite3"), profile: owner)
+        let history = TranscriptionHistoryStore(writer: writer, profile: owner, audioStore: .init(rootDirectory: self.root, profile: owner))
+        let output = try PrivateDictationCaptureOutput(id: UUID(), savesHistory: true, savesAudio: false, transcriptionModel: "synthetic", history: history)
+        let entryID = try XCTUnwrap(output.admission?.entryID)
+        output.preserveLocalResult(text: "original words", audio: nil)
+        await output.finish()
+        XCTAssertTrue(output.hasPendingPersistenceRetry)
+
+        let state = NotchContentState.shared
+        let profiles = PrivateProfileService.shared
+        XCTAssertTrue(profiles.installCaptureStopHandler(id: output.id) {})
+        defer {
+            profiles.clearCaptureStopHandler(id: output.id)
+            state.clearAIProcessingFailure()
+        }
+        try await self.withDictationContentView(asr: ASRService()) { view in
+            view.ownRecordingForTesting(output)
+            state.showAIProcessingFailure()
+            var runs = 0
+            let retry = { () -> Task<Void, Never>? in
+                view.performCancellableReprocess {
+                    .init(context: nil, editor: .init(window: nil), appInfo: ("Synthetic", "org.example.editor", ""), precedingText: "")
+                } operation: { _ in
+                    XCTAssertFalse(state.isAIProcessingFailureVisible)
+                    XCTAssertFalse(output.hasPendingPersistenceRetry)
+                    XCTAssertEqual(history.admittedRecordingWriteCount, 0)
+                    runs += 1
+                }
+            }
+            await retry()?.value
+            XCTAssertEqual(runs, 0)
+            XCTAssertTrue(state.isAIProcessingFailureVisible)
+            XCTAssertTrue(view.ownsRecordingForTesting)
+            XCTAssertEqual(profiles.captureStopHandlerID, output.id)
+            XCTAssertTrue(history.hasPendingRecordingWrite(for: entryID))
+
+            try FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let work = retry()
+            XCTAssertTrue(state.isAIProcessingFailureVisible, "Storage has not confirmed the retry yet")
+            XCTAssertNil(retry(), "A second press cannot race the pending write")
+            await work?.value
+            XCTAssertEqual(runs, 1)
+            XCTAssertFalse(view.ownsRecordingForTesting)
+            XCTAssertNil(profiles.captureStopHandlerID)
+            let rows = try await writer.load()
+            XCTAssertEqual(rows.map(\.id), [entryID])
+            XCTAssertEqual(rows.map(\.rawText), ["original words"])
+        }
+    }
+
     /// A hidden recording that could not be written keeps its admission, blocks retirement of the profile, and
     /// can retry through the same admission once storage works again.
     func testHiddenRecordingThatFailedToPersistRetriesFromItsAdmission() async throws {

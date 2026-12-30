@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 /// Pichi: "Try again" and "Process Again" own the output like a dictation that was just stopped.
@@ -99,6 +100,41 @@ final class RepeatedDictationTests: XCTestCase {
         }
     }
 
+    func testBothRetryButtonsKeepTheFailureWhileThePreviousStopIsBusy() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let state = NotchContentState.shared
+        let settings = SettingsStore.shared
+        let previous = (state.onReprocessLastRequested, state.isProcessing, state.isTextDeliveryFailureVisible, settings.overlaySize)
+        let failure = (state.aiProcessingFailureMessage, state.canRetryAIProcessingFailure, state.aiProcessingFailureDownloadAction, state.isAIProcessingFailureVisible)
+        defer {
+            (state.onReprocessLastRequested, state.isProcessing, state.isTextDeliveryFailureVisible, settings.overlaySize) = previous
+            state.showAIProcessingFailure(message: failure.0, canRetry: failure.1, downloadAction: failure.2)
+            state.isAIProcessingFailureVisible = failure.3
+        }
+        state.isProcessing = false
+        state.isTextDeliveryFailureVisible = false
+        settings.overlaySize = .large
+        try await self.withDictationContentView(asr: ASRService()) { view in
+            view.blockDictationModeSwitchForTesting(processing: true)
+            var presses = 0
+            state.onReprocessLastRequested = {
+                presses += 1
+                XCTAssertNil(view.performCancellableReprocess(capture: { self.destination() }) { _ in XCTFail("Stop still owns output") })
+            }
+            let notch = NotchExpandedView(audioPublisher: Empty<CGFloat, Never>().eraseToAnyPublisher())
+            for overlay in [AnyView(BottomOverlayView()), AnyView(notch)] {
+                state.showAIProcessingFailure()
+                let host = PichiMeetingUIHost(overlay, size: NSSize(width: 640, height: 320))
+                defer { host.close() }
+                let expected = presses + 1
+                await host.press(AppLocalization.text("Try again"))
+                await host.settle(atMost: 1) { presses == expected }
+                XCTAssertEqual(presses, expected)
+                XCTAssertTrue(state.isAIProcessingFailureVisible, "A refused retry must leave the button available")
+            }
+        }
+    }
+
     func testImmediateEscapePreventsTheQueuedRepeatAndReleasesOutput() async throws {
         try await self.withDictationContentView(asr: ASRService()) { view in
             var runs = 0
@@ -122,6 +158,16 @@ final class RepeatedDictationTests: XCTestCase {
                 } operation: { _ in XCTFail("Unexpected repeat") })
                 XCTAssertTrue(dictation.asr.isRunning)
                 try dictation.reserveOutput(in: view)
+
+                // A stale Try again must never discard live audio. Process Again still owns its normal Stop.
+                let state = NotchContentState.shared
+                state.showAIProcessingFailure()
+                let refused = view.performCancellableReprocess(capture: { self.destination() }) { _ in XCTFail("Still recording") }
+                await refused?.value
+                XCTAssertTrue(state.isAIProcessingFailureVisible)
+                state.clearAIProcessingFailure()
+                XCTAssertNil(refused)
+                guard dictation.asr.isRunning else { return XCTFail("Retry stopped the recording") }
 
                 var events: [String] = []
                 let stop = dictation.asr.audioCaptureStateDidSettle.sink {
