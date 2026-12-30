@@ -9,7 +9,8 @@ final class PronunciationRollbackTests: XCTestCase {
     private var fileURL: URL { self.directory.appendingPathComponent("profiles.json") }
 
     private func learn(_ store: PronunciationDictionaryStore, evidenceID: UUID, publicationID: UUID,
-                       entryID: UUID? = nil, label: String = "Probe", replacing: (entryID: UUID, evidenceID: UUID)? = nil) async throws {
+                       entryID: UUID? = nil, label: String = "Probe", replacing: (entryID: UUID, evidenceID: UUID)? = nil,
+                       confirm: (@MainActor @Sendable (Bool) async throws -> Void)? = nil) async throws {
         let evidence = DictionaryLearningAudioEvidence(
             recordingID: UUID(),
             modelKey: "synthetic",
@@ -36,7 +37,8 @@ final class PronunciationRollbackTests: XCTestCase {
             capture: capture,
             expectedRevision: store.revision(for: entryID ?? self.entry),
             publicationID: publicationID,
-            replacing: replacing
+            replacing: replacing,
+            confirmPublication: confirm
         )
         XCTAssertTrue(inserted)
     }
@@ -392,6 +394,25 @@ final class PronunciationRollbackTests: XCTestCase {
             XCTFail("An unsupported file was replaced with an empty v1 dictionary")
         } catch let error as CocoaError { XCTAssertEqual(error.code, .fileReadCorruptFile) }
         XCTAssertEqual(try self.files(), before)
+    }
+
+    func testApprovingAnotherWordKeepsAnUnrelatedDeletionMadeDuringTheDecision() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let original = UUID(), first = UUID()
+        try await self.learn(store, evidenceID: original, publicationID: first)
+        await store.commitOriginalAudio(evidenceID: original, publicationID: first)
+        let old = await store.allProfiles()
+        let clip = try XCTUnwrap(old.first?.enrollments.first)
+        let next = UUID(), newID = UUID()
+        let oldEntry = self.entry
+        try await self.learn(store, evidenceID: newID, publicationID: UUID(), entryID: next) { _ in
+            try await store.removeSavedSample(clip, dictionaryEntryID: oldEntry, expectedProfileLabel: "Probe")
+        }
+        let reloaded = await self.reloaded()
+        XCTAssertEqual(reloaded.map(\.dictionaryEntryID), [next])
+        XCTAssertEqual(reloaded.first?.enrollments.first?.originalAudioID, newID)
+        XCTAssertEqual(try self.files().count, 3)
     }
 
     func testProfileRetirementRejectsPendingRollback() async throws {

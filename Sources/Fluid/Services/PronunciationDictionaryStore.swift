@@ -614,7 +614,7 @@ actor PronunciationDictionaryStore {
         expectedExistingEnrollments: [PronunciationEnrollmentCapture]? = nil,
         publication: (evidenceID: UUID, id: UUID?)? = nil,
         replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
-        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) throws -> Void)? = nil,
+        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) async throws -> Void)? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) async throws {
         try self.requireAccess()
@@ -979,7 +979,7 @@ actor PronunciationDictionaryStore {
         expectedRevision: Revision,
         publicationID: UUID? = nil,
         replacing sample: (entryID: UUID, evidenceID: UUID)? = nil,
-        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) throws -> Void)? = nil,
+        confirmPublication: (@MainActor @Sendable (_ replaced: Bool) async throws -> Void)? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) async throws -> Bool {
         try self.requireAccess()

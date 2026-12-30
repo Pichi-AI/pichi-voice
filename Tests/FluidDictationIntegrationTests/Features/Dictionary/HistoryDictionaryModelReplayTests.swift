@@ -729,6 +729,30 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertEqual(profiles.map(\.dictionaryEntryID), [self.entry.id])
     }
 
+    func testFailedAppendRetainsAnUnrelatedManualEditWithoutLeavingAnEmptyWord() async throws {
+        let failed = self.expectation(description: "Write failure")
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Other")
+        let updated = SettingsStore.CustomDictionaryEntry(id: self.entry.id, triggers: ["edited"], replacement: self.entry.replacement)
+        let evidence = self.evidence("synthetic")
+        XCTAssertTrue(self.worker.enqueue(entry: entry,
+            evidenceID: UUID(),
+            isValid: { true },
+            isCurrentBeforePreparation: { true },
+            publishTarget: {
+                let result = self.worker.publishHistoryTarget(entry)
+                self.settings.customDictionaryEntries[0] = updated
+                do {
+                    try FileManager.default.createDirectory(at: self.fileURL, withIntermediateDirectories: false)
+                } catch { XCTFail("Could not block the metadata destination: \(error)") }
+                return result
+            },
+            didFail: { failed.fulfill() },
+            prepare: { evidence }))
+        await fulfillment(of: [failed], timeout: 3)
+        XCTAssertEqual(self.worker.dictionaryEntries, [updated])
+        XCTAssertTrue(self.warmed.isEmpty)
+    }
+
     func testUnsupportedMetadataDoesNotLoopThroughTheExtractor() async throws {
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         let future = Data(#"{"version":2,"profiles":[]}"#.utf8)
