@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PichiCallObservation
 
@@ -108,10 +109,24 @@ nonisolated struct MeetingVideoWindowSelector {
         }
     }
 
-    func hint(among applications: [MeetingApplicationIdentity]) -> (application: MeetingApplicationIdentity, windowID: UInt32)? {
-        guard self.window == nil, let windowID = self.hintedWindowID, let processID = self.application?.processID,
-              let application = applications.first(where: { $0.processID == processID }) else { return nil }
-        return (application, windowID)
+    func hint(in application: MeetingApplicationIdentity) -> UInt32? {
+        application.processID == self.application?.processID ? self.hintedWindowID : nil
+    }
+
+    /// The windows of a program that can be read one by one. Nil when only a reading of all of them can tell them apart:
+    /// the reader finds a window by its frame, and by its title only among several.
+    static func separateWindows(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? {
+        let ordinary = windows.filter { $0.layer == 0 }
+        let large = ordinary.filter { $0.frame.width >= 200 && $0.frame.height >= 150 }
+        guard (1...16).contains(large.count) else { return nil }
+        for window in large {
+            let alike = ordinary.filter {
+                abs($0.frame.minX - window.frame.minX) <= 4 && abs($0.frame.minY - window.frame.minY) <= 4
+                    && abs($0.frame.width - window.frame.width) <= 4 && abs($0.frame.height - window.frame.height) <= 4
+            }
+            guard alike.count == 1 else { return nil }
+        }
+        return large.map(\.window.windowID)
     }
 
     /// False means that the hinted window shows no call and is not asked first again.

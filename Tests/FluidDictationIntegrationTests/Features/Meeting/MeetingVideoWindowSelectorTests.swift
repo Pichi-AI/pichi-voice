@@ -144,6 +144,22 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
     }
 
+    func testOnlyWindowsWithTheirOwnFramesAreReadOneByOne() {
+        func window(_ id: UInt32, _ frame: CGRect, layer: Int = 0) -> MeetingVideoListedWindow {
+            .init(window: .init(windowID: id, processID: 42, bundleIdentifier: ""), layer: layer, frame: frame, title: nil, isOnScreen: id != 2)
+        }
+        func separate(_ windows: [MeetingVideoListedWindow]) -> [UInt32]? { MeetingVideoWindowSelector.separateWindows(windows) }
+        let area = CGRect(x: 604, y: 135, width: 1222, height: 764)
+        let main = window(1, CGRect(x: 384, y: 97, width: 1536, height: 864)), call = window(2, area)
+        XCTAssertEqual(separate([main, call, window(3, CGRect(x: 610, y: 141, width: 66, height: 20)), window(4, area, layer: 19)]), [1, 2])
+        XCTAssertNil(separate([main, call, window(3, area.offsetBy(dx: 4, dy: -4))]))
+        XCTAssertEqual(separate([main, call, window(3, area.offsetBy(dx: 5, dy: 0))]), [1, 2, 3])
+        XCTAssertNil(separate([]))
+        let many = (0..<17).map { window(UInt32($0), area.offsetBy(dx: CGFloat($0) * 10, dy: 0)) }
+        XCTAssertEqual(separate(Array(many.dropLast()))?.count, 16)
+        XCTAssertNil(separate(many))
+    }
+
     func testMissingAccessibilityIsItsOwnState() throws {
         var selector = try self.selector()
         selector.accept(.accessibilityDenied)
