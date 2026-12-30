@@ -1701,6 +1701,75 @@ test('no background status crosses an active tab change during the foreground re
     assert.equal(await request, null);
 });
 
+test('an answer from a previously active meeting cannot expose its choice or counts on the new tab', async t => {
+    for (const method of ['read', 'refresh']) {
+        const host = worker(t);
+        host.deliver(packet(1));
+        await host.flush();
+        let finish;
+        host.delay(new Promise(resolve => { finish = resolve; }));
+        const response = host.panel({ panel: method });
+        await new Promise(setImmediate);
+        host.show([unrelatedTab]);
+        finish(packet(1));
+        assert.equal(await response, null);
+        assert.deepEqual(host.sent, [frame(packet(1))]);
+    }
+});
+
+test('a v1 neutral ACK ends competition while an older connected frame stays unconfirmed in the panel', async t => {
+    for (const [provider, url] of [['microsoft-teams', 'https://teams.live.com/v2/'], ['zoom', 'https://zoom.us/wc/12345678/join']]) {
+        for (const phase of ['unknown', 'ended']) {
+            const host = worker(t);
+            host.show([unrelatedTab]);
+            const from = { ...sender, url };
+            const event = (sequence, snapshot) => host.deliver({ ...plain(sequence, snapshot), provider }, from);
+            const read = () => host.panel({ panel: 'read' });
+            event(1, call);
+            assert.equal((await read()).mute, 'muted');
+            event(3, { ...empty, phase });
+            assert.equal(await read(), null);
+            event(2, openMic);
+            assert.deepEqual(await read(), uncertainBackground);
+            assert.deepEqual(host.sent.map(x => x.sequence), [1, 3, 2]);
+            host.show([{ ...sender.tab, active: true }]);
+            host.delay(Promise.resolve({ ...plain(2, openMic), provider }));
+            assert.equal(await read(), null);
+            host.delay(null);
+            host.show([unrelatedTab]);
+            event(4, openMic);
+            if (phase === 'unknown') {
+                assert.equal((await read()).mute, 'unmuted');
+            } else {
+                assert.deepEqual(await read(), uncertainBackground);
+            }
+        }
+    }
+});
+
+test('v1 panel history is bounded and cannot keep a retired call in competition', async t => {
+    const page = tab(t);
+    await settle(page);
+    const { host } = page;
+    const from = { ...sender, tab: { ...sender.tab, id: 774 }, url: 'https://teams.live.com/v2/' };
+    const send = (id, sequence, snapshot) => host.deliver({ ...plain(sequence, snapshot, session(id)), provider: 'microsoft-teams' }, from);
+    for (let id = 2; id <= 25; id++) {
+        send(id, 1, call);
+        send(id, 2, empty);
+    }
+    assert.equal((await host.panel({ panel: 'read' })).multiple, false);
+    assert.equal(await host.panel({ select: session(1) }), true);
+    host.show([unrelatedTab]);
+    host.delay(Promise.resolve(undefined));
+    page.fire('pagehide');
+    await settle(page);
+    send(26, 1, call);
+    assert.deepEqual(await host.panel({ panel: 'read' }), uncertainBackground);
+    page.time.advance(10000);
+    send(26, 2, openMic);
+    assert.equal((await host.panel({ panel: 'read' })).provider, 'microsoft-teams');
+});
+
 test('background status distinguishes selectable rooms from basic calls and requires a known document', async t => {
     for (const [provider, url, timed] of [
         ['google-meet', meet, true],

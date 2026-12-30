@@ -7,6 +7,9 @@ const receipts = new Map();
 // Swift counts both protocols by session, including older documents on
 // the same tab. A tab closing does not prove its final frame arrived.
 const activeSessions = new Map();
+// Display only. A neutral v1 ACK removes its competition fence, but the
+// panel still has to reject a late, lower sequence from that same session.
+const basicPanelSequences = new Map();
 let saturatedUntil = 0;
 const pending = [];
 const maximumAge = 1500;
@@ -148,6 +151,7 @@ async function drain() {
         timer = setTimeout(() => {
             rooms.clear();
             activeSessions.clear();
+            basicPanelSequences.clear();
             drop();
         }, 15000);
         return;
@@ -259,6 +263,19 @@ function accept(message, sender, verifiedRoom) {
     enqueue(checked, sender.tab.id, sender.documentId, verifiedRoom ? sender.origin : null);
 }
 
+function newerBasicStatus(event, now) {
+    const previous = basicPanelSequences.get(event.session);
+    if (previous && previous.expires > now && (previous.ended || previous.sequence >= event.sequence)) return false;
+    if (basicPanelSequences.size >= 24) {
+        for (const [key, entry] of basicPanelSequences) if (entry.expires <= now) basicPanelSequences.delete(key);
+        if (basicPanelSequences.size >= 24 && !basicPanelSequences.has(event.session)) return false;
+    }
+    basicPanelSequences.set(event.session, {
+        sequence: event.sequence, ended: event.phase === 'ended', expires: now + 10000
+    });
+    return true;
+}
+
 function enqueue(checked, tab, documentId, verifiedOrigin) {
     const { event, code } = checked;
     checks.delete(tab);
@@ -309,17 +326,14 @@ function enqueue(checked, tab, documentId, verifiedOrigin) {
     } else {
         forgetRoom(tab);
     }
+    const displayable = !!room || newerBasicStatus(event, started);
     if (event.phase === 'connected') {
         for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
         if (activeSessions.size === 24 && !activeSessions.has(event.session)) saturatedUntil = started + 10000;
         else {
-            // A basic v1 call has no room with its own sequence check. Retain
-            // its high-water mark for display only, without filtering delivery.
-            const prior = room ? 0 : activeSessions.get(event.session)?.highest ?? 0;
             activeSessions.set(event.session, {
                 sequence: event.sequence, expires: started + 10000,
-                highest: Math.max(prior, event.sequence),
-                tab: typeof documentId === 'string' && documentId && event.sequence > prior ? tab : null,
+                tab: displayable && typeof documentId === 'string' && documentId ? tab : null,
                 provider: event.provider, mute: event.mute, generation: room?.generation,
                 sampled: event.sampledAtMs ?? started
             });
@@ -445,15 +459,16 @@ async function panel(message) {
     } catch {
         // Ordinary tabs have no content script to answer the panel.
     }
-    if (!state) {
-        // A missing receiver can take the full timeout. Never label the call
-        // as background after the user has already switched to its tab.
-        if ((!activeSessions.size && !checks.size) || (await panelTab())?.id !== tab.id) return null;
-        return backgroundPanel(tab.id);
-    }
+    // Both successful reads and missing receivers may finish after a tab
+    // switch. No detail or action from an earlier tab belongs on the new one.
+    if ((await panelTab())?.id !== tab.id) return null;
+    if (!state) return backgroundPanel(tab.id);
     const room = rooms.get(tab.id);
     const receipt = receipts.get(tab.id);
     const connected = state.phase === 'connected';
+    const basic = !room && basicPanelSequences.get(state.session);
+    if (connected && basic && basic.expires > Date.now() &&
+        (basic.ended || state.sequence < basic.sequence)) return null;
     const available = connected && room?.session === state.session && room.phase === 'connected' &&
         !!room.documentId && Date.now() - room.seen < 10000;
     const multiple = !!available && otherRoom(room.session);
