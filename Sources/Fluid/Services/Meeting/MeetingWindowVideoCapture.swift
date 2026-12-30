@@ -43,6 +43,7 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
     }
     var end: (Status, CMTime)? { lock.withLock { terminal } }
     var holdRevision: UInt64 { lock.withLock { changes } }
+    var hasPendingPicture: Bool { lock.withLock { checkingPicture || pending?.pixels != nil } }
 
     /// Inspect on the video callback queue, before another tab can replace the picture
     /// while the writer is suspended. Never call the window server under the mailbox lock.
@@ -669,6 +670,9 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
                         await progress(writer == nil ? .starting : .recording, nearLimit)
                         continue
                     }
+                    // A tick already taken out of the mailbox can still be
+                    // overtaken by a real picture while storage is suspended.
+                    if frame.pixels == nil, input.hasPendingPicture { continue }
                     let pixels = frame.time >= admittedFrom ? frame.pixels : nil
                     if writer == nil {
                         guard pixels != nil, frame.time >= origin else {
