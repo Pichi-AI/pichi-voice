@@ -521,6 +521,48 @@ final class MeetingWindowVideoTests: XCTestCase {
         }
     }
 
+    func testHeartbeatCannotMoveTheMoviePastTheOnlyPictureAwaitingConfirmation() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1000) }
+        let clock = Clock(origin)
+        var recording = false
+        var checked = 0
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: { await MainActor.run { checked += 1 }; return false },
+            now: { clock.now },
+            progress: { state, _ in recording = state == .recording }
+        )
+        input.offer(try image(40), at: origin, from: source)
+        try await wait { recording }
+        var check = MeetingWindowFrameCheck()
+        check.observe(allowed: true, at: at(1990), input: input, source: source, pixels: try image(110), pts: at(1990))
+        // If this heartbeat reaches the writer, it repeats the first slide at
+        // 2 seconds. The only new picture then has a timestamp in the past.
+        clock.set(at(2000))
+        input.offer(nil, at: at(2000))
+        try await Task.sleep(for: .milliseconds(50))
+        check.observe(allowed: true, at: at(2010), input: input, source: source)
+        check.observe(allowed: true, at: at(2030), input: input, source: source)
+        clock.set(at(7000))
+        input.offer(nil, at: at(7000))
+        try await wait { checked >= 2 }
+        clock.set(at(13000))
+        input.offer(nil, at: at(13000))
+        try await wait { checked >= 3 }
+        input.stop(.completed, at: at(13100))
+        let final = await capture.finish()
+        XCTAssertEqual(final, .completed)
+        let levels = try await decodeLevels(in: folder)
+        XCTAssertTrue(levels.contains { abs($0 - 40) < 12 })
+        XCTAssertTrue(levels.contains { abs($0 - 110) < 12 }, "A still slide can arrive only once")
+    }
+
     func testRetiredOrStoppedWindowCheckDropsItsUnconfirmedTail() throws {
         for stopped in [false, true] {
             let source = Source(), input = MeetingWindowVideoInput()
