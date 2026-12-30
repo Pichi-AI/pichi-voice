@@ -1230,7 +1230,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         guard self.lifecycleGeneration == generation else { throw CancellationError() }
         capture?.observedText = evidence.observedText
         capture?.sourceRecordingID = evidence.recordingID
-        capture?.sourceFocalRange = (evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.lowerBound)..<(evidence.sourceSampleRange.lowerBound + evidence.focalSampleRange.upperBound)
+        capture?.sourceFocalRange = evidence.sourceFocalRange
         return capture
     }
 
