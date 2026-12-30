@@ -99,8 +99,13 @@ final class DictionaryTransferLeaseTests: XCTestCase {
             let first = UUID(), second = UUID(), lease = UUID()
             func learn(_ entry: UUID, _ publication: UUID, _ sample: Float, replacing: UUID? = nil) async throws {
                 let evidence = DictionaryLearningAudioEvidence(
-                    recordingID: recording, modelKey: "source", observedText: "heard",
-                    sourceWordRange: 0..<1, sourceSampleRange: 0..<3, focalSampleRange: 1..<3, samples: [0, sample, -sample])
+                    recordingID: recording,
+                    modelKey: "source",
+                    observedText: "heard",
+                    sourceWordRange: 0..<1,
+                    sourceSampleRange: 0..<3,
+                    focalSampleRange: 1..<3,
+                    samples: [0, sample, -sample])
                 let saved = try await store.learnOriginalAudio(
                     entryID: entry,
                     label: entry == oldEntry ? "First" : "Second",
