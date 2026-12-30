@@ -3936,11 +3936,12 @@ struct ContentView: View {
             // links to the History row, so it starts on the turn after the one that writes it.
             if didTypeExternally, !spokenSendAllowed {
                 DispatchQueue.main.async {
+                    guard privateOutput?.isVisible == true, self.privateCaptureOutput === privateOutput else { return }
                     dictionaryReplacementTrace?.remap(to: finalOutputPlan.plainText)
                     AutomaticDictionaryCorrectionTracker.shared.beginObservingInsertion(
                         finalOutputPlan.plainText,
                         targetPID: typingTarget.pid,
-                        learningRecording: dictionaryLearningRecording,
+                        learningRecording: privateOutput?.learningRecordingForDelivery(dictionaryLearningRecording),
                         historyCorrection: privateOutput.flatMap { output in
                             output.admission.flatMap { admission in
                                 DictationHistoryCorrectionSession(history: output.history, entryID: admission.entryID,

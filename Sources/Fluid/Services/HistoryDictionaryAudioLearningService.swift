@@ -290,3 +290,23 @@ final class HistoryDictionaryAudioLearningService {
         self.stableID(entryID.uuidString + ":" + fileName)
     }
 }
+
+extension PrivateDictationCaptureOutput {
+    /// The field edit and a later replay of this exact WAV get one pronunciation vote.
+    func learningRecordingForDelivery(_ recording: DictionaryLearningRecording?) -> DictionaryLearningRecording? {
+        guard self.isVisible, let recording else { return nil }
+        guard let admission, admission.acceptsDictionaryEvidence, let reservedAudioFileName else { return recording }
+        let id = HistoryDictionaryAudioLearningService.recordingID(entryID: admission.entryID, fileName: reservedAudioFileName)
+        return DictionaryLearningRecording(recording, id: id)
+    }
+}
+
+private extension DictionaryLearningRecording {
+    /// Rebinding must neither renew the ASR lifetime nor revalidate or restore discarded PCM.
+    init(_ recording: Self, id: UUID) {
+        self.id = id
+        self.expiresAt = recording.expiresAt
+        self.alignment = recording.alignment
+        self.samples = recording.samples
+    }
+}
