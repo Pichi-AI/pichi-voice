@@ -61,10 +61,19 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
             }
         }
         guard isCurrent() else { return }
+        self.enqueue(pixels, at: time, admission: admission)
+    }
+
+    /// A title can change twice between pictures. This event must evict even a pending slide.
+    func hold(at time: CMTime) {
+        self.enqueue(nil, at: time, admission: .held)
+    }
+
+    private func enqueue(_ pixels: CVPixelBuffer?, at time: CMTime, admission: Frame.Admission) {
         lock.withLock {
             // An idle screen may never send this slide again. A timer can
             // refresh a previous tick, but only a real frame can replace pixels.
-            guard terminal == nil, pixels != nil || pending?.pixels == nil else { return }
+            guard terminal == nil, admission == .held || pixels != nil || pending?.pixels == nil else { return }
             let shouldWake = pending == nil
             // This edge survives replacement of the pending frame, including by a timer.
             if admission == .held { changes &+= 1 }
@@ -89,12 +98,65 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
     }
 }
 
+/// ScreenCaptureKit can deliver the last picture of another page after the selected title
+/// has already returned. Keep one surface outside the writer until the title stays stable.
+/// Confined to the stream's serial callback queue. A restart always gets a new instance.
+nonisolated struct MeetingWindowFrameCheck {
+    private struct Picture {
+        let pixels: CVPixelBuffer
+        let pts: CMTime
+        let arrival: CMTime
+        var readings = 0
+    }
+    private var picture: Picture?
+    private var previous: CMTime?
+    private var held = false
+    private var notified = false
+
+    mutating func observe(allowed: Bool, at now: CMTime, input: MeetingWindowVideoInput,
+                          source: any MeetingWindowVideoSource, pixels: CVPixelBuffer? = nil,
+                          pts: CMTime = .invalid, isCurrent: () -> Bool = { true }) {
+        guard input.end == nil, isCurrent() else { picture = nil; return }
+        let gap = previous.map { (now - $0).seconds } ?? 0
+        previous = now
+        guard allowed, gap >= 0, gap < 0.045 else {
+            picture = nil
+            if !held || notified { input.hold(at: now) }
+            held = true
+            notified = false
+            return
+        }
+        if held {
+            // Only the replacement stream may provide new pixels after the stability delay.
+            if !notified { input.offer(nil, at: now) }
+            notified = true
+            return
+        }
+        if let pixels {
+            guard pts.isNumeric else { return }
+            picture = Picture(pixels: pixels, pts: pts, arrival: now)
+            return
+        }
+        guard var candidate = picture else { return }
+        candidate.readings += 1
+        guard candidate.readings >= 2, (now - candidate.arrival).seconds >= 0.025 else {
+            picture = candidate
+            return
+        }
+        picture = nil
+        input.offer(candidate.pixels, at: candidate.pts, from: source, isCurrent: isCurrent)
+    }
+}
+
 /// The audio stream can follow a relaunched application, change displays and capture
 /// all system audio. Its filters and 2x2 surfaces are never valid video sources.
 final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Status = MeetingWindowMovie.Status
     private let window: MeetingVideoWindow
     private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .utility)
+    // Only accessed on queue. No timer for recording a display, region or application.
+    private var titleTimer: DispatchSourceTimer?
+    private var frameCheck = MeetingWindowFrameCheck()
     private let lock = NSLock()
     private var input: MeetingWindowVideoInput?
     private var stream: SCStream?
@@ -327,6 +389,21 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             self.input = input
             live = ObjectIdentifier(stream)
         }
+        if window.screenTarget == nil || window.screenTarget == .window {
+            await withCheckedContinuation { ready in
+                queue.async {
+                    let timer = DispatchSource.makeTimerSource(queue: self.queue)
+                    timer.setEventHandler { [weak self, weak stream] in
+                        guard let self, let stream else { return }
+                        self.checkWindow(of: stream)
+                    }
+                    timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(2))
+                    self.titleTimer = timer
+                    timer.resume()
+                    ready.resume()
+                }
+            }
+        }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         let started = await MeetingSupervisedTimeout.run(seconds: 5) {
             guard input.end == nil else { return false }
@@ -346,6 +423,19 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         lock.withLock { live == ObjectIdentifier(stream) ? input : nil }
     }
 
+    private func checkWindow(of stream: SCStream, pixels: CVPixelBuffer? = nil, pts: CMTime = .invalid) {
+        guard let input = input(of: stream), input.end == nil else { return }
+        let allowed = currentTitle().map(permits(title:)) == true
+        frameCheck.observe(
+            allowed: allowed,
+            at: CMClockGetTime(CMClockGetHostTimeClock()),
+            input: input,
+            source: self,
+            pixels: pixels,
+            pts: pts
+        ) { self.input(of: stream) === input }
+    }
+
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, let input = input(of: stream), input.end == nil,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -353,6 +443,10 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         switch status {
         case .complete:
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
+            if titleTimer != nil {
+                checkWindow(of: stream, pixels: frame, pts: sample.presentationTimeStamp)
+                return
+            }
             input.offer(frame, at: sample.presentationTimeStamp, from: self) { self.input(of: stream) === input }
         case .idle, .started: break
         // A minimized or hidden window has no picture for a while. The last one stays until it returns.
@@ -374,6 +468,14 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         }
         guard let stream else { return }
         self.stream = nil
+        await withCheckedContinuation { stopped in
+            queue.async {
+                self.titleTimer?.cancel()
+                self.titleTimer = nil
+                self.frameCheck = MeetingWindowFrameCheck()
+                stopped.resume()
+            }
+        }
         try? stream.removeStreamOutput(self, type: .screen)
         _ = await MeetingSupervisedTimeout.run(seconds: 3) { try? await stream.stopCapture() }
     }
