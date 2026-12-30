@@ -182,9 +182,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
-            let readsDOMIdentifiers = !browser && candidates.contains {
-                modules.registration(id: $0.descriptor.id)?.readsNativeDOMIdentifiers == true
-            }
+            let (nativeDepth, readsDOMIdentifiers) = Self.nativeReading(bundleIdentifier: application.bundleIdentifier, modules: modules)
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
             let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
             func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
@@ -262,7 +260,6 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let selectors = matching.flatMap { $0.descriptor.selectors }
                     let registrations = matching.compactMap { modules.registration(id: $0.descriptor.id) }
                     let depth = registrations.map(\.browserControlDepth).max() ?? 16
-                    let nativeDepth = registrations.map(\.nativeControlDepth).max() ?? 12
                     let connected = matching.flatMap { $0.descriptor.callRules.connected }
                     let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
                     var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
@@ -411,6 +408,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         }
         guard listed.isEmpty, allowFocused, let window = try focused() else { return listed }
         return [window]
+    }
+
+    static func nativeReading(
+        bundleIdentifier: String,
+        modules: MeetingCommunicationModuleSnapshot
+    ) -> (depth: Int, readsDOMIdentifiers: Bool) {
+        let registrations = modules.registrations.filter { $0.module.descriptor.nativeBundleIdentifiers.contains(bundleIdentifier) }
+        return (registrations.map(\.nativeControlDepth).max() ?? 12, registrations.contains(where: \.readsNativeDOMIdentifiers))
     }
 
     static func identifier(readsDOMIdentifiers: Bool, attribute: (String) throws -> String?) rethrows -> String? {

@@ -199,6 +199,22 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
+    func testTheProgramDecidesHowItsOwnWindowsAreRead() {
+        let expected = [
+            ("com.microsoft.teams2", 16, true),
+            ("us.zoom.xos", 12, false),
+            ("Cisco-Systems.Spark", 12, false),
+            ("com.tinyspeck.slackmacgap", 12, false),
+            ("ru.keepcoder.Telegram", 12, false),
+            ("com.google.Chrome", 12, false),
+        ]
+        for (bundle, depth, readsDOM) in expected {
+            let reading = MeetingCommunicationAXProbe.nativeReading(bundleIdentifier: bundle, modules: MeetingCommunicationModuleHost.snapshot)
+            XCTAssertEqual(reading.depth, depth, bundle)
+            XCTAssertEqual(reading.readsDOMIdentifiers, readsDOM, bundle)
+        }
+    }
+
     func testPageIdentifiersAreReadOnlyOnRequestAndFallBackToTheNativeOne() {
         func identifier(_ attributes: [String: String], readsDOM: Bool) -> String? {
             MeetingCommunicationAXProbe.identifier(readsDOMIdentifiers: readsDOM) { attributes[$0] }
