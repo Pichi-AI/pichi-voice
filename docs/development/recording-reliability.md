@@ -105,14 +105,15 @@ that is already there in the first list, so sharing that began before the record
 what is shared pass the same gate, with a check that it is still shared. These signs were observed in Chrome 159 on
 macOS 27 with one monitor.
 
-`MeetingVideoBrowserTabSelector` finds a shared tab. Chrome then puts a bar 56 points high above every page: with one
-button above the shared tab and the call, with two above any other tab. The class of the button and the height are data of
-the browser. The windows are read only after the call page has moved down in its window, and only while there is no bar of a
-shared window or screen. The bar must appear above the call page first, and exactly one other visible page must have a
-single button. The tab is known by its page element. Its address is never read, and the title of a window only tells two windows with one
-frame apart. Its pictures pass the
-same gate, with a check that the same element still has a bar with a single button. Another bar with one button that Chrome
-puts above all pages at once cannot be told from sharing while exactly two pages are visible.
+`MeetingVideoBrowserTabSelector` finds a shared tab. Chrome puts a bar 56 points high above every page: with two buttons of
+one class above the shared tab and the call, and with more above any other tab. Other bars can look the same, so a bar
+counts only when the window of Chrome where a tab is chosen has closed within the last two seconds, or when the call got its
+bar in that time. That window is known by the classes of its switch and buttons. It must open over a call page without
+such a bar. The windows are read when a new one appears and from the choice to the end of the sharing, also while the call
+is not shown. The tab found first stays the only one until another choice. When the user moves the sharing to another tab
+with the button in the bar, or opens a site that replaces the page element, the video returns to the call page. The address
+of the tab is never read, and the title of a window only tells two windows with one frame apart. The pictures pass the same
+gate, with a check that the same element still has the bar. A failed or incomplete reading is no answer.
 
 The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
 failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
