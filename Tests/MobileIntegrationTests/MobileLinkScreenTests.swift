@@ -72,6 +72,90 @@ final class MobileLinkScreenTests: XCTestCase {
         #endif
     }
 
+    func testReturningFromALinkDuringRecoveryKeepsTheFirstPageAndReadsTheCatalogOnce() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic window belongs on a task-owned simulator")
+        #else
+        let fixture = try MobileKioskRecordingTests.Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        // The guest store offers a preview only when there are more rows than fit on it.
+        for index in 1...16 {
+            let start = Date(timeIntervalSince1970: 1_700_000_000 - Double(index))
+            var row = MeetingSession(
+                configuration: fixture.configuration,
+                startedAt: start,
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+            )
+            row.audioTracks = [MeetingAudioTrack(
+                id: UUID(),
+                kind: .microphone,
+                sourceIdentifier: "synthetic-kiosk-input",
+                sourceDisplayName: "Synthetic input",
+                format: nil,
+                timebase: row.timebase,
+                health: .waiting,
+                chunks: []
+            )]
+            row.state = .completed
+            row.endedAt = start.addingTimeInterval(1)
+            try await fixture.store.create(row)
+        }
+        try await saveUnfinishedRecording(in: fixture.store)
+        let gate = AsyncStream.makeStream(of: Void.self)
+        defer { gate.continuation.finish() }
+        let store = CountingStore(inner: fixture.store, firstPage: gate.stream)
+        let model = LinkModel()
+        model.answersLink = false
+        let window = try RootWindow(coordinator: fixture.coordinator, store: store, model: model)
+        defer { window.close() }
+        try await until("The window has observed recovery") { model.shownState != nil }
+        try await until("The first page is in flight") { await store.pageLimits.count == 1 }
+        model.answersLink = true
+        try await until("The link covers the mounted list") { model.shown }
+        model.answersLink = false
+        try await until("The same window returns to the list") { !model.shown }
+        gate.continuation.finish()
+        try await until("The recovery offer opens after the complete read") { window.openPages == 1 }
+        let limits = await store.pageLimits
+        let pageSize = await store.pageSize
+        let reads = await store.historyReads
+        XCTAssertEqual(limits, [16])
+        XCTAssertEqual(pageSize, 16)
+        XCTAssertEqual(reads, 1)
+        #endif
+    }
+
+    func testDeletionBehindALinkStillInvalidatesTheBlockedCatalogOnReturn() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic window belongs on a task-owned simulator")
+        #else
+        let fixture = try MobileKioskRecordingTests.Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        try await saveUnfinishedRecording(in: fixture.store)
+        await fixture.coordinator.ensureRestored()
+        let deleted = try XCTUnwrap(fixture.coordinator.activeSession?.id)
+        let gate = AsyncStream.makeStream(of: Void.self)
+        defer { gate.continuation.finish() }
+        let store = CountingStore(inner: fixture.store, firstCatalog: gate.stream)
+        let model = LinkModel()
+        model.answersLink = false
+        let window = try RootWindow(coordinator: fixture.coordinator, store: store, model: model)
+        defer { window.close() }
+        try await until("The old catalog is waiting to return") { await store.lastRead?.id == deleted }
+        model.answersLink = true
+        try await until("The link covers the mounted list") { model.shown }
+        try await fixture.coordinator.deleteSession(id: deleted)
+        try await until("The covered window observes the deletion") { model.shownState == .idle }
+        model.answersLink = false
+        try await until("The list is visible again") { !model.shown }
+        gate.continuation.finish()
+        try await until("A fresh catalog excludes the deleted meeting") { await store.lastRead == nil }
+        let reads = await store.historyReads
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(window.openPages, 0)
+        #endif
+    }
+
     func testHistoryRefreshDistinguishesProcessingProgressFromASavedResult() {
         let id = UUID()
         let progress = MeetingCoordinatorState.processing(id, .transcribing)
@@ -379,16 +463,33 @@ final class MobileLinkScreenTests: XCTestCase {
     /// Forwards to a real store and counts how often the list of recordings is read.
     private actor CountingStore: MeetingSessionStoring {
         private let inner: MeetingSessionStore
+        private let firstPage: AsyncStream<Void>?
+        private let firstCatalog: AsyncStream<Void>?
+        private(set) var pageLimits: [Int] = []
+        private(set) var pageSize = 0
         private(set) var historyReads = 0
         private(set) var transcriptReads = 0
         private(set) var lastRead: MeetingSession?
 
-        init(inner: MeetingSessionStore) { self.inner = inner }
+        init(inner: MeetingSessionStore, firstPage: AsyncStream<Void>? = nil, firstCatalog: AsyncStream<Void>? = nil) {
+            self.inner = inner
+            self.firstPage = firstPage
+            self.firstCatalog = firstCatalog
+        }
+
+        func loadRecentHistory(limit: Int) async throws -> [MeetingSession] {
+            pageLimits.append(limit)
+            let rows = try await inner.loadRecentHistory(limit: limit)
+            pageSize = rows.count
+            if let firstPage, pageLimits.count == 1 { for await _ in firstPage {} }
+            return rows
+        }
 
         func loadHistory() async throws -> [MeetingSession] {
             historyReads += 1
             let sessions = try await inner.loadHistory()
             lastRead = sessions.first
+            if let firstCatalog, historyReads == 1 { for await _ in firstCatalog {} }
             return sessions
         }
         func create(_ session: MeetingSession) async throws { try await inner.create(session) }
