@@ -103,6 +103,12 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
         }
     }
 
+    func testTheApplicationsWithCallVideoAreNamedByTheirModules() throws {
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.callWindowVideoApplications, ["Zoom"])
+        XCTAssertEqual(try Fixture.modules().callWindowVideoApplications, ["calls", "other"])
+        XCTAssertEqual(try Fixture.modules(allowsVideo: false).callWindowVideoApplications, [])
+    }
+
     func testMissingAccessibilityIsItsOwnState() throws {
         var selector = try self.selector()
         selector.accept(.accessibilityDenied)
@@ -121,7 +127,7 @@ final class MeetingVideoWindowSelectorTests: XCTestCase {
 
 nonisolated enum MeetingVideoWindowFixture {
     static let calls = "com.example.calls", other = "com.example.other", silent = "com.example.silent", browser = "com.example.browser"
-    static let window = MeetingVideoWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
+    static let window = MeetingCallWindow(windowID: 7, processID: 42, bundleIdentifier: calls)
 
     static func modules(allowsVideo: Bool = true) throws -> MeetingCommunicationModuleSnapshot {
         let registrations = try [("calls", Self.calls), ("other", Self.other), ("silent", Self.silent)].map { id, bundle in

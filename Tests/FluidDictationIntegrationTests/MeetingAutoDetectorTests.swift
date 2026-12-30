@@ -2759,3 +2759,90 @@ extension MeetingManualRecordingEndTests {
         XCTAssertNil(h.detector.automaticTarget)
     }
 }
+
+/// Synthetic AX signals through the shipping adapters, detector and source resolver.
+/// They exercise the contract, not the controls of an installed conferencing client.
+@MainActor
+final class MeetingConferenceMatrixTests: XCTestCase {
+    private struct Call {
+        let module: String
+        let bundle: String
+        let url: String?
+        let english: [String]
+        let russian: [String]
+
+        init(_ module: String, _ bundle: String, _ url: String?, _ english: [String], _ russian: [String]) {
+            self.module = module
+            self.bundle = bundle
+            self.url = url
+            self.english = english
+            self.russian = russian
+        }
+
+        func resolve(_ labels: [String], buttons: [Int]) -> CommunicationModuleEvidence? {
+            let teams = self.module == "microsoft-teams"
+            let controls = buttons.map { index in
+                CommunicationControlSnapshot(role: "AXButton",
+                    identifier: teams ? (index == 0 ? "hangup-button" : "microphone-button") : nil,
+                    labels: [labels[index]], ancestorIdentifiers: teams ? ["horizontalMiddleEnd"] : [])
+            }
+            return MeetingCommunicationModuleHost.snapshot.registry.resolve(snapshot: .init(
+                bundleIdentifier: self.bundle, processID: 77, windowID: 701, documentURL: self.url,
+                windowIdentifier: self.module == "zoom" ? "zm.meeting.window.main" : nil, controls: controls))
+        }
+    }
+
+    private var calls: [Call] {
+        let chrome = "com.google.Chrome"
+        let microphone = ["Turn on microphone", "Turn off microphone"]
+        let russian = ["Включить микрофон", "Выключить микрофон"]
+        return [
+            Call("kontur-talk", chrome, "https://example.ktalk.ru/room", ["Leave room"] + microphone, ["Покинуть комнату"] + russian),
+            Call("mts-link", chrome, "https://my.mts-link.ru/room", ["Leave meeting"] + microphone, ["Покинуть встречу"] + russian),
+            Call("yandex-telemost", chrome, "https://telemost.yandex.ru/j/fixture", ["Leave"] + microphone, ["Выйти"] + russian),
+            Call("telegram", "ru.keepcoder.Telegram", nil, ["End call", "Unmute microphone", "Mute microphone"], ["Завершить звонок"] + russian),
+            Call("webex", "Cisco-Systems.Spark", nil, ["Leave meeting", "Unmute microphone", "Mute microphone"], ["Покинуть совещание"] + russian),
+            Call("microsoft-teams", chrome, "https://teams.live.com/v2/", ["Leave", "Unmute mic", "Mute mic"], ["Выйти"] + russian),
+            Call("zoom", "us.zoom.xos", nil, ["End", "Unmute my audio", "Mute my audio"], ["Выйти", "Включить мой звук", "Выключить мой звук"]),
+            Call("google-meet", chrome, "https://meet.google.com/abc-defg-hij", ["Leave call"] + microphone, ["Выйти из звонка"] + russian),
+        ]
+    }
+
+    func testBothLocalesNeedConnectedCallAndUnambiguousMicrophone() throws {
+        for call in self.calls {
+            for labels in [call.english, call.russian] {
+                let mute = try XCTUnwrap(call.resolve(labels, buttons: [0, 1]), call.module)
+                XCTAssertEqual(mute.moduleID, call.module)
+                XCTAssertEqual(mute.callState, .inCall, call.module)
+                XCTAssertEqual(mute.microphoneState, .muted, call.module)
+                XCTAssertEqual(call.resolve(labels, buttons: [0, 2])?.microphoneState, .unmuted, call.module)
+                XCTAssertEqual(call.resolve(labels, buttons: [0, 1, 2])?.microphoneState, .indeterminate, call.module)
+                XCTAssertNotEqual(call.resolve(labels, buttons: [1])?.callState, .inCall, call.module)
+            }
+        }
+    }
+
+    func testConnectedCallIdentifiesOnlyTheDetectedProcess() throws {
+        for call in self.calls {
+            let h = DetectorHarness()
+            let evidence = try XCTUnwrap(call.resolve(call.russian, buttons: [0, 1]))
+            let now = h.clock.now()
+            h.workspace.frontmostProcessID = 77
+            h.detector.handleWorkspaceEvent(.init(kind: .activated, bundleIdentifier: call.bundle, processID: 77), at: now)
+            if let address = call.url, let url = URL(string: address), let host = url.host {
+                let tab = BrowserTabURL(host: host, path: url.path, communicationCallState: evidence.callState, communicationModuleID: evidence.moduleID)
+                h.detector.handleBrowserTabURL(tab, pid: 77, bundleIdentifier: call.bundle, at: now)
+            } else {
+                h.detector.handleWindowSnapshot([.init(processID: 77, windowID: 701, title: "Call", layer: 0,
+                    communicationCallState: evidence.callState)], at: now)
+            }
+            h.detector.handleMicEdge(.init(isActive: true), at: now)
+            XCTAssertEqual(h.prompts.count, 1, call.module)
+            let target = try XCTUnwrap(h.detector.automaticTarget, call.module)
+            let apps = [44, 77].map { MeetingApplicationIdentity(bundleIdentifier: call.bundle, processID: Int32($0), displayName: "App") }
+            let resolved = try MeetingRecordingSourceResolver.resolve(mode: .onlineCall, source: .automatic, target: target, applications: apps)
+            XCTAssertEqual(resolved?.processID, 77, call.module)
+            XCTAssertThrowsError(try MeetingRecordingSourceResolver.resolve(mode: .onlineCall, source: .automatic, target: target, applications: [apps[0]]))
+        }
+    }
+}

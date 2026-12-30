@@ -3,3 +3,6 @@
 PICHI_PRODUCT_NAME = Pichi Voice
 PICHI_BUNDLE_IDENTIFIER = ai.pichi.voice
 PICHI_APP_ICON = PichiAppIcon
+
+// Unconfigured builds register only an app-owned name, never another Google client.
+PICHI_CALENDAR_GOOGLE_SCHEME = $(PRODUCT_BUNDLE_IDENTIFIER).calendar-google

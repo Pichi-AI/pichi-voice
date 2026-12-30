@@ -51,6 +51,15 @@ final class MobileMeetingOperations: ObservableObject {
     enum Kind { case window, recognition }
     @Published private(set) var isBusy = false
 
+    // Multiple active iPad windows can see the same Stop. VoiceOver speaks
+    // for the whole app, so only one window should announce each recording.
+    private static var lastAnnouncedStop: MeetingSessionID?
+    static func claimStopAnnouncement(for id: MeetingSessionID, in phase: ScenePhase) -> Bool {
+        guard phase == .active, lastAnnouncedStop != id else { return false }
+        lastAnnouncedStop = id
+        return true
+    }
+
     @discardableResult
     func start(_ kind: Kind = .window, _ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
         guard !isBusy else { return nil }
@@ -86,6 +95,7 @@ struct MobileMeetingRoot: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// The private profile root keeps this tree disabled until the account and its storage are
     /// restored. History can only be read after that, so the first read follows this value.
     @Environment(\.isEnabled) private var isEnabled
@@ -340,7 +350,7 @@ struct MobileMeetingRoot: View {
         .task(id: isEnabled && !answersLink) {
             guard isEnabled, !answersLink else { return }
             await coordinator.ensureRestored()
-            await refreshHistory()
+            await refreshHistory(onEntry: true)
             await refreshMicrophones()
             await openRestoredRecovery()
         }
@@ -356,6 +366,11 @@ struct MobileMeetingRoot: View {
         .onChange(of: coordinator.retentionSweepRevision) { _, _ in Task { await refreshHistory() } }
         .onChange(of: coordinator.state) { previous, state in
             if coordinator.isRecording { leavePage() }
+            if case let .stopping(id) = state, previous != state, !answersLink, isEnabled,
+               let session = capturingSession, session.id == id, canPresent(session),
+               MobileMeetingOperations.claimStopAnnouncement(for: id, in: scenePhase) {
+                AccessibilityNotification.Announcement(AppLocalization.text("Finishing recording…")).post()
+            }
             // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.
             if let id = Self.captureSessionID(previous), Self.captureSessionID(state) == nil, state != .idle,
                privateProfile.isPrivateDataVisible {
@@ -370,7 +385,18 @@ struct MobileMeetingRoot: View {
                 historyPath = [offer.id]
             }
             if Self.reloadsHistory(from: previous, to: state) {
-                Task { await refreshHistory() }
+                // A restored offer can reach onChange before or after the window's task.
+                // Both must see the completed recovery scan before sharing its first read.
+                switch (previous, state) {
+                case (.idle, .interrupted), (.idle, .failed), (.idle, .completed):
+                    let opening = isEnabled && !answersLink && !historySnapshot.hasLoaded
+                    Task {
+                        if opening { await coordinator.ensureRestored() }
+                        await refreshHistory(onEntry: opening)
+                    }
+                default:
+                    Task { await refreshHistory() }
+                }
             }
         }
         .onChange(of: destination) { previous, selected in
@@ -523,8 +549,9 @@ struct MobileMeetingRoot: View {
     /// The whole window while capture runs: one status line, the live text, and Stop under the thumb.
     /// At most one explanation shows at a time, directly above Stop.
     private func recording(_ session: MeetingSession) -> some View {
-        VStack(alignment: .leading, spacing: compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.md) {
-            recordingStatus(session)
+        let finishing = coordinator.state == .stopping(session.id)
+        return VStack(alignment: .leading, spacing: compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.md) {
+            recordingStatus(session, finishing: finishing)
             if canPresent(session) {
                 recordingSubject(session)
                 MeetingLiveTranscriptScrollList(snapshot: coordinator.liveTranscript,
@@ -553,16 +580,31 @@ struct MobileMeetingRoot: View {
         .accessibilityIdentifier("meeting.recording")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
-                recordingNotice(session)
-                Button { run(.recognition, requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
-                    Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
-                        .font(theme.typography.bodyStrong)
-                        .foregroundStyle(theme.palette.foreground(on: .red))
-                        .frame(maxWidth: .infinity, minHeight: compactHeight ? 36 : 44)
-                }.buttonStyle(.borderedProminent).controlSize(.large).tint(.red)
-                    .disabled(isDomainBusy || !coordinator.isRecording)
-                    .accessibilityIdentifier("meeting.stop")
-                    .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                if finishing {
+                    HStack(spacing: theme.metrics.spacing.sm) {
+                        finishingIndicator
+                        Text(AppLocalization.text("Finishing recording…"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(theme.typography.bodyStrong)
+                    .foregroundStyle(theme.palette.primaryText)
+                    .frame(maxWidth: 560, minHeight: compactHeight ? 36 : 44)
+                    .padding(.vertical, theme.metrics.spacing.md)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("meeting.stopping")
+                } else {
+                    recordingNotice(session)
+                    Button { run(.recognition, requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
+                        Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
+                            .font(theme.typography.bodyStrong)
+                            .foregroundStyle(theme.palette.foreground(on: .red))
+                            .frame(maxWidth: .infinity, minHeight: compactHeight ? 36 : 44)
+                    }.buttonStyle(.borderedProminent).controlSize(.large).tint(.red)
+                        .disabled(isDomainBusy || !coordinator.isRecording)
+                        .accessibilityIdentifier("meeting.stop")
+                        .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                }
             }
             .padding(.horizontal, pageInset)
             .padding(.top, theme.metrics.spacing.lg)
@@ -623,16 +665,37 @@ struct MobileMeetingRoot: View {
         }
     }
 
-    /// A live red dot, the state, the microphone level and the elapsed time on a red band.
-    private func recordingStatus(_ session: MeetingSession) -> some View {
-        let isStopping = coordinator.state == .stopping(session.id)
-        let isPaused = !isStopping && session.isCapturePaused
+    /// The elapsed time freezes at Stop. Never animate a live microphone while finishing.
+    private func recordingStatus(_ session: MeetingSession, finishing: Bool) -> some View {
+        Group {
+            if finishing {
+                Label(MeetingTranscriptExporter.timestampText(coordinator.elapsedTime), systemImage: "clock")
+                    .monospacedDigit()
+                    .foregroundStyle(theme.palette.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .accessibilityIdentifier("meeting.timer")
+            } else {
+                liveStatus(paused: session.isCapturePaused)
+            }
+        }
+        .font(theme.typography.bodyStrong)
+        .frame(minHeight: compactHeight ? 28 : 44)
+        .padding(.horizontal, pageInset).padding(.vertical, theme.metrics.spacing.xs)
+        .frame(maxWidth: MobileMeetingPage.readingWidth)
+        .frame(maxWidth: .infinity)
+        .background((finishing ? theme.palette.toolbarBackground : Color.red.opacity(colorScheme == .dark ? 0.22 : 0.08))
+            .ignoresSafeArea(edges: [.top, .horizontal]))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("meeting.recordingStatus")
+    }
+
+    private func liveStatus(paused isPaused: Bool) -> some View {
         let red = theme.palette.readableText(.red)
         let state = HStack(spacing: theme.metrics.spacing.sm) {
-            Image(systemName: isStopping ? "stop.circle.fill" : isPaused ? "pause.circle.fill" : "record.circle.fill")
+            Image(systemName: isPaused ? "pause.circle.fill" : "record.circle.fill")
                 .symbolEffect(.pulse, options: .repeating, isActive: coordinator.isRecording && !isPaused && !reduceMotion)
                 .accessibilityHidden(true)
-            Text(AppLocalization.text(isStopping ? "Stopping..." : isPaused ? "Recording paused" : "Recording"))
+            Text(AppLocalization.text(isPaused ? "Recording paused" : "Recording"))
         }
         let level = AudioWaveformBars(color: red, barCount: 7, barWidth: 3, barSpacing: 3, minHeight: 3, maxHeight: 18,
             level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) }, noiseThreshold: 0.02,
@@ -661,23 +724,17 @@ struct MobileMeetingRoot: View {
                 timer
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(theme.typography.bodyStrong)
         .foregroundStyle(red)
-        .frame(minHeight: compactHeight ? 28 : 44)
-        .padding(.horizontal, pageInset).padding(.vertical, theme.metrics.spacing.xs)
-        .frame(maxWidth: MobileMeetingPage.readingWidth)
-        .frame(maxWidth: .infinity)
-        .background(Color.red.opacity(colorScheme == .dark ? 0.22 : 0.08).ignoresSafeArea(edges: [.top, .horizontal]))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("meeting.recordingStatus")
     }
 
     private func processing(_ session: MeetingSession, stage: MeetingProcessingStage) -> some View {
         let showsText = canPresent(session) && !session.transcriptSegments.isEmpty
         return VStack(alignment: .leading, spacing: showsText ? 0 : theme.metrics.spacing.lg) {
             VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
-                Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
-                    .font(theme.typography.sectionTitle)
+                if !showsText || !compactHeight {
+                    Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
+                        .font(theme.typography.sectionTitle)
+                }
                 if showsText {
                     processingStage(stage)
                 } else if canPresent(session) {
@@ -699,7 +756,7 @@ struct MobileMeetingRoot: View {
                     }
                 }
             }
-            .padding(.horizontal, pageInset).padding(.top, theme.metrics.spacing.lg)
+            .padding(.horizontal, pageInset).padding(.top, compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.lg)
             .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
             if showsText {
@@ -715,9 +772,17 @@ struct MobileMeetingRoot: View {
         }
     }
 
+    @ViewBuilder private var finishingIndicator: some View {
+        if reduceMotion {
+            Image(systemName: "hourglass").accessibilityHidden(true)
+        } else {
+            ProgressView().accessibilityHidden(true)
+        }
+    }
+
     private func processingStage(_ stage: MeetingProcessingStage) -> some View {
         HStack(spacing: theme.metrics.spacing.sm) {
-            ProgressView()
+            finishingIndicator
             Text(AppLocalization.text(stageTitle(stage)))
                 .font(theme.typography.body).foregroundStyle(theme.palette.secondaryText)
         }
@@ -1033,6 +1098,10 @@ struct MobileMeetingRoot: View {
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
+                .sheet(item: Binding(get: {
+                    privatePresentation.pichiShare?.id == session.id ? privatePresentation.pichiShare : nil
+                }, set: { privatePresentation.pichiShare = $0 })) { RecordingShareSheet(presentation: $0) }
+                .onChange(of: session.retention.audioDeletedAt) { _, _ in privatePresentation.pichiShare = nil }
                 .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
                         export.wrappedValue = .init(id: request.id, choice: $0)
@@ -1076,6 +1145,8 @@ struct MobileMeetingRoot: View {
                     await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
                 }
         }
+        // Keep the last readable line out from under a floating tab bar.
+        .clipped()
     }
 
     private func participantButton(_ speaker: MeetingSessionSpeaker, session: MeetingSession, colorIndex: Int?) -> some View {
@@ -1155,6 +1226,16 @@ struct MobileMeetingRoot: View {
             }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything)
                 .accessibilityIdentifier("transcript.share")
             Menu {
+                if RecordingSharePresentation.ready(session) {
+                    Button(AppLocalization.text("Save to Pichi"), systemImage: "icloud.and.arrow.up") {
+                        playback.stop()
+                        privatePresentation.pichiShare = .init(session: session, account: accountInteraction.session, store: store, privacy: privacy) {
+                            _ = await Self.saved(session, with: words)
+                        }
+                    }
+                    .disabled(!canPresent(session) || words?.isUnfinished == true)
+                    .accessibilityIdentifier("recordingShare.open")
+                }
                 Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
                 if let words, words.hasDictionary {
                     Button(AppLocalization.text("transcript.word.all")) { words.correctAll() }
@@ -1489,11 +1570,23 @@ struct MobileMeetingRoot: View {
         guard canPresent(session) else { return }
         historySnapshot.applyCommitted(session)
     }
-    private func refreshHistory() async {
-        guard !answersLink else { return }
+    private func refreshHistory(onEntry: Bool = false) async {
+        guard !answersLink else {
+            // The link can start or stop a recording while the list is covered.
+            privatePresentation.initialHistory = nil
+            return
+        }
         let job = privatePresentation.publications.start(affectsBusy: false) { admission in
-            await historySnapshot.refresh()
+            let entry = onEntry && !historySnapshot.hasLoaded ? MobileHistoryEntry(coordinator) : nil
+            let joining = entry != nil && entry == privatePresentation.initialHistory
+            privatePresentation.initialHistory = entry
+            if joining {
+                await historySnapshot.refreshIfStale()
+            } else {
+                await historySnapshot.refresh()
+            }
             guard privatePresentation.publications.canPublish(admission) else { return }
+            privatePresentation.initialHistory = nil
             if let message = historySnapshot.errorMessage { error = message; showError = true; return }
             if let id = historyPath.last, !sessions.contains(where: { $0.id == id }),
                coordinator.currentSession?.id != id { historyPath.removeAll() }
@@ -1626,6 +1719,21 @@ struct MobileMeetingRoot: View {
 }
 
 
+/// Two entrances to the same window can share its first read only while the
+/// coordinator still describes the same recording and saved library.
+@MainActor
+private struct MobileHistoryEntry: Equatable {
+    let state: MeetingCoordinatorState
+    let recordings: Int
+    let revision: Int
+
+    init(_ coordinator: MeetingSessionCoordinator) {
+        state = coordinator.state
+        recordings = coordinator.recordingsBegun
+        revision = coordinator.retentionSweepRevision
+    }
+}
+
 /// Per-window private UI values and publication jobs. N2 owns profile selection;
 /// this participant only retires transient readers/payloads before replacement.
 @MainActor
@@ -1635,6 +1743,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var historyPath: [MeetingSessionID] = []
     @Published var copiedSessionID: MeetingSessionID?
     @Published var copyNoticeSessionID: MeetingSessionID?
+    @Published var pichiShare: RecordingSharePresentation?
     @Published var exportRequest: MobileTranscriptExportRequest?
     @Published var search: String = ""
     @Published var error: String?
@@ -1648,6 +1757,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var transcriptWords: MobileTranscriptWords?
     /// The restored recording has had its turn to open by itself.
     var offeredRecovery = false
+    var initialHistory: MobileHistoryEntry?
     let publications: MobilePrivatePublicationTasks
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.
@@ -1697,6 +1807,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
 
 
     private func clear() {
+        initialHistory = nil
         // Retain the safe account host during its own service-driven concealment.
         // Private settings/history routes and all private values are still retired.
         if destination != .settings || settingsPath.last != .account {
@@ -1706,6 +1817,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         copiedSessionID = nil; copyNoticeSessionID = nil; exportRequest = nil
         edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
         share?.cleanup(); share = nil
+        pichiShare = nil
         transcriptWords = nil
         error = nil; showError = false; showMicrophoneSettings = false
     }
@@ -2003,7 +2115,8 @@ enum MobileMeetingStatus {
         case .failed: return "Failed"
         case .interrupted: return "Interrupted"
         case .processing: return "Processing"
-        case .preparing, .recording, .recordingDegraded, .stopping: return "Recording"
+        case .stopping: return "Finishing recording…"
+        case .preparing, .recording, .recordingDegraded: return "Recording"
         }
     }
 

@@ -35,7 +35,7 @@ struct AgentAccessSettings: View {
                 if self.needsLocalAPI {
                     FluidSettingsRow(
                         title: "Turn on the local API",
-                        description: "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+                        description: "Agents ask this app to transcribe a file, or to read a call that is recording, through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
                     ) {
                         Button("Turn on") {
                             self.settings.localAPIEnabled = true
@@ -50,15 +50,17 @@ struct AgentAccessSettings: View {
         }
     }
 
-    /// File transcriptions are open to agents, so they may ask for a new file, which goes through the local API.
+    /// File transcriptions or meetings are open to agents, so they may ask for a new file or for the call that is
+    /// recording, and both go through the local API.
     private var needsLocalAPI: Bool {
-        !self.isPrivateProfile && self.settings.isOpenToAgents(.transcription) && !self.settings.localAPIEnabled
+        !self.isPrivateProfile && (self.settings.isOpenToAgents(.transcription) || self.settings.isOpenToAgents(.meeting))
+            && !self.settings.localAPIEnabled
     }
 
     private var notice: String {
         if self.isPrivateProfile { return "Recordings of an account profile are never open to agents." }
         return PichiAgentRecordKind.allCases.contains(where: self.settings.isOpenToAgents)
-            ? "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
+            ? "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. With meetings open they can also read a call while it is recording. What an agent reads is sent to its developer."
             : "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
     }
 
@@ -71,7 +73,7 @@ struct AgentAccessSettings: View {
 
     static func text(for kind: PichiAgentRecordKind) -> (title: String, detail: String) {
         switch kind {
-        case .meeting: ("Meetings", "Transcript, speakers, notes and summaries")
+        case .meeting: ("Meetings", "Transcript, speakers, notes and summaries. Agents can also read a call while it is recording")
         case .transcription: ("File transcriptions", "Text of the audio and video you transcribed. Agents can also have a new file transcribed here")
         case .dictation: ("Dictations", "Final text, date and the app you dictated in")
         }

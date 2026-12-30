@@ -236,7 +236,7 @@ final class MeetingVideoWindowObservationTests: XCTestCase {
 
     func testVideoNeitherSlowsNorCrowdsTheMicrophone() async throws {
         let polls = VideoWindowTestMicrophone()
-        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _ in polls }, keyListenerFactory: { _ in VideoWindowTestKeys() })
+        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _, _ in polls }, keyListenerFactory: { _ in VideoWindowTestKeys() })
         let world = VideoWindowTestWorld()
         let asked = self.expectation(description: "video request")
         world.holdAnswers { asked.fulfill() }
@@ -323,6 +323,8 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
         var owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.calls, 42)]
         var buttons: [Int32: [String]?] = [42: []]
         var windowExists: Bool? = true
+        var windowID: UInt32 = 7
+        var windowTitle: String?
         var accessibilityTrusted = true
         var requests: [UInt32?] = []
         var windowChecks = 0, lookups = 0, readerClears = 0
@@ -345,6 +347,14 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
     var windowExists: Bool? {
         get { self.lock.withLock { self.state.windowExists } }
         set { self.lock.withLock { self.state.windowExists = newValue } }
+    }
+    var windowID: UInt32 {
+        get { self.lock.withLock { self.state.windowID } }
+        set { self.lock.withLock { self.state.windowID = newValue } }
+    }
+    var windowTitle: String? {
+        get { self.lock.withLock { self.state.windowTitle } }
+        set { self.lock.withLock { self.state.windowTitle = newValue } }
     }
     var accessibilityTrusted: Bool {
         get { self.lock.withLock { self.state.accessibilityTrusted } }
@@ -399,11 +409,13 @@ final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationRea
             self.state.requests.append(boundWindowID)
             return (self.state.buttons[processID] ?? nil, self.state.onRequest)
         }
+        let windowID = self.windowID, windowTitle = self.windowTitle
         let rows = labels.map { labels -> [MeetingCommunicationObservation] in
             let snapshot = CommunicationObservationSnapshot(
                 bundleIdentifier: application.bundleIdentifier,
                 processID: processID,
-                windowID: 7,
+                windowID: windowID,
+                windowTitle: windowTitle,
                 controls: labels.map { .init(role: "AXButton", labels: [$0]) }
             )
             return modules.resolve(snapshot).map { [.init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: 0)] } ?? []

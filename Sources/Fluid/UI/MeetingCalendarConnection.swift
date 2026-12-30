@@ -3,73 +3,7 @@ import Combine
 import EventKit
 import SwiftUI
 
-/// Apple Calendar access and the connect action, shared by Settings and the home page prompt.
-@MainActor
-final class MeetingCalendarConnection: ObservableObject {
-    static let shared = MeetingCalendarConnection()
-    private var refreshGeneration = 0
-    @Published private(set) var access: MeetingCalendarAccess = .notDetermined
-    @Published private(set) var calendars: [MeetingCalendarSource] = []
-    @Published private(set) var isConnecting = false
-    @Published private(set) var hasLoaded = false
-
-    private let provider: any MeetingCalendarProviding
-    private let settings: SettingsStore
-
-    init(provider: any MeetingCalendarProviding = EventKitMeetingCalendarProvider(), settings: SettingsStore = .shared) {
-        self.provider = provider
-        self.settings = settings
-        // Reading the status is instant; waiting for `refresh` would show the switch off first.
-        self.access = provider.access()
-    }
-
-    var isConnected: Bool {
-        self.settings.meetingCalendarEnabled && self.access == .granted
-    }
-
-    func connect() async {
-        guard !self.isConnecting else { return }
-        self.isConnecting = true
-        defer { self.isConnecting = false }
-        let granted = (try? await self.provider.requestAccess()) ?? false
-        self.settings.meetingCalendarEnabled = granted
-        await self.refresh()
-    }
-
-    /// The user turned calendar matching on, but macOS no longer allows reading the calendar.
-    var isBlockedByPermission: Bool {
-        self.settings.meetingCalendarEnabled && self.access == .denied
-    }
-
-    /// Brings back the home page warning, even if it was dismissed before.
-    func disconnect() {
-        self.settings.meetingCalendarEnabled = false
-        self.settings.meetingCalendarPromptDismissed = false
-        self.objectWillChange.send()
-    }
-
-    func refresh() async {
-        self.refreshGeneration &+= 1
-        let generation = self.refreshGeneration
-        let provider = self.provider
-        let snapshot = await Task.detached(priority: .utility) {
-            (provider.access(), provider.calendars())
-        }.value
-        guard generation == self.refreshGeneration else { return }
-        // Pichi: the list of meetings asks on every visit, and the same answer again would build the whole list once more.
-        if self.access != snapshot.0 { self.access = snapshot.0 }
-        if self.calendars != snapshot.1 { self.calendars = snapshot.1 }
-        if !self.hasLoaded { self.hasLoaded = true }
-    }
-
-    func openPrivacySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") else { return }
-        NSWorkspace.shared.open(url)
-    }
-}
-
-/// Shown while Apple Calendar is off or blocked. Dismissing lasts until the user next turns it off;
-/// a calendar the user turned on but macOS blocks can't be dismissed.
+/// The chooser stays mounted when the first direct account connects so calendars can be selected.
 struct MeetingCalendarConnectBanner: View {
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject var connection: MeetingCalendarConnection
@@ -83,23 +17,37 @@ struct MeetingCalendarConnectBanner: View {
     }
 
     var body: some View {
-        if self.connection.isConnected {
-            MeetingNextCalendarCard(excluded: self.settings.meetingCalendarDisabledIDs)
-        } else if Self.isShown(connection: self.connection, settings: self.settings) {
-            MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("See your next meeting and match recordings to invites.")) {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button("Connect") { self.showsProviders = true }
-                        .fluidAction()
-                        .accessibilityHint("Choose a calendar provider")
-                    if !self.connection.isBlockedByPermission {
-                        FluidCloseButton(title: "Dismiss calendar prompt") { self.settings.meetingCalendarPromptDismissed = true }
+        Group {
+            if self.connection.isConnected {
+                if !self.connection.appleConnected && self.connection.selected.isEmpty {
+                    let paused = !self.connection.needsSignIn.isEmpty
+                    let detail = paused ? "Calendar access is paused. Disconnect the account and sign in again." : "Choose which calendars to read."
+                    MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text(detail)) {
+                        Button(AppLocalization.text(paused ? "Manage calendars" : "Choose calendars")) { self.showsProviders = true }
+                            .fluidAction()
+                            .accessibilityIdentifier("meeting.calendar.manage")
+                    }
+                } else {
+                    MeetingNextCalendarCard(connection: self.connection, excluded: self.settings.meetingCalendarDisabledIDs)
+                        .id(self.connection.revision)
+                        .id(self.connection.appleConnected)
+                }
+            } else if Self.isShown(connection: self.connection, settings: self.settings) {
+                MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("See the next invite with a video meeting link.")) {
+                    HStack(spacing: self.theme.metrics.spacing.sm) {
+                        Button("Connect") { self.showsProviders = true }
+                            .fluidAction()
+                            .accessibilityHint("Choose a calendar provider")
+                        if !self.connection.isBlockedByPermission {
+                            FluidCloseButton(title: "Dismiss calendar prompt") { self.settings.meetingCalendarPromptDismissed = true }
+                        }
                     }
                 }
+                .accessibilityIdentifier("meeting-calendar-connect-banner")
             }
-            .accessibilityIdentifier("meeting-calendar-connect-banner")
-            .fluidPopup(isPresented: self.$showsProviders, size: .fitted) {
-                MeetingCalendarProviderSheet(connection: self.connection)
-            }
+        }
+        .fluidPopup(isPresented: self.$showsProviders, size: .fitted) {
+            MeetingCalendarProviderSheet(connection: self.connection)
         }
     }
 }
@@ -122,11 +70,13 @@ struct MeetingCalendarProviderSheet: View {
                     .help("Close")
             }
 
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                Text("Example meeting prompt")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.look.secondaryText)
-                MeetingDetectionPromptExample()
+            if self.connection.accounts.isEmpty {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    Text("Example meeting prompt")
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                    MeetingDetectionPromptExample()
+                }
             }
 
             FluidSettingsGroup {
@@ -138,24 +88,23 @@ struct MeetingCalendarProviderSheet: View {
                 ) {
                     Button(AppLocalization.text(self.appleActionTitle)) { self.chooseApple() }
                         .fluidAction(.primary)
-                        .disabled(self.connection.isConnecting)
+                        .disabled(self.connection.isConnecting || self.connection.connecting != nil)
                         .accessibilityHint("Connect Apple Calendar on this Mac")
                 }
-                self.upcomingProvider("Google Calendar", icon: Image("GoogleCalendar"))
-                self.upcomingProvider("Outlook", icon: Image("MicrosoftOutlook"))
+            }
+            if self.connection.accounts.isEmpty {
+                MeetingDirectCalendarControls(connection: self.connection, showSelection: true)
+            } else {
+                ScrollView {
+                    MeetingDirectCalendarControls(connection: self.connection, showSelection: true)
+                }
+                .frame(height: 340)
             }
         }
         .frame(width: MeetingDetectionPromptController.panelSize.width)
         .padding(self.theme.metrics.spacing.xl)
         .fixedSize(horizontal: false, vertical: true)
         .background(self.theme.look.sheet)
-    }
-
-    private func upcomingProvider(_ name: String, icon: Image) -> some View {
-        FluidSettingsRow(title: name, icon: icon) {
-            Text("Coming soon").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private var appleActionTitle: String {
@@ -171,7 +120,7 @@ struct MeetingCalendarProviderSheet: View {
         }
         Task {
             await self.connection.connect()
-            if self.connection.isConnected {
+            if self.connection.appleConnected {
                 self.dismiss()
             } else {
                 self.connectionFailed = self.connection.access != .denied
@@ -191,6 +140,7 @@ private actor NextMeetingReader {
 }
 
 private struct MeetingNextCalendarCard: View {
+    @ObservedObject var connection: MeetingCalendarConnection
     let excluded: Set<String>
     @State private var reader = NextMeetingReader()
     @State private var invite: MeetingInviteSummary?
@@ -205,7 +155,12 @@ private struct MeetingNextCalendarCard: View {
     }
 
     var body: some View {
-        MeetingNextMeetingContent(invite: self.invite, today: self.today, isLoading: self.loadedFor?.excluded != self.excluded)
+        MeetingNextMeetingContent(
+            invite: self.invite,
+            today: self.today,
+            isLoading: self.loadedFor?.excluded != self.excluded,
+            unavailable: !self.connection.unavailable.isEmpty
+        )
             .onReceive(
                 NotificationCenter.default.publisher(for: .EKEventStoreChanged)
                     .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
@@ -217,12 +172,18 @@ private struct MeetingNextCalendarCard: View {
                 let day = calendar.startOfDay(for: now)
                 guard let end = calendar.date(byAdding: .day, value: 7, to: day),
                       let midnight = calendar.date(byAdding: .day, value: 1, to: day) else { return }
-                let next = await self.reader.read(from: now, until: end, excluding: self.excluded)
+                let next: MeetingInviteSummary?
+                if self.connection.accounts.isEmpty {
+                    next = await self.reader.read(from: now, until: end, excluding: self.excluded)
+                } else {
+                    next = await self.connection.next(from: now, until: end)
+                }
                 guard !Task.isCancelled else { return }
                 self.invite = next
                 self.today = day
                 self.loadedFor = Request(excluded: self.excluded, revision: self.revision)
-                let nextChange = min(midnight, next?.start ?? midnight)
+                let refresh = self.connection.accounts.isEmpty ? midnight : now.addingTimeInterval(180)
+                let nextChange = min(refresh, midnight, next?.start ?? midnight)
                 do {
                     try await Task.sleep(for: .seconds(max(0, nextChange.timeIntervalSinceNow)))
                     try Task.checkCancellation()
@@ -236,6 +197,7 @@ struct MeetingNextMeetingContent: View {
     let invite: MeetingInviteSummary?
     let today: Date
     let isLoading: Bool
+    var unavailable = false
 
     var body: some View {
         MeetingCalendarCard(title: self.title, detail: self.detail)
@@ -243,13 +205,14 @@ struct MeetingNextMeetingContent: View {
     }
 
     private var title: String {
-        if self.isLoading { return AppLocalization.text("Next meeting") }
+        if self.isLoading || (self.invite == nil && self.unavailable) { return AppLocalization.text("Next meeting") }
         return self.invite?.title ?? AppLocalization.text("No upcoming meetings")
     }
 
     private var detail: String {
         if self.isLoading { return AppLocalization.text("Checking your calendar…") }
-        guard let invite else { return AppLocalization.text("Nothing scheduled in the next seven days.") }
+        if self.invite == nil && self.unavailable { return AppLocalization.text("Some calendars are unavailable. Check calendar settings.") }
+        guard let invite else { return AppLocalization.text("No invites with a video meeting link in the next seven days.") }
         let time = (invite.start..<invite.end).formatted(Date.IntervalFormatStyle(date: .omitted, time: .shortened, locale: AppLocalization.locale))
         return AppLocalization.format("Next meeting · %@, %@", Self.dayLabel(for: invite.start, today: self.today), time)
     }

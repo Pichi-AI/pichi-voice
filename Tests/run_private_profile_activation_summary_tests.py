@@ -147,6 +147,13 @@ def main():
     var cloudPublication: LocalKeyDouble? = LocalKeyDouble()
     var cloudPublicationActivation: CloudDouble? = CloudDouble()
     var recordingActivity: RecordingActivityDouble? = RecordingActivityDouble()
+    // This legacy host covers post-commit admission. Real launch and unlock
+    // operations are exercised by the mobile XCTest target.
+    var isUIReady = false
+    var hasRestoredInitialState = true
+    func restoreInitialLocalStateIfReady() async { preconditionFailure("No launch in the post-commit probe") }
+    private(set) var idleUpdates = 0
+    func updateIdlePreparation() async { idleUpdates += 1 }
 ''' + mobile_restoration + r'''
 }
 struct MeetingSession {}

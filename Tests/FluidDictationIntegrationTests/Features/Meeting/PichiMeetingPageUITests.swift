@@ -1246,6 +1246,41 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertNil(menu.requestedNavigationDestination)
     }
 
+    func testHomeHasOneStartAndReceivesScreenMoviesThroughTheNormalHistory() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) {
+            fixture.history.hasLoaded && !host.centers(ofControlsLabelled: AppLocalization.text("Start recording")).isEmpty
+        }
+        XCTAssertTrue(home, host.dump())
+        for name in ["Record screen", "Play video", "Show in Finder"] {
+            XCTAssertTrue(host.centers(ofControlsLabelled: AppLocalization.text(name)).isEmpty)
+        }
+        let config = MeetingCaptureConfiguration(mode: .inRoom, title: "Demo", microphone: .init(captureDeviceID: "", displayName: ""))
+        var screen = MeetingSession(configuration: config, timebase: PichiMeetingUIFixtures.timebase)
+        screen.profileOwnership = .guest
+        screen.state = .completed
+        screen.endedAt = screen.startedAt.addingTimeInterval(3)
+        screen.isScreenRecording = true
+        try screen.validateForPersistence()
+        MeetingScreenRecorder.shared.savedRecording.send(screen)
+        XCTAssertEqual(fixture.history.sessions.first?.id, screen.id)
+        MeetingScreenRecorder.shared.savedRecording.send(screen)
+        XCTAssertEqual(fixture.history.sessions.filter { $0.id == screen.id }.count, 1)
+        model.route = .newRecording
+        let setup = await host.settle(timeout: 3) {
+            ["meeting.setup.microphone", "meeting.setup.audio", "meeting.setup.video", "meeting.setup.begin"].allSatisfy {
+                AccessibilityTree.element($0, under: host.view) != nil
+            }
+        }
+        XCTAssertTrue(setup, host.dump())
+        XCTAssertNil(AccessibilityTree.element("meeting.setup.recordingType", under: host.view))
+        XCTAssertNil(AccessibilityTree.element("meeting.screen.begin", under: host.view))
+    }
+
     func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {
         let fixture = try await self.makeFixture()
         let menu = MenuBarManager()
@@ -1302,8 +1337,11 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     func testRecordingLinksAChosenCalendarEventAndStopsIntoItsResult() async throws {
         let now = Date()
-        let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
-        let review = PichiMeetingUIFixtures.event("Design review", start: now.addingTimeInterval(-120))
+        // Only invitations with a room can be linked.
+        var weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
+        weekly.callLinks = [.init(service: .googleMeet, room: "abc-defg-hij")]
+        var review = PichiMeetingUIFixtures.event("Design review", start: now.addingTimeInterval(-120))
+        review.callLinks = [.init(service: .googleMeet, room: "xyz-abcd-xyz")]
         let calendar = PichiMeetingUIFakeCalendar(access: .granted, events: [weekly, review])
         let fixture = try await self.makeFixture(calendar: calendar)
         let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(

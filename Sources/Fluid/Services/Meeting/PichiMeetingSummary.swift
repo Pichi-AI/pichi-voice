@@ -164,7 +164,8 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
         for (index, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
             await progress(index + 1, chunks.count)
-            let context = "Meeting: \(session.title)\nPart \(index + 1) of \(chunks.count).\nTranscript gaps: \((session.transcriptCoverageGaps ?? []).count). Do not infer what was said in gaps.\n"
+            let title = session.titleForProcessing(session.title)
+            let context = "Meeting: \(title)\nPart \(index + 1) of \(chunks.count).\nTranscript gaps: \((session.transcriptCoverageGaps ?? []).count). Do not infer what was said in gaps.\n"
             documents += try await self.request(context, configuration: configuration, turns: chunk, reducing: false,
                                                 remainingRequests: &remainingRequests)
         }

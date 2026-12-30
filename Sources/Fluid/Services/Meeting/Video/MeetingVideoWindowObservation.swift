@@ -13,11 +13,11 @@ nonisolated struct MeetingVideoWindowSources: Sendable {
     var reader: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.callWindow
     var clearReader: @Sendable () -> Void = { MeetingCommunicationAXProbe.callWindow.invalidate() }
     var runningOwners: @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners
-    var windowExists: @Sendable (MeetingVideoWindow) -> Bool? = Self.windowExists
+    var windowExists: @Sendable (MeetingCallWindow) -> Bool? = Self.windowExists
     var accessibilityTrusted: @Sendable () -> Bool = { AXIsProcessTrusted() }
 
     /// Nil when the system gave no answer. A list request for one window omits minimized and hidden windows, a description does not.
-    static func windowExists(_ window: MeetingVideoWindow) -> Bool? {
+    static func windowExists(_ window: MeetingCallWindow) -> Bool? {
         var number = UnsafeRawPointer(bitPattern: UInt(window.windowID))
         guard let numbers = CFArrayCreate(nil, &number, 1, nil),
               let rows = CGWindowListCreateDescriptionFromArray(numbers) as? [[String: Any]] else { return nil }

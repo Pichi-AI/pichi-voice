@@ -11,12 +11,23 @@ nonisolated struct GoogleMeetCommunicationModule: CommunicationObservationModule
 
     static var registration: MeetingCommunicationModuleRegistration? {
         let descriptor = MeetingCommunicationProfiles.descriptor(id: "google-meet", name: "Google Meet", hosts: ["meet.google.com"],
-            connected: self.leave.labels, muted: self.turnOn.labels, unmuted: self.turnOff.labels, chords: [.init()], validation: .nativeValidated)
+            connected: self.leave.labels, muted: self.turnOn.labels, unmuted: self.turnOff.labels,
+            prejoin: ["Join now", "Ask to join", "Присоединиться", "Запросить доступ"],
+            chords: [.init()], validation: .nativeValidated)
         guard let semantic = try? SemanticCommunicationModule(descriptor: descriptor) else { return nil }
         // Continue to use the pinned accessibility controls after discovery. The local
         // microphone button exposes both transitions even when no icon can be captured.
-        return .init(module: Self(semantic: semantic), allowsLegacyURLDetection: true)
+        return .init(module: Self(semantic: semantic), allowsLegacyURLDetection: true,
+            speakerPage: self.speakerPage)
     }
+
+    static let speakerPage = MeetingCallSpeakerPageProfile(
+        nameClass: "XEazBc",
+        markerClass: "oZRSLe",
+        speakingClasses: ["kssMZb", "v5h6Xc"],
+        marksSpeakerInsideTile: true,
+        otherTileClass: "dkjMxf"
+    )
 
     func matches(bundleIdentifier: String, documentURL: String?) -> Bool {
         self.semantic.matches(bundleIdentifier: bundleIdentifier, documentURL: documentURL)

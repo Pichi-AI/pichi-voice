@@ -445,8 +445,13 @@ struct MeetingRecordingPillContent: View {
                 .accessibilityHidden(true)
 
             MeetingOverlayControlBar(coordinator: self.coordinator) {
-                self.microphoneStatus
-                    .allowsHitTesting(self.mutePresentation.isMonitored)
+                HStack(spacing: 2) {
+                    self.microphoneStatus
+                        .allowsHitTesting(self.mutePresentation.isMonitored)
+                    if let session = self.coordinator.activeSession, !session.isLocalContentConcealed {
+                        MeetingWindowVideoStatusView(session: session.id, compact: true)
+                    }
+                }
             }
 
             self.dismissButton
@@ -510,7 +515,6 @@ struct MeetingOverlayControlBar<Center: View>: View {
                 self.coordinator.setPaused(!self.coordinator.isPaused)
             }
             .disabled(!self.coordinator.isRecording)
-            MeetingVideoIndicator()
             self.center
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Button {

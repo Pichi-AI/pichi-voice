@@ -23,6 +23,14 @@ final nonisolated class MeetingAudioReading: @unchecked Sendable {
         }
     }
 
+    /// Readers take the same lock before resolving paths. Keep the final check and the two video unlinks together.
+    static func whileIdle(_ sessionID: MeetingSessionID, _ operation: () throws -> Void) throws {
+        try self.lock.withLock {
+            guard self.counts[sessionID] == nil else { throw CocoaError(.fileWriteNoPermission) }
+            try operation()
+        }
+    }
+
     static func isActive(_ sessionID: MeetingSessionID) -> Bool {
         self.lock.withLock { self.counts[sessionID] != nil }
     }
@@ -80,7 +88,7 @@ nonisolated enum MeetingAudioCompactor {
                 } catch {
                     try Task.checkCancellation()
                     // This minute stays as it was recorded; the others do not depend on it.
-                    DebugLogger.shared.warning("Audio file \(chunk.sequence) of \(session.id) stays uncompressed: \(error)",
+                    DebugLogger.shared.warning("Audio file \(chunk.sequence) of \(session.id) stays uncompressed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                                                source: "MeetingAudioCompactor")
                 }
                 try await pause(started.duration(to: .now))
@@ -439,7 +447,7 @@ final class MeetingAudioCompaction {
             self.finished.insert(next.id)
         } catch {
             if error is CancellationError { return false }
-            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: \(error)", source: "MeetingAudioCompaction")
+            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingAudioCompaction")
         }
         return true
     }
@@ -545,7 +553,7 @@ nonisolated enum MeetingResultFileCompression {
             let url = directory.appendingPathComponent(name)
             let work = Task.detached(priority: .utility) {
                 do { _ = try self.compress(url) } catch is CancellationError {} catch {
-                    DebugLogger.shared.warning("A result file stays uncompressed: \(error)", source: "MeetingResultFileCompression")
+                    DebugLogger.shared.warning("A result file stays uncompressed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingResultFileCompression")
                 }
             }
             await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }

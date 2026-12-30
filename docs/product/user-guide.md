@@ -25,7 +25,33 @@ Rejecting a substitution provides negative feedback without deleting the diction
 
 ## Meetings on Mac
 
-Start a recording from Recordings. Grant screen/system-audio access for computer-audio recording and check your selected sources.
+You can detect supported calls, record sound and a selected window, transcribe and distinguish speakers without a browser extension. On Mac, Pichi Voice can follow the local microphone control when the meeting app exposes it. When a browser hides the controls, Pichi may miss a change. To keep your own voice out of a recording, pause your microphone in Pichi Voice.
+
+### Connect Chrome (optional)
+
+Open **Settings > Pichi Meet > Integrations > Browser extension (optional)** or search Settings for **Chrome**. Click **Install in Chrome** and confirm the extension in the Chrome Web Store. The Mac app prepares the local connector for your user account. If it is already prepared, use **Open Chrome Web Store** to add the extension in the current profile. A separate developer installation is left intact.
+
+Open the Pichi Voice extension during a Google Meet or Yandex Telemost call and choose **Select this meeting**. For Kontur Talk, this also requires a version of the extension and Mac app that supports selecting a room on your organization's site. Keep one meeting open. Select it again after a reload or a room change. A delivery receipt alone cannot confirm that recording followed a mute. Check the microphone in Pichi Meet. You can pause your microphone in the Mac app even while the call continues. [How the extension works](../../tools/meeting-browser/README.md) · [Privacy](../../tools/meeting-browser/store/PRIVACY.md)
+
+### Find upcoming calls
+
+In Pichi Meet, choose **Connect**. If **Connect directly** is available for Google Calendar, Outlook or Yandex Calendar, sign in and select the calendars you want to check. Apple Calendar is optional. A provider may grant read access across your account. Pichi requests events only from calendars you select.
+
+Only invitations with a link to a specific video room qualify. A matching recording can keep the title, time and room on your Mac. An invitation alone cannot start recording or identify who spoke. Disconnect a calendar account in Pichi Meet settings to stop reads. To revoke permission at the provider, choose **Manage access**. Existing recordings remain in your history. [Calendar privacy](privacy.md#calendar-connections-on-mac)
+
+### Record and play a meeting
+
+In **Pichi Meet**, choose **Start recording**. Select a microphone, computer sound and, optionally, video. For a call, select the calling app as the sound source. Grant macOS access to the selected sources. If you turn computer sound off, the microphone records independently of the mute button in the call.
+
+**Video** starts off. Choose a display, region, window or app. Keep a meeting tab in its own window. Two tabs with identical titles in one window cannot be distinguished. Recording an entire display can include other apps. Use the settings button to change video quality or the three-second countdown. With the microphone off, choose video and optionally add computer sound. Audio-only recording requires a microphone.
+
+For calls with video, save audio to files. Video is unavailable in memory-only mode or when local encryption, voice masking or transcript cleanup is enabled for capture. While the selected window shows another tab or page, the video is on hold and continues when the page returns. You can also choose **Record what it shows now**. If the window closes or the video budget runs out, the video ends. The recording shows both states. The microphone and computer audio can continue after the picture stops. Open the recording in Pichi Meet history to watch or download it.
+
+To record the window of a Zoom call without choosing it, turn on **Record video** on the page where you start the recording or in the prompt where you choose the sound. It works in the Zoom app, not in a browser, and when computer sound is recorded. The choice is for the next recording only, also when you start it from the notification about a call. For every recording, open **Settings > Pichi Meet > Automation & storage** and turn on **Record the call window automatically**. It is off at first. Pichi finds the window of the call, follows it when its title changes and waits while there is none. It needs Accessibility and Screen Recording access. A source you choose by hand is recorded instead. The recording says why there is no video yet. The video ends when you stop the recording, not when the call ends. [What the video contains](privacy.md#call-video-on-mac)
+
+**Pause** ends the selected window video and silences both audio tracks. An automatically found call window keeps its last picture and continues after **Resume**. **Resume** restores
+audio subject to the microphone controls. It does not restart the video of a source chosen by hand. In the sharing preview,
+check where the picture ends before sending a recording with later audio.
 
 In **Settings > Pichi Meet**, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
@@ -60,6 +86,22 @@ Dictionaries work offline with every speech model. In Russian speech the app fin
 ## Review and export
 
 Open a saved session in Recordings to read its transcript and play retained audio. Correct automatic speaker labels and verify generated summaries against the transcript. Review which content you export; destination apps and services have their own access and retention controls. See [data handling](privacy.md).
+
+### Save a meeting and share it with a colleague
+
+This feature requires a Pichi workspace with recording sharing enabled. Sign in to the workspace
+before recording. Guest recordings stay on the device.
+
+1. Open a completed meeting and choose **Save to Pichi**. Choose the materials to upload.
+   A video includes the mixed audio. The protected transcript is a separate choice.
+2. Select **Preview**. Check the size, picture, voices, names and text. Confirm **Save to Pichi**
+   to put the meeting in your private history. This step grants nobody else access.
+3. Choose **Share via Pichi**, select a colleague in the same workspace and choose the materials
+   they may open. Check the expiry date, choose **Grant access** and copy the link.
+4. To end access, revoke that link. The recording stays in your history. **Delete from Pichi**
+   removes the server copy and ends all its links. The local copy follows its own retention settings.
+
+See [what leaves your device](privacy.md#saving-and-sharing-a-meeting).
 
 ## Troubleshooting
 

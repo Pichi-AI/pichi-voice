@@ -8,6 +8,8 @@ Core local recording and transcription do not require a Pichi account. Audio, tr
 
 On iPhone and iPad, turn on **Settings > Privacy > Change voices** to change every speaker’s voice before new audio is written to disk. Playback and audio exports use that version. Earlier recordings keep their original audio. You can change the preference while **Save audio recordings** is off. In that mode, only the transcript is saved. Speech recognition can use the microphone signal in memory. Names, speaking habits and details of the conversation can still identify someone.
 
+On Mac, **Use names from call tiles** is off by default. With microphone sync enabled, you can turn it on for new calls. It uses Accessibility to read participant names and speaking indicators in the bound Google Meet, Telemost or Zoom window. Zoom may also use existing screen recording access to check an outline in a temporary image of that window. This feature never saves or sends images. It keeps a short-lived record of speaking turns in memory. Matched names are saved with the transcript and can appear wherever you share that transcript. You can correct them in the meeting. The [call observation guide](../development/meeting-mute-protection.md#identifying-speakers-from-call-tiles-on-mac) describes the supported surfaces and limits.
+
 On Mac, a file transcript remembers where the file you transcribed is, so that a click on a word can play it. The file itself is not copied. Its location is stored with the transcript on this Mac and goes into a settings backup with it.
 
 Download a compatible local speech model before going offline. Model downloads contact their publishers or hosting services, exposing normal request information such as a network address and requested file. A model download does not require uploading meeting audio to that host.
@@ -19,6 +21,32 @@ Local processing does not itself encrypt every exported file or prevent system b
 Cloud speech or text providers process content you send to them under their policies. Pichi sign-in, selected account features and explicit uploads also use network services. Review the selected provider and upload settings before processing sensitive content.
 
 Optional location or other protected capabilities have their own product settings and OS permissions. Grant only the capabilities you want to use.
+
+### Calendar connections on Mac
+
+In builds with direct connections, you can sign in to Google Calendar, Outlook or Yandex Calendar from Pichi Meet. Apple Calendar is a separate choice. You can record without connecting any calendar.
+
+Pichi Voice asks the service for read access to the calendar list and events. It lists available calendars after sign-in and reads events only from calendars you select. The provider receives calendar identifiers and the requested time range. The app checks invitation fields, including times, locations, descriptions and conference links, on your Mac to find video meetings. It cannot edit events or send invitations.
+
+Only events with a link to a specific meeting room appear. When a recording matches a room, or you choose the event yourself, the app can keep its title, time, room reference and opaque identifiers with that recording. It does not attach the invitation body or guest list from a direct connection.
+
+An automatically imported subject from a direct calendar becomes a generic call label in summary requests and protected transcript exports, including copies prepared for Pichi. The original stays visible in local history. A title you type yourself can be sent. Check any ordinary local exports, file names, notes, speech and video before sharing, since those can still reveal the topic. This change does not rewrite earlier exports or queued copies.
+
+Connection credentials are stored in the Mac Keychain for the current profile. Disconnect in Pichi Meet to stop reads and remove the local credential. If removal fails, access stays paused while you retry. Use **Manage access** at the provider to revoke permission there. Existing recording titles and links remain in your local history until you change or remove them.
+
+### Saving and sharing a meeting
+
+Choosing a window for local video does not upload it. When you explicitly save a meeting to Pichi,
+the app sends your selected materials, identifiers for your account, workspace, meeting and request,
+and the metadata required for playback. You can preview the materials before confirming. A protected
+transcript can still include a title and participant names. Text cleanup does not obscure the picture
+or change the voices. Check for sensitive material in the window and in the audio.
+
+Pichi stores the video with mixed audio and prepares a separate audio track for sound-only access.
+This action is independent of automatic text delivery and does not request paid analysis.
+Sharing is a second choice. A signed-in recipient must still have access to the workspace and an
+active grant. Revocation prevents further requests. It cannot recall content a recipient already
+received. Removing a local file does not remove a saved server copy.
 
 ## Usage analytics on Mac
 
@@ -35,8 +63,9 @@ The two reports use different random IDs and are not linked to each other. Turni
 Usage analytics contains no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.
 
-When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, if you turn that option on, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
-distribution sends analytics and identifies its configured destination.
+When you press **Send** in **Feedback** in an analytics-enabled build, PostHog receives your message, its type and the selected call service. It may forward the message to the team's Slack channel. Choose **Not about a meeting** to omit call information. Including details adds app and model versions, macOS and, for a call, the detected service and recording mode of today's last recording. No recording or log file is attached.
+
+Each message has a new random ID. **Include profile code** is off by default. If you choose it, the message also includes a short code that lets the team look up your detailed analytics. The code is available only with detailed analytics enabled. It does not identify the separate daily or installation reports. Turning off detailed analytics does not remove messages you already sent.
 
 An analytics-enabled build may also ask two short questions: how likely you are to recommend Pichi Voice and, after a crash, what you were doing when the app stopped working. Nothing is sent unless you press **Send**. An answer goes through the same PostHog project to the team's Slack channel and contains only your score or text, the app version and the platform. It gets a new random ID and is not linked to your usage analytics. The questions do not depend on the two switches. The number of your recordings and the time a question was last shown, which decide when to ask, stay on your Mac.
 
@@ -44,17 +73,27 @@ When a transcript is ready, an analytics-enabled build may ask how the recording
 
 ## Meeting microphones
 
+If computer sound is off, the microphone records independently of the mute button in a call. Switch the microphone off in Pichi Voice if you want a silent video. With a microphone-free screen recording, any selected computer sound is part of the movie and remains until you delete the recording. An exported copy stays where you saved it.
+
+Window capture follows the chosen window. A change of title stops capture, but two browser tabs can use the same title. For privacy, keep the tab you want in its own window. Capturing an entire display or application can include other visible content.
+
 Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.
 
 ## Call video on Mac
 
-**Record video** is a trial feature on the page where you start a recording. It is off by default, and a change applies from the next recording. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
+Video of the call window is off by default. With it on, a recording that captures computer audio also gets the picture of the call window, for now only in the Zoom app and not in a browser. A source you choose by hand is recorded instead.
 
-The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Pichi captures only this window, not your screen, so it does not separately record the screen you share. Nothing new is recorded while the meeting is paused; the last picture before the pause stays. Tell the participants about the video.
+To turn it on for all recordings, open **Settings > Pichi Meet > Automation & storage** and turn on **Record the call window automatically**. **Record video** on the page where you start a recording is for the next recording of a call only, also when you start that recording from the notification about a call. After it the switch returns to the setting. The prompt where you choose the sound and the microphone has the same checkbox for its recording. Neither changes the setting. A change of the setting does not stop the video of the current recording. During a recording, the button in its controls turns the video off until the end of the meeting, also before the call window has been found.
 
-There is no video when the meeting is encrypted, which includes automatic sending to a Pichi account, when it removes sensitive data or does not save audio, and in an in-room recording. The video also needs Screen Recording access, Accessibility access to find the call window, and enough free disk space. A missing or failed video does not stop the sound.
+The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Pichi finds the window by the call buttons in it, which needs Accessibility access. It follows this window when its title changes, and finds the window again when the call moves to another one. It captures only this window, not your screen, so it does not separately record the screen you share. Tell the participants about the video.
 
-The video is stored on this Mac next to the sound of the recording (choose **Reveal Audio** in the meeting menu) and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. It is deleted together with the sound: at the end of the **Keep recordings** period, with **Delete Audio** or with the meeting. Pichi Voice does not upload the video. It is not part of audio export, a settings backup, usage analytics or what is sent to a Pichi account.
+The video ends when you stop the recording, not when the call ends. Until then the call window can stay in the picture after the call, and the next call in the app goes into the same file. Stop the recording when the call is over.
+
+Nothing new is recorded while the meeting is paused. The last picture before the pause stays, and the video continues when you resume. Video from a source you chose by hand ends at a pause.
+
+There is no video when the meeting is encrypted, hides saved voices or sensitive data, or does not save audio. The video also needs Screen Recording access and space within the video limit. The recording controls say why there is no video. A missing or failed video does not stop the sound.
+
+The video is stored on this Mac in the folder of the recording and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. The **Keep recordings** period and **Delete Audio** remove the sound and leave the video. It goes when you delete the meeting or clean up videos in the settings. You start the cleanup yourself. It offers only completed meetings that ended more than 7 days ago, have a complete transcript and a video that was saved to its normal end. To remove any other video, delete its meeting. Pichi Voice does not upload the video by itself. Saving a meeting to Pichi or sharing a recording can include it, as described above.
 
 ## Export and support
 

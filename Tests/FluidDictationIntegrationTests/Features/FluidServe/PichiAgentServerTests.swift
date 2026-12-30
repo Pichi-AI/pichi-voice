@@ -34,7 +34,7 @@ final class PichiAgentServerTests: XCTestCase {
 
     func testOnlyTheTranscribingToolIsOfferedAsOneThatChangesSomething() throws {
         let tools = try XCTUnwrap(self.result(of: "tools/list")["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["get_status", "list_records", "get_record", "transcribe_file", "search_records"])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["get_status", "list_records", "get_record", "transcribe_file", "get_live_meeting", "search_records"])
         for tool in tools {
             let annotations = try XCTUnwrap(tool["annotations"] as? [String: Any])
             let changes = tool["name"] as? String == "transcribe_file"

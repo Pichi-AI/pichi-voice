@@ -7,6 +7,72 @@ encoded a second time later, and there is no uncompressed copy. Chosen by the ow
 FluidVoice stores a minute per file and source as uncompressed CAF. Pichi keeps its writer, which owns order,
 measured time, gaps and privacy, and replaces only the sink behind it (`MeetingAudioChunkSink`).
 
+## Optional window video on macOS
+
+A local screen movie with no microphone or an explicitly imported MOV is a completed
+`MeetingSession` with `isScreenRecording == true`. The profile store commits the manifest
+and self-contained `tracks/window.mov` together. The movie may include computer sound.
+It has no separate audio tracks in the manifest and no `window.json`. Audio retention
+and Delete Audio never mark this sound as removed. Delete the whole recording to
+remove the movie. Download copies the original bytes. Import leaves the source alone.
+
+For meetings and room recordings with a microphone, the separate silent
+`tracks/window.mov` counts toward the current profile's video limit, including an interrupted
+movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
+The automatic call window writes the same two files. Its movie can show several windows of the call one
+after another on one 1920 x 1080 canvas, and the last picture during a pause.
+Automatic audio retention preserves both files. Download uses the meeting mix while sound
+is available. After audio deletion, download checks that the staged file has one video
+track and no sound before it is delivered. Full meeting deletion removes the directory.
+Manual video cleanup lists completed videos older than seven days, oldest first. The user selects the files
+and confirms the count and size. Only the selected unchanged files of completed, unprotected meetings with
+complete transcripts can go. Hold `MeetingAudioReading(session.id)` while playing, exporting or sharing.
+
+Freeze `profile` from `PrivateProfileStorage.current` at admission and read `SettingsStore.shared.meetingVideoQuality`
+once. Before opening the movie and every five seconds on the video task, call
+`let status = await MeetingVideoStorage.shared.check(session: session, directory: sessionDirectory, profile: profile)`.
+Warn on `.nearLimit`. When `!status.allowsVideo`, decline or finish just the video. Audio and transcription have
+their own admission and lifetime. The budget keeps the existing two-source audio reserve plus 1 MB for video
+fragments. File size checks are periodic, so an encoder burst can cross the selected limit.
+
+### Sizing evidence, 26 December 2026
+
+The HEVC writer from `9a6f9e330` (`scripts/diag/video.swift`, class `Track`) encoded 1920 x 1080 synthetic NV12
+frames at 5 fps, with a ten-second fragment interval and no audio. Each input lasted 60 seconds. The slides had
+a heading, twelve text rows and bars, with a new slide every ten seconds. Motion used FFmpeg `testsrc2`.
+Each of the four MOV files decoded to 300 frames at 5 fps in ffprobe. Only the one-minute bytes were measured.
+The remaining columns extrapolate linearly in decimal MB. Each pair gives **video / video plus Mac audio**,
+using the approximate 65 MB per hour for sound below. Transcript, index and working space are additional.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 393,992 | 11.82 / 44.32 | 23.64 / 88.64 | 35.46 / 132.96 |
+| Motion | 720p, 170 kbit/s | 1,301,715 | 39.05 / 71.55 | 78.10 / 143.10 | 117.15 / 214.65 |
+| Slides | 1080p, 400 kbit/s | 583,083 | 17.49 / 49.99 | 34.98 / 99.98 | 52.48 / 149.98 |
+| Motion | 1080p, 400 kbit/s | 3,041,898 | 91.26 / 123.76 | 182.51 / 247.51 | 273.77 / 371.27 |
+
+The macOS writer from `3cfbaccf1` (`MeetingWindowMovieWriter`) also encoded both inputs, this time with
+the frames scaled to the preset resolution before encoding. It uses a one-second keyframe interval and
+two-second fragments after the first second. All four MOV files again decoded to 300 frames in 60 seconds.
+This exercises the writer directly, without screen access, throttling of still windows or an audio device.
+The same extrapolation gives the following estimates in MB.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 2,619,526 | 78.59 / 111.09 | 157.17 / 222.17 | 235.76 / 333.26 |
+| Motion | 720p, 170 kbit/s | 1,431,042 | 42.93 / 75.43 | 85.86 / 150.86 | 128.79 / 226.29 |
+| Slides | 1080p, 400 kbit/s | 4,075,418 | 122.26 / 154.76 | 244.53 / 309.53 | 366.79 / 464.29 |
+| Motion | 1080p, 400 kbit/s | 3,340,591 | 100.22 / 132.72 | 200.44 / 265.44 | 300.65 / 398.15 |
+
+For the 720p slides, ffprobe counted six keyframes totaling 282,565 bytes in the probe and sixty totaling
+2,518,846 bytes in the macOS writer. Keyframes account for 96% of the latter file. The two writers also
+differ in scaling and fragmentation, so this comparison cannot isolate the effect of one setting.
+
+At the nominal rates one hour of video is 76.5 or 180 MB. At the measured rates of the macOS writer, 100
+one-hour 720p videos would take 8.59 GB for motion or 15.72 GB for slides. Including audio brings those
+estimates to 15.09 and 22.22 GB. The defaults are 720p and a 10 GB video budget. Duration, motion, encoder
+behavior and audio activity determine how many meetings fit.
+
 ## Layout
 
 ```mermaid
@@ -88,48 +154,30 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 
-## Video of the call window
+## Video playback and recovery
 
-With call video on, the Mac app writes the picture into a file of its own, `tracks/video.mp4`, and its times
-into `tracks/video.json`. It is not a track of `recording.mp4`: the reader of the sound stops at the first
-fragment that is not its own. The two files share no queue and no writer, so a failed video leaves the sound as
-it is. `MeetingVideoFile` owns both video files and reuses the box writer of `MeetingRecordingContainer`. What
-may get into the picture and when there is none is in [Privacy](../product/privacy.md#call-video-on-mac).
+The audio container remains independent. The Mac saves a confirmed window to
+`tracks/window.mov` with a `tracks/window.json` clock marker. The transcript player
+combines them at playback time. An audio export does not include the window.
+See [capture scope and recovery](recording-reliability.md#optional-window-video-on-macos).
 
-- One HEVC track without sound, 1920×1080, at most 5 pictures a second, about 200 kbit/s on average. A window of
-  another shape is shown whole, with black edges. A still window sends no pictures, and the last one stays.
-- The file grows and ends like the sound's: fragments of about two seconds with a checksum for every frame, then
-  an index and the `mdat` header over everything before it. It appears with the first picture, and only in a
-  `tracks` folder that exists, so deleting the sound removes the video and nothing creates it again.
-- While the disk refuses writes, up to 8 MB of compressed video wait in memory. After that, frames are dropped
-  until the next key frame. A file that the disk does not let close is tried three more times, after 1, 2 and 4
-  seconds. After that it stays as it is on the disk: without an index, but playable up to its last whole fragment.
+### Keyframe comparison, 26 December 2026
 
-The file's second 0 is its first picture, not the first sound. `video.json` places it on the Mac's host clock,
-the clock of the sound's `origin`:
+A separate 720p test kept the writer from `805826cc8`, five frames per second,
+a target of 170 kbit/s and a two-second movie fragment interval. Six synthetic
+grayscale slides with a title, twelve rows and bars changed every ten seconds.
+The encoder received 300 NV12 frames with 60 seconds of timestamps, faster than
+real time. This input differs from the earlier sizing tests.
 
-```json
-{"version":1,"timescale":90000,"origin":900000000,"events":[
-{"at":900000000,"frames":10,"kind":"fragment"},
-{"at":900180000,"kind":"gap","reason":"paused"},
-{"at":901080000,"frames":4,"kind":"fragment"},
-{"at":901260000,"kind":"end"}
-]}
-```
+| Maximum keyframe interval | Keyframes | Final bytes |
+| --- | ---: | ---: |
+| 1 second | 60 | 3,934,434 |
+| 2 seconds | 30 | 2,013,106 |
+| 3 seconds | 20 | 1,386,521 |
 
-`origin` and `at` are host times in units of `timescale`; `at - origin` is the place in the file. A `fragment`
-gives the time of its first frame and the number of frames. A `gap` says why no pictures follow: `paused`,
-`sourceUnavailable` (no call window), `captureFailed`, `encodingFailed` or `diskBehind`. It lasts until the next
-`fragment`, and a player shows the last picture meanwhile. `end` is written when the file is closed; without it
-the recording was cut short.
-
-After a crash everything up to the last whole fragment plays, even before recovery; about the last three seconds
-can be missing. When the next launch offers the interrupted meeting, `MeetingVideoFile.recover` cuts off a torn
-end, writes the index and repairs a torn last entry of `video.json`. It leaves alone a file that is still being
-written, a finished one and one with a damaged fragment before later video.
-
-## Sharing
-
-The sound's file is meant to be the thing that is shared. Text, speakers and times could be added as further marks:
-readers pass over marks they do not know. A part that must not leave the Mac belongs in none of them. Nothing of this
-exists yet.
+The recorder uses three seconds to reduce repeated encoding of text. Seeking can
+require decoding up to three seconds from an earlier keyframe. Copies made before
+finalization after frames 25, 49, 100, 165, 229 and 295 decoded to 15, 45, 95,
+155, 225 and 285 frames with both the one-second and three-second keyframe settings.
+Both completed movies decoded to 300 frames. These samples measure one encoder
+and workload. They do not establish an upper bound on data loss after a crash.

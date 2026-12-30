@@ -51,12 +51,23 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var usesAutomaticApplication = true
     var applicationSelectionWasEdited = false
     var selectedMicrophoneID: String?
+    private(set) var editedMicrophone: MeetingMicrophoneIdentity?
     /// Once true, the default title stops following the selected application/mode.
     var languageCode: String
     var titleWasEdited = false
     var autoDetectEnabled: Bool
     var browserDetectionEnabled: Bool
     var followCallMicrophone = true
+    var useCallSpeakerNames = false
+
+    func saveCallObservationChanges(from original: Self, to settings: SettingsStore) {
+        if self.followCallMicrophone != original.followCallMicrophone {
+            settings.meetingFollowCallMicrophone = self.followCallMicrophone
+        }
+        if self.useCallSpeakerNames != original.useCallSpeakerNames {
+            settings.meetingUseCallSpeakerNames = self.useCallSpeakerNames
+        }
+    }
 
     init(settings: SettingsStore = .shared) {
         self.init(
@@ -66,6 +77,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
             fallbackLanguageCode: PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "ru"
         )
         self.followCallMicrophone = settings.meetingFollowCallMicrophone
+        self.useCallSpeakerNames = settings.meetingUseCallSpeakerNames
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
@@ -116,6 +128,32 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         self.usesAutomaticApplication = false
         self.selectedApplicationID = nil
         self.selectedApplicationBundleIdentifier = nil
+    }
+
+    mutating func chooseMicrophone(_ microphone: MeetingMicrophoneIdentity?) {
+        self.editedMicrophone = microphone
+        self.selectedMicrophoneID = microphone?.captureDeviceID
+    }
+
+    /// Compare everything but the microphone, whose picker tracks its own edit.
+    mutating func adoptMicrophone(of other: Self) {
+        self.selectedMicrophoneID = other.selectedMicrophoneID
+        self.editedMicrophone = other.editedMicrophone
+    }
+
+    /// A catalog refresh can hide an unavailable choice. It must never substitute a different input.
+    mutating func applyExplicitMicrophone(_ saved: MeetingMicrophoneIdentity?, from identities: [MeetingMicrophoneIdentity]) -> Bool {
+        guard let choice = self.editedMicrophone ?? saved else { return false }
+        self.selectedMicrophoneID = identities.first {
+            $0.captureDeviceID == choice.captureDeviceID && $0.coreAudioUID == choice.coreAudioUID
+        }?.captureDeviceID
+        return true
+    }
+
+    mutating func commitMicrophoneChoice(to prompt: MeetingRecordingSourcePromptController) {
+        guard let editedMicrophone else { return }
+        prompt.rememberPageMicrophone(editedMicrophone)
+        self.editedMicrophone = nil
     }
 
     mutating func refreshApplicationSelection(
@@ -314,6 +352,7 @@ struct MeetingTranscriptionView: View {
     @ObservedObject var asrService: ASRService
     @ObservedObject private var appServices = AppServices.shared
     @StateObject private var privateState = MeetingViewPrivateProjection()
+    @State private var windowVideo: MeetingVideoWindow?
     @ObservedObject private var profileService = PrivateProfileService.shared
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var summaryActivity = MeetingSummaryActivityCoordinator.shared
@@ -509,7 +548,10 @@ struct MeetingTranscriptionView: View {
         self.meetingLayout(projection: projection, activeSessionID: activeSessionID)
             // The list and detail paint their own seasonal surfaces above the same opaque base during transitions.
             .background(self.theme.palette.contentBackground)
-            .onChange(of: self.profileService.projectionRevision) { _, _ in self.privateState.clearPayloads() }
+            .onChange(of: self.profileService.projectionRevision) { _, _ in
+                self.windowVideo = nil
+                self.privateState.clearPayloads()
+            }
             .clipped()
             .onAppear { self.reattachActiveSummary() }
             .onChange(of: self.appServices.activeMeetingSummarySession?.id) { _, _ in self.reattachActiveSummary() }
@@ -550,6 +592,9 @@ struct MeetingTranscriptionView: View {
                 self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
                 self.regenerateDefaultTitleIfNeeded()
             }
+            .onReceive(MeetingCalendarConnection.shared.$revision) { _ in
+                self.coordinator.removeUnavailableCalendarChoices()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSetupDidSave)) { _ in
                 guard self.privateState.capture() != nil else { return }
                 self.privateState.pendingBackupSetupRefresh = true
@@ -558,6 +603,8 @@ struct MeetingTranscriptionView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
                 guard self.privateState.capture() != nil else { return }
+                // The page may receive the restore before the prompt observes it.
+                MeetingRecordingSourcePromptController.shared.rememberPageMicrophone(nil)
                 self.privateState.pendingBackupSetupRefresh = true
                 self.applyPendingBackupSetupRefresh()
             }
@@ -795,9 +842,12 @@ struct MeetingTranscriptionView: View {
         let readiness = self.readiness
         return MeetingTranscriptionCanvas(
             setupDraft: self.$privateState.setupDraft,
+            windowVideo: self.$windowVideo,
+            onScreenStarted: { if self.privateState.accepts(projection) { self.route = .home } },
             state: state,
             pendingSpeech: self.profileService.isPrivateDataVisible ? self.coordinator.pendingSpeech : .empty,
             microphoneMuteState: self.coordinator.microphoneMuteState,
+            isWaitingForCallMicrophone: self.coordinator.isWaitingForCallMicrophone,
             onToggleMicrophone: self.coordinator.isMicrophoneControlPending ? nil : {
                 Task { await self.coordinator.toggleMicrophoneRecording(expectedSessionID: activeSessionID) }
             },
@@ -847,8 +897,9 @@ struct MeetingTranscriptionView: View {
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: {
-                guard self.privateState.accepts(projection), let issue = readiness.repairIssue,
-                      issue == self.readiness.repairIssue else { return }
+                guard self.privateState.accepts(projection) else { return }
+                guard let issue = readiness.repairIssue else { self.openMeetingSettings(); return }
+                guard issue == self.readiness.repairIssue else { return }
                 issue.repair(
                     requestMicrophone: { self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) } },
                     microphoneSettings: Self.openMicrophoneSettings,
@@ -856,6 +907,7 @@ struct MeetingTranscriptionView: View {
                     recordingSettings: self.openMeetingSettings
                 )
             },
+            onOpenScreenAccess: { if self.privateState.accepts(projection) { self.openScreenRecordingSettings() } },
             onEditSetup: { if self.privateState.accepts(projection) { self.openMeetingSettings() } },
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
                 && self.summaryActivity.selectionLock == nil,
@@ -1026,8 +1078,8 @@ struct MeetingTranscriptionView: View {
             blockingMessage = sourceIssue.message
         } else if self.privateState.setupDraft.mode == .onlineCall && !applicationResolved {
             blockingMessage = self.privateState.setupDraft.usesAutomaticApplication
-                ? AppLocalization.text("No call was detected. Choose its app under Change, or choose In person for microphone-only recording.")
-                : AppLocalization.text("The selected meeting app is unavailable. Open it and refresh sources, or choose another app under Change.")
+                ? AppLocalization.text("Choose an app under Computer audio or turn it off to record in the room.")
+                : AppLocalization.text("Open the selected app or choose another computer audio source.")
         } else if !self.cachedStorageReady {
             let trackCount = MeetingPCMStoragePolicy.trackCount(for: self.effectiveCaptureMode)
             blockingMessage = AppLocalization.format("Free at least %@ of storage before recording.", MeetingPCMStoragePolicy.requiredFreeSpaceDescription(trackCount: trackCount))
@@ -1163,9 +1215,10 @@ struct MeetingTranscriptionView: View {
             self.privateState.setupDraft.selectedMicrophoneID = nil
         }
 
-        guard self.privateState.setupDraft.mode == .onlineCall else { return }
-
-        if requestPermissions, issue == .screenSettings, self.cachedMicrophoneStatus == .authorized, !CGPreflightScreenCaptureAccess() {
+        // The audio menu is available even when computer audio is currently off.
+        // Never prompt for screen permission merely because an in-room source was chosen.
+        if requestPermissions, issue == .screenSettings, self.privateState.setupDraft.mode == .onlineCall,
+           self.cachedMicrophoneStatus == .authorized, !CGPreflightScreenCaptureAccess() {
             _ = CGRequestScreenCaptureAccess()
         }
 
@@ -1208,6 +1261,8 @@ struct MeetingTranscriptionView: View {
         from identities: [MeetingMicrophoneIdentity],
         systemDefaultUID: String?
     ) {
+        let savedChoice = MeetingRecordingSourcePromptController.shared.pageMicrophone?.microphone
+        if self.privateState.setupDraft.applyExplicitMicrophone(savedChoice, from: identities) { return }
         if let selectedID = self.privateState.setupDraft.selectedMicrophoneID,
            identities.contains(where: { $0.captureDeviceID == selectedID })
         {
@@ -1235,11 +1290,18 @@ struct MeetingTranscriptionView: View {
 
     private func startRecording() {
         guard let stamp = self.privateState.capture() else { return }
-        guard !self.isStarting else { return }
+        guard !self.isStarting, !MeetingScreenRecorder.shared.phase.busy else { return }
+        let prompt = MeetingRecordingSourcePromptController.shared
+        self.privateState.setupDraft.commitMicrophoneChoice(to: prompt)
+        let choice = prompt.pageMicrophone
         if self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
            self.privateState.setupDraft.selectedApplicationID == nil {
-            MeetingRecordingSourcePromptController.shared.handleShortcut(microphoneID: self.privateState.setupDraft.selectedMicrophoneID)
+            prompt.handleShortcut(
+                microphoneID: self.privateState.setupDraft.selectedMicrophoneID,
+                pageMicrophone: choice,
+                windowVideo: self.windowVideo
+            )
             return
         }
         let readiness = self.readiness
@@ -1257,6 +1319,7 @@ struct MeetingTranscriptionView: View {
             return
         }
         self.isStarting = true
+        self.windowVideo = nil
         self.privateState.actionErrorMessage = nil
         let defaultsBeforeStart = self.settings.meetingRecordingDefaults
 
@@ -1265,7 +1328,12 @@ struct MeetingTranscriptionView: View {
             guard self.privateState.accepts(stamp) else { return }
             do {
                 await self.notes.flushAndWait()
-                _ = try await self.coordinator.startRecording(configuration: configuration)
+                try await prompt.startFromPage(choice, microphone: configuration.microphone, available: {
+                    await MeetingCaptureSourceCatalog.microphoneSnapshot().identities
+                }) {
+                    guard self.privateState.accepts(stamp), !self.privateState.pendingBackupSetupRefresh else { throw CancellationError() }
+                    _ = try await self.coordinator.startRecording(configuration: configuration)
+                }
                 guard self.privateState.accepts(stamp) else { return }
                 // A restore or another window's settings change supersedes this older start.
                 if !self.privateState.pendingBackupSetupRefresh, self.settings.meetingRecordingDefaults == defaultsBeforeStart {
@@ -1297,7 +1365,7 @@ struct MeetingTranscriptionView: View {
             )
         } catch { return nil }
 
-        let configuration = MeetingCaptureConfiguration(
+        var configuration = MeetingCaptureConfiguration(
             mode: self.privateState.setupDraft.mode,
             title: title,
             languageCode: self.privateState.setupDraft.languageCode,
@@ -1309,6 +1377,11 @@ struct MeetingTranscriptionView: View {
             microphone: microphone,
             timestampDefaultTitle: !self.privateState.setupDraft.titleWasEdited
         )
+        if let video = self.windowVideo {
+            guard MeetingScreenRecorder.allowed, video.generation == PrivateProfileStorage.current.generation,
+                  configuration.mode == .onlineCall || video.screenTarget != nil else { return nil }
+            configuration.windowVideo = video
+        }
         return self.settings.applyingMeetingRecordingPreferences(to: configuration)
     }
 
@@ -1777,6 +1850,7 @@ struct MeetingTranscriptionView: View {
             guard self.isCaptureIdle, self.startNewMeeting() else { return }
         }
         self.route = .newRecording
+        self.windowVideo = nil
     }
 
     /// Stopping and transcription go on without the page.
@@ -1841,6 +1915,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func prepareNewMeetingDraft() {
+        self.privateState.setupDraft.selectedMicrophoneID = nil
+        self.selectPreferredMicrophone(from: self.microphones.map(\.identity), systemDefaultUID: self.cachedSystemDefaultMicrophoneUID)
         self.selectPreferredApplication(from: self.applications.map(\.identity))
         self.resetDraftTitleToDefault()
         self.privateState.actionErrorMessage = nil
@@ -2044,6 +2120,7 @@ struct MeetingTranscriptionView: View {
         defaults.microphoneRole = .unknown
         defaults.languageCode = self.privateState.setupDraft.languageCode
         settings.saveMeetingRecordingSource(defaults, recentApplication: recentApplication)
+        self.privateState.setupDraft.commitMicrophoneChoice(to: .shared)
         let previousRetentionPolicy = settings.meetingAudioRetentionPolicy
         // A detection prompt can change these preferences while Settings is open.
         // Save only switches changed in the current settings visit.
@@ -2053,9 +2130,7 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
         }
-        if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
-            settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
-        }
+        self.privateState.setupDraft.saveCallObservationChanges(from: self.privateState.setupDraftBeforeEditing, to: settings)
         self.applyRetention(previous: previousRetentionPolicy)
         NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
 
@@ -2385,10 +2460,13 @@ extension MeetingHomeActions {
 
 struct MeetingTranscriptionCanvas: View {
     @Binding var setupDraft: MeetingTranscriptionSetupDraft
+    var windowVideo: Binding<MeetingVideoWindow?> = .constant(nil)
+    var onScreenStarted: () -> Void = {}
 
     let state: MeetingTranscriptionCanvasState
     var pendingSpeech: MeetingPendingSpeechSnapshot = .empty
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
+    var isWaitingForCallMicrophone = false
     var onToggleMicrophone: (() -> Void)? = nil
     let applications: [MeetingApplicationOption]
     let microphones: [MeetingMicrophoneOption]
@@ -2418,6 +2496,7 @@ struct MeetingTranscriptionCanvas: View {
     var canEditSession: ((MeetingSessionID) -> Bool)? = nil
     var isWaitingForProcessing: (MeetingSessionID) -> Bool = { _ in false }
     let onRepairSetup: () -> Void
+    var onOpenScreenAccess: () -> Void = {}
     var onEditSetup: (() -> Void)? = nil
     var canRetranscribe: Bool? = nil
     let isRetrying: Bool
@@ -2484,13 +2563,17 @@ struct MeetingTranscriptionCanvas: View {
                 case let .setup(isStarting, recentSession):
                     MeetingSetupCanvas(
                         draft: self.$setupDraft,
+                        windowVideo: self.windowVideo,
+                        onScreenStarted: self.onScreenStarted,
                         applications: self.applications,
+                        microphones: self.microphones,
                         readiness: self.readiness,
                         isStarting: isStarting,
                         errorMessage: self.errorMessage,
                         recentSession: recentSession?.isLocalContentConcealed == false ? recentSession : nil,
                         onStart: self.onStart,
                         onRepairSetup: self.onRepairSetup,
+                        onOpenScreenAccess: self.onOpenScreenAccess,
                         onEditSetup: self.onEditSetup ?? self.onRepairSetup
                     )
                 // One branch for both, so Stop keeps the canvas (and its open Notes tab) instead of replacing it.
@@ -2502,6 +2585,7 @@ struct MeetingTranscriptionCanvas: View {
                         liveTranscript: liveTranscript,
                         pendingSpeech: self.pendingSpeech,
                         microphoneMuteState: self.microphoneMuteState,
+                        isWaitingForCallMicrophone: self.isWaitingForCallMicrophone,
                         onToggleMicrophone: isStopping ? nil : self.onToggleMicrophone,
                         isStopping: isStopping,
                         isPaused: self.isPaused,
@@ -2518,6 +2602,9 @@ struct MeetingTranscriptionCanvas: View {
                     )
                 case let .processing(session, stage):
                     MeetingProcessingCanvas(session: session, stage: stage, notes: self.notes, onRename: self.renameAction(for: session))
+                case let .result(session) where session.isScreenRecording == true:
+                    MeetingScreenDetail(session: session, notes: self.notes, onRename: self.renameAction(for: session))
+                        .id(session.id)
                 case let .result(session):
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                         // The result canvas pads itself, so notices above it take the action error's inset.
@@ -2668,33 +2755,46 @@ struct MeetingHeaderActions: Equatable {
 
 private struct MeetingSetupCanvas: View {
     @Binding var draft: MeetingTranscriptionSetupDraft
+    @Binding var windowVideo: MeetingVideoWindow?
+    let onScreenStarted: () -> Void
+    @State private var microphoneOff = false
+    @State private var showVideoSources = false
+    @State private var showOptions = false
+    @StateObject private var countdown = MeetingRecordingCountdown()
+    @ObservedObject private var recorder = MeetingScreenRecorder.shared
+    @ObservedObject private var settings = SettingsStore.shared
 
     let applications: [MeetingApplicationOption]
+    let microphones: [MeetingMicrophoneOption]
     let readiness: MeetingSetupReadiness
     let isStarting: Bool
     let errorMessage: String?
     let recentSession: MeetingSession?
     let onStart: () -> Void
     let onRepairSetup: () -> Void
+    let onOpenScreenAccess: () -> Void
     let onEditSetup: () -> Void
 
     @Environment(\.theme) private var theme
 
-    private var systemsReady: Bool {
-        !self.readiness.isCheckingSources &&
-            self.readiness.microphoneReady &&
-            self.readiness.storageReady &&
-            self.readiness.activityReady &&
-            (self.readiness.meetingAudioReady || (self.needsApplicationSelection && !self.readiness.showScreenRecordingSettingsAction))
-    }
-
-    private var needsApplicationSelection: Bool {
-        self.draft.mode == .onlineCall && self.draft.applicationAudioScope == .selectedApplication && self.resolvedApplication == nil
+    private var selection: MeetingRecordingSelection? {
+        MeetingRecordingSelection(
+            draft: self.draft,
+            microphoneOff: self.microphoneOff,
+            microphones: self.microphones,
+            applications: self.applications,
+            video: self.windowVideo,
+            quality: self.settings.meetingVideoQuality
+        )
     }
 
     private var canStart: Bool {
-        self.systemsReady && self.draft.selectedMicrophoneID != nil &&
-            !self.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !self.isStarting, !self.recorder.phase.busy, !self.readiness.isCheckingSources,
+              self.readiness.activityReady, self.readiness.storageReady, self.readiness.meetingAudioReady,
+              self.windowVideo == nil || MeetingScreenRecorder.allowed,
+              let selection = self.selection else { return false }
+        if self.microphoneOff { return selection.movieWithoutMicrophone != nil }
+        return self.readiness.microphoneReady && !self.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var resolvedApplication: MeetingApplicationOption? {
@@ -2702,108 +2802,253 @@ private struct MeetingSetupCanvas: View {
         return self.applications.first(where: { $0.id == self.draft.selectedApplicationID })
     }
 
-    private var blockedHelp: String {
-        if let blockingMessage = readiness.blockingMessage { return AppLocalization.text(blockingMessage) }
-        if self.draft.selectedMicrophoneID == nil { return AppLocalization.text("Choose a microphone in Settings to continue.") }
-        return AppLocalization.text("Check the recording setup.")
-    }
-
-    private var planHeadline: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("Record audio from all apps.") }
-        if let app = resolvedApplication { return AppLocalization.format("%@ is open.", app.identity.displayName) }
-        return AppLocalization.text(self.draft.mode == .inRoom ? "In-person meeting." : "Choose an app to record.")
-    }
-
-    private var planDetail: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("System audio and your mic will be recorded, including apps opened during the meeting.") }
-        if let app = resolvedApplication { return AppLocalization.format("%@ and your mic will be recorded.", app.identity.displayName) }
-        if self.draft.mode == .inRoom { return AppLocalization.text("Your mic will record the room.") }
-        if self.readiness.showScreenRecordingSettingsAction {
-            return AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
-        }
-        return AppLocalization.text("No call detected. Choose an app, or select In person for mic only.")
-    }
-
     private var sourceLabel: String {
-        if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("System audio") }
-        if let app = resolvedApplication { return app.identity.displayName }
-        if self.draft.mode == .inRoom { return AppLocalization.text("In person") }
+        if self.draft.mode == .inRoom { return AppLocalization.text("Off") }
+        if self.draft.applicationAudioScope == .systemAudio { return AppLocalization.text("All system audio") }
+        if let app = self.resolvedApplication { return app.identity.displayName }
         return AppLocalization.text(self.draft.usesAutomaticApplication ? "Automatic" : "Source unavailable")
     }
 
-    private var meetingApplications: [MeetingApplicationOption] {
-        self.applications.pickerSections.usual
+    private var microphoneLabel: String {
+        if self.microphoneOff { return AppLocalization.text("Off") }
+        return self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName
+            ?? AppLocalization.text("Choose a microphone…")
     }
 
-    private var otherApplications: [MeetingApplicationOption] {
-        self.applications.pickerSections.others
+    private var videoLabel: String {
+        guard let video = self.windowVideo else {
+            return self.settings.automaticVideoLabel(
+                mode: self.draft.mode,
+                microphoneOff: self.microphoneOff,
+                application: self.resolvedApplication?.identity
+            )
+        }
+        return video.sourceLabel
+    }
+
+    private var audioOptions: [MeetingApplicationOption] {
+        guard self.microphoneOff else { return self.applications }
+        return self.applications.filter { ($0.identity.processID ?? 0) > 1 && $0.identity.capturesAllInstances != true }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                MeetingDocumentTitle(title: AppLocalization.text("Be in the conversation."))
-                Text("Record your meeting. Come back to every word.")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            self.recordingSetup
-        }
-    }
-
-    private var recordingSetup: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            MeetingDocumentTitle(title: AppLocalization.text("New recording"))
             ThemedCard(style: .standard, padding: self.theme.metrics.spacing.xl) {
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-                    self.plan
-                    FluidGlassControlGroup {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: self.theme.metrics.spacing.md) { self.actions }
-                            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) { self.actions }
-                        }
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                    self.inputs
+                        .disabled(self.countdown.seconds != nil || self.isStarting || self.recorder.phase.busy)
+                    self.message
+                    if self.selection?.warnsAboutCallMute == true {
+                        FluidWarningLabel(AppLocalization.text("Computer audio is off. Muting the call will not mute the recorded microphone."))
+                            .accessibilityIdentifier("meeting.setup.independentMicrophone")
                     }
+                    self.actions
                     MeetingVideoSwitch(
                         mode: self.draft.mode,
-                        isStarting: self.isStarting,
+                        microphoneOff: self.microphoneOff,
+                        application: self.resolvedApplication?.identity,
+                        source: self.$windowVideo,
+                        isStarting: self.countdown.seconds != nil || self.isStarting || self.recorder.phase.busy,
                         pageOffersScreenAccess: self.readiness.showScreenRecordingSettingsAction
                     )
                 }
             }
+            if let recentSession {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Image(systemName: "clock.arrow.circlepath").accessibilityLabel("Last recording")
+                    Text(verbatim: recentSession.displayTitle).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: self.theme.metrics.spacing.sm)
+                    Text(MeetingTranscriptExporter.durationText(recentSession.duration))
+                        .font(self.theme.typography.codeCaption)
+                        .fixedSize()
+                }
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.look.secondaryText)
+            }
+        }
+        .frame(maxWidth: 610, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: self.$showVideoSources) { MeetingScreenPanel(selected: self.$windowVideo.turningOff(self.settings)) }
+        .onChange(of: self.selection) { _, _ in self.countdown.cancel() }
+        .onChange(of: self.canStart) { _, ready in if !ready { self.countdown.cancel() } }
+        .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
+            self.cancelSelection()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            self.countdown.cancel()
+            if self.windowVideo?.displayID != nil { self.windowVideo = nil }
+        }
+        .onDisappear { self.cancelSelection() }
+    }
 
-            self.recordingFooter
+    private func cancelSelection() {
+        self.countdown.cancel()
+        self.showVideoSources = false
+        self.showOptions = false
+        self.windowVideo = nil
+    }
+
+    private var inputs: some View {
+        VStack(spacing: self.theme.metrics.spacing.sm) {
+            MeetingAdaptiveSetupRow(title: "Microphone") { self.microphoneMenu }
+            FluidHairline()
+            MeetingAdaptiveSetupRow(title: "Computer audio") { self.sourceMenu }
+            FluidHairline()
+            MeetingAdaptiveSetupRow(title: "Video") {
+                Button { self.showVideoSources = true } label: {
+                    Text(verbatim: self.videoLabel).lineLimit(1).truncationMode(.middle)
+                }
+                .fluidDropdownStyle(fillsWidth: true)
+                .help(self.videoLabel)
+                .accessibilityLabel("Video")
+                .accessibilityValue(Text(verbatim: self.videoLabel))
+                .accessibilityIdentifier("meeting.setup.video")
+            }
         }
     }
 
-    @ViewBuilder private var plan: some View {
-        if self.readiness.isCheckingSources {
-            MeetingHomeStatus(kind: .checking, title: AppLocalization.text("Checking your setup…"), detail: AppLocalization.text("This only takes a moment."))
-        } else if !self.canStart {
-            MeetingHomeStatus(kind: .blocked, title: AppLocalization.text("One thing before recording"), detail: self.blockedHelp)
-        } else {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text(self.planHeadline)
-                    .font(.fluidSystem(.title2, design: .serif).weight(.medium))
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text(self.planDetail)
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+    private var microphoneMenu: some View {
+        Menu {
+            self.sourceEntry(AppLocalization.text("Off"), systemImage: "mic.slash", selected: self.microphoneOff) {
+                self.microphoneOff = true
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
+            if !self.microphones.isEmpty {
+                Divider()
+                ForEach(self.microphones) { item in
+                    self.sourceEntry(item.identity.displayName, systemImage: "mic", selected: !self.microphoneOff && self.draft.selectedMicrophoneID == item.id) {
+                        self.microphoneOff = false
+                        self.draft.chooseMicrophone(item.identity)
+                    }
+                }
+            } else {
+                Button("Set up microphone…") {
+                    self.microphoneOff = false
+                    self.onRepairSetup()
+                }
+            }
+        } label: {
+            Text(verbatim: self.microphoneLabel).lineLimit(1)
+        }
+        .fluidDropdownStyle(fillsWidth: true)
+        .accessibilityLabel("Microphone")
+        .accessibilityValue(Text(verbatim: self.microphoneLabel))
+        .accessibilityIdentifier("meeting.setup.microphone")
+    }
+
+    @ViewBuilder private var message: some View {
+        if let errorMessage, !errorMessage.isEmpty {
+            FluidWarningLabel(errorMessage)
+        } else if self.windowVideo != nil && !MeetingScreenRecorder.allowed {
+            FluidWarningLabel(MeetingWindowMovie.Status.restricted.message)
+        } else if self.readiness.isCheckingSources {
+            ProgressView("Checking your setup…").controlSize(.small)
+        } else if self.microphoneOff && self.windowVideo == nil {
+            Text("Choose a video source or turn on the microphone.").fluidText(.label)
+        } else if self.microphoneOff && self.readiness.showScreenRecordingSettingsAction {
+            Text("Allow Screen & System Audio access, then refresh sources.").fluidText(.label)
+        } else if self.microphoneOff && self.selection == nil {
+            Text("Choose an available app or turn off computer audio.").fluidText(.label)
+        } else if self.microphoneOff && !self.readiness.activityReady {
+            FluidWarningLabel(self.readiness.activityStatus)
+        } else if self.microphoneOff && !self.readiness.storageReady {
+            FluidWarningLabel(self.readiness.storageStatus)
+        } else if !self.microphoneOff, !self.canStart, !self.isStarting, let blocked = self.readiness.blockingMessage {
+            FluidWarningLabel(blocked)
+        } else if self.microphoneOff {
+            if self.windowVideo?.screenTarget == .window {
+                Text("Video is on hold while the window shows another tab or page, and ends if it closes.")
+                    .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Saved in meeting history. Sound stays in the video until you delete the recording. No camera or automatic upload.")
+                .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
+        } else if self.windowVideo?.screenTarget == .window {
+            Text("Video is on hold while the window shows another tab or page, and ends if it closes.")
+                .fluidText(.label).foregroundStyle(self.theme.look.secondaryText).fixedSize(horizontal: false, vertical: true)
+        } else if self.draft.mode == .inRoom && self.windowVideo == nil {
+            Text("Your mic will record the room.").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
         }
     }
 
     @ViewBuilder private var actions: some View {
-        self.startAction
-        self.sourceMenu
-        self.permissionAction
+        if let seconds = self.countdown.seconds {
+            HStack(spacing: self.theme.metrics.spacing.lg) {
+                Text(AppLocalization.format("Recording starts in %lld", Int64(seconds)))
+                    .font(self.theme.typography.bodyStrong).monospacedDigit()
+                    .accessibilityIdentifier("meeting.setup.countdown")
+                Spacer()
+                Button("Cancel") { self.countdown.cancel() }.keyboardShortcut(.cancelAction).fluidAction()
+            }
+        } else {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                Button(action: self.begin) {
+                    Label(self.isStarting ? AppLocalization.text("Starting…") : AppLocalization.text("Start recording"),
+                          systemImage: self.isStarting ? "hourglass" : "record.circle")
+                }
+                .fluidAction(.primary, size: .large)
+                .disabled(!self.canStart)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("meeting.setup.begin")
+                if let issue = self.readiness.accessIssue(microphoneOff: self.microphoneOff), let title = issue.buttonTitle {
+                    Button(title, systemImage: issue.symbol) {
+                        self.readiness.repairAccess(microphoneOff: self.microphoneOff, repair: self.onRepairSetup, screen: self.onOpenScreenAccess)
+                    }
+                    .fluidAction()
+                    .disabled(self.isStarting)
+                    .accessibilityIdentifier("meeting.setup.repair")
+                }
+                Spacer()
+                Button { self.showOptions.toggle() } label: { Image(systemName: "slider.horizontal.3") }
+                    .fluidAction()
+                    .accessibilityLabel("Recording settings")
+                    .help("Recording settings")
+                    .popover(isPresented: self.$showOptions) { self.options }
+            }
+        }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            Picker("Video countdown", selection: self.$settings.meetingVideoCountdownSeconds) {
+                Text("Off").tag(0)
+                Text("3 seconds").tag(3)
+                Text("5 seconds").tag(5)
+            }
+            Picker("Video quality", selection: self.$settings.meetingVideoQuality) {
+                Text("720p · Compact").tag(MeetingVideoQuality.p720)
+                Text("1080p · More detail").tag(MeetingVideoQuality.p1080)
+            }
+            FluidHairline()
+            MeetingScreenImport(onStarted: self.onScreenStarted)
+            Button("More settings…") {
+                self.showOptions = false
+                self.onEditSetup()
+            }.buttonStyle(.link)
+        }
+        .padding(self.theme.metrics.spacing.lg)
+        .frame(width: 355)
+    }
+
+    private func begin() {
+        guard self.canStart, let reviewed = self.selection else { return }
+        let profile = PrivateProfileStorage.current
+        self.countdown.begin(delay: reviewed.video == nil ? 0 : self.settings.meetingVideoCountdownSeconds, admitted: {
+            PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
+                && self.canStart && self.selection == reviewed
+        }) {
+            if reviewed.microphone != nil {
+                self.onStart()
+            } else if let request = reviewed.movieWithoutMicrophone {
+                self.recorder.start(request)
+                if self.recorder.phase.busy { self.onScreenStarted() }
+            }
+        }
     }
 
     private var sourceMenu: some View {
-        Menu {
-            self.sourceEntry(AppLocalization.text("In person · mic only"), systemImage: "person.2", selected: self.draft.mode == .inRoom) {
+        let sections = self.audioOptions.pickerSections
+        return Menu {
+            self.sourceEntry(AppLocalization.text("Off"), systemImage: "speaker.slash", selected: self.draft.mode == .inRoom) {
                 self.draft.mode = .inRoom
                 self.draft.applicationSelectionWasEdited = true
                 self.persistSourceChoice()
@@ -2822,38 +3067,38 @@ private struct MeetingSetupCanvas: View {
                 self.draft.chooseApplication(nil)
                 self.persistSourceChoice()
             }
-            if !self.meetingApplications.isEmpty {
+            if !sections.usual.isEmpty {
                 Divider()
-                ForEach(self.meetingApplications) { option in
+                ForEach(sections.usual) { option in
                     self.applicationEntry(option)
                 }
             }
-            if !self.otherApplications.isEmpty {
+            if !sections.others.isEmpty {
                 Divider()
                 Menu("Other audio sources") {
-                    ForEach(self.otherApplications) { option in
+                    ForEach(sections.others) { option in
                         self.applicationEntry(option)
                     }
                 }
             }
-            if self.readiness.repairIssue == .screenSettings {
+            if self.readiness.accessIssue(microphoneOff: self.microphoneOff) == .screenSettings {
                 Divider()
-                Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onRepairSetup)
+                Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onOpenScreenAccess)
             }
-            Divider()
-            Button("More settings…", systemImage: "gearshape", action: self.onEditSetup)
         } label: {
-            Text("Change · \(self.sourceLabel)")
+            Text(verbatim: self.sourceLabel).lineLimit(1)
         }
-        .fluidDropdownStyle()
-        .disabled(self.isStarting)
-        .help("Choose what gets recorded.")
-        .accessibilityLabel("Change recording source. Currently \(self.sourceLabel)")
+        .fluidDropdownStyle(fillsWidth: true)
+        .accessibilityLabel("Computer audio")
+        .accessibilityValue(Text(verbatim: self.sourceLabel))
+        .accessibilityIdentifier("meeting.setup.audio")
     }
 
     private func applicationEntry(_ option: MeetingApplicationOption) -> some View {
         let selected = self.draft.mode == .onlineCall && self.draft.applicationAudioScope == .selectedApplication && !self.draft.usesAutomaticApplication && self.draft.selectedApplicationID == option.id
-        return MeetingApplicationMenuEntry(title: option.identity.displayName, icon: option.icon, selected: selected) {
+        let duplicate = self.microphoneOff && self.audioOptions.filter { $0.identity.bundleIdentifier == option.identity.bundleIdentifier }.count > 1
+        let name = duplicate ? option.identity.displayName + " (#\(option.identity.processID ?? 0))" : option.identity.displayName
+        return MeetingApplicationMenuEntry(title: name, icon: option.icon, selected: selected) {
             self.draft.mode = .onlineCall
             self.draft.chooseApplication(option.identity)
             self.persistSourceChoice()
@@ -2876,96 +3121,6 @@ private struct MeetingSetupCanvas: View {
         MeetingApplicationMenuEntry(title: title, selected: selected, systemImage: systemImage, action: action)
     }
 
-    private var recordingFooter: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            Label(
-                self.draft.mode == .onlineCall
-                    ? AppLocalization.text("Source saved for future recordings. Use headphones for clearer speaker separation.")
-                    : AppLocalization.text("Stays on this Mac. Place it where everyone can be heard."),
-                systemImage: "lock"
-            )
-            .font(self.theme.typography.caption)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-
-            if let errorMessage, !errorMessage.isEmpty {
-                FluidWarningLabel(errorMessage)
-                    .accessibilityLabel("Could not start recording. \(errorMessage)")
-            }
-
-            if let recentSession {
-                FluidHairline()
-                HStack(spacing: self.theme.metrics.spacing.md) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                        Text("Last meeting").font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                        Text(recentSession.displayTitle).font(self.theme.typography.bodyStrong).lineLimit(2)
-                    }
-                    Spacer()
-                    Text(MeetingTranscriptExporter.durationText(recentSession.duration))
-                        .font(self.theme.typography.codeCaption).foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize()
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var permissionAction: some View {
-        if let issue = self.readiness.repairIssue, let title = issue.buttonTitle {
-            Button(title, systemImage: issue.symbol, action: self.onRepairSetup)
-                .fluidAction(size: .large)
-                .disabled(self.isStarting)
-                .accessibilityIdentifier("meeting.setup.repair")
-        }
-    }
-
-    private var startAction: some View {
-        Button(action: self.onStart) {
-            Label(self.isStarting ? AppLocalization.text("Starting…") : AppLocalization.text(self.needsApplicationSelection ? "Choose app…" : "Start recording"), systemImage: self.isStarting ? "hourglass" : "record.circle")
-        }
-        .fluidAction(.primary, size: .large)
-        .disabled(!self.canStart || self.isStarting)
-        .keyboardShortcut(.defaultAction)
-    }
-}
-
-/// Readiness at a glance: one mark carries the state, the text explains it.
-private struct MeetingHomeStatus: View {
-    enum Kind { case checking, blocked }
-
-    let kind: Kind
-    let title: String
-    let detail: String
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.md) {
-            Group {
-                if self.kind == .checking {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(self.theme.look.text)
-                }
-            }
-            .frame(width: 12, height: 12)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                Text(self.title)
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text(self.detail)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(self.title). \(self.detail)")
-    }
 }
 
 private extension Notification.Name {

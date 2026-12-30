@@ -897,7 +897,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         guard let recording = self.recording else { return }
         self.recording = nil
         do { try recording.detach() }
-        catch { DebugLogger.shared.warning("The recording's file has no index yet: \(error)", source: "MeetingAudioChunkWriter") }
+        catch { DebugLogger.shared.warning("The recording's file has no index yet: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingAudioChunkWriter") }
     }
 
     private func completeStop() {

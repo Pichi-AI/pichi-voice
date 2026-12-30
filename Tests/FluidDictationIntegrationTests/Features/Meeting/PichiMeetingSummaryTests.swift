@@ -452,6 +452,35 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertTrue(chunks.allSatisfy { PichiMeetingSummaryInput.evidenceChoices($0).count <= 128 })
     }
 
+    func testBothSummaryInputsExcludeTheLinkedDirectCalendarTitleOnly() async throws {
+        var session = self.session()
+        session.defaultTitleBase = "Meeting"
+        let event = MeetingCalendarEvent(
+            id: "synthetic-event",
+            calendarID: "direct.sample",
+            title: "Private invitation 441",
+            start: session.startedAt,
+            end: session.startedAt.addingTimeInterval(1800),
+            attendees: []
+        )
+        let originalFingerprint = MeetingSummaryInput.contentFingerprint(for: session)
+        session.linkCalendarEvent(event, source: .user)
+        XCTAssertEqual(session.displayTitle, event.title)
+        XCTAssertEqual(MeetingSummaryInput.contentFingerprint(for: session), originalFingerprint)
+        XCTAssertFalse(MeetingSummaryInput.transcript(for: session).contains(event.title))
+        let transport = RepairTransport(responses: [try self.referenceResponse(0)])
+        _ = try await PichiMeetingSummaryGenerator { try await transport.complete($0) }
+            .generate(session: session, configuration: self.configuration())
+        let requests = await transport.requests
+        let input = try XCTUnwrap(requests.first?.messages[1]["content"] as? String)
+        XCTAssertFalse(input.contains(event.title))
+        XCTAssertTrue(input.contains(self.turns[0].text))
+        session.title = "My notes"
+        XCTAssertTrue(MeetingSummaryInput.transcript(for: session).contains("My notes"))
+        session.unlinkCalendarEvent(declined: true)
+        XCTAssertEqual(session.title, "My notes")
+    }
+
     func testRepeatedSourcePassagesRemainInOrderInCompactInput() async throws {
         var session = self.session()
         let agreement = "Решили выпустить релиз в пятницу. " + String(repeating: "А", count: 365) + " "

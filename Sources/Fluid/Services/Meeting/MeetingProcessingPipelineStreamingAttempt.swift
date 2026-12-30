@@ -9,6 +9,9 @@ extension MeetingProcessingPipeline {
     static let pcmDeliverySeconds = 0.5
     #endif
 
+    /// How long a source may deliver nothing before the words already captured are finished.
+    static let idleSourceBoundarySeconds = 1.0
+
     /// The existing PCM transport owns capture backpressure. One scoped controller keeps
     /// prepared inference on a single worker; the transcript owner receives protected words
     /// and speaker-only revisions. A streaming attempt never archives or replays its audio.
@@ -196,6 +199,8 @@ extension MeetingProcessingPipeline {
                 confidentlyNonSpeech: nonSpeech,
                 endActivityInput: endActivityInput,
                 pauseEndpointSilenceSeconds: 0.768,
+                // A muted microphone delivers nothing more. Its last words must not wait for unmute.
+                idleBoundarySeconds: Self.idleSourceBoundarySeconds,
                 sourceTimeline: sourceTimeline,
                 recognize: { window, offset in
                     let controller = try await getController()

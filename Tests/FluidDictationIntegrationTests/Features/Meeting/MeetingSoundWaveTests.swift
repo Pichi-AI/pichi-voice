@@ -44,17 +44,20 @@ final class MeetingSoundWaveTests: XCTestCase {
     }
 
     /// Six seconds with silence in the middle. The right channel of a call can be the only one that is heard.
-    private func file(channels: Int = 1, seconds: Int = 6) throws -> URL {
+    private func file(channels: Int = 1, seconds: Int = 6, compressed: Bool = false) throws -> URL {
         let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingSoundWaveTests")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appendingPathComponent("sound.caf"), frames = seconds * 16_000
+        let url = directory.appendingPathComponent(compressed ? "sound.m4a" : "sound.caf"), frames = seconds * 16_000
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: AVAudioChannelCount(channels)))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))), samples = try XCTUnwrap(buffer.floatChannelData)
         buffer.frameLength = AVAudioFrameCount(frames)
         for channel in 0..<channels {
             for frame in 0..<frames { samples[channel][frame] = channel < channels - 1 || (32_000..<64_000).contains(frame) ? 0 : 0.2 * sin(Float(frame) * 0.2) }
         }
-        try { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }()
+        let settings: [String: Any] = compressed ? [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: 32_000
+        ] : format.settings
+        try { try AVAudioFile(forWriting: url, settings: settings).write(from: buffer) }()
         return url
     }
 
@@ -80,13 +83,25 @@ final class MeetingSoundWaveTests: XCTestCase {
         }
     }
 
-    /// One voice speaks for two seconds, then the other one, whose track has another rate. The picture has both.
-    func testBothVoicesOfACallAreInThePicture() async throws {
+    func testAACReadFromInsideAPacketPreservesTheGapOnTheRecordingClock() async throws {
+        let url = try self.file(compressed: true)
+        let stretches = [
+            MeetingSegmentPlaybackPlan.Stretch(position: 0, elapsed: 0.1235, duration: 0.8),
+            .init(position: 1.2, elapsed: 0.9235, duration: 0.8),
+        ]
+        let wave = try await MeetingSoundWave.read(AVURLAsset(url: url), stretches: stretches, duration: 2) { _ in }
+        XCTAssertTrue(wave.isComplete)
+        XCTAssertGreaterThan(try XCTUnwrap(wave.powers[200]), 0)
+        XCTAssertNil(wave.powers[480])
+        XCTAssertGreaterThan(try XCTUnwrap(wave.powers[700]), 0)
+    }
+
+    private func mixedCall(voiceLength: TimeInterval, secondStart: TimeInterval) async throws -> AVMutableComposition {
         let sound = AVMutableComposition()
-        for (rate, start) in [(16_000.0, 0.0), (48_000, 4)] {
+        for (rate, start) in [(16_000.0, 0.0), (48_000, secondStart)] {
             let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingSoundWaveTests")
             addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-            let url = directory.appendingPathComponent("voice.caf"), frames = Int(rate) * 2
+            let url = directory.appendingPathComponent("voice.caf"), frames = Int(rate * voiceLength)
             let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
             buffer.frameLength = AVAudioFrameCount(frames)
@@ -94,8 +109,34 @@ final class MeetingSoundWaveTests: XCTestCase {
             try { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }()
             let asset = AVURLAsset(url: url), voice = try await asset.loadTracks(withMediaType: .audio)
             let track = try XCTUnwrap(sound.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
-            try track.insertTimeRange(.init(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: XCTUnwrap(voice.first), at: CMTime(seconds: start, preferredTimescale: 48_000))
+            let length = CMTime(seconds: voiceLength, preferredTimescale: 48_000)
+            try track.insertTimeRange(.init(start: .zero, duration: length),
+                                      of: XCTUnwrap(voice.first),
+                                      at: CMTime(seconds: start, preferredTimescale: 48_000))
         }
+        return sound
+    }
+
+    func testResamplerDelayAtTheEndOfAShortMixedCallIsNotAMissingInterval() async throws {
+        let sound = try await self.mixedCall(voiceLength: 0.25, secondStart: 0.25)
+        let wave = try await MeetingSoundWave.read(sound, stretches: [.init(position: 0, elapsed: 0, duration: 0.5)], duration: 0.5) { _ in }
+        XCTAssertTrue(wave.isComplete)
+        XCTAssertTrue(wave.powers.allSatisfy { $0 != nil })
+    }
+
+    func testRepeatedInternalGapsCannotBorrowTheResamplerTailAllowance() {
+        for missing in [1, 6] {
+            var interval = MeetingSoundWave.DecodedInterval(start: 0)
+            for index in 0..<60 {
+                interval.include(start: Double(index) / 10, frames: index == 59 ? 1600 : 1600 - missing, rate: 16_000)
+            }
+            XCTAssertFalse(interval.covers(end: 6, isMix: true, step: 6 / Double(MeetingSoundWave.steps)))
+        }
+    }
+
+    /// One voice speaks for two seconds, then the other one, whose track has another rate. The picture has both.
+    func testBothVoicesOfACallAreInThePicture() async throws {
+        let sound = try await self.mixedCall(voiceLength: 2, secondStart: 4)
         let wave = try await MeetingSoundWave.read(sound, stretches: [.init(position: 0, elapsed: 0, duration: 6)], duration: 6) { _ in }
         XCTAssertTrue(wave.isComplete)
         let third = MeetingSoundWave.steps / 3
@@ -125,6 +166,18 @@ final class MeetingSoundWaveTests: XCTestCase {
         ], duration: 8) { _ in }
         XCTAssertFalse(wave.isComplete)
         XCTAssertNotNil(wave.powers[5], "The other pieces are shown")
+    }
+
+    func testEmptyOrShortReadsMustNotBeCachedAsComplete() async throws {
+        let url = try self.file(seconds: 2)
+        for start in [2.0, 1.0] {
+            let wave = try await MeetingSoundWave.read(
+                AVURLAsset(url: url), stretches: [.init(position: 0, elapsed: start, duration: 2)], duration: 2
+            ) { _ in }
+            XCTAssertFalse(wave.isComplete, "The reader reached EOF before the requested interval was covered")
+            XCTAssertNil(wave.powers.last ?? nil)
+            if start == 1 { XCTAssertNotNil(wave.powers[0], "The readable prefix must remain visible") }
+        }
     }
 
     func testARecordingWithoutSoundIsFlat() async throws {

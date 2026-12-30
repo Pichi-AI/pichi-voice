@@ -46,10 +46,10 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("The daily report has its own random ID, which is not linked to detailed analytics.")
 
                     self.sectionTitle("Only when you press Send")
-                    self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
+                    self.bullet("Feedback includes your message, its type and the call service you select. Optional details include app and model versions, macOS and the detected service and recording mode.")
                     self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
                     self.bullet("Your rating of a finished meeting: good or bad, your comment if you write one, and the call service.")
-                    self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
+                    self.bullet("Each message has a new random ID. Only the optional profile code in Feedback can link it to detailed analytics. PostHog may forward messages to the team in Slack.")
 
                     self.sectionTitle("Detailed analytics")
                     self.bullet("Which version of FluidVoice you use, and the chip and memory of this Mac.")

@@ -117,6 +117,35 @@ final class MobileSavedPlaybackUITests: XCTestCase {
     }
 
     @MainActor
+    func testGuestRecordingOpensAnExplanationWithoutSavingOrSharing() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use an owned simulator with the synthetic recording")
+        #else
+        guard ProcessInfo.processInfo.environment["PICHI_SAVED_PLAYBACK_FIXTURE_STAGED"] == "1" else {
+            throw XCTSkip("Stage SavedPlaybackMeeting.json and SavedPlaybackTone.wav as documented")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        app.launchArguments = ["-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1",
+                               "-PichiInterfaceLanguage", "en", "-MeetingAudioRetentionPolicy", "never"]
+        app.launch()
+        try openOwnedTranscript(app, recordings: "Recordings")
+        app.buttons["transcript.more"].tap()
+        let save = app.buttons["recordingShare.open"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let close = app.buttons["recordingShare.closeGuest"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["recordingShare.save"].exists)
+        XCTAssertFalse(app.buttons["recordingShare.grant"].exists)
+        close.tap()
+        XCTAssertTrue(app.buttons["transcript.share"].waitForExistence(timeout: 5))
+        #endif
+    }
+
+    @MainActor
     private func exercisePlayer(_ app: XCUIApplication, segmentID: String, play: String,
                                 pause: String, close: String, positionLabel: String, prefix: String) throws {
         let audio = app.buttons["transcript.audio.\(segmentID)"]

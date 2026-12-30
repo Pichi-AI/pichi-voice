@@ -6350,7 +6350,9 @@ final class MeetingRecoveryTests: XCTestCase {
             let line = try XCTUnwrap(lines.last)
             XCTAssertTrue(line.contains("outcome=failed"))
             XCTAssertTrue(line.contains("stage=transcribing"))
-            XCTAssertTrue(line.contains("errorCode=MeetingProbe .42"))
+            // An unknown domain can carry private text, so only its code is logged.
+            XCTAssertTrue(line.contains("errorCode=other.42"))
+            XCTAssertFalse(line.contains("MeetingProbe"))
             XCTAssertTrue(line.contains("elapsedMs="))
             XCTAssertLessThan(line.count, 800)
             XCTAssertFalse(line.contains("\n"))

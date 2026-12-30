@@ -56,6 +56,66 @@ final class MobileLaunchChoresTests: XCTestCase {
         #endif
     }
 
+    func testCommittedProfileCanFinishStartupAfterTheInitialRecoveryWasInterrupted() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let name = "InterruptedLaunch.\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let previous = PrivateProfileStorage.current, admitted = PrivateProfileStorage.acceptsNewWork
+        let first = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        let next = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(first)
+        let store = HeldStartStore(inner: MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings")), holdRecovery: true)
+        let account = AccountSessionService(configuration: nil,
+            browser: ColdHistoryBrowser(),
+            transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials())
+        let settings = SettingsStore(defaults: defaults)
+        let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
+        var checked: [PrivateProfileSnapshot] = [], indexed: [PrivateProfileSnapshot] = []
+        let required = MobileRequiredResources(prepareSpeech: {
+            checked.append(PrivateProfileStorage.current)
+        }, speakerStore: { _ in nil })
+        let services = AppServices(
+            store: store,
+            settings: settings,
+            meetingModelResidency: MeetingModelResidencyCoordinator(),
+            accountSession: account,
+            requiredResources: required,
+            wordDictionary: {
+                indexed.append(PrivateProfileStorage.current)
+                return dictionary
+            })
+        let startup = Task { await services.signalUIReady() }
+        addTeardownBlock { @MainActor in
+            await store.release()
+            await startup.value
+            await services.shutdownForTermination()
+            PrivateProfileStorage.select(previous)
+            if !admitted { PrivateProfileStorage.closeAdmission() }
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await wait { await store.isHolding }
+        PrivateProfileStorage.conceal(generation: UUID())
+        await store.release()
+        await startup.value
+        XCTAssertTrue(indexed.isEmpty)
+        XCTAssertTrue(checked.isEmpty)
+        try await services.meetingSessionCoordinator.prepareForPrivateProfileTransition()
+        await services.restorePrivateSourcesAfterCommit()
+        XCTAssertTrue(indexed.isEmpty, "Admission is still closed")
+        PrivateProfileStorage.select(next)
+        await services.restorePrivateSourcesAfterCommit()
+        try await wait { !checked.isEmpty }
+        await services.restorePrivateSourcesAfterCommit()
+        XCTAssertEqual(indexed, [next])
+        XCTAssertEqual(checked, [next])
+        #endif
+    }
+
     private func wait(_ condition: () async -> Bool) async throws {
         let deadline = Date().addingTimeInterval(5)
         while await !condition() {
@@ -71,7 +131,12 @@ final class MobileLaunchChoresTests: XCTestCase {
         private var released = false
         var isHolding: Bool { gate != nil }
 
-        init(inner: MeetingSessionStore) { self.inner = inner }
+        private let holdRecovery: Bool
+
+        init(inner: MeetingSessionStore, holdRecovery: Bool = false) {
+            self.inner = inner
+            self.holdRecovery = holdRecovery
+        }
 
         func prepareAutomaticCapture() async throws -> Bool {
             if !released { await withCheckedContinuation { gate = $0 } }
@@ -91,7 +156,10 @@ final class MobileLaunchChoresTests: XCTestCase {
         }
         func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.loadTranscript(id: id) }
         func loadAll() async throws -> [MeetingSession] { try await inner.loadAll() }
-        func loadRecoverable() async throws -> [MeetingSession] { try await inner.loadRecoverable() }
+        func loadRecoverable() async throws -> [MeetingSession] {
+            if holdRecovery && !released { await withCheckedContinuation { gate = $0 } }
+            return try await inner.loadRecoverable()
+        }
         func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await inner.sessionDirectory(for: id) }
         func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
             try await inner.existingSessionDirectory(for: id)
