@@ -29,6 +29,33 @@ final class ResidentPronunciationTests: XCTestCase {
         XCTAssertFalse(DictionaryPronunciationExperiment.keepTrainingExample)
     }
 
+    func testOnlyNewEvidenceInTheSameLearningGenerationRequestsAnotherPreparation() {
+        let capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 6, modelKey: "parakeet-v2")
+        var entry = PronunciationDictionaryProfile(
+            dictionaryEntryID: UUID(), label: "Synthetic", modelKey: capture.modelKey,
+            hiddenSize: 2, enrollments: [capture, capture, capture]
+        )
+        let first: FluidAudioProvider.NativeReference = (entry, DictionaryNegativeEvidenceResolver.profileKey(entry))
+        entry.enrollments[1].inspectionID = UUID()
+        let retrained: FluidAudioProvider.NativeReference = (entry, DictionaryNegativeEvidenceResolver.profileKey(entry))
+
+        func changed(
+            from previous: [FluidAudioProvider.NativeReference], to current: [FluidAudioProvider.NativeReference],
+            prepared: String? = "A"
+        ) -> Bool {
+            FluidAudioProvider.TemporalReferenceCache.changedWhileResident(
+                previous: previous, preparedGeneration: prepared, current: current, generation: "A"
+            )
+        }
+
+        XCTAssertFalse(changed(from: [], to: [first], prepared: nil))
+        XCTAssertTrue(changed(from: [], to: [first]))
+        XCTAssertFalse(changed(from: [first], to: [first]))
+        XCTAssertTrue(changed(from: [first], to: [retrained]))
+        XCTAssertFalse(changed(from: [retrained], to: [retrained]))
+        XCTAssertFalse(changed(from: [first], to: [retrained], prepared: "B"))
+    }
+
     func testRemovingTheLastWordRetiresWarmupAtTheNextAdmission() async throws {
         let guest = try PichiMeetingGuestProfile()
         defer { guest.restore() }

@@ -274,6 +274,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             return prototype
         }
 
+        /// A save during dictation may change the active samples between reads.
+        /// A new generation always starts cold, even if the word list survived.
+        static func changedWhileResident(
+            previous: [NativeReference], preparedGeneration: String?,
+            current: [NativeReference], generation: String
+        ) -> Bool {
+            preparedGeneration == generation && !current.elementsEqual(previous, by: { $0.key == $1.key })
+        }
+
         func needsWarmup(
             _ profiles: [NativeReference], transfers: [ParakeetPronunciationTransfer],
             edges: [UUID: PronunciationEmbedding]
@@ -702,8 +711,10 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) -> Bool {
         let references: [NativeReference] = activeProfiles.map { ($0, DictionaryNegativeEvidenceResolver.profileKey($0)) }
         let generation = self.pronunciationGeneration
-        let changed = self.preparedPronunciationGeneration == generation
-            && !references.elementsEqual(self.pronunciationProfilesToWarm, by: { $0.key == $1.key })
+        let changed = TemporalReferenceCache.changedWhileResident(
+            previous: self.pronunciationProfilesToWarm, preparedGeneration: self.preparedPronunciationGeneration,
+            current: references, generation: generation
+        )
         self.preparedPronunciationGeneration = generation
         self.pronunciationTransfers = transfers
         self.pronunciationProfilesToWarm = references
