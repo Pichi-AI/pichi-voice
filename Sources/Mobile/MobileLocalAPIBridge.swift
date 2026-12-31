@@ -622,7 +622,7 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
     func grant(forToken token: String) -> MobileLocalAPI.Grant? {
         guard let profileID = environment.visibleProfileID() else { return nil }
         let digest = MobileLocalAPI.tokenDigest(token)
-        return allGrants.first { $0.profileID == profileID && Self.constantTimeEquals($0.tokenSHA256, digest) }
+        return allGrants.first { $0.profileID == profileID && MobileLocalAPI.isSame($0.tokenSHA256, digest) }
     }
 
     /// The key with which an app reads this recording; nil when it may not, or not any more.
@@ -694,12 +694,6 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
         let profileID = environment.visibleProfileID()
         let visible = allGrants.filter { $0.profileID == profileID }
         if visible != grants { grants = visible }
-    }
-
-    private static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
-        let left = Array(lhs.utf8), right = Array(rhs.utf8)
-        guard left.count == right.count else { return false }
-        return zip(left, right).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
     // MARK: Route host
