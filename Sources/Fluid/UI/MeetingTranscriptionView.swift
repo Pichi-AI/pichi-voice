@@ -59,6 +59,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var browserDetectionEnabled: Bool
     var followCallMicrophone = true
     var useCallSpeakerNames = false
+    var callOwnNames = ""
 
     func saveCallObservationChanges(from original: Self, to settings: SettingsStore) {
         if self.followCallMicrophone != original.followCallMicrophone {
@@ -66,6 +67,9 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         }
         if self.useCallSpeakerNames != original.useCallSpeakerNames {
             settings.meetingUseCallSpeakerNames = self.useCallSpeakerNames
+        }
+        if self.callOwnNames != original.callOwnNames {
+            settings.meetingCallOwnNames = self.callOwnNames
         }
     }
 
@@ -78,6 +82,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         )
         self.followCallMicrophone = settings.meetingFollowCallMicrophone
         self.useCallSpeakerNames = settings.meetingUseCallSpeakerNames
+        self.callOwnNames = settings.meetingCallOwnNames
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,

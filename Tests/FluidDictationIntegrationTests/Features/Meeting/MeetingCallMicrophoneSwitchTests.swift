@@ -47,6 +47,45 @@ final class MeetingCallMicrophoneSwitchTests: XCTestCase {
         XCTAssertEqual(draft, expected, "The switch changes no other setting")
     }
 
+    func testTheNameInCallsIsTypedInTheSettingsAndReachesTheNextRecording() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let suite = "MeetingCallOwnName-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, initializeDesktop: false)
+        for usesNames in [false, true] {
+            var draft = MeetingTranscriptionSetupDraft(settings: store)
+            draft.mode = .onlineCall
+            draft.followCallMicrophone = true
+            draft.useCallSpeakerNames = usesNames
+            let before = draft
+            let host = PichiMeetingUIHost(MeetingRecordingSettings(
+                draft: Binding(get: { draft }, set: { draft = $0 }),
+                retentionPolicy: .constant(.days7),
+                applications: [], microphones: [], readiness: self.readiness, isFirstSetup: false,
+                onRefreshSources: {}, onOpenMicrophoneSettings: {}, onOpenScreenRecordingSettings: {},
+                onOpenVoiceEngine: {}, onCancel: {}, onSave: { true }
+            ), size: NSSize(width: 820, height: 1400))
+            defer { host.close() }
+            await host.settle(timeout: usesNames ? 5 : 1) { host.descendants(NSTextField.self).contains(where: \.isEditable) }
+            let field = host.descendants(NSTextField.self).first(where: \.isEditable)
+            guard usesNames else {
+                XCTAssertNil(field, "Without names from tiles there is nothing to compare with")
+                continue
+            }
+            try host.type("Имя А; Nick", into: XCTUnwrap(field))
+            await host.settle(timeout: 2) { draft.callOwnNames == "Имя А; Nick" }
+            XCTAssertEqual(draft.callOwnNames, "Имя А; Nick")
+
+            draft.saveCallObservationChanges(from: before, to: store)
+            store.meetingUseCallSpeakerNames = true
+            var configuration = MeetingCaptureConfiguration(mode: .onlineCall, title: "Synthetic call", applicationAudioScope: .systemAudio,
+                microphone: .init(captureDeviceID: "fixture", displayName: "Mic"))
+            store.applyCallObservation(to: &configuration)
+            XCTAssertEqual(configuration.callOwnNames, ["Имя А", "Nick"])
+        }
+    }
+
     private var readiness: MeetingSetupReadiness {
         MeetingSetupReadiness(
             isCheckingSources: false,

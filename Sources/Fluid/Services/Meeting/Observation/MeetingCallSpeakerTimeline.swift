@@ -1,8 +1,9 @@
 #if os(macOS)
 import Foundation
 
-/// Only consecutive, agreeing readings support a turn. Unknown or interrupted
-/// readings break continuity. No participant list, image or document is kept.
+/// Who the call marked as speaking, and when. A page marks a person a moment after they start, so a marker
+/// also supports the time since the reading before it. A failed or interrupted reading breaks continuity.
+/// No participant list, image or document is kept.
 nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     enum Evidence: Sendable {
         /// The call marked the person as speaking.
@@ -23,31 +24,43 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     }
 
     private struct Reading {
-        let name: String
         let time: TimeInterval
-        let pairRevision: UInt64?
-        let evidence: Evidence
-        let isOwn: Bool
+        var name: String?
+        var pairRevision: UInt64?
+        var evidence = Evidence.marker
+        var isOwn = false
+        /// Both tiles of a call of two that does not say which one is the user's.
+        var undecided: Set<String> = []
     }
 
     static let maximumTurns = 20_000
-    static let maximumSampleGap = 1.5
+    static let maximumSampleGap = 2.0
     private(set) var turns: [Turn] = []
     /// When the call marked the user's own tile. It carries no name.
     private(set) var ownTurns: [Turn] = []
     private(set) var excluded = Set<String>()
+    /// When the recording was paused or continued. Speech on either side is never joined.
+    private(set) var interruptions: [TimeInterval] = []
+    private var undecidedTurns: [String: [Turn]] = [:]
+    private var ownKey: String?
     private var others = Set<String>()
     private var largestCount = 0
     private var hadDuplicates = false
     private var previous: Reading?
     private var exhausted = false
 
-    var isEmpty: Bool { self.turns.isEmpty && self.ownTurns.isEmpty }
+    /// The call, or evidence from this recording, told the user's tile from the others.
+    private(set) var knowsOwnTile = false
+
+    var isEmpty: Bool { self.turns.isEmpty && self.ownTurns.isEmpty && self.undecidedTurns.isEmpty }
 
     /// Every reading of the recording showed the same single other person.
     var hasOneOtherPerson: Bool {
         self.largestCount == 2 && !self.hadDuplicates && self.others.subtracting(self.excluded).count == 1
     }
+
+    /// Everyone the call named except the user.
+    var otherKeys: Set<String> { self.others.subtracting(self.excluded) }
 
     static func key(_ name: String) -> String {
         name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
@@ -61,11 +74,17 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval, pairRevision: UInt64? = nil) {
         let last = self.previous
         self.previous = nil
-        guard !self.exhausted, time.isFinite, tiles.count <= 64 else { return }
+        guard !self.exhausted, time.isFinite, !tiles.isEmpty, tiles.count <= 64 else { return }
+        var tiles = tiles
+        if let ownKey, !tiles.contains(where: \.isOwn) {
+            let own = tiles.indices.filter { tiles[$0].name.map(Self.key) == ownKey }
+            if own.count == 1 { tiles[own[0]].isOwn = true; tiles[own[0]].isOnlyOther = false }
+        }
         let names = tiles.compactMap(\.name)
         let duplicates = Dictionary(grouping: names, by: Self.key).filter { $0.value.count > 1 }.keys
         self.excluded.formUnion(duplicates)
         self.hadDuplicates = self.hadDuplicates || !duplicates.isEmpty
+        self.knowsOwnTile = self.knowsOwnTile || tiles.contains { $0.isOwn && !$0.ambiguousSelf }
         self.excluded.formUnion(tiles.filter(\.isOwn).compactMap(\.name).map(Self.key))
         self.others.formUnion(tiles.filter { !$0.isOwn }.compactMap(\.name).map(Self.key))
         self.largestCount = max(self.largestCount, tiles.count)
@@ -73,30 +92,43 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             self.exhaust()
             return
         }
+        self.accept(self.reading(of: tiles, at: time, pairRevision: pairRevision, duplicates: !duplicates.isEmpty), after: last)
+    }
+
+    private func reading(of tiles: [MeetingCallSpeakerTile], at time: TimeInterval, pairRevision: UInt64?,
+                         duplicates: Bool) -> Reading {
+        var reading = Reading(time: time)
         let speaking = tiles.filter(\.isSpeaking)
-        if speaking.count == 1, speaking[0].isOwn {
-            guard !speaking[0].ambiguousSelf, tiles.lazy.filter(\.isOwn).count == 1 else { return }
-            self.accept(Reading(name: "", time: time, pairRevision: nil, evidence: .marker, isOwn: true), after: last)
-            return
+        guard speaking.count <= 1 else { return reading }
+        if let speaker = speaking.first {
+            guard !speaker.ambiguousSelf else { return reading }
+            if speaker.isOwn {
+                guard tiles.lazy.filter(\.isOwn).count == 1 else { return reading }
+                reading.name = ""
+                reading.isOwn = true
+            } else {
+                reading.name = self.accepted(speaker.name)
+            }
+            return reading
         }
-        let revision = speaking.isEmpty ? pairRevision : nil
-        let onlyOther = tiles.filter(\.isOnlyOther)
-        let evidence: Evidence
-        let candidate: MeetingCallSpeakerTile
-        if revision != nil || (speaking.isEmpty && onlyOther.count == 1) {
-            guard tiles.count == 2, tiles[0].isOwn != tiles[1].isOwn,
-                  !tiles.contains(where: \.ambiguousSelf), duplicates.isEmpty,
-                  names.allSatisfy(Self.validName), revision == nil || names.count == 2 else { return }
-            candidate = tiles[0].isOwn ? tiles[1] : tiles[0]
-            evidence = revision != nil ? .pair : .onlyOther
-        } else {
-            guard speaking.count == 1, let speaker = speaking.first else { return }
-            candidate = speaker
-            evidence = .marker
+        guard tiles.count == 2, !duplicates, !tiles.contains(where: \.ambiguousSelf),
+              tiles.compactMap(\.name).allSatisfy(Self.validName) else { return reading }
+        let others = tiles.filter { !$0.isOwn }
+        if others.count == 2 {
+            let names = others.compactMap(\.name)
+            if names.count == 2 { reading.undecided = Set(others.filter(\.isOnlyOther).compactMap(\.name)) }
+            return reading
         }
-        guard !candidate.ambiguousSelf, !candidate.isOwn, let name = candidate.name, Self.validName(name),
-              !self.excluded.contains(Self.key(name)) else { return }
-        self.accept(Reading(name: name, time: time, pairRevision: revision, evidence: evidence, isOwn: false), after: last)
+        guard others.count == 1, pairRevision == nil || tiles.allSatisfy({ $0.name != nil }),
+              pairRevision != nil || others[0].isOnlyOther else { return reading }
+        reading.name = self.accepted(others[0].name)
+        reading.pairRevision = pairRevision
+        reading.evidence = pairRevision != nil ? .pair : .onlyOther
+        return reading
+    }
+
+    private func accepted(_ name: String?) -> String? {
+        name.flatMap { Self.validName($0) && !self.excluded.contains(Self.key($0)) ? $0 : nil }
     }
 
     /// A reading that took too long says who was there, never who spoke.
@@ -104,29 +136,102 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         self.add(tiles.map(\.silent), at: time)
     }
 
-    /// Two agreeing readings in a row support the time between them.
+    /// The recording was paused or continued.
+    mutating func interrupt(at time: TimeInterval) {
+        self.previous = nil
+        guard self.interruptions.count < Self.maximumTurns else { self.exhaust(); return }
+        self.interruptions.append(time)
+    }
+
+    func isInterrupted(from start: TimeInterval, to end: TimeInterval) -> Bool {
+        self.interruptions.contains { start < $0 && $0 < end }
+    }
+
+    /// The tile called `name` turned out to be the user's own.
+    mutating func recognizeOwn(_ name: String) {
+        let key = Self.key(name)
+        guard !self.exhausted, !self.knowsOwnTile, self.others.contains(key), !self.excluded.contains(key) else { return }
+        self.knowsOwnTile = true
+        self.ownKey = key
+        self.excluded.insert(key)
+        self.ownTurns = (self.ownTurns + self.turns.filter { $0.evidence == .marker && Self.key($0.name) == key }
+            .map { Turn(name: "", start: $0.start, end: $0.end) }).sorted { $0.start < $1.start }
+        let others = self.undecidedTurns.filter { Self.key($0.key) != key }.flatMap(\.value)
+        self.turns = (self.turns.filter { Self.key($0.name) != key } + others).sorted { $0.start < $1.start }
+        self.undecidedTurns = [:]
+        self.previous = nil
+    }
+
     private mutating func accept(_ reading: Reading, after last: Reading?) {
         self.previous = reading
-        var turns = reading.isOwn ? self.ownTurns : self.turns
-        guard let last, last.name == reading.name, last.isOwn == reading.isOwn, last.evidence == reading.evidence,
-              last.pairRevision == reading.pairRevision, reading.time > last.time,
-              reading.time - last.time <= Self.maximumSampleGap, last.time >= turns.last?.end ?? 0 else { return }
-        if let index = turns.indices.last, turns[index].name == reading.name,
-           turns[index].evidence == reading.evidence, turns[index].end == last.time {
-            turns[index].end = reading.time
-        } else if turns.count < Self.maximumTurns {
-            turns.append(Turn(name: reading.name, start: last.time, end: reading.time, evidence: reading.evidence))
-        } else {
-            self.exhaust()
-            return
+        guard let last, reading.time > last.time, reading.time - last.time <= Self.maximumSampleGap else { return }
+        for name in reading.undecided.intersection(last.undecided) {
+            Self.extend(&self.undecidedTurns[name, default: []], with: .init(name: name, start: last.time, end: reading.time, evidence: .onlyOther))
         }
-        if reading.isOwn { self.ownTurns = turns } else { self.turns = turns }
+        guard let name = reading.name else { return }
+        // A pair says nothing about speech, so only two agreeing readings in a row support it.
+        guard reading.evidence == .marker || (last.name == name && last.evidence == reading.evidence
+            && last.pairRevision == reading.pairRevision) else { return }
+        let turn = Turn(name: name, start: last.time, end: reading.time, evidence: reading.evidence)
+        let kept = reading.isOwn ? Self.extend(&self.ownTurns, with: turn) : Self.extend(&self.turns, with: turn)
+        if !kept { self.exhaust() }
+    }
+
+    @discardableResult
+    private static func extend(_ turns: inout [Turn], with turn: Turn) -> Bool {
+        if let last = turns.indices.last {
+            guard turn.start >= turns[last].end else { return true }
+            if turns[last].name == turn.name, turns[last].evidence == turn.evidence, turns[last].end == turn.start {
+                turns[last].end = turn.end
+                return true
+            }
+        }
+        guard turns.count < Self.maximumTurns else { return false }
+        turns.append(turn)
+        return true
     }
 
     private mutating func exhaust() {
         self.exhausted = true
         self.turns.removeAll()
         self.ownTurns.removeAll()
+        self.undecidedTurns.removeAll()
+    }
+}
+
+/// Finds the user's tile by a change of their own microphone: when it is switched in the call, exactly one
+/// tile follows. Both states have to hold for two readings, so a coincidence of another person does not count.
+nonisolated struct MeetingCallOwnTileDetector: Sendable {
+    private struct Sample: Equatable {
+        let own: Bool
+        let tiles: [String: Bool]
+    }
+
+    private var previous: Sample?
+    private var isSteady = false
+    private var candidate: (name: String, sample: Sample)?
+
+    mutating func observe(_ tiles: [MeetingCallSpeakerTile], ownMicrophoneOn: Bool?) -> String? {
+        let states = tiles.reduce(into: [String: Bool]()) { if let name = $1.name { $0[name] = $1.microphoneOn } }
+        guard let own = ownMicrophoneOn, tiles.count >= 2, states.count == tiles.count else {
+            self = Self()
+            return nil
+        }
+        let sample = Sample(own: own, tiles: states)
+        defer {
+            self.isSteady = self.previous == sample
+            self.previous = sample
+        }
+        if let candidate = self.candidate {
+            self.candidate = nil
+            if candidate.sample == sample { return candidate.name }
+        }
+        guard self.isSteady, let previous = self.previous, previous.own != own,
+              Set(previous.tiles.keys) == Set(states.keys) else { return nil }
+        let changed = states.filter { previous.tiles[$0.key] != $0.value }
+        guard changed.count == 1, let change = changed.first, change.value == own else { return nil }
+        self.candidate = (change.key, sample)
+        return nil
     }
 }
 #endif

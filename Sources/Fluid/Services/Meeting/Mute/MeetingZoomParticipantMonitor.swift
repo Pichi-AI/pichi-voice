@@ -82,7 +82,8 @@ nonisolated enum MeetingZoomParticipantLabels {
 }
 
 /// Only the bound Zoom meeting window supplies tiles. Do not walk participant
-/// panels or use an open microphone as proof that a person spoke.
+/// panels or use an open microphone as proof that a person spoke. The gallery often does
+/// not say which tile is the user's; the timeline finds it out from the rest of the call.
 nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
     let window: AXUIElement
     let windowID: UInt32
@@ -98,10 +99,10 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
     static func read(frame: CGRect, participants: () -> [MeetingZoomParticipant]?,
                      capture: () async -> MeetingZoomWindowImage?) async -> [MeetingCallSpeakerTile] {
         guard !Task.isCancelled, let people = participants(), !Task.isCancelled else { return [] }
-        if people.contains(where: \.active) || !self.canAttribute(people) { return Self.tiles(people, outlines: nil) }
+        if people.contains(where: \.active) || !self.areDistinct(people) { return Self.tiles(people, outlines: nil) }
         // Without an image nobody is known to speak, but a third tile still has to count.
         let present = Self.tiles(people, outlines: nil).map(\.silent)
-        guard people.contains(where: { !$0.isOwn && $0.microphone == .on }),
+        guard people.contains(where: { !$0.isOwn && $0.microphone != .off }),
               people.allSatisfy({ $0.frame.map(frame.contains) == true }) else { return present }
         let captured = await capture()
         guard !Task.isCancelled, participants() == people else { return [] }
@@ -111,8 +112,8 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
         return Self.tiles(people, outlines: outlines)
     }
 
-    private static func canAttribute(_ people: [MeetingZoomParticipant]) -> Bool {
-        guard people.count >= 2, people.lazy.filter(\.isOwn).count == 1 else { return false }
+    private static func areDistinct(_ people: [MeetingZoomParticipant]) -> Bool {
+        guard people.count >= 2, people.lazy.filter(\.isOwn).count <= 1 else { return false }
         // A status-only renderer and a named AX group can describe the same
         // tile. An explicit speech marker cannot disambiguate that geometry.
         var seen = Set<CGRect>()
@@ -125,17 +126,18 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     static func tiles(_ people: [MeetingZoomParticipant], outlines: [MeetingZoomSpeakerFrame.Outline]?) -> [MeetingCallSpeakerTile] {
         if let outlines, outlines.count != people.count { return [] }
-        let verified = self.canAttribute(people)
+        let distinct = self.areDistinct(people)
         let marked = people.indices.filter { people[$0].active || outlines?[$0].isFramed == true }
         return people.indices.map { index in
             let tile = people[index]
-            let audible = verified && tile.microphone == .on
+            let audible = distinct && tile.microphone != .off
             return MeetingCallSpeakerTile(
                 name: tile.name,
                 isOwn: tile.isOwn,
                 isSpeaking: audible && marked.count == 1 && marked.first == index,
-                ambiguousSelf: !verified && !tile.isOwn,
-                isOnlyOther: audible && !tile.isOwn && people.count == 2 && marked.isEmpty
+                ambiguousSelf: !distinct && !tile.isOwn,
+                isOnlyOther: distinct && tile.microphone == .on && !tile.isOwn && people.count == 2 && marked.isEmpty,
+                microphoneOn: tile.microphone == .unknown ? nil : tile.microphone == .on
             )
         }
     }
@@ -167,12 +169,15 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
                 } else {
                     participant = MeetingZoomParticipantLabels.tile(label)
                 }
-                guard var tile = participant else { return nil }
-                tile.frame = try reader.frame(element)
-                tiles.append(tile)
-                continue
+                // A tile with an unknown status still counts as a person; a group of another kind can hold tiles.
+                let isPerson = role != "AXTabGroup" || label?.contains(",") == true
+                if var tile = participant ?? (isPerson ? .init(name: nil, microphone: .unknown) : nil) {
+                    tile.frame = try reader.frame(element)
+                    tiles.append(tile)
+                    continue
+                }
             }
-            guard depth < 4, ["AXWindow", "AXGroup", "AXSplitGroup", "AXScrollArea"].contains(role) else { continue }
+            guard depth < 4, ["AXWindow", "AXGroup", "AXSplitGroup", "AXScrollArea", "AXTabGroup"].contains(role) else { continue }
             pending += try reader.children(element).reversed().map { ($0, depth + 1) }
         }
         return tiles

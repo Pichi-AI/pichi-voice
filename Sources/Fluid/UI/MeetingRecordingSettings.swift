@@ -555,6 +555,13 @@ struct MeetingRecordingSettings: View {
                                 .fluidSettingsSwitch()
                                 .accessibilityIdentifier("meeting.settings.call-speaker-names")
                         }
+                        if self.draft.useCallSpeakerNames {
+                            FluidHairline()
+                            MeetingAdaptiveSetupRow(title: "Your name in calls", detail: "The name other people see for you. It helps tell you apart when the call does not mark your tile, and stays on this Mac. Separate several names with a semicolon.") {
+                                FluidTextField("Name in the call", text: self.$draft.callOwnNames)
+                                    .accessibilityIdentifier("meeting.settings.call-own-names")
+                            }
+                        }
                     }
 
                     if self.draft.autoDetectEnabled {

@@ -19,9 +19,12 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     /// A moderator can see controls on several tiles, or a transition can
     /// briefly leave two self tiles. Neither one can safely name a remote voice.
     var ambiguousSelf = false
-    /// The other person of a verified native call that shows exactly two tiles and
-    /// no speaking marker. It names nobody in a call that ever showed a third person.
+    /// The other person of a native call that shows exactly two tiles and no speaking marker.
+    /// Both tiles carry it while the call does not say which one is the user's. It names nobody
+    /// in a call that ever showed a third person.
     var isOnlyOther = false
+    /// The microphone state the call shows on the tile, when it shows one.
+    var microphoneOn: Bool? = nil
 
     var silent: Self {
         var tile = self
@@ -54,7 +57,8 @@ extension MeetingMuteControlLocator.Reader: MeetingCallSpeakerTreeReading {
     }
 
     mutating func pageChildren(_ element: AXUIElement) throws -> [AXUIElement] {
-        try self.elements(element)
+        let children = try self.value(element, kAXChildrenAttribute as String) as? [AXUIElement] ?? []
+        return children.count <= 64 ? children : []
     }
 }
 
@@ -99,7 +103,8 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
                 self.children.append([])
                 if let parent = item.parent { self.children[parent].append(index) }
                 guard !isLeaf else { continue }
-                guard item.depth < Self.maximumDepth else { return .init(status: .partial) }
+                // Deeper content holds no tile. One such corner of a page must not hide every participant.
+                guard item.depth < Self.maximumDepth else { continue }
                 for child in try reader.pageChildren(item.element).reversed() {
                     pending.append((element: child, parent: index, depth: item.depth + 1))
                 }
@@ -193,12 +198,13 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
 
     private func name(in content: [Int], reader: inout Reader) throws -> String? {
         let labelled = content.filter { self.has(self.profile.nameClass, at: $0) }
-        guard labelled.count == 1 else { return nil }
-        let source = self.subtree(labelled[0])
+        // The call can repeat the label inside a tile. Two different labels name nobody.
+        let source = labelled.flatMap { self.subtree($0) }
         var found = Set<String>()
         for index in Set(source).sorted() where self.nodes[index].role == "AXStaticText" {
             let text = try reader.text(self.nodes[index].element, kAXValueAttribute as String) ?? ""
             let value = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if value.isEmpty { continue }
             guard MeetingCallSpeakerTimeline.validName(value) else { return nil }
             found.insert(value)
         }
