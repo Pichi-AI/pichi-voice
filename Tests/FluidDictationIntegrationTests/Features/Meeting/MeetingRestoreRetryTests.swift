@@ -159,7 +159,7 @@ final class MeetingRestoreRetryTests: XCTestCase {
         let disk = MeetingSessionStore(rootDirectory: profile.directory("Meetings"))
         var session = self.retainedResult("Retry", startedAt: 10_000)
         session.profileOwnership = .init(profile: profile)
-        session.audioTracks = []
+        for index in session.audioTracks.indices { session.audioTracks[index].chunks = [] }
         try await disk.create(session)
         let store = PrivateProfileMeetingStore()
         let value = try await store.loadTranscript(id: session.id)
