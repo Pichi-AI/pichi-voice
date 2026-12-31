@@ -40,6 +40,26 @@ final class MobileWordSoundsTests: XCTestCase {
         XCTAssertEqual(texts, ["молоко", "Молоко", "milk", "брелмк"])
     }
 
+    /// There is a list of existing words for Russian alone. Of other languages the spelling checker of the device knows some.
+    func testOrdinaryWordsOfOtherLanguagesAreNeverReplaced() async throws {
+        let fixture = try await MobileSoundFixture(for: self)
+        let words = try await fixture.page(of: fixture.record([("брелм", .name)]))
+        try fixture.correct("брелм", to: "GigaAM", on: words)
+        await words.settle()
+        for (text, said, languageCode) in [
+            ("Мені сьогодні лікар виписав новий рецепт і краватка тут", "краватка", "auto"),
+            ("Мені сьогодні лікар виписав новий рецепт і краватка тут", "краватка", "uk"),
+            ("Здравейте аз търся една синя вратовръзка за моя баща", "вратовръзка", "auto"),
+            ("Ich möchte heute gerne eine neue Kartoffel für meine Mutter kaufen", "Kartoffel", "auto"),
+            ("Ich möchte heute gerne eine neue Kartoffel für meine Mutter kaufen", "kaufen", "auto"),
+        ] {
+            let heard = text.split(separator: " ").map(String.init)
+            let session = try await fixture.record(heard.map { ($0, $0 == said ? .name : .third) }, languageCode: languageCode)
+            let texts = try await fixture.finish(session)
+            XCTAssertEqual(texts, heard, languageCode)
+        }
+    }
+
     func testCorrectionsOfOneWordAddUpAndUndoTakesBackOnlyItsOwnSample() async throws {
         let fixture = try await MobileSoundFixture(for: self)
         let first = try await fixture.page(of: fixture.record([("брелм", .name)]))
@@ -103,6 +123,73 @@ final class MobileWordSoundsTests: XCTestCase {
         XCTAssertEqual(samples, [:])
     }
 
+    /// iPadOS ends an app in the background when one thread is busy for more than 9 of 15 seconds.
+    func testLongWorkRestsLongerThanItWorks() async {
+        let rests = Rests(), portions = MobileWorkPortions(length: .milliseconds(10)) { await rests.add($0) }
+        var work = portions
+        var goesOn = await work.next { true }
+        var count = await rests.all.count
+        XCTAssertTrue(goesOn)
+        XCTAssertEqual(count, 0, "Short work needs no rest")
+        usleep(20_000)
+        goesOn = await work.next { true }
+        let all = await rests.all
+        XCTAssertTrue(goesOn)
+        XCTAssertEqual(all.count, 1)
+        XCTAssertGreaterThanOrEqual(all.first ?? .zero, .milliseconds(40))
+        goesOn = await work.next { true }
+        count = await rests.all.count
+        XCTAssertTrue(goesOn)
+        XCTAssertEqual(count, 1, "Each portion is counted anew")
+        usleep(20_000)
+        goesOn = await work.next { false }
+        XCTAssertFalse(goesOn)
+    }
+
+    func testTheSearchStopsForANewRecordingAndIsDoneAfterIt() async throws {
+        let fixture = try await MobileSoundFixture(for: self, portions: { .init(length: .zero) { _ in } })
+        let words = try await fixture.page(of: fixture.record([("брелм", .name)]))
+        try fixture.correct("брелм", to: "GigaAM", on: words)
+        await words.settle()
+        let next = try await fixture.record([("вымпрс", .nameAgain), ("тут", .third)])
+        var isBusy = true
+        let dictionary = fixture.dictionary
+        let corrections = MobileSoundCorrections(
+            coordinator: fixture.services.meetingSessionCoordinator, store: fixture.store, dictionary: { dictionary }, isBusy: { isBusy }
+        )
+        corrections.resume(with: next.id)
+        await corrections.settle()
+        var texts = try await fixture.texts(of: next.id)
+        XCTAssertEqual(texts, ["вымпрс", "тут"])
+        isBusy = false
+        corrections.resume()
+        await corrections.settle()
+        texts = try await fixture.texts(of: next.id)
+        XCTAssertEqual(texts, ["GigaAM", "тут"])
+    }
+
+    func testAWordThePersonCorrectsDuringTheSearchLosesNoneOfTheOthers() async throws {
+        let meanwhile = Meanwhile()
+        let fixture = try await MobileSoundFixture(for: self, portions: { .init(length: .zero) { _ in await meanwhile.happen() } })
+        let words = try await fixture.page(of: fixture.record([("брелм", .name)]))
+        try fixture.correct("брелм", to: "GigaAM", on: words)
+        await words.settle()
+        let next = try await fixture.record([("вымпрс", .nameAgain), ("шуфц", .nameAgain), ("тут", .third)])
+        let coordinator = fixture.services.meetingSessionCoordinator, row = next.transcriptSegments[0]
+        var failure: Error?
+        meanwhile.event = {
+            do {
+                _ = try await coordinator.correctTranscriptWords(
+                    sessionID: next.id, edits: [.init(segmentID: row.id, expectedText: row.text, text: "вымпел")], expectedOwnership: .guest
+                )
+            } catch { failure = error }
+        }
+        let texts = try await fixture.finish(next)
+        XCTAssertNil(failure)
+        XCTAssertNil(meanwhile.event, "The person was quicker than the search")
+        XCTAssertEqual(texts, ["вымпел", "GigaAM", "тут"])
+    }
+
     func testOnlyARecordingThatHasJustEndedIsSearched() {
         let id = UUID()
         XCTAssertNil(MobileSoundCorrections.finished(from: .idle, to: .completed(id)), "Read again at launch")
@@ -113,7 +200,8 @@ final class MobileWordSoundsTests: XCTestCase {
 
     /// The cost behind the text of a long recording, printed for the report. It depends on the device, so no limit is asserted.
     func testAHundredUnknownWordsTakeMeasurableTime() async throws {
-        let fixture = try await MobileSoundFixture(for: self)
+        // Only the work counts here, not its rests.
+        let fixture = try await MobileSoundFixture(for: self, portions: { .init { _ in } })
         let words = try await fixture.page(of: fixture.record([("брелм", .name)]))
         try fixture.correct("брелм", to: "GigaAM", on: words)
         await words.settle()
@@ -123,6 +211,24 @@ final class MobileWordSoundsTests: XCTestCase {
         print("MobileWordSounds: 100 unknown words in \(ContinuousClock.now - start)")
         XCTAssertEqual(texts.filter { $0 == "GigaAM" }.count, 1)
         XCTAssertEqual(texts[50], "GigaAM")
+    }
+}
+
+private actor Rests {
+    private(set) var all: [Duration] = []
+
+    func add(_ rest: Duration) { self.all.append(rest) }
+}
+
+/// Something that happens once, while the search rests for the first time.
+@MainActor
+private final class Meanwhile {
+    var event: (() async -> Void)?
+
+    func happen() async {
+        let event = self.event
+        self.event = nil
+        await event?()
     }
 }
 
@@ -166,7 +272,7 @@ private final class MobileSoundFixture {
     let folder: URL
     private let pronunciations: PronunciationDictionaryStore
 
-    init(for test: XCTestCase) async throws {
+    init(for test: XCTestCase, portions: @escaping @Sendable () -> MobileWorkPortions = { .init() }) async throws {
         let name = "MobileSoundFixture.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -175,7 +281,7 @@ private final class MobileSoundFixture {
         settings.meetingSaveAudio = true
         let pronunciations = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("pronunciations.json"))
         let dictionary = MobileWordDictionary(
-            folder: root.appendingPathComponent("Dictionaries"), settings: settings, sounds: MobileWordSounds(store: pronunciations)
+            folder: root.appendingPathComponent("Dictionaries"), settings: settings, sounds: MobileWordSounds(store: pronunciations, portions: portions)
         )
         let store = MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings"))
         self.services = AppServices(store: store, settings: settings, wordDictionary: { dictionary })
@@ -201,10 +307,10 @@ private final class MobileSoundFixture {
     }
 
     /// Every word has a second, with silence around it.
-    private func session(_ words: [(String, Sound)]) -> MeetingSession {
+    private func session(_ words: [(String, Sound)], languageCode: String) -> MeetingSession {
         var session = MeetingSession(
             configuration: .init(
-                mode: .inRoom, title: "Synthetic sound", languageCode: "ru",
+                mode: .inRoom, title: "Synthetic sound", languageCode: languageCode,
                 microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"), audioStorageMode: .retainedFiles, speakerLabelsEnabled: false
             ),
             startedAt: Date(timeIntervalSince1970: 1_700_000_000),
@@ -235,8 +341,8 @@ private final class MobileSoundFixture {
         return session
     }
 
-    func record(_ words: [(String, Sound)]) async throws -> MeetingSession {
-        var session = self.session(words)
+    func record(_ words: [(String, Sound)], languageCode: String = "ru") async throws -> MeetingSession {
+        var session = self.session(words, languageCode: languageCode)
         let file = self.folder.appendingPathComponent("\(session.id).caf")
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(words.count * 16_000)))

@@ -470,25 +470,31 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     /// An ordinary word is right in other recordings, whatever it was taken for in this one. So is a word
     /// that nothing on this device can check.
     private static func isOrdinary(_ word: String, languageCode: String) -> Bool {
-        guard word.allSatisfy({ $0.isLetter || "-'’".contains($0) }) else { return true }
-        let languages = UITextChecker.availableLanguages.filter { $0.hasPrefix("en") || $0.hasPrefix(languageCode) }
-        guard !languages.isEmpty else { return true }
+        self.isRight(word, in: UITextChecker.availableLanguages.filter { $0.hasPrefix("en") || $0.hasPrefix(languageCode) })
+    }
+
+    private static func isRight(_ word: String, in languages: [String]) -> Bool {
+        guard !languages.isEmpty, word.allSatisfy({ $0.isLetter || "-'’".contains($0) }) else { return true }
         let range = NSRange(location: 0, length: word.utf16.count), checker = UITextChecker()
         return languages.contains { language in
             checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
         }
     }
 
-    /// Those of the words that nothing on this device knows, whatever their capitals.
-    static func unknown(_ words: Set<String>, languageCode: String) async -> Set<String> {
-        let rest = await Task.detached(priority: .utility) {
-            words.filter { word in
-                WordSounds(word)?.script != .cyrillic
-                    || WordDictionaryCorrector.kind(word) == nil && WordDictionaryCorrector.kind(word.lowercased()) == nil
-            }
-        }.value
+    /// Whether nothing on this device knows the word, whatever its capitals. Only Russian has a list of existing words, so
+    /// a Cyrillic word of another language is never unknown.
+    nonisolated static func isUnknown(_ word: String, isRussian: Bool, languageCode: String) async -> Bool {
+        let lowercased = word.lowercased()
+        guard isRussian || !word.unicodeScalars.contains(where: self.isCyrillic) else { return false }
+        if WordSounds(word)?.script == .cyrillic {
+            return WordDictionaryCorrector.kind(word) == nil && WordDictionaryCorrector.kind(lowercased) == nil
+        }
         // The checker accepts everything written in capitals or with letters of two alphabets.
-        return rest.filter { WordSounds($0)?.script == .cyrillic || WordSounds.respelled($0.lowercased()) != nil || !self.isOrdinary($0.lowercased(), languageCode: languageCode) }
+        if WordSounds.respelled(lowercased) != nil { return true }
+        guard await !self.isOrdinary(lowercased, languageCode: languageCode) else { return false }
+        // German writes ordinary words with a capital, and for some languages this device has no checker at all.
+        if isRussian || languageCode.hasPrefix("en") { return true }
+        return await !self.isRight(word, in: UITextChecker.availableLanguages.filter { $0.hasPrefix(languageCode) })
     }
 
     // MARK: - Sound
@@ -502,8 +508,11 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     }
 
     /// Finds the person's words by their sound in a recording that has just been finished. Its text is there already.
-    func correctBySound(_ session: MeetingSession, directory: URL) async -> [MeetingTranscriptWordEdit] {
-        await self.sounds.edits(for: session, in: directory, words: self.words, by: self.active)
+    /// Nil when it had to stop before the end.
+    func correctBySound(
+        _ session: MeetingSession, directory: URL, while mayGoOn: @escaping @MainActor @Sendable () -> Bool = { true }
+    ) async -> [MeetingTranscriptWordEdit]? {
+        await self.sounds.edits(for: session, in: directory, words: self.words, by: self.active, while: mayGoOn)
     }
 
     /// A dictionary that is off and knows the word: the moment to offer it.

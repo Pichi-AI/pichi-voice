@@ -56,6 +56,29 @@ nonisolated final class MobileRecordedWords {
     }
 }
 
+/// Long work behind the text of a recording, done in portions. iPadOS ends an app in the background when one thread is busy
+/// for more than 9 of 15 seconds, so after a portion the work rests twice as long as it took.
+nonisolated struct MobileWorkPortions: Sendable {
+    private let length: Duration
+    private let rest: @Sendable (Duration) async -> Void
+    private var start = ContinuousClock.now
+
+    init(length: Duration = .milliseconds(200), rest: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        self.length = length
+        self.rest = rest
+    }
+
+    /// Asked before every small piece of the work. False when the work has to stop.
+    mutating func next(while mayGoOn: @MainActor @Sendable () -> Bool) async -> Bool {
+        let worked = self.start.duration(to: .now)
+        guard worked >= self.length else { return !Task.isCancelled }
+        await self.rest(worked * 2)
+        guard !Task.isCancelled, await mayGoOn() else { return false }
+        self.start = .now
+        return true
+    }
+}
+
 /// How the person's own words sound in their recordings. A correction adds the word as it was said there, and later recordings are
 /// searched for it once their text is finished. The samples lie in the store that the Mac app keeps its own in.
 @MainActor final class MobileWordSounds {
@@ -74,10 +97,14 @@ nonisolated final class MobileRecordedWords {
     static let corrected = PassthroughSubject<MeetingSession, Never>()
 
     private let store: PronunciationDictionaryStore
+    private let portions: @Sendable () -> MobileWorkPortions
     /// Samples and words change one after another.
     private var queue: Task<Void, Never>?
 
-    init(store: PronunciationDictionaryStore) { self.store = store }
+    init(store: PronunciationDictionaryStore, portions: @escaping @Sendable () -> MobileWorkPortions = { .init() }) {
+        self.store = store
+        self.portions = portions
+    }
 
     /// Whether the sound of this recording may be kept anywhere but in the recording itself.
     nonisolated static func canLearn(from session: MeetingSession, savesAudio: Bool) -> Bool {
@@ -173,23 +200,30 @@ nonisolated final class MobileRecordedWords {
 
     // MARK: - Recognizing
 
-    /// The words of a finished recording that no list knows and that sound like one of the person's own.
-    func edits(for session: MeetingSession, in directory: URL, words: [Entry], by dictionary: WordIndex) async -> [MeetingTranscriptWordEdit] {
+    /// The words of a finished recording that no list knows and that sound like one of the person's own. Nil when the work had
+    /// to stop before the end.
+    func edits(
+        for session: MeetingSession, in directory: URL, words: [Entry], by dictionary: WordIndex,
+        while mayGoOn: @escaping @MainActor @Sendable () -> Bool = { true }
+    ) async -> [MeetingTranscriptWordEdit]? {
         guard !words.isEmpty, Self.canListen(to: session) else { return [] }
         await self.settle()
-        let store = self.store
-        return await Task.detached(priority: .utility) {
+        let store = self.store, portions = self.portions
+        return await Task.detached(priority: .utility) { () -> [MeetingTranscriptWordEdit]? in
             let known = await Self.known(words, in: store)
             guard !known.isEmpty else { return [] }
-            let candidates = await Self.candidates(in: session, by: dictionary.value)
+            var work = portions()
+            guard let candidates = await Self.candidates(in: session, by: dictionary.value, portions: &work, while: mayGoOn) else { return nil }
             let recording = MobileRecordedWords(of: session, in: directory)
-            return candidates.compactMap { row, range, heard -> MeetingTranscriptWordEdit? in
-                guard !Task.isCancelled,
-                      let word = try? recording.word(from: row.start.seconds, to: row.end.seconds, in: row.sourceTrackID),
+            var edits: [MeetingTranscriptWordEdit] = []
+            for (row, range, heard) in candidates {
+                guard await work.next(while: mayGoOn) else { return nil }
+                guard let word = try? recording.word(from: row.start.seconds, to: row.end.seconds, in: row.sourceTrackID),
                       let label = try? MobileWordSoundMatcher.label(in: word.samples, at: word.word, heard: heard, among: known)
-                else { return nil }
-                return .init(segmentID: row.id, expectedText: row.text, text: row.text.replacingCharacters(in: range, with: label))
+                else { continue }
+                edits.append(.init(segmentID: row.id, expectedText: row.text, text: row.text.replacingCharacters(in: range, with: label)))
             }
+            return edits
         }.value
     }
 
@@ -213,17 +247,29 @@ nonisolated final class MobileRecordedWords {
     private typealias Candidate = (row: MeetingTranscriptSegment, range: Range<String.Index>, heard: String)
 
     /// Rows of one word that recognition did not know. What a person or the dictionary has written stays.
-    private nonisolated static func candidates(in session: MeetingSession, by dictionary: WordDictionaryCorrector) async -> [Candidate] {
-        let found = session.transcriptSegments.compactMap { row -> Candidate? in
-            guard row.nativePrecision == .word, row.heardText == nil, row.isUserTextEdited != true, row.containsPrivacyReplacement != true else { return nil }
+    private nonisolated static func candidates(
+        in session: MeetingSession, by dictionary: WordDictionaryCorrector,
+        portions work: inout MobileWorkPortions, while mayGoOn: @MainActor @Sendable () -> Bool
+    ) async -> [Candidate]? {
+        guard let texts = try? await MeetingTranscriptExporter.readingParagraphs(for: session).map(\.text) else { return [] }
+        let isRussian = MobileWordDictionary.isRussian(texts, languageCode: session.languageCode)
+        // The model may have chosen the language itself. Then the text tells which words are ordinary ones.
+        let languageCode = isRussian || session.languageCode != "auto"
+            ? session.languageCode : MeetingTitleLanguage.analyze(texts.joined(separator: " ")).languageCode
+        var candidates: [Candidate] = [], unknown: [String: Bool] = [:]
+        for row in session.transcriptSegments {
+            guard await work.next(while: mayGoOn) else { return nil }
+            guard row.nativePrecision == .word, row.heardText == nil, row.isUserTextEdited != true, row.containsPrivacyReplacement != true else { continue }
             let text = row.text, words = WordDictionaryCorrector.tokens(in: text)
-            guard words.count == 1, let range = words.first, text[range].count > 1, text[range].allSatisfy(\.isLetter) else { return nil }
+            guard words.count == 1, let range = words.first, text[range].count > 1, text[range].allSatisfy(\.isLetter) else { continue }
             let heard = String(text[range])
-            guard dictionary.position(of: heard) == nil else { return nil }
-            return (row, range, heard)
+            if unknown[heard] == nil {
+                let isListed = dictionary.position(of: heard) != nil
+                unknown[heard] = isListed ? false : await MobileWordDictionary.isUnknown(heard, isRussian: isRussian, languageCode: languageCode)
+            }
+            if unknown[heard] == true { candidates.append((row, range, heard)) }
         }
-        let unknown = await MobileWordDictionary.unknown(Set(found.map(\.heard)), languageCode: session.languageCode)
-        return found.filter { unknown.contains($0.heard) }
+        return candidates
     }
 }
 
@@ -233,11 +279,17 @@ nonisolated final class MobileRecordedWords {
     private let coordinator: MeetingSessionCoordinator
     private let store: any MeetingSessionStoring
     private let dictionary: @MainActor () -> MobileWordDictionary
+    /// Another recording has the device now.
+    private let isBusy: @MainActor () -> Bool
     private var waiting: [MeetingSessionID] = []
     private var observation: AnyCancellable?
     private var work: Task<Void, Never>?
 
-    init(coordinator: MeetingSessionCoordinator, store: any MeetingSessionStoring, dictionary: @escaping @MainActor () -> MobileWordDictionary) {
+    init(
+        coordinator: MeetingSessionCoordinator, store: any MeetingSessionStoring, dictionary: @escaping @MainActor () -> MobileWordDictionary,
+        isBusy: (@MainActor () -> Bool)? = nil
+    ) {
+        self.isBusy = isBusy ?? { [weak coordinator] in coordinator?.ownsRecordingWork == true }
         self.coordinator = coordinator
         self.store = store
         self.dictionary = dictionary
@@ -272,25 +324,36 @@ nonisolated final class MobileRecordedWords {
 
     /// False when another recording has the device now. Its end asks again.
     private func correct(_ id: MeetingSessionID) async -> Bool {
-        let dictionary = self.dictionary()
-        guard !dictionary.words.isEmpty, let session = try? await self.store.load(id: id), session.state == .completed,
-              MobileWordSounds.canListen(to: session), let directory = try? await self.store.existingSessionDirectory(for: id) else { return true }
-        let edits = await dictionary.correctBySound(session, directory: directory)
-        guard !edits.isEmpty else { return true }
+        for isLast in [false, true] {
+            let dictionary = self.dictionary(), isBusy = self.isBusy
+            guard !dictionary.words.isEmpty, let session = try? await self.store.load(id: id), session.state == .completed,
+                  MobileWordSounds.canListen(to: session), let directory = try? await self.store.existingSessionDirectory(for: id) else { return true }
+            guard let edits = await dictionary.correctBySound(session, directory: directory, while: { !isBusy() }) else { return false }
+            guard !edits.isEmpty else { return true }
+            do {
+                return try await self.save(edits, in: session)
+            } catch MeetingDomainError.staleTranscriptEdit where !isLast {
+                // A person has changed one of these words meanwhile. The others are still worth a second look.
+            } catch {
+                // The recording is gone.
+                return true
+            }
+        }
+        return true
+    }
+
+    private func save(_ edits: [MeetingTranscriptWordEdit], in session: MeetingSession) async throws -> Bool {
         for _ in 0..<50 {
             do {
                 let corrected = try await self.coordinator.correctTranscriptWords(
-                    sessionID: id, edits: edits, expectedOwnership: session.profileOwnership ?? .guest
+                    sessionID: session.id, edits: edits, expectedOwnership: session.profileOwnership ?? .guest
                 )
                 MobileWordSounds.corrected.send(corrected)
                 return true
             } catch MeetingCoordinatorError.activityInProgress {
-                if self.coordinator.ownsRecordingWork { return false }
+                if self.isBusy() { return false }
                 // Another short change of the recording is on its way to the disk.
                 try? await Task.sleep(for: .milliseconds(100))
-            } catch {
-                // The text has changed since, or the recording is gone.
-                return true
             }
         }
         return true
