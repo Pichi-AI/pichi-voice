@@ -29,6 +29,8 @@ final class AppServices: ObservableObject {
     /// True from a launch until it has looked at the model files.
     private var owesModelCheck = false
     private let wordDictionary: @MainActor () -> MobileWordDictionary
+    /// Words of the person's own that only their sound tells.
+    private(set) var soundCorrections: MobileSoundCorrections?
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
@@ -301,6 +303,7 @@ final class AppServices: ObservableObject {
                 account: self.accountSession, profiles: self.privateProfiles)
         }
         meetingSessionCoordinator.transcribesAfterUnexpectedStop = true
+        soundCorrections = MobileSoundCorrections(coordinator: meetingSessionCoordinator, store: store, dictionary: wordDictionary)
         recordingActivity?.observe(meetingSessionCoordinator)
         if isProductionComposition && !Self.isHostedUnitTest {
             let grantStore = MobileLocalAPIKeychainGrantStore()

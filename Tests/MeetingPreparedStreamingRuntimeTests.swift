@@ -106,6 +106,7 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
     var speakers: [MeetingSessionSpeaker] = []
     var isComplete = true
     var speechObservationIsFinal = true
+    var speechObservationEndsRecording = false
     func mergingSpeakers(into existing: [MeetingSessionSpeaker], speakerNameFormat: String = "Speaker %lld") -> [MeetingSessionSpeaker] {
         existing + self.speakers.filter { candidate in !existing.contains { $0.id == candidate.id } }
     }

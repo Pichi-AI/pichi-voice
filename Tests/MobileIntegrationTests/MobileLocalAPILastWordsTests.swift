@@ -55,6 +55,40 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
         }
     }
 
+    /// The page after Stop: every word is there before the recording is finished, and it says so.
+    func testAfterStopTheScreenHasAllWordsBeforeTheRecordingIsFinished() async throws {
+        let visit = try await Visit()
+        addTeardownBlock { await visit.fixture.cleanup() }
+        let id = try await visit.start(), coordinator = visit.fixture.coordinator
+        try await visit.say(Self.said)
+        try await visit.draft("And the last")
+        try await waitUntil { coordinator.liveTranscript.partials[.you]?.text == "And the last" }
+        XCTAssertFalse(coordinator.liveTranscript.endsRecording)
+        await visit.whileStopping {
+            try await visit.draft(Self.lastWords, endsRecording: true)
+            try await self.waitUntil { coordinator.liveTranscript.endsRecording }
+            XCTAssertEqual(coordinator.state, .stopping(id))
+            XCTAssertEqual(coordinator.liveTranscript.partials[.you]?.text, Self.lastWords)
+            // The definitive words replace the draft, and all of them stay there.
+            try await visit.say(Self.lastWords)
+            try await visit.draft("")
+            try await self.waitUntil { coordinator.liveTranscript.partials.isEmpty }
+            XCTAssertTrue(coordinator.liveTranscript.endsRecording)
+        }
+        _ = try await visit.stop(id)
+        try await waitUntil { coordinator.state == .completed(id) && coordinator.isQuiescent }
+        let saved = try await visit.saved(id)
+        XCTAssertEqual(saved.text, "\(Self.said) \(Self.lastWords)")
+
+        await visit.whileStopping {}
+        let next = try await visit.start("visit-2")
+        XCTAssertNotEqual(next, id)
+        try await visit.draft("New words")
+        try await waitUntil { coordinator.liveTranscript.partials[.you]?.text == "New words" }
+        XCTAssertFalse(coordinator.liveTranscript.endsRecording, "the next recording has not ended")
+        _ = try await visit.stop(next)
+    }
+
     /// Live recognition gave up under load: the words exist only after the pass over the saved sound,
     /// where every one of them is new.
     func testWordsRecognizedOnlyAfterTheRecordingReachTheApp() async throws {
@@ -413,8 +447,8 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
             try await fixture.processing.write(words)
         }
 
-        func draft(_ text: String) async throws {
-            try await fixture.processing.draft(text, start: Double(clock) / 1000 + 0.1)
+        func draft(_ text: String, endsRecording: Bool = false) async throws {
+            try await fixture.processing.draft(text, start: Double(clock) / 1000 + 0.1, endsRecording: endsRecording)
         }
 
         /// One row for each word, as a recognizer with word times delivers them.

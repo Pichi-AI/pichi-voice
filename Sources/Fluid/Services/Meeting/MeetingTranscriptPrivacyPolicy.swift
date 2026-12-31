@@ -986,7 +986,8 @@ actor MeetingTranscriptPrivacyContext {
         }
         let rawText = ordered.map(\.text).joined(separator: " ")
         let stableCount: Int
-        if batch.speechObservationIsFinal {
+        // Nothing can follow the end of a recording, so its last word is not an open token any more.
+        if batch.speechObservationIsFinal || batch.speechObservationEndsRecording {
             stableCount = rawText.utf16.count
         } else if let previous = previousSpeechObservation,
                   previous.belongsToSameWindow(as: batch, trackID: currentTrack, firstSegmentID: ordered.first?.id) {

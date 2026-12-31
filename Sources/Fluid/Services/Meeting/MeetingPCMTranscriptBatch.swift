@@ -76,6 +76,9 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
     var protectedSourceIntervals: [Range<TimeInterval>] = []
     /// Ephemeral ASR observation metadata. True only after this audio window seals.
     var speechObservationIsFinal = false
+    /// Ephemeral. This text reaches the end of a stopped recording: no later word can follow it,
+    /// though one more pass may still correct it.
+    var speechObservationEndsRecording = false
     /// Ephemeral only. Neither this identity nor unfiltered speech enters a session.
     var speechObservationIdentity: SpeechObservationIdentity? = nil
     /// Whether the provider supplied genuine word/segment bounds for this observation.

@@ -48,7 +48,8 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
     var protectedSourceThroughSample: Int?
     var protectedSourceIntervals: [Range<TimeInterval>] = []
 }
-nonisolated struct MeetingLivePartial: Sendable { var start: Double; var end: Double? }
+nonisolated struct MeetingLivePartial: Sendable { var text = "synthetic"; var start: Double; var end: Double? }
+nonisolated enum MeetingSessionFailure { static func diagnosticCode(for error: Error) -> String { "\((error as NSError).code)" } }
 nonisolated struct MeetingProcessingResult: Sendable {}
 nonisolated final class MeetingMemoryAudioArchive: Sendable { func clear() {} }
 nonisolated protocol MeetingMemoryAudioConsuming: Sendable {}

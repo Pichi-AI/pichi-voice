@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if arch(arm64)
 import CoreML
@@ -58,6 +59,9 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
         private let lock = NSLock()
         private let validate: () throws -> Void
         private let extract: ([Float]) throws -> [Float]
+        /// What the encoder said about the clips of the last request. The first clip of a voice stays
+        /// the same while the last one moves on, so only one of them is new. Never keeps their sound.
+        private var answers: [SHA256.Digest: [Float]] = [:]
 
         init(validate: @escaping () throws -> Void, extract: @escaping ([Float]) throws -> [Float]) {
             self.validate = validate
@@ -78,7 +82,15 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
                 try autoreleasepool {
                     try Task.checkCancellation()
                     try self.validate()
-                    return try MeetingSpeakerVoiceEncoder.encodeClips(samples, bound: bound, extract: self.extract)
+                    var answers: [SHA256.Digest: [Float]] = [:]
+                    let encoding = try MeetingSpeakerVoiceEncoder.encodeClips(samples, bound: bound) { clip in
+                        let id = clip.withUnsafeBytes { SHA256.hash(data: $0) }
+                        let answer = try self.answers[id] ?? self.extract(clip)
+                        if answer.count == 256, answer.allSatisfy(\.isFinite) { answers[id] = answer }
+                        return answer
+                    }
+                    self.answers = answers
+                    return encoding
                 }
             }
         }

@@ -114,6 +114,32 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         await beside.cleanupStreaming()
     }
 
+    func testStopRaisesTheRunningStepBeforeAnybodyWaitsForIt() async throws {
+        for offersTail in [true, false] {
+            let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+            _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
+            await model.waitForSteps(1)
+            let during = await model.stepPriority
+            XCTAssertEqual(during, .utility, "Words come first while the recording runs")
+            if offersTail {
+                let taken = await beside.offerFinalTail(self.audio(4_000), sourceStartSample: 16_000)
+                XCTAssertTrue(taken)
+            } else {
+                try await beside.startFinishing(totalSamples: 16_000)
+            }
+            await model.expectHurry()
+            await model.finishStep()
+            if offersTail { await model.finishStep() }
+            var after: TaskPriority?
+            for _ in 0..<1_000 where after == nil {
+                after = await model.finishPriority
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(after, .userInitiated, "offers tail: \(offersTail)")
+            await beside.cleanupStreaming()
+        }
+    }
+
     func testWorkerCarriesTheRecordingContextThroughTheTerminalPass() async throws {
         let pipelineID = UUID().uuidString
         for alreadyRunning in [true, false] {
@@ -730,6 +756,9 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     private var busy = false
     private var obeysCancellation = false
     private(set) var finishPipelineID: String?
+    private(set) var stepPriority: TaskPriority?
+    private(set) var finishPriority: TaskPriority?
+    private var expectsHurry = false
     private var heldFinish = false
     private var terminalActivity: [MeetingNemotronSpeakerSegment] = []
     private var invalidFloor = false
@@ -743,6 +772,8 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     }
 
     var isIdle: Bool { !self.busy }
+
+    func expectHurry() { self.expectsHurry = true }
 
     /// Like the real model, which looks for cancellation between its chunks.
     func obeyCancellation() { self.obeysCancellation = true }
@@ -766,6 +797,7 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
         self.busy = true
         defer { self.busy = false }
         self.events.append("\(sourceStartSample)+\(samples.count)")
+        self.stepPriority = Task.currentPriority
         self.steps += 1
         if self.obeysCancellation { try await Task.sleep(for: .seconds(60)) }
         let fails = self.permits.isEmpty ? await withCheckedContinuation { self.waiter = $0 } : self.permits.removeFirst()
@@ -778,6 +810,11 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
         self.finishPipelineID = DebugLogger.pipelineID
         guard !self.busy else { throw MeetingIncrementalDiarizationError.concurrentOperation }
         self.events.append("finish \(totalSamples)")
+        // The task that raises the priority may start a moment later.
+        for _ in 0..<200 where self.expectsHurry && Task.currentPriority < .userInitiated {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        self.finishPriority = Task.currentPriority
         if self.heldFinish {
             self.busy = true
             defer { self.busy = false }

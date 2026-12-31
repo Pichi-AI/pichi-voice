@@ -76,6 +76,38 @@ final class WordDictionaryLearningTests: XCTestCase {
         self.learn("Романо", "Романов", own: ["Роман"], ["Романов < Романо", "Роман"])
     }
 
+    /// What GigaAM v3 wrote for "GigaAM" in synthetic Russian speech (macOS voice Milena, 2026-12-30): capitals and letters of
+    /// both alphabets, another way almost every time.
+    static let heardForGigaAM = ["ГИГМ", "GIGM", "GигM", "ГигM", "ГигМ", "ГГМ", "GGM", "GГМ", "ГIГМ", "ГигаM", "GigM"]
+
+    func testANameWithACapitalInsideIsLearnedFromWhateverWasWrittenForIt() {
+        for heard in Self.heardForGigaAM {
+            // The iPhone's spelling checker calls every word with a capital inside or with letters of two alphabets an ordinary one.
+            for isOrdinary in [Self.isOrdinary, { $0.dropFirst().contains(where: \.isUppercase) || WordSounds.respelled($0.lowercased()) != nil }] {
+                for own in [[], ["GigaAM"]] {
+                    let entries = self.entries(own)
+                    let result = WordDictionaryLearning.learn(
+                        .init(heard: heard, shown: heard, written: "GigaAM"), into: entries, from: self.dictionary(entries), isOrdinary: isOrdinary
+                    )
+                    XCTAssertEqual(self.lines(result.entries), ["GigaAM < \(heard)"])
+                    XCTAssertEqual(result.words, ["GigaAM"])
+                }
+            }
+        }
+    }
+
+    func testSeveralMishearingsOfANameBelongToOneWord() {
+        let first = self.learn("ГИГМ", "GigaAM", ["GigaAM < ГИГМ"]), second = self.learn("Гигами", "GigaAM", own: self.lines(first), ["GigaAM < ГИГМ, Гигами"])
+        XCTAssertEqual(self.dictionary(second).corrected("Модель ГИГМ и модель Гигами."), "Модель GigaAM и модель GigaAM.")
+    }
+
+    /// The word itself is worth keeping, but what was heard for it may be right elsewhere.
+    func testAnotherAbbreviationIsNoMishearingOfAName() {
+        for heard in ["МГУ", "ГМ", "ГАИ", "GPT", "TABLE", "га"] { self.learn(heard, "GigaAM", ["GigaAM"], words: ["GigaAM"]) }
+        self.learn("GGM", "GGML", ["GGML"])
+        self.learn("ДЕТСКИЙ", "DeTSKy", ["DeTSKy"])
+    }
+
     func testANameIsReplacedOnlyByOneThatSoundsTheSame() {
         self.learn("Данил", "Даниил", ["Даниил < Данил"])
         self.learn("Филиппов", "Филипов", ["Филипов < Филиппов"])

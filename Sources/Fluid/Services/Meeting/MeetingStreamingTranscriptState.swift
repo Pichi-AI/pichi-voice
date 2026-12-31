@@ -141,7 +141,20 @@ actor MeetingStreamingTranscriptState {
         try self.checkActive()
         self.speechPreview = protected
         self.preview = self.protectedPendingPreview(tail: protected)
-        return self.preview
+        return speech.speechObservationEndsRecording ? self.lastPreview : self.preview
+    }
+
+    /// Every word of the stopped recording is recognized. Only the speakers of the last ones are
+    /// still open, so the text can say that it is complete before the speaker model has finished.
+    func endOfRecognition() throws -> MeetingLivePartial {
+        try self.checkActive()
+        return self.lastPreview
+    }
+
+    private var lastPreview: MeetingLivePartial {
+        var last = self.preview ?? MeetingLivePartial(id: self.previewID, text: "", start: 0)
+        last.endsRecording = true
+        return last
     }
 
     /// The runtime must join ASR and flush its acoustic right context first. This drains only

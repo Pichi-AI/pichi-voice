@@ -13,6 +13,8 @@ nonisolated struct MeetingSpeakerPresentation: Sendable, Equatable {}
     var liveTranscript = MeetingLiveTranscriptSnapshot.empty
     var reconciliationCount = 0
     var trace: MeetingTimelineTrace?
+    var endedPCMSources: Set<MeetingLiveSpeaker> = []
+    var hasEveryPCMSourceEnded: Bool { !endedPCMSources.isEmpty }
 
     func reconcilePendingSpeech() { reconciliationCount += 1 }
 

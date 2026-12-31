@@ -915,4 +915,41 @@ final class WordDictionaryCorrectorTests: XCTestCase {
     private func corrected(_ text: String, _ words: [String]? = nil) -> String {
         WordDictionaryCorrector(words: (words ?? self.medicine).map { .init(text: $0) }).corrected(text)
     }
+
+    // MARK: - Names no list of words knows
+
+    private func own(_ words: [WordDictionaryFile.Word], before lists: [WordDictionaryFile.Word] = []) -> WordDictionaryCorrector {
+        WordDictionaryCorrector(words: words, before: WordDictionaryCorrector(words: lists))
+    }
+
+    /// Added by hand, so nothing tells how it is heard. See `heardForGigaAM` for where the spellings come from.
+    func testAnOwnNameWithACapitalInsideIsKnownInEveryAlphabet() {
+        let corrector = self.own([.init(text: "GigaAM")])
+        for heard in WordDictionaryLearningTests.heardForGigaAM {
+            XCTAssertEqual(corrector.corrected("Сегодня \(heard) пишет текст, \(heard)."), "Сегодня GigaAM пишет текст, GigaAM.")
+        }
+        XCTAssertEqual(self.own([.init(text: "DeepSeek")]).corrected("Спроси ДИПСИК"), "Спроси DeepSeek")
+    }
+
+    func testAnOwnNameTakesNoOtherWords() {
+        let corrector = self.own([.init(text: "GigaAM"), .init(text: "DeepSeek"), .init(text: "OpenAI"), .init(text: "ChatGPT")])
+        for text in [
+            "Гигам и гигами меряют память, пять гигов", "Гагам и гогом", "МГУ, ГМК, ГИМ, ГАИ, ДПСК, ООО и НИИ", "Модель GPT и GGML",
+            "Компания GMG Group", "The GGM format", "Пан и ПНИ", "ГИГАНТ МЫСЛИ", "user@GIGM.ru", "https://GGM.ru/ГИГМ",
+        ] { XCTAssertEqual(corrector.corrected(text), text) }
+        XCTAssertEqual(corrector.corrected("GIGM", isRussian: false), "GIGM", "Only Russian speech has a list of existing words")
+    }
+
+    func testANameIsNotChosenBetweenTwoThatSoundAlike() {
+        let both = self.own([.init(text: "GigaAM"), .init(text: "GoGaM")])
+        XCTAssertEqual(both.corrected("Это ГИГМ"), "Это ГИГМ")
+        let learned = self.own([.init(text: "GigaAM", heardAs: ["ГИГМ"]), .init(text: "GoGaM")])
+        XCTAssertEqual(learned.corrected("Это ГИГМ"), "Это GigaAM", "The person said which one it is")
+    }
+
+    func testAReadyMadeNameStaysWhatItIsBesideAnOwnOne() {
+        let corrector = self.own([.init(text: "GigaAM")], before: [.init(text: "ГГМ"), .init(text: "DeepSeek")])
+        XCTAssertEqual(corrector.corrected("Фирма ГГМ и модель ГИГМ"), "Фирма ГГМ и модель GigaAM")
+        XCTAssertEqual(corrector.corrected("Завод ДИПСК"), "Завод ДИПСК", "Only the person's own names are looked for that way")
+    }
 }

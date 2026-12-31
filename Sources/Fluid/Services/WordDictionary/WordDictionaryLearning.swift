@@ -314,6 +314,7 @@ nonisolated enum WordDictionaryLearning {
     /// A known word in one recording is no mistake in another, an abbreviation has many neighbours, and a
     /// different wording is not a mishearing. A name is replaced only by one that sounds the same.
     private static func canReplace(_ heard: String, by word: String, _ isOrdinary: (String) -> Bool) -> Bool {
+        if self.isSpelledByEar(heard, for: word, isOrdinary) { return true }
         guard !self.isOrdinary(heard, isOrdinary), heard.count >= self.shortestHeard, heard != heard.uppercased(),
               WordDictionaryCorrector.capitalized(word, like: heard[...]) != heard,
               WordDictionaryCorrector.kind(heard) != .name || self.soundsSame(heard, word) else { return false }
@@ -321,6 +322,15 @@ nonisolated enum WordDictionaryLearning {
             return true
         }
         return self.isAlike(self.letters(WordSounds.spelledOut(heard)), self.letters(word))
+    }
+
+    /// Capitals say that recognition did not know the word, and a name such as "GigaAM" is known by its consonants: "ГИГМ" and
+    /// "GГМ" are both meant for it, while "МГУ" is an abbreviation of its own. "ЕКГ" and "ЭКГ" are two abbreviations.
+    private static func isSpelledByEar(_ heard: String, for word: String, _ isOrdinary: (String) -> Bool) -> Bool {
+        guard WordSounds.isCoined(word), WordSounds.isSpelledByEar(heard), !self.isSame(heard, word),
+              let consonants = WordSounds.consonants(of: heard), consonants == WordSounds.consonants(of: word) else { return false }
+        // A spelling checker passes over words in capitals, so it is asked about the small letters.
+        return WordDictionaryCorrector.kind(heard) == nil && (WordSounds.respelled(heard.lowercased()) != nil || !isOrdinary(heard.lowercased()))
     }
 
     private static func letters(_ text: String) -> String { WordDictionaryIndex.folded(text).filter { $0.isLetter || $0.isNumber } }
@@ -369,7 +379,11 @@ nonisolated enum WordDictionaryLearning {
     }
 
     private static func isOrdinary(_ phrase: String, _ isOrdinary: (String) -> Bool) -> Bool {
-        WordDictionaryCorrector.tokens(in: phrase).allSatisfy { isOrdinary(String(phrase[$0])) }
+        // The spelling checker of iOS accepts any capitals inside a word and letters of two alphabets, so it calls "GigaAM" and
+        // "ГигM" ordinary ones.
+        WordDictionaryCorrector.tokens(in: phrase).allSatisfy {
+            !WordSounds.isCoined(phrase[$0]) && WordSounds.respelled(phrase[$0].lowercased()) == nil && isOrdinary(String(phrase[$0]))
+        }
     }
 
     fileprivate static func isSame(_ first: String, _ second: String) -> Bool {

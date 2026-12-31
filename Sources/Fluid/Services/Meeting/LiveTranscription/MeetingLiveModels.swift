@@ -45,6 +45,8 @@ nonisolated struct MeetingLivePartial: Equatable, Identifiable {
     var stableUTF16Count: Int? = nil
     /// Set by privacy projection when a visible prefix contains a real replacement mask.
     var containsPrivacyReplacement = false
+    /// Recognition reached the end of a stopped recording, also when nothing new was said there.
+    var endsRecording = false
 }
 
 /// Batch recognizers revise a growing audio prefix. Only words repeated across
@@ -78,8 +80,12 @@ nonisolated struct MeetingLiveTranscriptSnapshot: Equatable {
     /// Turn IDs whose EOU already fired — a partial for one of these is a stale, out-of-order
     /// arrival that must not resurrect a bubble. Oldest-first so eviction trims from the front.
     private(set) var finalizedTurnIDs: [UUID] = []
+    /// After Stop: every recorded word is in this text. Corrections and speakers can still follow.
+    var endsRecording = false
 
     static let empty = MeetingLiveTranscriptSnapshot()
+
+    var hasText: Bool { !self.utterances.isEmpty || !self.partials.isEmpty }
 
     /// Old callbacks must neither roll back this session nor repopulate a stopped/new session.
     func accepts(_ update: Self, generation: UUID, activeGeneration: UUID?) -> Bool {

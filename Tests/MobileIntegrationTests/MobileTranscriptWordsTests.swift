@@ -12,7 +12,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(fixture.texts, ["Откройте Pichi сегодня.", "Пичи уже открыт."], "Shown before anything is saved")
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Откройте Pichi сегодня.", "Pichi уже открыт."], "The same mishearing is corrected everywhere")
-        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, isRemembered: true, isHidden: false))
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, dictionary: .saved, isHidden: false))
         XCTAssertNil(words.notice?.others)
         XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["Pichi"])
         let saved = try await fixture.savedTexts()
@@ -69,11 +69,12 @@ final class MobileTranscriptWordsTests: XCTestCase {
         try fixture.correct("печи", in: 0, to: "Pichi")
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Откройте Pichi сегодня.", "Печи и ещё раз печи."])
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 1, dictionary: .savedWithout(heard: "печи"), isHidden: false))
         XCTAssertEqual(words.notice?.others?.count, 2)
         words.correctOthers()
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Откройте Pichi сегодня.", "Pichi и ещё раз Pichi."])
-        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, isRemembered: false, isHidden: false))
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, dictionary: nil, isHidden: false))
 
         // The menu command takes back one step at a time, whatever the line speaks of.
         words.undoLatest()
@@ -192,6 +193,31 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertTrue(fixture.dictionary.words.isEmpty)
     }
 
+    /// The owner corrected one word in seven recordings and the app never said that nothing had been saved.
+    func testTheLineSaysWhatTheDictionaryGotFromACorrection() async throws {
+        let fixture = try await MobileWordFixture("Сегодня ГИГМ пишет текст.", "Потом GигM пишет дом.", "Там GigaAM 20 мг.", for: self)
+        func outcome(_ shown: String, _ paragraph: Int, _ text: String) async throws -> MobileWordDictionary.Outcome? {
+            try fixture.correct(shown, in: paragraph, to: text)
+            await fixture.words.settle()
+            guard case let .corrected(_, outcome, _) = fixture.words.notice?.kind else { return nil }
+            return outcome
+        }
+        let first = try await outcome("ГИГМ", 0, "GigaAM")
+        XCTAssertEqual(first, .saved)
+        XCTAssertEqual(fixture.texts[1], "Потом GigaAM пишет дом.", "Another spelling of the name is found by what was learned")
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["GigaAM"])
+        let ordinary = try await outcome("дом", 1, "том")
+        XCTAssertEqual(ordinary, .ordinary)
+        let amount = try await outcome("20 мг", 2, "30 мг")
+        XCTAssertEqual(amount, .unsuitable)
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["GigaAM"])
+        XCTAssertEqual(try MobileTranscriptNotice.lineLimit(for: XCTUnwrap(fixture.words.notice)), 8, "The largest text needs more than three lines")
+        let texts = [nil, .saved, .savedWithout(heard: "печи"), .known, .ordinary, .unsuitable, .failed].map { MobileTranscriptNotice.message($0) }
+            + [.saved, .known].map { MobileTranscriptNotice.message($0, hasSound: true) }
+        XCTAssertEqual(Set(texts).count, texts.count)
+        XCTAssertFalse(texts.contains { $0.contains("transcript.word") }, "Every message is translated")
+    }
+
     func testAWordPutBackAtOnceLeavesNoTrace() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self), words = fixture.words
         try fixture.correct("Пичи", in: 0, to: "Pichi")
@@ -200,7 +226,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         await words.settle()
         XCTAssertEqual(fixture.texts, fixture.original)
         XCTAssertTrue(fixture.dictionary.words.isEmpty)
-        XCTAssertEqual(words.notice?.kind, .corrected(places: 1, isRemembered: false, isHidden: false))
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 1, dictionary: nil, isHidden: false))
     }
 
     /// "Pichi" has got another mishearing meanwhile, and only the one that was put back is forgotten.
@@ -595,7 +621,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         words.correctAll()
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Назначили амлодипин.", "Амлодипина хватит на месяц."])
-        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, isRemembered: false, isHidden: false))
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 2, dictionary: nil, isHidden: false))
         words.correctAll()
         await words.settle()
         XCTAssertEqual(words.notice?.kind, .nothingToCorrect)
@@ -630,7 +656,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         try fixture.correct("Эфремцев", in: 0, to: "Ефремцев")
         await fixture.words.settle()
         XCTAssertEqual(fixture.texts, ["Звонил [PRIVATE] вчера."])
-        XCTAssertEqual(fixture.words.notice?.kind, .corrected(places: 1, isRemembered: true, isHidden: true))
+        XCTAssertEqual(fixture.words.notice?.kind, .corrected(places: 1, dictionary: .saved, isHidden: true))
         let saved = try await fixture.savedTexts()
         XCTAssertEqual(saved, fixture.texts)
     }

@@ -16,7 +16,8 @@ final class MeetingPreparedOwnerEncoderTests: XCTestCase {
         session.prepareOwnerGraphIfNeeded { probe.load() }
         session.prepareOwnerGraphIfNeeded { XCTFail("A second load would replace the admitted graph"); return nil }
         try await self.process(seconds: 22, session: session)
-        XCTAssertEqual(probe.events, ["load", "validate", "80000", "80000", "validate", "80000", "80000"])
+        XCTAssertEqual(probe.events, ["load", "validate", "80000", "80000", "validate", "80000"],
+                       "The first clip of the voice did not change, so only the latest one is encoded again")
         XCTAssertTrue(probe.isResident)
         await session.cleanup()
         XCTAssertFalse(probe.isResident, "The adapter itself is still alive")
@@ -54,6 +55,32 @@ final class MeetingPreparedOwnerEncoderTests: XCTestCase {
             await session.cleanup()
             XCTAssertFalse(probe.isResident)
         }
+    }
+
+    func testOnlyAnsweredClipsOfTheLastRequestAreReused() throws {
+        func voice(_ values: [Float]) -> MeetingSpeakerVoiceSamples {
+            .init(token: .init(analysisEpochID: .init(trackID: UUID(), ordinal: 0), label: "slot-0"),
+                  clips: values.map { [Float](repeating: $0, count: 48_000) })
+        }
+        var asked: [Float] = [], refuses = false
+        let graph = MeetingSpeakerVoiceEncoder.Prepared(validate: {}, extract: { clip in
+            asked.append(clip[0])
+            return refuses ? [] : [clip[0]] + [Float](repeating: 0, count: 255)
+        })
+        func embeddings(_ values: [Float]) throws -> [Float] {
+            guard case let .measured(profiles) = try graph.encoder([voice(values)], nil) else { return [] }
+            return profiles.flatMap(\.embeddings).map { $0[0] }
+        }
+        XCTAssertEqual(try embeddings([1, 2]), [1, 2])
+        XCTAssertEqual(try embeddings([1, 3]), [1, 3])
+        XCTAssertEqual(asked, [1, 2, 3])
+        XCTAssertEqual(try embeddings([2, 1]), [2, 1])
+        XCTAssertEqual(asked, [1, 2, 3, 2], "A clip that left the request is forgotten")
+        refuses = true
+        XCTAssertEqual(try embeddings([1, 4]), [])
+        refuses = false
+        XCTAssertEqual(try embeddings([1, 4]), [1, 4])
+        XCTAssertEqual(asked, [1, 2, 3, 2, 4, 4], "A refused clip is encoded again")
     }
 
     func testMissingPreparationFallsBackWithoutLosingCoverage() async throws {

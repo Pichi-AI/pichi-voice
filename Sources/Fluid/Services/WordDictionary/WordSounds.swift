@@ -58,6 +58,27 @@ nonisolated struct WordSounds: Equatable, Sendable {
         return String(String.UnicodeScalarView(sounds.codes.map { Self.alphabet[Int($0)] }))
     }
 
+    // MARK: - Names no list of words knows
+
+    /// Whether a word is a name by its capitals alone: "GigaAM", "OpenAI" and "ВкусВилл". No ordinary word has one after a small letter.
+    static func isCoined(_ word: some StringProtocol) -> Bool {
+        zip(word, word.dropFirst()).contains { $0.isLowercase && $1.isUppercase }
+    }
+
+    /// Whether recognition spelled a word it does not know: with letters of both alphabets or with capitals past the first letter.
+    /// GigaAM writes "GигM", "ГИГМ" and "GGM" for "GigaAM", another way almost every time.
+    static func isSpelledByEar(_ word: some StringProtocol) -> Bool {
+        word.dropFirst().contains(where: \.isUppercase) || self.respelled(word.lowercased()) != nil
+    }
+
+    /// The consonants of one word in the order they are said, whichever alphabet they are written in. They are what such
+    /// spellings of a name share. Nil when there are too few of them to tell a name by.
+    static func consonants(of word: some StringProtocol) -> [UInt8]? {
+        guard word.allSatisfy(\.isLetter), let sounds = WordSounds(word, isMixed: true) else { return nil }
+        let codes = sounds.codes.filter { !Self.vowels.contains($0) && !Self.signs.contains($0) }
+        return codes.count >= 3 ? codes : nil
+    }
+
     /// Numbers by their Russian names. A large one is never a part of a word.
     static func spelledOut(_ text: String) -> String {
         var result = "", rest = text[...]
@@ -99,6 +120,7 @@ nonisolated struct WordSounds: Equatable, Sendable {
 
     private static let vowels = Self.codes("аеиоуыэюя")
     private static let shortI = Self.codes("й")
+    private static let signs = Self.codes("ьъй")
 
     private static let latinPairs: [[Unicode.Scalar]: UInt8] = Dictionary(
         uniqueKeysWithValues: zip(["sh", "ch", "ph", "th", "ck", "ee", "oo", "ts", "zh"].map { Array($0.unicodeScalars) }, Self.codes("шчфткиуцж"))

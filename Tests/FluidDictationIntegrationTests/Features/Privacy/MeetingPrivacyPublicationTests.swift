@@ -51,6 +51,49 @@ final class MeetingPrivacyPublicationTests: XCTestCase {
         XCTAssertEqual(result[0].speakerID, segment.speakerID)
     }
 
+    /// During a recording a word waits until it is heard twice. After Stop none can follow, so all
+    /// of them are shown at once, still protected, and the text says that it is complete.
+    func testTheEndOfARecordingShowsAllItsProtectedWordsAtOnce() async throws {
+        let attemptID = UUID()
+        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic",
+            format: nil, timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                                         firstPresentationTime: nil), health: .waiting, chunks: [])
+        let epoch = MeetingAnalysisEpochID(trackID: track.id, ordinal: 0)
+        let words = ["обсудили", "Анна Тестова", "итоги"].enumerated().map { index, text in
+            MeetingFinalTextUnit(id: "word-\(index)", trackID: track.id, analysisEpochID: epoch, precision: .word,
+                text: text, analysisStart: Double(index), analysisEnd: Double(index) + 0.5,
+                speaker: .unassigned, analysisSpanIDs: [], confidence: nil)
+        }
+        func heard(_ units: [MeetingFinalTextUnit], endsRecording: Bool) throws -> MeetingPCMTranscriptBatch {
+            var batch = try MeetingTranscriptAssembler().assemblePCMWindow(attemptID: attemptID, epoch: epoch,
+                offset: 0, duration: 3, units: units)
+            batch.speechObservationIdentity = .init(attemptID: attemptID, epochID: epoch)
+            batch.speechObservationEndsRecording = endsRecording
+            return batch
+        }
+        func state() throws -> MeetingStreamingTranscriptState {
+            try .init(attemptID: attemptID, track: track,
+                configuration: .init(languageCode: "ru", speakerLabelsEnabled: false, speakerProcessingMode: .streaming),
+                privacyContext: MeetingTranscriptPrivacyContext(redactor: SyntheticPersonRedactor(approvesPreview: true)))
+        }
+        let speaking = try state()
+        let first = try await speaking.observeSpeechPreview(heard(words, endsRecording: false))
+        XCTAssertNil(first, "a word heard once can still change")
+        await speaking.cancel()
+
+        let stopped = try state()
+        let last = try await stopped.observeSpeechPreview(heard(words, endsRecording: true))
+        XCTAssertEqual(last?.text, "обсудили [PERSON] итоги")
+        XCTAssertEqual(last?.endsRecording, true)
+        await stopped.cancel()
+
+        let silent = try state()
+        let nothing = try await silent.observeSpeechPreview(heard([], endsRecording: true))
+        XCTAssertEqual(nothing?.text, "")
+        XCTAssertEqual(nothing?.endsRecording, true, "silence before Stop also reaches the end")
+        await silent.cancel()
+    }
+
     func testProtectedPreviewPreservesExactPCMEnvelopeAcrossPrivacyAdmission() async throws {
         let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
         let start = 9.0 / 16_000, end = 16_009.0 / 16_000

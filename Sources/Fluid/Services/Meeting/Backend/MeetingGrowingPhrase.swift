@@ -19,8 +19,8 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     private static let pause = 12_288
     /// The same word may move by a few frames between two passes.
     private static let drift: TimeInterval = 0.3
-    /// Sentences are finished once they last this long and this much was heard after them.
-    private static let finishedLength: TimeInterval = 7, heardAfter: TimeInterval = 2
+    /// Sentences are finished once they last this long and enough was heard after them.
+    private static let finishedLength: TimeInterval = 7
     /// Finished speech that is heard again for the words after it. In replays of quick talk
     /// three seconds were not enough: more words changed than between two whole passes.
     private static let heardBefore: ClosedRange<TimeInterval> = 4...5
@@ -55,14 +55,15 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     /// another pass immediately. Let the screen wait for this window's definitive text.
     /// Compare with the audio actually heard, which may be just the end of the phrase.
     func allowsDraft(_ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, isRead: @autoclosure () -> Bool) -> Bool {
-        guard policy == .screen else { return true }
+        guard policy.hearsOnlyTheEnd else { return true }
         let heardSeconds = Double(self.heard - self.heardFrom) / Self.sampleRate
-        // A hot reader also uses the screen cadence. It can join between any two updates.
-        return (!endingRecording && self.lastPassSeconds <= heardSeconds) || isRead()
+        // After Stop a quick device first shows the last words, a slow one only the definitive text.
+        // A reader can join between any two updates, also at the calm pace of a hot device.
+        return ((!endingRecording || policy.rest > 0) && self.lastPassSeconds <= heardSeconds) || isRead()
     }
 
-    private var finishesSentence: Bool {
-        self.start > self.unfinished && self.lastFinishedWord(heard: self.heard) != nil
+    private func finishesSentence(_ policy: MeetingGrowingPhrasePolicy) -> Bool {
+        self.start > self.unfinished && self.lastFinishedWord(heard: self.heard, after: policy.heardAfter) != nil
     }
 
     /// Only a pass from zero can be recovered from its length. A tail draft may
@@ -98,8 +99,10 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
 
     /// Recognizes the phrase as far as it has been spoken and returns its complete text.
     /// When the last pass over a long phrase takes a while, `draft` gets the last words first.
+    /// A recording can end in the middle of a word, not only after the pause that ends a phrase.
     mutating func recognize(
         _ samples: [Float], isFinal: Bool, policy: MeetingGrowingPhrasePolicy, wantsDraft: Bool,
+        endsRecording: Bool = false,
         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         draft: (Pass) async throws -> Void = { _ in },
         with transcribe: ([Float]) async throws -> Pass
@@ -107,18 +110,22 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
         // A whole pass replaces every draft word. Only run the preceding tail pass for a
         // listener, or when joining a finished sentence can still use its word boundaries.
         if isFinal, wantsDraft || !self.finished.isEmpty, self.start > self.unfinished,
-           samples.count - self.heard > Self.pause,
+           samples.count - self.heard > (endsRecording ? 0 : Self.pause),
            self.costPerSecond * Double(samples.count - self.unfinished) / Self.sampleRate > 2 * Self.quickPass {
             let last = try await self.pass(over: samples, now: now, with: transcribe)
             if self.staysWhole { return last }
             if wantsDraft { try await draft(last) }
+        } else if isFinal, endsRecording, wantsDraft, self.isDrafted, self.heard == samples.count {
+            // The last draft already heard everything. Its words are complete, but not definitive.
+            let words = self.finished + self.known
+            try await draft((.init(text: Self.text(of: words)), words))
         }
-        let finishes = !isFinal && self.finishesSentence
+        let finishes = !isFinal && self.finishesSentence(policy)
         if isFinal || finishes { self.start = self.unfinished }
         let pass = try await self.pass(over: samples, now: now, with: transcribe)
         if !finishes { self.usualPass = self.lastPassSeconds }
         if policy.hearsOnlyTheEnd, !self.staysWhole, self.lastPassSeconds > Self.quickPass {
-            if !self.isDrafted { self.finishSentences(in: samples) }
+            if !self.isDrafted { self.finishSentences(in: samples, after: policy.heardAfter) }
             self.start = max(self.start, Self.quietPlace(in: samples, before: samples.count, by: Self.overlap))
         }
         return pass
@@ -169,17 +176,17 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     // MARK: Finished sentences
 
     /// The last word of the sentences that are long enough and have enough speech after them.
-    private func lastFinishedWord(heard: Int) -> Int? {
+    private func lastFinishedWord(heard: Int, after: TimeInterval) -> Int? {
         let from = Double(self.unfinished) / Self.sampleRate, until = Double(heard) / Self.sampleRate
         return self.known.indices.dropLast().last { index in
             let word = self.known[index]
             return word.text.last.map(".!?…".contains) == true
-                && word.end - from >= Self.finishedLength && until - word.end >= Self.heardAfter
+                && word.end - from >= Self.finishedLength && until - word.end >= after
         }
     }
 
-    private mutating func finishSentences(in samples: [Float]) {
-        guard let last = self.lastFinishedWord(heard: samples.count) else { return }
+    private mutating func finishSentences(in samples: [Float], after: TimeInterval) {
+        guard let last = self.lastFinishedWord(heard: samples.count, after: after) else { return }
         let end = Int(self.known[last].end * Self.sampleRate), next = Int(self.known[last + 1].start * Self.sampleRate)
         self.finished += self.known[...last]
         self.known.removeSubrange(...last)

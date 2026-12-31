@@ -1,5 +1,7 @@
 import Foundation
 @testable import PichiVoiceMobile
+import SwiftUI
+import UIKit
 import XCTest
 
 /// The person's words, ready-made dictionaries and loaded files, in a folder and settings of each test.
@@ -81,21 +83,157 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(correct("Эфремцеву.", ["Кому", "позвонить?"], false), "Ефремцеву.")
     }
 
+    func testTheRecordingScreenShowsLiveTextAsTheDictionaryWritesIt() async throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("GigaAM")
+        var session = self.liveSession()
+        let speaker = MeetingLiveSpeaker.you
+        let first = MeetingLiveUtterance(id: UUID(), speaker: speaker, text: "модель ГИГМ", start: 0, end: 1)
+        var heard = MeetingLiveTranscriptSnapshot(revision: 3, utterances: [first])
+        heard.partials[speaker] = .init(id: UUID(), text: "и снова GигM.", start: 1, stableUTF16Count: 4)
+        let words = MobileLiveWords(for: session, dictionary: dictionary)
+        var shown = try await self.written(heard, by: words)
+        XCTAssertEqual(shown.utterances.map(\.text), ["модель GigaAM"])
+        XCTAssertEqual(shown.partials[speaker]?.text, "и снова GigaAM.")
+        XCTAssertEqual(shown.utterances.map(\.id), [first.id])
+        XCTAssertEqual(shown.revision, 3)
+        // Recognition may still change a turn it has finished.
+        heard.utterances[0].text = "модель говорит"
+        shown = try await self.written(heard, by: words)
+        XCTAssertEqual(shown.utterances.map(\.text), ["модель говорит"])
+
+        // Cleanup has already hidden what is private here.
+        session.piiRedactionEnabled = true
+        let hidden = await MobileLiveWords(for: session, dictionary: dictionary).written(heard)
+        XCTAssertEqual(hidden, heard)
+    }
+
+    /// Recognition with word times finishes one word after another, each as a turn of its own.
+    func testLiveTextOfSingleWordsIsReadAsOnePhrase() async throws {
+        let dictionary = self.dictionary()
+        for list in dictionary.lists { try dictionary.setEnabled(list, true) }
+        let session = self.liveSession(), finished = try XCTUnwrap(dictionary.correction())
+        for (heard, expected) in [
+            ("напиши мне в маттер мост сегодня", "напиши мне в Mattermost сегодня"),
+            ("завтра Sprint Planning в десять", "завтра Sprint Planning в десять"),
+            ("доктор назначил амлодепин и бисапролол", "доктор назначил амлодипин и бисопролол"),
+        ] {
+            let texts = heard.split(separator: " ").map(String.init), ids = texts.map { _ in UUID() }
+            XCTAssertEqual(finished([(texts, heard)], "ru")[0]?.filter { !$0.isEmpty }.joined(separator: " ") ?? heard, expected)
+            let words = MobileLiveWords(for: session, dictionary: dictionary)
+            // The end of the phrase is a draft first, then its words are finished one by one.
+            for count in 1...texts.count {
+                var snapshot = MeetingLiveTranscriptSnapshot(revision: UInt64(count))
+                snapshot.utterances = (0..<count).map { .init(id: ids[$0], speaker: .you, text: texts[$0], start: Double($0), end: Double($0 + 1)) }
+                if count < texts.count {
+                    snapshot.partials[.you] = .init(id: UUID(), text: texts[count...].joined(separator: " "), start: Double(count), stableUTF16Count: 1)
+                }
+                let shown = try await self.written(snapshot, by: words)
+                let text = shown.utterances.map(\.text) + [shown.partials[.you]?.text].compactMap { $0 }
+                XCTAssertEqual(text.joined(separator: " "), expected, "\(count) finished words")
+                XCTAssertFalse(text.contains(""), "A word that joined the one before it leaves no empty row")
+                XCTAssertTrue(Set(shown.utterances.map(\.id)).isSubset(of: ids))
+            }
+        }
+    }
+
+    /// Drafts come twice a second. On a slow device those that waited must not pile up behind the newest one.
+    func testLiveTextThatIsNoLongerTheNewestIsNotLookedAt() async throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("GigaAM")
+        let words = MobileLiveWords(for: self.liveSession(), dictionary: dictionary)
+        let heard = MeetingLiveTranscriptSnapshot(revision: 1, utterances: [.init(id: UUID(), speaker: .you, text: "модель ГИГМ", start: 0, end: 1)])
+        let late = Task { () -> MeetingLiveTranscriptSnapshot? in
+            while !Task.isCancelled { await Task.yield() }
+            return await words.written(heard)
+        }
+        late.cancel()
+        let skipped = await late.value
+        XCTAssertNil(skipped)
+        let newest = try await self.written(heard, by: words)
+        XCTAssertEqual(newest.utterances.map(\.text), ["модель GigaAM"])
+    }
+
+    /// The list draws only a text with another number than the one before.
+    func testTheWrittenTextFollowsTheHeardOneOnTheRecordingPage() {
+        func number(_ revision: UInt64, _ isWritten: Bool) -> UInt64 {
+            MobileLiveTranscript.numbered(.init(revision: revision), isWritten: isWritten).revision
+        }
+        let numbers = [number(1, false), number(1, true), number(2, false), number(2, true)]
+        XCTAssertEqual(numbers, Set(numbers).sorted())
+    }
+
+    func testANewRecordingPageHasItsWordsAtOnceAndThenTheDictionarysSpelling() async throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("GigaAM")
+        var heard = MeetingLiveTranscriptSnapshot(revision: 1, utterances: [.init(id: UUID(), speaker: .you, text: "модель ГИГМ", start: 0, end: 1)])
+        heard.endsRecording = true
+        let ended = heard
+        var isComplete = false
+        let stopReading = AccessiblePage.startReading()
+        defer { stopReading() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let session = self.liveSession()
+        window.rootViewController = UIHostingController(rootView: AdaptiveAppTheme(accent: .purple) {
+            MobileLiveTranscript(session: session, snapshot: ended, pending: .init(),
+                                 isComplete: .init(get: { isComplete }, set: { isComplete = $0 }), dictionary: { dictionary })
+                // The window of a test counts as one in the background, where the list is not drawn.
+                .environment(\.scenePhase, .active)
+        })
+        window.makeKeyAndVisible()
+        // Every text that the page draws, from its first picture on.
+        var drawn: [String] = []
+        let deadline = ContinuousClock.now + .seconds(10)
+        while drawn.last != "GigaAM", ContinuousClock.now < deadline {
+            window.layoutIfNeeded()
+            if let table = self.captions(in: window) {
+                let text = table.numberOfRows(inSection: 0) == 0 ? "" : ["GigaAM", "ГИГМ"].first { AccessiblePage.shows($0, in: table) } ?? "?"
+                if drawn.last != text { drawn.append(text) }
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(drawn.last, "GigaAM")
+        XCTAssertTrue(isComplete)
+        XCTAssertFalse(drawn.drop { $0.isEmpty }.contains(""), "The page lost its words: \(drawn)")
+    }
+
+    private func captions(in view: UIView) -> UITableView? {
+        (view as? UITableView) ?? view.subviews.lazy.compactMap(self.captions(in:)).first
+    }
+
+    private func written(_ heard: MeetingLiveTranscriptSnapshot, by words: MobileLiveWords) async throws -> MeetingLiveTranscriptSnapshot {
+        let written = await words.written(heard)
+        return try XCTUnwrap(written)
+    }
+
+    private func liveSession() -> MeetingSession {
+        MeetingSession(
+            configuration: .init(
+                mode: .inRoom, title: "Synthetic", languageCode: "ru", microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")
+            ),
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+    }
+
     /// The owner's limit for one update of live text is 0.2 seconds, on the oldest tablet too and with every list on.
-    /// Words that no list knows take the longest, and this build is many times slower than the one people get.
+    /// Words that no list knows take the longest, and this build is many times slower than the one people get. A paragraph
+    /// is read as a whole and has up to about eighty words before its last sentence ends.
     func testLiveTextIsCorrectedAtOnce() async throws {
         let dictionary = self.dictionary()
         for list in dictionary.lists { try dictionary.setEnabled(list, true) }
         let correct = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "ru"))).value
         let heard = "Доктор назначил амлодепин и бисапролол утром а вечером глебенкламид после еды ".split(separator: " ")
         var slowest: UInt64 = 0
-        for count in 1...60 {
+        for count in 1...100 {
             let draft = (0..<count).map { heard[$0 % heard.count] }.joined(separator: " ")
             // Only the work of this thread counts, not what else the computer does.
             let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), corrected = correct(draft, [], true)
             slowest = max(slowest, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
-            if count == 60 { XCTAssertTrue(corrected.hasPrefix("Доктор назначил амлодипин и бисопролол утром"), corrected) }
+            if count == 100 { XCTAssertTrue(corrected.hasPrefix("Доктор назначил амлодипин и бисопролол утром"), corrected) }
         }
+        print("Live text of 100 words: \(Double(slowest) / 1e9) s")
         XCTAssertLessThan(Double(slowest) / 1e9, 0.2)
     }
 
@@ -475,6 +613,32 @@ final class MobileWordDictionaryTests: XCTestCase {
         _ = await self.learn("печи", "Pichi", in: dictionary)
         XCTAssertEqual(dictionary.words.map(\.replacement), ["Pichi"])
         XCTAssertEqual(try self.corrected("Сижу у печи", by: dictionary), "Сижу у печи")
+    }
+
+    /// The spelling checker of iOS accepts any word with a capital inside, so "GigaAM" was once taken for an ordinary word and
+    /// nothing was saved. The mishearings are those of GigaAM v3 in synthetic speech.
+    func testANameWithACapitalInsideIsLearnedWithTheRealSpellingChecker() async throws {
+        for heard in ["ГИГМ", "GIGM", "GигM", "ГигM", "GGM", "ГГМ", "ГигаM"] {
+            self.settings.customDictionaryEntries = []
+            let dictionary = self.dictionary(), lesson = await self.learn(heard, "GigaAM", in: dictionary)
+            XCTAssertEqual(lesson?.words, ["GigaAM"])
+            XCTAssertEqual(self.dictionary().words.map(\.triggers), [[heard]], "Kept for the next launch")
+            XCTAssertEqual(try self.corrected("Сегодня \(heard) пишет текст", by: dictionary), "Сегодня GigaAM пишет текст")
+            dictionary.undo(try XCTUnwrap(lesson))
+            XCTAssertTrue(dictionary.words.isEmpty)
+        }
+    }
+
+    func testANameAddedByHandIsWrittenRightInTheTextAndWhileItIsBeingSaid() async throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("GigaAM")
+        let live = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "ru"))).value
+        for heard in ["ГИГМ", "GIGM", "GигM", "ГигM", "GGM", "ГГМ", "ГигаM"] {
+            XCTAssertEqual(try self.corrected("Сегодня \(heard) пишет текст", by: dictionary), "Сегодня GigaAM пишет текст")
+            XCTAssertEqual(live("Сегодня \(heard) пишет", [], false), "Сегодня GigaAM пишет")
+        }
+        let speech = "В МГУ и ГМК считают гигабайты, а Гагик купил гамак"
+        XCTAssertEqual(try self.corrected(speech, by: dictionary), speech)
     }
 
     /// The checker accepts the first spelling as an ordinary word, then reports it unknown.

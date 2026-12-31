@@ -17,8 +17,9 @@ import Foundation
     /// The line under the text after a correction.
     struct Notice: Identifiable, Equatable {
         enum Kind: Equatable {
-            /// Cleanup hides a private word even when a person writes it.
-            case corrected(places: Int, isRemembered: Bool, isHidden: Bool)
+            /// Cleanup hides a private word even when a person writes it. `dictionary` is nil when the correction was not to teach
+            /// anything.
+            case corrected(places: Int, dictionary: MobileWordDictionary.Outcome?, isHidden: Bool)
             case turnedOn(MobileWordList, places: Int)
             case nothingToCorrect
             case failed(String)
@@ -33,6 +34,8 @@ import Foundation
         fileprivate var step: Step?
 
         var canUndo: Bool { self.step != nil }
+        /// The word can also be recognized by its sound from now on.
+        var hasSound: Bool { self.step?.sample != nil }
     }
 
     struct Others: Equatable {
@@ -59,6 +62,8 @@ import Foundation
     private var queue: Task<Void, Never>?
     private let coordinator: MeetingSessionCoordinator
     private let dictionary: MobileWordDictionary
+    /// Where the sound of a recording lies.
+    private let directory: @Sendable (MeetingSessionID) async -> URL?
     private let accept: @MainActor (MeetingSession) -> Void
 
     /// `accept` receives the recording after every save.
@@ -68,6 +73,9 @@ import Foundation
         coordinator: MeetingSessionCoordinator,
         dictionary: MobileWordDictionary,
         profiles: PrivateProfileService = .shared,
+        directory: @escaping @Sendable (MeetingSessionID) async -> URL? = { id in
+            try? await AppServices.shared.meetingStore.existingSessionDirectory(for: id)
+        },
         accept: @escaping @MainActor (MeetingSession) -> Void
     ) {
         self.paragraphs = paragraphs
@@ -75,6 +83,7 @@ import Foundation
         self.session = session
         self.coordinator = coordinator
         self.dictionary = dictionary
+        self.directory = directory
         self.accept = accept
         profiles.register(self)
     }
@@ -240,9 +249,18 @@ import Foundation
             self.refresh()
             step.rows = Set(fix.edits.filter { $0.text != $0.expectedText }.map(\.segmentID))
             let session = try await self.commit(fix.edits, step: &step)
+            if let lesson = step.lesson, lesson.outcome != nil {
+                let rows = session.transcriptSegments.filter { target.spoken.contains($0.id) }
+                if let sample = await self.dictionary.keepSound(lesson, of: rows, in: session, directory: self.directory(session.id)) {
+                    step.sample = sample
+                    self.dictionary.remember(sample, with: step.correction, of: session.id)
+                }
+            }
             let texts = Dictionary(uniqueKeysWithValues: fix.edits.map { ($0.segmentID, $0.text) })
             let isHidden = session.transcriptSegments.contains { row in texts[row.id].map { $0 != row.text } ?? false }
-            var notice = Notice(kind: .corrected(places: fix.places, isRemembered: step.lesson?.words.isEmpty == false, isHidden: isHidden), step: step)
+            // Without a lesson the dictionary could not be written.
+            let outcome = everywhere ? nil : step.lesson.map(\.outcome) ?? .failed
+            var notice = Notice(kind: .corrected(places: fix.places, dictionary: outcome, isHidden: isHidden), step: step)
             if !everywhere {
                 if fix.others > 0, fix.sought.count > 2 {
                     notice.others = Others(count: fix.others, shown: fix.sought, heard: target.lesson.heard, written: target.lesson.written)
@@ -277,6 +295,8 @@ import Foundation
         let row: MeetingTranscriptSegmentID?
         /// Measured in the original row so earlier corrections can change length.
         let offset: Int
+        /// The rows that hold what was corrected and no other word, so their times are those of the word. Empty when a row holds more.
+        let spoken: Set<MeetingTranscriptSegmentID>
         /// The row has no second word like this one.
         let isOnlyOneInRow: Bool
         let lesson: WordDictionaryLearning.Correction
@@ -299,6 +319,11 @@ import Foundation
             } else {
                 self.offset = 0
             }
+            let touched = zip(words.rows, ranges).filter { $0.1.overlaps(place.range) }
+            let isAlone = touched.allSatisfy { row in
+                WordDictionaryCorrector.tokens(in: words.text).allSatisfy { !$0.overlaps(row.1) || place.range.contains($0.lowerBound) && $0.upperBound <= place.range.upperBound }
+            }
+            self.spoken = isAlone ? Set(touched.map(\.0.id)) : []
             self.isOnlyOneInRow = (first?.0.text.ranges(of: shown).count ?? 0) <= 1
             self.lesson = .init(
                 heard: words.heard(at: place.range),
@@ -352,7 +377,7 @@ import Foundation
             self.notice = Notice(kind: .turnedOn(list, places: found.places), step: step)
         } else {
             self.notice = found.edits.isEmpty ? Notice(kind: .nothingToCorrect)
-                : Notice(kind: .corrected(places: found.places, isRemembered: false, isHidden: false), step: step)
+                : Notice(kind: .corrected(places: found.places, dictionary: nil, isHidden: false), step: step)
         }
     }
 

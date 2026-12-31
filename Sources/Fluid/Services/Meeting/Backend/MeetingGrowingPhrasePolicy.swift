@@ -8,22 +8,31 @@ nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
     let rest: Double
     /// On a slow device a pass hears only the end of the phrase.
     let hearsOnlyTheEnd: Bool
+    /// A sentence is finished once this much was heard after it.
+    var heardAfter: TimeInterval = 2
 
     /// Every three seconds the whole phrase again.
     static let wholePhrase = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: false)
-    /// Text for the screen of an iPhone or iPad.
-    static let screen = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
+    /// An iPhone or iPad that is hot, or whose model has not shown yet that it keeps up with speech.
+    static let calm = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
+    /// Text for the screen of an iPhone or iPad. The app is in front, where the system leaves it
+    /// more processor time than in the background, so the device rests as long as it works.
+    /// Passes this close together would settle a sentence with hardly any speech after it: in
+    /// replays 72 of 2809 words then differed from a whole pass, with five seconds 43, at the calm pace 39.
+    static let screen = Self(wait: 0.5...3, rest: 1, hearsOnlyTheEnd: true, heardAfter: 5)
     /// Another app acts on single words, so each word is needed soon after it was spoken.
     static let reader = Self(wait: 0.75...3, rest: 2, hearsOnlyTheEnd: true)
 
     /// A hot device recognizes less often: the recording is worth more than quick text.
-    static func forDevice(isRead: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
-        isRead && thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue ? .reader : .screen
+    static func forDevice(isRead: Bool, keepsUp: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
+        guard thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return .calm }
+        if isRead { return .reader }
+        return keepsUp ? .screen : .calm
     }
 
     /// Whether an early pass over the whole phrase may stand in when the last one hears nothing.
-    /// The first second of a noise can sound like a letter, so of the quick passes for a reader
-    /// only one in three seconds counts, as without a reader.
+    /// The first second of a noise can sound like a letter, so of the quick passes
+    /// only one in three seconds counts, as with a calm pace.
     func mayBeSaved(draftOf samples: Int, after saved: Int) -> Bool {
         self.rest == 0 || samples - saved >= 48_000
     }
@@ -53,4 +62,41 @@ final nonisolated class MeetingLiveTextAudience: @unchecked Sendable {
         if self.isPresent(now: now) { return true }
         return await isOnScreen()
     }
+}
+
+/// Whether a speech model keeps up with speech on this device. Its own passes tell, not a list of
+/// devices or models: one model can need ten seconds where another needs half a second.
+final nonisolated class MeetingRecognizerSpeed: @unchecked Sendable {
+    nonisolated enum Speed: String, Sendable { case quick, slow }
+    static let shared = MeetingRecognizerSpeed()
+    static let key = "MeetingRecognizerSpeed"
+    /// One slow pass can come from other work of the device.
+    private static let slowInARow = 2
+
+    private let lock = NSLock()
+    private let defaults: UserDefaults
+    private var slowPasses: [String: Int] = [:]
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    /// Nil until the model has recognized something on this device.
+    func speed(of modelID: String) -> Speed? {
+        self.lock.withLock { self.saved[modelID].flatMap(Speed.init) }
+    }
+
+    /// A pass is slow when it takes more than a second and more than a third of the speech it heard.
+    func measured(_ seconds: TimeInterval, heard: TimeInterval, by modelID: String) {
+        guard seconds.isFinite, seconds >= 0, heard > 0 else { return }
+        self.lock.withLock {
+            let isSlow = seconds > max(1, heard / 3)
+            self.slowPasses[modelID] = isSlow ? self.slowPasses[modelID, default: 0] + 1 : 0
+            let speed: Speed = isSlow ? .slow : .quick
+            var saved = self.saved
+            guard saved[modelID] != speed.rawValue, !isSlow || self.slowPasses[modelID, default: 0] >= Self.slowInARow else { return }
+            saved[modelID] = speed.rawValue
+            self.defaults.set(saved, forKey: Self.key)
+        }
+    }
+
+    private var saved: [String: String] { self.defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:] }
 }

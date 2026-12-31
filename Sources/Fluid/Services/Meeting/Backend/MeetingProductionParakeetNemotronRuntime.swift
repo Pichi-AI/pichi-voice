@@ -475,6 +475,7 @@ private nonisolated struct NemotronDiarizerSession: MeetingNemotronDiarizerSessi
 private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession, @unchecked Sendable {
     let asrService: any MeetingASRServicing
     let provider: any TranscriptionProvider
+    let modelID: String
 
     func allowsIntermediatePCMObservations() async -> Bool {
         #if os(iOS)
@@ -491,7 +492,9 @@ private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession
 
     func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy {
         #if os(iOS)
-        .forDevice(isRead: MeetingLiveTextAudience.shared.isPresent(), thermalState: ProcessInfo.processInfo.thermalState)
+        .forDevice(isRead: MeetingLiveTextAudience.shared.isPresent(),
+                   keepsUp: MeetingRecognizerSpeed.shared.speed(of: self.modelID) == .quick,
+                   thermalState: ProcessInfo.processInfo.thermalState)
         #else
         .wholePhrase
         #endif
@@ -502,7 +505,18 @@ private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession
     ) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         let began = MeetingPCMRuntimeDiagnostics.begin(.asrInfer)
         defer { MeetingPCMRuntimeDiagnostics.completed(.asrInfer, since: began, samples: samples.count) }
+        #if os(iOS)
+        let started = ProcessInfo.processInfo.systemUptime
+        let pass = try await self.asrService.transcribeMeetingSamplesWithTimings(samples, provider: self.provider)
+        // A hot device is slow for every model.
+        if ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue {
+            MeetingRecognizerSpeed.shared.measured(ProcessInfo.processInfo.systemUptime - started,
+                heard: Double(samples.count) / 16_000, by: self.modelID)
+        }
+        return pass
+        #else
         return try await self.asrService.transcribeMeetingSamplesWithTimings(samples, provider: self.provider)
+        #endif
     }
 }
 
@@ -1155,17 +1169,20 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         isFinal: update.isFinal,
                         policy: phrasePolicy,
                         wantsDraft: wantsDraft,
+                        endsRecording: update.endsRecording,
                         now: { timing.computeSeconds },
                         draft: { draft in
                             guard let preview, !draft.words.isEmpty else { return }
                             try Task.checkCancellation()
                             try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
                                 words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
-                                offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
+                                offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false,
+                                endsRecording: update.endsRecording))
                         },
                         with: { try await session.transcribeWithTimings($0) })
                     // Drafts that rest in proportion to their own cost must not switch themselves off.
-                    if !update.isFinal, phrasePolicy.rest > 0 { timing.endExclusion(since: draftStarted) }
+                    // A model that suddenly falls behind pays for them as at the calm pace.
+                    if !update.isFinal, phrasePolicy.rest > 0, draftAllowed { timing.endExclusion(since: draftStarted) }
                 }
                 try Task.checkCancellation()
                 inferredSampleCount = samples.count
@@ -1211,7 +1228,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 if let preview, hasSpeech || !mayBeSaved || output?.sampleCount == observed.sampleCount {
                     try await preview(self.pcmSpeechObservation(output: observed, epoch: epoch,
                         offset: offset, duration: Double(samples.count) / 16_000,
-                        attemptID: attemptID, isFinal: update.isFinal))
+                        attemptID: attemptID, isFinal: update.isFinal, endsRecording: update.isFinal && update.endsRecording))
                 }
                 DebugLogger.shared.info("progressive_speech offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal) heardFrom=\(phrase.heardFrom) passMS=\(Int(phrase.lastPassSeconds * 1_000))", source: "MeetingPCMRuntime")
             }
@@ -1249,7 +1266,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                    (!hasNewPCM && !shouldInfer) || output.sampleCount != update.totalFrames {
                     try await preview(self.pcmSpeechObservation(output: output, epoch: epoch,
                         offset: offset, duration: Double(output.sampleCount) / 16_000,
-                        attemptID: attemptID, isFinal: true))
+                        attemptID: attemptID, isFinal: true, endsRecording: update.endsRecording))
                 }
                 sealedSampleCount = update.totalFrames
                 break
@@ -1271,7 +1288,8 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
 
     func pcmSpeechObservation(output: MeetingParakeetEpochOutput, epoch: MeetingAnalysisEpochID,
                                       offset: TimeInterval, duration: TimeInterval,
-                                      attemptID: UUID, isFinal: Bool = true) throws -> MeetingPCMTranscriptBatch {
+                                      attemptID: UUID, isFinal: Bool = true,
+                                      endsRecording: Bool = false) throws -> MeetingPCMTranscriptBatch {
         let units = try MeetingParakeetNemotronBackend.pcmUnits(
             result: ASRTranscriptionResult(text: output.text, segmentTimings: output.segmentTimings),
             words: output.words, epoch: epoch, duration: duration, activity: [], identityTokens: [])
@@ -1280,6 +1298,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 units: units, identityLinks: [], priorSpeakers: [])
         observation.isComplete = false
         observation.speechObservationIsFinal = isFinal
+        observation.speechObservationEndsRecording = endsRecording
         observation.speechObservationIdentity = .init(attemptID: attemptID, epochID: epoch)
         observation.speechObservationHasNativeTiming = !units.isEmpty && (
             units.allSatisfy { $0.precision == .word }
@@ -1576,7 +1595,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             preparedProvider: preparedProvider
         ) { provider in
             MeetingPCMRuntimeDiagnostics.completed(.asrPrepare, since: began)
-            let session = PreparedParakeetASRSession(asrService: asrService, provider: provider)
+            let session = PreparedParakeetASRSession(asrService: asrService, provider: provider, modelID: configuration.asrModel)
             // ASRService runs this scope body on the main actor; the attempt's epoch loop
             // (materialization + model calls) must not live there. Cancellation of the scope
             // cancels this bridging await, which cancels the detached body.

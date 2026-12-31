@@ -39,7 +39,7 @@ end_loop = runtime.index('    func pcmSpeechObservation(', start_loop)
 # witnesses because canonical assembly has its own actual-source regression suite.
 assembly = '''
     func pcmSpeechObservation(output: MeetingParakeetEpochOutput, epoch: MeetingAnalysisEpochID,
-        offset: Double, duration: Double, attemptID: UUID, isFinal: Bool) throws -> MeetingPCMTranscriptBatch {
+        offset: Double, duration: Double, attemptID: UUID, isFinal: Bool, endsRecording: Bool = false) throws -> MeetingPCMTranscriptBatch {
         var result = self.batch(output, epoch: epoch, offset: offset)
         result.speechObservationIsFinal = isFinal
         return result

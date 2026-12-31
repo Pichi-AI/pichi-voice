@@ -12,6 +12,8 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
 
     func testMeasuredPauseSealsShortSpeechWithoutRunningBatchASROnEverySmallDelta() async throws {
         for hasMeasuredPause in [true, false] {
+            // A model that has not shown its speed yet, as in the first recording of a device.
+            UserDefaults.standard.removeObject(forKey: MeetingRecognizerSpeed.key)
             let fixture = try self.makeNativePCMPreviewFixture()
             addTeardownBlock { await MainActor.run { fixture.service.releaseExclusiveActivity(fixture.lease) } }
             fixture.provider.timedResponses = [24_000: ("базу", [.init(text: "базу", start: 0.1, end: 0.4)])]

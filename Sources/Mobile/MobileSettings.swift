@@ -52,8 +52,12 @@ struct MobileSettingsRoot: View {
                             summary: AppLocalization.text("Speaker labels and your voice"), systemImage: "person.wave.2.fill")
                     }.accessibilityIdentifier("settings.participants")
                     NavigationLink(value: MobileSettingsDestination.models) {
-                        MobileSettingsRowLabel(AppLocalization.text("Voice Engine"),
-                            summary: settings.selectedSpeechModel.displayName, systemImage: "waveform")
+                        LabeledContent {
+                            modelAttention
+                        } label: {
+                            MobileSettingsRowLabel(AppLocalization.text("Voice Engine"),
+                                summary: settings.selectedSpeechModel.displayName, systemImage: "waveform")
+                        }
                     }.accessibilityIdentifier("settings.models")
                     NavigationLink(value: MobileSettingsDestination.dictionary) {
                         MobileSettingsRowLabel(AppLocalization.text("Dictionary"),
@@ -142,6 +146,15 @@ struct MobileSettingsRoot: View {
                     }
                 }
             }
+    }
+
+    /// The page of the models explains it and offers the quicker one.
+    @ViewBuilder private var modelAttention: some View {
+        if MobileSpeechModelAdvice.quickerModel(settings: settings, available: asr.availableMeetingModels) != nil {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(theme.palette.warning)
+                .accessibilityLabel(AppLocalization.format("%@ is too slow for this device", settings.selectedSpeechModel.displayName))
+        }
     }
 
     /// Only states that need attention appear beside Privacy; its page shows the full status.
@@ -361,10 +374,27 @@ private struct MobileParticipantSettings: View {
     }
 }
 
-private struct MobileVoiceEngineSettings: View {
+/// A quicker speech model for a device on which the selected one falls behind the speech. This is an
+/// offer: nothing changes the person's model but their own tap.
+@MainActor
+enum MobileSpeechModelAdvice {
+    static func quickerModel(settings: SettingsStore, available: @autoclosure () -> [SettingsStore.SpeechModel],
+                             speed: MeetingRecognizerSpeed = .shared) -> SettingsStore.SpeechModel? {
+        let selected = settings.selectedSpeechModel, quicker = SettingsStore.SpeechModel.defaultModel
+        guard selected != quicker, speed.speed(of: selected.rawValue) == .slow, speed.speed(of: quicker.rawValue) != .slow,
+              available().contains(quicker) else { return nil }
+        // Without a chosen language people speak the language of their interface.
+        let saved = settings.meetingRecordingDefaults.languageCode.flatMap { $0 == "auto" ? nil : $0 }
+        let language = saved ?? AppLocalization.language.rawValue
+        return PichiMeetingProviderFactory.registeredLanguageCodes(for: quicker.rawValue)?.contains(language) == true ? quicker : nil
+    }
+}
+
+struct MobileVoiceEngineSettings: View {
     @ObservedObject var asr: ASRService
     let reportError: (Error) -> Void
-    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject var settings = SettingsStore.shared
+    var speed = MeetingRecognizerSpeed.shared
     @Environment(\.theme) private var theme
     @State private var installed: Set<String> = []
     @State private var importing: SettingsStore.SpeechModel?
@@ -374,6 +404,9 @@ private struct MobileVoiceEngineSettings: View {
 
     var body: some View {
         List {
+            if let quicker = MobileSpeechModelAdvice.quickerModel(settings: settings, available: asr.availableMeetingModels, speed: speed) {
+                advice(quicker)
+            }
             ForEach(asr.availableMeetingModels, id: \.rawValue) { model in
                 // Each action is its own row: a native full-width target that cannot trigger its neighbours.
                 Section {
@@ -397,6 +430,41 @@ private struct MobileVoiceEngineSettings: View {
             }
             // A download can end after its page was closed and opened again.
             .task(id: asr.downloadingModelId) { await refresh() }.accessibilityIdentifier("settings.models.detail")
+    }
+
+    private func advice(_ quicker: SettingsStore.SpeechModel) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                Label(AppLocalization.format("%@ is too slow for this device", settings.selectedSpeechModel.displayName),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(theme.typography.bodyStrong)
+                    .foregroundStyle(theme.palette.readableText(theme.palette.warning))
+                Text(AppLocalization.format("Text appears late, and a recording is ready long after Stop. %@ is made for Russian speech and needs much less work.", quicker.displayName))
+                    .font(theme.typography.bodySmall)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, theme.metrics.spacing.xs)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("model.advice")
+            if installed.contains(quicker.id) {
+                activation(of: quicker, title: AppLocalization.format("Switch to %@", quicker.displayName))
+                    .accessibilityIdentifier("model.advice.activate")
+            }
+        }
+    }
+
+    private func activation(of model: SettingsStore.SpeechModel, title: String) -> some View {
+        Button {
+            activatingModelID = model.id
+            Task { @MainActor in
+                defer { activatingModelID = nil }
+                do { try await asr.activateModel(model); await refresh() }
+                catch { reportError(error) }
+            }
+        } label: {
+            if activatingModelID == model.id { ProgressView() }
+            else { Text(title) }
+        }.disabled(asr.activeExclusiveActivity != nil || activatingModelID != nil)
     }
 
     private func summary(of model: SettingsStore.SpeechModel) -> some View {
@@ -449,17 +517,7 @@ private struct MobileVoiceEngineSettings: View {
                         .font(theme.typography.bodySmall).foregroundStyle(theme.palette.secondaryText)
                         .accessibilityIdentifier("model.selected.\(model.id)")
                 } else {
-                    Button {
-                        activatingModelID = model.id
-                        Task { @MainActor in
-                            defer { activatingModelID = nil }
-                            do { try await asr.activateModel(model); await refresh() }
-                            catch { reportError(error) }
-                        }
-                    } label: {
-                        if activatingModelID == model.id { ProgressView() }
-                        else { Text(AppLocalization.text("Use Model")) }
-                    }.disabled(asr.activeExclusiveActivity != nil || activatingModelID != nil)
+                    activation(of: model, title: AppLocalization.text("Use Model"))
                         .accessibilityIdentifier("model.activate.\(model.id)")
                 }
                 Button(AppLocalization.text("Delete"), role: .destructive) { pendingDeletion = model }

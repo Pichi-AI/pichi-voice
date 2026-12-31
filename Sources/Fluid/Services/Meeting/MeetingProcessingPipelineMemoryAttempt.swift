@@ -178,7 +178,7 @@ actor MeetingStreamingPublication {
     }
 
     func projectedPreview(_ partial: MeetingLivePartial?, trackID: MeetingAudioTrackID) throws -> MeetingLivePartial? {
-        guard var partial, let timeline = sourceTimelines[trackID] else { return partial }
+        guard var partial, !partial.text.isEmpty, let timeline = sourceTimelines[trackID] else { return partial }
         guard let start = timeline.mapTime(partial.start) else { throw MeetingPCMSourceTimeline.Failure.invalidTimestamp }
         partial.start = start
         if let end = partial.end {
