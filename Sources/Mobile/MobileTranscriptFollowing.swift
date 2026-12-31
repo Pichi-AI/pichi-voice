@@ -43,6 +43,12 @@ final class MobileTranscriptFollowing {
             .receive(on: DispatchQueue.main).sink { [weak self] in self?.update() }
     }
 
+    /// The page rests at the last words, give or take a line.
+    var isAtEnd: Bool {
+        guard let page = self.texts.allObjects.lazy.compactMap({ $0.window == nil ? nil : $0.page }).first else { return false }
+        return page.contentOffset.y + page.bounds.height - page.adjustedContentInset.bottom >= page.contentSize.height - 40
+    }
+
     /// Texts come and go while a long page moves.
     func add(_ text: MobileTranscriptTextView) { self.texts.add(text) }
 

@@ -56,7 +56,10 @@ struct MobileStoppedText: Equatable {
         for (source, draft) in written.partials.sorted(by: { $0.value.start < $1.value.start }) {
             let kind: MeetingAudioTrackKind = source == .you ? .microphone : .applicationAudio
             guard let track = page.audioTracks.first(where: { $0.kind == kind }),
-                  !page.transcriptSegments.contains(where: { $0.id == draft.id }) else { continue }
+                  // The recording can already hold these words, a moment before the live text says so.
+                  !page.transcriptSegments.contains(where: {
+                      $0.id == draft.id || $0.sourceTrackID == track.id && !$0.isEcho && !known.contains($0.id) && $0.end.seconds > draft.start
+                  }) else { continue }
             let before = page.transcriptSegments.last {
                 $0.sourceTrackID == track.id && !$0.isEcho && $0.hasReadableContent && $0.start.seconds <= draft.start
             }
@@ -108,6 +111,19 @@ struct MobileStoppedText: Equatable {
     }
 
     var reading: Reading? { self.written == nil ? nil : .init(sessionID: self.sessionID, revision: self.live.revision) }
+}
+
+extension MeetingSession {
+    /// A recording can be renamed while its page still shows the text since Stop.
+    func titled(as newer: MeetingSession?) -> MeetingSession {
+        guard let newer, newer.id == self.id else { return self }
+        var session = self
+        session.title = newer.title
+        session.defaultTitleBase = newer.defaultTitleBase
+        session.automaticTitle = newer.automaticTitle
+        session.generatedTitle = newer.generatedTitle
+        return session
+    }
 }
 
 /// Where the live text was being read. Without a time it is at the newest words.

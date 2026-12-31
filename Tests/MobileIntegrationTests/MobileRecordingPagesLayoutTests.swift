@@ -71,6 +71,17 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertTrue(page.processingAttempts.isEmpty, "The finished transcription is another text")
         XCTAssertEqual(session.transcriptSegments, rows)
 
+        var ahead = session
+        ahead.transcriptSegments[2].start.value = 2000
+        ahead.transcriptSegments[2].end.value = 2280
+        XCTAssertEqual(MobileStoppedText.page(of: ahead, heard: heard, written: written, lasted: 5).transcriptSegments.count, 3,
+                       "Words that the recording already holds are not shown twice")
+        var renamed = session
+        renamed.title = "Renamed"
+        XCTAssertEqual(page.titled(as: renamed).title, "Renamed")
+        XCTAssertEqual(page.titled(as: renamed).transcriptSegments, page.transcriptSegments)
+        XCTAssertEqual(page.titled(as: nil), page)
+
         var opened = MobileStoppedText(sessionID: session.id, live: heard)
         XCTAssertEqual(opened.longestWait, .seconds(2))
         opened.page = page
@@ -447,6 +458,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         let page = try XCTUnwrap(self.finishedPage(in: host.window))
         let before = try XCTUnwrap(self.paragraph(saying: speech.draft, in: host.window))
+        let stoppedWords = before.words
         let said = before.textView.text, place = before.convert(before.bounds, to: nil).minY
         XCTAssertNotEqual(said, speech.draft, "The last words go on with the speaker before them")
         self.keepPicture("last-words-before-\(lastSpeaker)", of: host.window)
@@ -457,8 +469,16 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(self.finishedPage(in: host.window) === page, "The page is not opened a second time")
         let after = try XCTUnwrap(self.paragraph(saying: speech.draft, in: host.window))
+        // The paragraph that stayed on the page answers a tap with the saved text too.
+        let kept = try XCTUnwrap(self.paragraph(saying: "Turn 20.", in: host.window))
+        XCTAssertFalse(kept.words === stoppedWords)
+        XCTAssertTrue(kept.words === after.words)
+        XCTAssertTrue(kept.words.isReady())
         XCTAssertEqual(after.textView.text, lastSpeaker == 0 ? said : speech.draft)
-        if lastSpeaker == 0 { XCTAssertEqual(after.convert(after.bounds, to: nil).minY, place, accuracy: 1) }
+        let shown = after.convert(after.bounds, to: nil)
+        if lastSpeaker == 0 { XCTAssertEqual(shown.minY, place, accuracy: 1) }
+        let sight = page.convert(page.bounds.inset(by: page.adjustedContentInset), to: nil)
+        XCTAssertLessThanOrEqual(shown.maxY, sight.maxY + 1, "The last words stay in sight")
         self.keepPicture("last-words-after-\(lastSpeaker)", of: host.window)
         #endif
     }

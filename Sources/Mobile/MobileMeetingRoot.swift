@@ -397,7 +397,8 @@ struct MobileMeetingRoot: View {
                MobileMeetingOperations.claimStopAnnouncement(for: id, in: scenePhase) {
                 AccessibilityNotification.Announcement(AppLocalization.text("Finishing recording…")).post()
             }
-            // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.
+            // When capture ends, its meeting opens in Meetings: progress, transcript or recovery. A page that is open
+            // since Stop is not opened again, unless the recording failed and needs an answer.
             if let id = Self.captureSessionID(previous), Self.captureSessionID(state) == nil, state != .idle,
                privateProfile.isPrivateDataVisible, stoppedText?.page?.id != id {
                 destination = .meetings
@@ -687,7 +688,9 @@ struct MobileMeetingRoot: View {
         guard page.hasTranscriptText else { return }
         if stopped.page == nil {
             await prepareWords(of: page)
-            guard !Task.isCancelled, stoppedText?.sessionID == page.id else { return }
+            // The finished text may have come meanwhile, and it is never replaced by this one.
+            guard !Task.isCancelled, stoppedText?.sessionID == page.id,
+                  [.capture, .processing].contains(MobileStoppedText.Wait(page.id, in: coordinator.state)) else { return }
             destination = .meetings
             historyPath = [page.id]
         }
@@ -700,8 +703,8 @@ struct MobileMeetingRoot: View {
         // Another recording may be read meanwhile, and its words stay.
         let isRead = stopped.page == nil || historyPath.last == stopped.sessionID
         switch MobileStoppedText.Wait(stopped.sessionID, in: coordinator.state) {
-        case .capture where stopped.page == nil: return
-        case .capture, .processing: try? await Task.sleep(for: stopped.longestWait)
+        case .capture: return
+        case .processing: try? await Task.sleep(for: stopped.longestWait)
         case .words:
             if isRead, let session = coordinator.currentSession, session.id == stopped.sessionID, canPresent(session) {
                 await prepareWords(of: session)
@@ -727,6 +730,8 @@ struct MobileMeetingRoot: View {
             if replacesStopped {
                 await words.prepare()
                 guard privatePresentation.publications.canPublish(admission) else { return }
+                // Whoever reads the last words goes on seeing them, also when they get a paragraph of their own.
+                if following.isAtEnd { privatePresentation.readingPlace = .init(sessionID: session.id, start: nil) }
             }
             transcriptWords = words
             if replacesStopped { stoppedText = nil } else { await words.prepare() }
@@ -1079,7 +1084,7 @@ struct MobileMeetingRoot: View {
 
     /// A meeting's own page: its progress while processing, then its transcript or recovery.
     @ViewBuilder private func meetingPage(_ id: MeetingSessionID) -> some View {
-        let stopped = stoppedText?.page.flatMap { $0.id == id ? historySnapshot.titled($0) : nil }
+        let stopped = stoppedText?.page.flatMap { $0.id == id ? historySnapshot.titled($0.titled(as: coordinator.currentSession)) : nil }
         // The coordinator's own meeting is newer than the list, which may not have read it yet.
         if let session = stopped ?? coordinator.currentSession.flatMap({ $0.id == id ? historySnapshot.titled($0) : nil })
             ?? sessions.first(where: { $0.id == id }) {
@@ -1219,7 +1224,7 @@ struct MobileMeetingRoot: View {
                     following.bring = { reader.scrollTo($0, anchor: .center) }
                     openWhereRead(words, reader)
                 }
-                .onChange(of: words?.session.id) { _, _ in openWhereRead(words, reader) }
+                .onChange(of: words.map(ObjectIdentifier.init)) { _, _ in openWhereRead(words, reader) }
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
