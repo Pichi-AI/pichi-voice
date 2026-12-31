@@ -18,7 +18,7 @@ final class LocalAPITranscriptionRequests {
     }
 
     /// Nil: dictation interrupted the attempt, which has to start again.
-    fileprivate func attempt<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T? {
+    func attempt<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T? {
         let id = UUID()
         let task = Task { @MainActor in
             defer { if self.running?.id == id { self.running = nil } }
