@@ -3,7 +3,45 @@ import CoreMedia
 import Foundation
 import PichiGigaAM
 @testable import PichiVoiceMobile
+import SwiftUI
+import UIKit
 import XCTest
+
+/// The elements of a hosted SwiftUI page as VoiceOver finds them.
+@MainActor
+enum AccessiblePage {
+    /// SwiftUI builds its accessible elements only for somebody who reads them. Call the result to stop.
+    static func startReading() -> () -> Void {
+        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let setReader = dlsym(library, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: (@convention(c) (Int32) -> Void).self) }
+        let hasReader = dlsym(library, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: (@convention(c) () -> Int32).self) }
+        let before = hasReader?() ?? 0
+        setReader?(1)
+        return { setReader?(before) }
+    }
+
+    static func element(_ identifier: String, in object: NSObject) -> NSObject? {
+        self.first(in: object) {
+            let name = #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)
+            return $0.responds(to: name) && $0.perform(name)?.takeUnretainedValue() as? String == identifier
+        }
+    }
+
+    static func shows(_ text: String, in object: NSObject) -> Bool {
+        self.first(in: object) { $0.accessibilityLabel?.contains(text) == true } != nil
+    }
+
+    private static func first(in object: NSObject, where matches: (NSObject) -> Bool) -> NSObject? {
+        if matches(object) { return object }
+        let count = object.accessibilityElementCount(), children = count == NSNotFound || count < 0 ? [] : (0..<count).compactMap {
+            object.accessibilityElement(at: $0) as? NSObject
+        }
+        for child in children + ((object as? UIView)?.subviews ?? []) {
+            if let found = self.first(in: child, where: matches) { return found }
+        }
+        return nil
+    }
+}
 
 /// The actual mobile composition and ASR operation run here. Only provider transport and
 /// microphone permission are controlled, so these tests never download weights or record audio.
@@ -168,6 +206,98 @@ final class MobileFirstUseModelTests: XCTestCase {
             XCTAssertEqual(SettingsStore(defaults: defaults).selectedSpeechModel, model)
         }
         XCTAssertEqual(PichiMeetingProviderFactory.registeredLanguageCodes(for: SettingsStore.SpeechModel.gigaam.rawValue), ["ru"])
+    }
+
+    func testAQuickerModelIsOfferedOnlyToWhoeverNeedsAndCanUseIt() throws {
+        let (settings, defaults, _) = try self.settings()
+        let speed = MeetingRecognizerSpeed(defaults: defaults)
+        let slow = SettingsStore.SpeechModel.parakeetTDT, quick = SettingsStore.SpeechModel.gigaam
+        func offer(_ available: [SettingsStore.SpeechModel] = [slow, quick]) -> SettingsStore.SpeechModel? {
+            MobileSpeechModelAdvice.quickerModel(settings: settings, available: available, speed: speed)
+        }
+        func language(_ code: String?) {
+            var saved = settings.meetingRecordingDefaults
+            saved.languageCode = code
+            settings.meetingRecordingDefaults = saved
+        }
+        settings.selectedSpeechModel = slow
+        language("ru")
+        XCTAssertNil(offer(), "Nobody knows yet how fast the model is here")
+        for _ in 0..<2 { speed.measured(9, heard: 3, by: slow.rawValue) }
+        XCTAssertEqual(offer(), quick)
+        XCTAssertEqual(settings.selectedSpeechModel, slow, "An offer changes nothing")
+        XCTAssertNil(offer([slow]))
+        language("en")
+        XCTAssertNil(offer(), "The quicker model knows Russian only")
+        for automatic in ["auto", nil] {
+            language(automatic)
+            XCTAssertEqual(offer() != nil, AppLocalization.language == .russian)
+        }
+        language("ru")
+        for _ in 0..<2 { speed.measured(9, heard: 3, by: quick.rawValue) }
+        XCTAssertNil(offer(), "The other model is slow here too")
+        speed.measured(0.5, heard: 3, by: quick.rawValue)
+        XCTAssertEqual(offer(), quick)
+        settings.selectedSpeechModel = quick
+        XCTAssertNil(offer())
+    }
+
+    /// The real page of the models: its first section offers the quicker model, and one tap selects it.
+    func testTheVoiceEnginePageOffersTheQuickerModelAndATapSelectsIt() async throws {
+        let (settings, defaults, name) = try self.settings()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let services = self.services(settings: settings, capture: FirstUsePermissionProbe(), root: root)
+        addTeardownBlock { @MainActor in
+            await services.shutdownForTermination()
+            if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
+        }
+        let slow = SettingsStore.SpeechModel.parakeetTDT, speed = MeetingRecognizerSpeed(defaults: defaults)
+        for model in [slow, .gigaam] { services.asr.modelProvidersForTesting[model] = FirstUseProvider(installed: true) }
+        settings.selectedSpeechModel = slow
+        settings.meetingRecordingDefaults.languageCode = "ru"
+        for _ in 0..<2 { speed.measured(9, heard: 3, by: slow.rawValue) }
+
+        let stopReading = AccessiblePage.startReading()
+        defer { stopReading() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow), window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
+        window.rootViewController = UIHostingController(rootView: AdaptiveAppTheme(accent: settings.accentColor) {
+            MobileVoiceEngineSettings(asr: services.asr, reportError: { XCTFail("\($0)") }, settings: settings, speed: speed)
+        })
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        func list(in view: UIView) -> UICollectionView? {
+            view as? UICollectionView ?? view.subviews.lazy.compactMap { list(in: $0) }.first
+        }
+        func wait(_ what: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertTrue(condition(), what)
+        }
+        let page = try XCTUnwrap(list(in: window)), models = services.asr.availableMeetingModels.count
+        try await wait("the offer with its button") { page.numberOfSections == models + 1 && page.numberOfItems(inSection: 0) == 2 }
+        // As VoiceOver presses it: the element of the page itself, not a call beside it.
+        var button: NSObject?
+        try await wait("the button to be there") {
+            button = AccessiblePage.element("model.advice.activate", in: page)
+            return button != nil
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            try await Task.sleep(for: .milliseconds(200))
+            let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            })
+            attachment.name = "slow-model-advice-\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")-\(style == .dark ? "dark" : "light")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        button = AccessiblePage.element("model.advice.activate", in: page)
+        XCTAssertEqual(button?.accessibilityActivate(), true)
+        try await wait("the choice") { settings.selectedSpeechModel == .gigaam }
+        XCTAssertEqual(settings.meetingTranscriptionBackendID,
+            PichiMeetingProviderFactory.registeredBackendDescriptor(for: SettingsStore.SpeechModel.gigaam.rawValue)?.id)
+        try await wait("the offer to leave") { page.numberOfSections == models }
     }
 
     func testInjectedServiceTerminationDoesNotCloseAnotherCompositionModelAdmission() async throws {

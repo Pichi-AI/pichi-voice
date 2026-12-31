@@ -40,7 +40,7 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     init(words: [WordDictionaryFile.Word], before other: WordDictionaryCorrector, insteadOfItsFirstList isReplacing: Bool = false) {
         let lists = other.lists.dropFirst(isReplacing ? 1 : 0), start = lists.first?.start ?? other.words.count
         self.words = words + other.words.dropFirst(start)
-        self.lists = [List(words, kind: other.kind)] + lists.map { list in
+        self.lists = [List(words, kind: other.kind, isOwn: true)] + lists.map { list in
             var list = list
             list.start += words.count - start
             return list
@@ -143,9 +143,17 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         private(set) var onlyPlaced: Set<Int> = []
         /// Names with signs between their parts by the first one: "mymeet.ai", "1С:Предприятие" and "Rock & Roll".
         private(set) var signed: [String: [(spelling: String, text: String, count: Int, word: Int)]] = [:]
+        /// The person's names with a capital inside by their consonants, see `WordSounds.consonants`.
+        private(set) var coined: [[UInt8]: [Coined]] = [:]
         private(set) var longestHeard = 1
 
-        init(_ words: [WordDictionaryFile.Word], kind: (String) -> RussianLexicon.Kind?) {
+        init(_ words: [WordDictionaryFile.Word], kind: (String) -> RussianLexicon.Kind?, isOwn: Bool = false) {
+            if isOwn {
+                for (position, word) in words.enumerated() where WordSounds.isCoined(word.text) {
+                    guard let consonants = WordSounds.consonants(of: word.text) else { continue }
+                    self.coined[consonants, default: []].append(Coined(word, at: position))
+                }
+            }
             let said = words.enumerated().flatMap { position, word in
                 (WordForms.isFixed(word) ? WordForms.firstCases(of: word.heardAs.filter { !$0.hasPrefix("(") }) : []).map { ($0, position) }
             }
@@ -211,6 +219,25 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         private mutating func addName(_ text: String, at position: Int) {
             let name = Name(text, word: position)
             if name.parts.contains(where: { $0.endings.count > 1 }) { self.names[name.parts[0].folded, default: []].append(name) }
+        }
+    }
+
+    /// A name such as "GigaAM", which recognition spells by ear.
+    private struct Coined {
+        let word: Int
+        /// Whether a correction taught such a spelling, which tells it from a name with the same consonants.
+        let isTaught: Bool
+        /// Whether consonants alone may stand for it: "GGM". Recognition leaves the vowels out where letters are read out one by
+        /// one, as at the end of "GigaAM". For "DeepSeek" it would be some other abbreviation.
+        let hasInitials: Bool
+
+        init(_ word: WordDictionaryFile.Word, at position: Int) {
+            let consonants = WordSounds.consonants(of: word.text)
+            let heard = word.heardAs.filter { WordSounds.isSpelledByEar($0) && WordSounds.consonants(of: $0) == consonants }
+            self.word = position
+            self.isTaught = !heard.isEmpty
+            self.hasInitials = zip(word.text, word.text.dropFirst()).contains { $0.isUppercase && $1.isUppercase }
+                || heard.contains { WordSounds($0)?.codes.count == consonants?.count }
         }
     }
 
@@ -508,6 +535,9 @@ nonisolated struct WordDictionaryCorrector: Sendable {
             return (Self.declined(self.ended(joined.text, joined.word), as: written), joined.word, 2)
         }
         guard heard.kind == nil, !heard.isNumber else { return nil }
+        if let name = self.coined(written), !Self.isLatin([heard.spelling]) || !Self.isBesideEnglish(position, in: tokens, of: text) {
+            return (self.words[name].text, name, 1)
+        }
         // English speech holds no words of the list: "it doesn't matter" is no "Mattermost" and "Sprint Planning" no
         // "планинг". "Sergey Ivanov" are two names when the list knows both.
         let isEnglish = Self.isLatin([heard.spelling]) && Self.isBesideEnglish(position, in: tokens, of: text)
@@ -515,6 +545,17 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         if let glued = self.glued(written, guesses: &guesses) { return (glued.text, glued.word, 1) }
         guard let single = self.guess(heard.spelling, guesses: &guesses) else { return nil }
         return (single.text, single.word, 1)
+    }
+
+    /// The person's own name that recognition spelled by ear, when only one can be meant.
+    private func coined(_ written: Substring) -> Int? {
+        guard self.lists.contains(where: { !$0.coined.isEmpty }), WordSounds.isSpelledByEar(written),
+              let consonants = WordSounds.consonants(of: written) else { return nil }
+        let isInitials = WordSounds(heard: String(written))?.codes.count == consonants.count
+        let names = self.lists.flatMap { list in (list.coined[consonants] ?? []).map { (name: $0, word: list.start + $0.word) } }
+            .filter { !isInitials || $0.name.hasInitials }
+        let taught = names.filter(\.name.isTaught), found = taught.isEmpty ? names : taught
+        return found.count == 1 ? found[0].word : nil
     }
 
     /// Whether this foreign word and the one beside it are two listed names, both written with a capital letter.

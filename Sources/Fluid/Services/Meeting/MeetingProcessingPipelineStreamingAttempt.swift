@@ -232,6 +232,9 @@ extension MeetingProcessingPipeline {
                         await state.cancel()
                         return nil
                     }
+                    // The worker has joined the last window, however it was closed: by Stop, by a
+                    // pause before it or by its full length. The speaker model can take seconds more.
+                    if let preview { try await preview(state.endOfRecognition()) }
                     try await publication.sealEcho(trackID: track.id)
                     let final = try await controller.finishStreaming()
                     let admitted = try await publication.observeEcho(final, track: track)

@@ -14,7 +14,7 @@ code.
 | A word in a transcript | A tap opens a menu beside the word, which stays in sight: up to three suggestions, **Correct** to type another spelling in place, and **Change Back to** when the word was corrected before |
 | A word while the recording plays | The phrase being heard is highlighted in the accent colour of the app. A tap plays from the tapped word instead of opening the menu; words are corrected once playback stops |
 | Several words | Native text selection, then **Correct** in the system menu |
-| After a correction | One line at the bottom for ten seconds: **Saved to Dictionary** when the app learned a word, otherwise **Corrected**, the number of places when there are several, **Undo** and at most one offer (correct the same word elsewhere, or turn on the dictionary that knows it). With VoiceOver or Switch Control a line that offers something stays until it is closed |
+| After a correction | One line at the bottom for ten seconds: **Saved to Dictionary** when the app learned a word, otherwise why it learned nothing or less (an ordinary word, a number, a word that was there already), the number of places when there are several, **Undo** and at most one offer (correct the same word elsewhere, or turn on the dictionary that knows it). With VoiceOver or Switch Control a line that offers something stays until it is closed |
 | Corrected words | A dotted underline. The recognized word stays one tap away. Neighbours are separate places, also when they were corrected together |
 | A recording that is still transcribed or waits for that | The text recognized so far can only be read. A tap on a word says when it can be corrected |
 | More menu of a recording | **Correct with Dictionary** applies the dictionaries that are on to an older recording as one step with one undo |
@@ -27,15 +27,15 @@ spellings at the smallest edit distance in the original order. A query needs at 
 Seven characters or fewer allow one edit and longer words allow two. Numbers and identifiers such as
 C++ remain available by substring. Suggestions have no effect on transcripts, learned words or audio.
 
-Saving needs no confirmation. Undo takes back the text together with what the dictionary learned from that
+Saving needs no confirmation. Undo takes back the text together with the spelling and the sound the dictionary learned from that
 correction, also after the page of the recording was left or other recordings were corrected. Words the person added
 or changed since then stay.
 
 ## One dictionary for every speech model
 
 The mobile models return only text: no alternatives, no confidence and no way to hint a word. So the
-dictionary is a text step after recognition and knows nothing about the model that ran. It needs no
-audio samples, unlike the [acoustic dictionary of the Mac](gigaam-dictionary.md).
+dictionary is a text step after recognition and knows nothing about the model that ran. A second step
+[listens](#words-known-by-their-sound) for the person's own words behind the finished text.
 
 `WordDictionaryCorrector` changes a word when one of these holds:
 
@@ -134,8 +134,37 @@ Suggestions after a tap use the same comparison with wider limits and may come f
 because the person decides. They also include the names of the participants. A dictionary that is off offers
 only a word it would have written by itself. A form nobody listed or said is never offered.
 
-The step runs once, on the final text of a recording, before private data cleanup. Pichi's own live captions
-show the text as recognized.
+The step runs once, on the final text of a recording, before private data cleanup. The recording screen shows live text
+written by the same dictionary (`MobileLiveTranscript`). Only the picture changes there: each turn is corrected by itself, so
+a word that was split between two turns is put right at the end. A recording with private data cleanup shows live text as is.
+
+### Names no list knows
+
+GigaAM writes a name it never learned by ear, another way almost every time: `ГИГМ`, `GигM` and `GGM` for GigaAM. The real
+spelling checker of iOS calls all of these, and GigaAM itself, ordinary words. So capitals inside a word and letters of both
+alphabets decide before the checker does (`WordSounds.isCoined`, `isSpelledByEar`): such a word is learned with its spelling.
+An own word with a capital inside is also found by its consonants alone, but only behind a word that is spelled by ear.
+
+## Words known by their sound
+
+`MobileWordSounds` uses the store and the features of the [acoustic dictionary of the Mac](gigaam-dictionary.md). The features
+are computed from the sound and not by a speech model, so a word learned beside one model is known beside every other.
+
+- **Learning.** After a correction is saved, the word is cut out of the recording by the times of its rows and its features are
+  added to the entry. Further corrections of the word add samples. Nothing is kept when saving sound is off, the sound was
+  deleted, voices are masked or private data is cleaned up, when the row holds other words too, or when the word lies across
+  two parts of the recording. The line under the text says when a sound was saved. A missing sound never stops a correction.
+- **Recognizing.** Once the text of a recording is finished and shown, `MobileSoundCorrections` compares its unknown words with
+  the samples and corrects what it finds as one step with one undo. It holds up neither live text nor the end of a recording,
+  and a recording that begins meanwhile goes first. An app that reads through the Local API sees such a correction when it
+  asks for the recording again.
+- **What is compared.** Only a row with one word that no list of words, no dictionary and no person knows. Ordinary words are never
+  touched, whatever they sound like. The distance has to be 0.10 or less, and 0.06 for a word written like a name, which may be
+  somebody else's. Another own word must not be as near. A Russian word is written only where it ends like the word heard.
+- **Forgetting.** Undo, removing a word and removing its sample take the sound along. A word that is renamed keeps it.
+
+The limits were measured on 2026-12-30, see `MobileWordSoundMatcher`. Not recovered: a word that recognition
+split into several rows, and one of which it wrote only a letter or two.
 
 ## Live text for other apps
 

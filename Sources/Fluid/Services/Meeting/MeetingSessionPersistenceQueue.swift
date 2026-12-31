@@ -169,12 +169,17 @@ final nonisolated class MeetingProtectedPCMDelivery: Sendable {
                         self.signal.finish()
                         throw Failure.saturated
                     }
-                case let .preview(kind, _):
+                case .preview(let kind, var partial):
                     // A preview cannot replace an update across a canonical checkpoint.
                     for index in self.events.indices.reversed() {
-                        guard case let .preview(previous, _) = self.events[index] else { break }
+                        guard case let .preview(previous, replaced) = self.events[index] else { break }
                         if previous == kind {
-                            self.events[index] = event
+                            // The newest words win, but the end of the recording is said only once.
+                            if let replaced, replaced.endsRecording {
+                                partial = partial ?? .init(id: replaced.id, text: "", start: 0)
+                                partial?.endsRecording = true
+                            }
+                            self.events[index] = .preview(kind, partial)
                             return
                         }
                     }

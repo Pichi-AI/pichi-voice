@@ -29,7 +29,8 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         PrivateProfileObjectCache.value(key: "MobileWordDictionary") {
             MobileWordDictionary(
                 folder: PrivateProfileStorage.current.directory("Dictionaries"),
-                settings: SettingsStore.shared.boundToCurrentPrivateProfile()
+                settings: SettingsStore.shared.boundToCurrentPrivateProfile(),
+                sounds: MobileWordSounds(store: .shared)
             )
         }
     }
@@ -44,6 +45,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     private let folder: URL
     private let settings: SettingsStore
     private let checkSpelling: (String, String) -> Bool
+    let sounds: MobileWordSounds
     private var loading: Task<(name: String, file: WordDictionaryFile), Error>?
 
     /// What recordings are corrected by, and everything the app knows, to suggest from.
@@ -59,7 +61,8 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     /// Each pending lesson leaves here on commit or rollback.
     private var saving: [UUID: Lesson] = [:]
 
-    init(folder: URL, settings: SettingsStore, checkSpelling: ((String, String) -> Bool)? = nil) {
+    init(folder: URL, settings: SettingsStore, checkSpelling: ((String, String) -> Bool)? = nil, sounds: MobileWordSounds? = nil) {
+        self.sounds = sounds ?? MobileWordSounds(store: .init(fileURL: folder.appendingPathComponent("pronunciation-dictionary-v1.json")))
         self.checkSpelling = checkSpelling ?? Self.isOrdinary
         self.folder = folder
         self.settings = settings
@@ -165,10 +168,25 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// What a correction left in the dictionary, told under the text. Nothing is passed over in silence.
+    enum Outcome: Equatable {
+        /// The word and what recognition wrote for it.
+        case saved
+        /// The word alone. What recognition wrote is right in other places.
+        case savedWithout(heard: String)
+        case known
+        case ordinary
+        /// A number, a unit or a long phrase.
+        case unsuitable
+        case failed
+    }
+
     /// What one correction taught, to take it back together with the correction.
     struct Lesson: Equatable {
         let id = UUID()
         let words: [String]
+        /// Nil when a recognized word was only put back.
+        let outcome: Outcome?
         fileprivate let correction: WordDictionaryLearning.Correction
         let place: Place?
         let spelling: String
@@ -188,6 +206,8 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         var rows: Set<MeetingTranscriptSegmentID> = []
         /// A dictionary that was turned on.
         var list: MobileWordList?
+        /// The sound that was saved with the word.
+        var sample: MobileWordSounds.Sample?
     }
 
     /// Correcting the same place again replaces what it has taught, so a slip or a wrong suggestion leaves no trace.
@@ -247,14 +267,28 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
             if let trigger { part.triggers.insert(WordDictionaryIndex.folded(trigger)) }
             confirmations[entry.id] = part
         }
-        let (after, words) = WordDictionaryLearning.learn(taught, into: start, from: dictionary, active: active, confirmed: confirmed) {
-            if isRussian, WordSounds($0)?.script == .cyrillic { return WordDictionaryCorrector.kind($0) == .word }
-            return self.checkSpelling($0, languageCode)
+        func isOrdinary(_ word: String) -> Bool {
+            if isRussian, WordSounds(word)?.script == .cyrillic { return WordDictionaryCorrector.kind(word) == .word }
+            return self.checkSpelling(word, languageCode)
         }
+        let (after, words) = WordDictionaryLearning.learn(
+            taught, into: start, from: dictionary, active: active, confirmed: confirmed, isOrdinary: isOrdinary
+        )
         guard after == before || (try? self.save(after)) != nil else { return nil }
         let spelling = WordDictionaryLearning.said(correction.written, as: correction.heard)
+        func outcome() -> Outcome? {
+            if taught.isPutBack { return nil }
+            if !words.isEmpty {
+                if after == before { return .known }
+                return confirmations.values.contains { !$0.triggers.isEmpty } ? .saved : .savedWithout(heard: correction.heard)
+            }
+            if dictionary.position(of: spelling) != nil { return .known }
+            let parts = WordDictionaryCorrector.tokens(in: spelling).map { String(spelling[$0]) }
+            return !parts.isEmpty && parts.allSatisfy(isOrdinary) ? .ordinary : .unsuitable
+        }
         let lesson = Lesson(
             words: after == before ? [] : words,
+            outcome: outcome(),
             correction: correction,
             place: place,
             spelling: spelling,
@@ -335,6 +369,12 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// The sound is saved after the text, and one undo takes back both.
+    func remember(_ sample: MobileWordSounds.Sample, with correction: UUID?, of recording: MeetingSessionID) {
+        guard let index = self.steps[recording]?.lastIndex(where: { $0.correction == correction }) else { return self.sounds.forget(sample) }
+        self.steps[recording]?[index].sample = sample
+    }
+
     /// Resolve the step after the coordinator has undone its exact correction. A notice may
     /// predate a confirmation elsewhere, so read the current lesson even when the notice supplied it.
     func undo(_ step: Step, of recording: MeetingSessionID) throws {
@@ -347,6 +387,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
             let words = self.takingBack(lesson, to: lesson.before, except: nil)
             if words != self.words { try self.save(words) }
         }
+        if let sample = step.sample { self.sounds.forget(sample) }
         if let list = step.list { try self.setEnabled(list, false) }
     }
 
@@ -421,6 +462,33 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Those of the words that nothing on this device knows, whatever their capitals.
+    static func unknown(_ words: Set<String>, languageCode: String) async -> Set<String> {
+        let rest = await Task.detached(priority: .utility) {
+            words.filter { word in
+                WordSounds(word)?.script != .cyrillic
+                    || WordDictionaryCorrector.kind(word) == nil && WordDictionaryCorrector.kind(word.lowercased()) == nil
+            }
+        }.value
+        // The checker accepts everything written in capitals or with letters of two alphabets.
+        return rest.filter { WordSounds($0)?.script == .cyrillic || WordSounds.respelled($0.lowercased()) != nil || !self.isOrdinary($0.lowercased(), languageCode: languageCode) }
+    }
+
+    // MARK: - Sound
+
+    /// Keeps the sound of a correction for the word it taught. Nil when the word has no entry or its sound may not be kept.
+    func keepSound(_ lesson: Lesson, of rows: [MeetingTranscriptSegment], in session: MeetingSession, directory: URL?) async -> MobileWordSounds.Sample? {
+        guard let directory, !rows.isEmpty, MobileWordSounds.canLearn(from: session, savesAudio: self.settings.meetingSaveAudio) else { return nil }
+        let key = WordDictionaryIndex.folded(lesson.spelling)
+        guard let entry = self.words.first(where: { WordDictionaryIndex.folded($0.replacement) == key }) else { return nil }
+        return await self.sounds.learn(entry, heard: lesson.correction.heard, from: rows, of: session, in: directory)
+    }
+
+    /// Finds the person's words by their sound in a recording that has just been finished. Its text is there already.
+    func correctBySound(_ session: MeetingSession, directory: URL) async -> [MeetingTranscriptWordEdit] {
+        await self.sounds.edits(for: session, in: directory, words: self.words, by: self.active)
+    }
+
     /// A dictionary that is off and knows the word: the moment to offer it.
     func listToOffer(for word: String) async -> MobileWordList? {
         let index = await self.everything.prepared()
@@ -454,8 +522,10 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     private func save(_ words: [Entry]) throws {
         try self.settings.requireDictionaryAdmission()
+        let before = self.words
         self.settings.customDictionaryEntries = words
         self.words = words
+        self.sounds.follow(from: before, to: words)
         self.arrangeWords()
     }
 

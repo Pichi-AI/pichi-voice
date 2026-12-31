@@ -96380,6 +96380,228 @@
           }
         }
       }
+    },
+    "transcript.word.saved.sound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to Dictionary with its sound"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено в словарь вместе со звучанием"
+          }
+        }
+      }
+    },
+    "transcript.word.known.sound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected. One more sample of its sound is saved to the dictionary."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено. В словарь добавлен ещё один образец звучания."
+          }
+        }
+      }
+    },
+    "transcript.word.saved.alone": {
+      "comment": "What was heard is an ordinary word, so only the right word was saved.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to Dictionary. “%@” stays as it is in other places."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено в словарь. «%@» в других местах не меняется."
+          }
+        }
+      }
+    },
+    "transcript.word.known": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected. The word is already in the dictionary."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено. Слово уже есть в словаре."
+          }
+        }
+      }
+    },
+    "transcript.word.ordinary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected here. An ordinary word is not saved to the dictionary."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено здесь. Обычное слово в словарь не сохраняется."
+          }
+        }
+      }
+    },
+    "transcript.word.unsuitable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected here. Numbers, units and long phrases are not saved to the dictionary."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено здесь. Числа, единицы и длинные фразы в словарь не сохраняются."
+          }
+        }
+      }
+    },
+    "transcript.word.unsaved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected here, but the dictionary could not be saved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено здесь, но сохранить слово в словарь не удалось."
+          }
+        }
+      }
+    },
+    "All the text is here. Checking who said the last words…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All the text is here. Checking who said the last words…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Весь текст уже здесь. Уточняю, кто сказал последние слова…"
+          }
+        }
+      }
+    },
+    "All the text is here. Saving…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All the text is here. Saving…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Весь текст уже здесь. Сохраняю…"
+          }
+        }
+      }
+    },
+    "%@ is too slow for this device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is too slow for this device"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не успевает за речью на этом устройстве"
+          }
+        }
+      }
+    },
+    "Text appears late, and a recording is ready long after Stop. %@ is made for Russian speech and needs much less work.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text appears late, and a recording is ready long after Stop. %@ is made for Russian speech and needs much less work."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст появляется с задержкой, а запись после остановки готовится долго. Модель %@ создана для русской речи и работает намного легче."
+          }
+        }
+      }
+    },
+    "Switch to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключить на %@"
+          }
+        }
+      }
+    },
+    "Text appears late, because this voice engine is too slow for this device. After the recording you can switch to %@ in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text appears late, because this voice engine is too slow for this device. After the recording you can switch to %@ in Settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст появляется с задержкой: выбранная модель не успевает за речью на этом устройстве. После записи в настройках можно выбрать %@."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

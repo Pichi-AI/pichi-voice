@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreMedia
 @testable import FluidVoice_Debug
 import Foundation
@@ -154,6 +155,35 @@ final class MeetingStreamingShedEpisodeTests: XCTestCase {
         try await Self.offerMicrophone(rig.capture, halfSeconds: 40..<48, afterGap: true)
         try await Self.onlineSettle("The words before the mute are stored after unmute") {
             (coordinator.activeSession?.transcriptSegments ?? []).filter { $0.start.seconds < 4 }.count == 6
+        }
+    }
+
+    /// The page says that all the text is here as soon as the last window is recognized, also when a
+    /// mute, a pause or its full length closed that window before Stop. The speaker model works on.
+    func testStopTellsThatAllTheTextIsHereBeforeTheLastSpeakersAreKnown() async throws {
+        for closesBeforeStop in [true, false] {
+            let rig = try await self.startRecording(diarizationLagFrames: 40_000)
+            let coordinator = rig.coordinator
+            var ending: [(text: String, stored: Int)] = []
+            let watching = coordinator.$liveTranscript.sink { live in
+                guard live.endsRecording else { return }
+                ending.append((live.utterances.map(\.text).joined(separator: " ") + " " + (live.partials[.you]?.text ?? ""),
+                               coordinator.activeSession?.transcriptSegments.count ?? 0))
+            }
+            defer { watching.cancel() }
+            try await Self.offerMicrophone(rig.capture, halfSeconds: 0..<6)
+            if closesBeforeStop {
+                try await Self.onlineSettle("The silence of the source closed the window") {
+                    coordinator.liveTranscript.partials[.you]?.text.contains("synthetic-40000") == true
+                }
+            }
+            XCTAssertTrue(ending.isEmpty, "The recording goes on")
+            let completed = try await coordinator.stopAndTranscribe()
+            XCTAssertEqual(completed.transcriptSegments.count, 6)
+            let first = try XCTUnwrap(ending.first, "closed before Stop: \(closesBeforeStop)")
+            for index in 0..<6 { XCTAssertTrue(first.text.contains("synthetic-\(index * 8_000)"), first.text) }
+            XCTAssertLessThan(first.stored, 6, "The last speakers were still unknown")
+            await coordinator.shutdownForTermination()
         }
     }
 

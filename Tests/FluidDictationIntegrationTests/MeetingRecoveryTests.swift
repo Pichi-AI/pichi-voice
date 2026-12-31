@@ -1871,6 +1871,31 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(committed, words.map(\.id), "Every admitted checkpoint drains in order even when admission closes")
     }
 
+    func testMergedPreviewsKeepTheEndOfTheRecording() async throws {
+        let entered = PermissionPreflightGate(), release = PermissionPreflightGate()
+        var shown: [MeetingLivePartial?] = []
+        let delivery = MeetingProtectedPCMDelivery(consume: { event in
+            guard case let .preview(_, partial) = event else {
+                await entered.open()
+                await release.wait()
+                return
+            }
+            shown.append(partial)
+        }, failed: { error in XCTFail("Unexpected delivery error: \(error)") })
+        self.addTeardownBlock { await release.open(); await delivery.finish() }
+        try delivery.checkpoint(.init(segments: []))
+        await entered.wait()
+        var last = MeetingLivePartial(id: UUID(), text: "the last words", start: 1)
+        last.endsRecording = true
+        for kind in [MeetingAudioTrackKind.microphone, .applicationAudio] { try delivery.preview(kind, last) }
+        try delivery.preview(.microphone, .init(id: last.id, text: "newer", start: 1))
+        try delivery.preview(.applicationAudio, nil)
+        await release.open()
+        await delivery.finish()
+        XCTAssertEqual(shown.map { $0?.text }, ["newer", ""], "the newest words win")
+        XCTAssertEqual(shown.map { $0?.endsRecording }, [true, true])
+    }
+
     func testRetainedPCMContinuesAndStopsCaptureWhileTranscriptStorageIsBlocked() async throws {
         let suite = "RetainedPCMStorageIndependence.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

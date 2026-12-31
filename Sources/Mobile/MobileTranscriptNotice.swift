@@ -58,9 +58,15 @@ struct MobileTranscriptNotice: View {
         return (manual, manual || pressing ? nil : notice.id)
     }
 
+    /// A dictionary name can be an imported file name. Leave room for its actions. What the app says itself is read in full,
+    /// also in the largest text.
+    static func lineLimit(for notice: MobileTranscriptWords.Notice) -> Int? {
+        if case .turnedOn = notice.kind { return 3 }
+        return notice.canUndo ? 8 : nil
+    }
+
     private func line(_ notice: MobileTranscriptWords.Notice, showsClose: Bool) -> some View {
-        // A dictionary name can be an imported file name. Leave room for its actions.
-        let message = Text(self.message(notice)).lineLimit(notice.canUndo ? 3 : nil)
+        let message = Text(self.message(notice)).lineLimit(Self.lineLimit(for: notice))
         let undo = self.undo(notice, showsClose: showsClose)
         let offer = self.offer(notice)
         return ViewThatFits(in: .horizontal) {
@@ -127,11 +133,22 @@ struct MobileTranscriptNotice: View {
         }
         switch notice.kind {
         case .corrected(_, _, isHidden: true): return AppLocalization.text("transcript.word.hidden")
-        case let .corrected(places, isRemembered, _):
-            return counted(AppLocalization.text(isRemembered ? "Saved to Dictionary" : "transcript.word.corrected"), places)
+        case let .corrected(places, outcome, _): return counted(Self.message(outcome, hasSound: notice.hasSound), places)
         case let .turnedOn(list, places): return counted(AppLocalization.format("transcript.word.enabled", list.title), places)
         case .nothingToCorrect: return AppLocalization.text("transcript.word.nothing")
         case let .failed(message): return message
+        }
+    }
+
+    static func message(_ outcome: MobileWordDictionary.Outcome?, hasSound: Bool = false) -> String {
+        switch outcome {
+        case .saved: AppLocalization.text(hasSound ? "transcript.word.saved.sound" : "Saved to Dictionary")
+        case let .savedWithout(heard): AppLocalization.format("transcript.word.saved.alone", heard)
+        case .known: AppLocalization.text(hasSound ? "transcript.word.known.sound" : "transcript.word.known")
+        case .ordinary: AppLocalization.text("transcript.word.ordinary")
+        case .unsuitable: AppLocalization.text("transcript.word.unsuitable")
+        case .failed: AppLocalization.text("transcript.word.unsaved")
+        case nil: AppLocalization.text("transcript.word.corrected")
         }
     }
 }

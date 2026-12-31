@@ -336,6 +336,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private var retainedPCMProjection: Task<Void, Never>?
     private var retainedPCMDisplayDirty = false
     private var retainedPCMPartials: [MeetingLiveSpeaker: MeetingLivePartial] = [:]
+    private var endedPCMSources: Set<MeetingLiveSpeaker> = []
     private var retainedPCMAcknowledgements: [MeetingLiveSpeaker: PCMDisplayAcknowledgement] = [:]
     /// The recording whose live recognition shed an interval and kept running.
     private var liveAudioShedSessionID: MeetingSessionID?
@@ -1447,6 +1448,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             if Self.usesPCMProcessing(configuration), !speechDeferredAtStart {
                 do {
                     self.memoryCheckpointGeneration = generation
+                    self.endedPCMSources.removeAll()
                     if session.audioStorageMode != .memoryOnly, configuration.effectiveSpeakerProcessingMode == .streaming {
                         let id = session.id
                         let delivery = MeetingProtectedPCMDelivery(consume: { [weak self] event in
@@ -1480,7 +1482,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                                 guard let self, self.memoryCheckpointGeneration == generation,
                                       self.activeSession?.id == session.id else { throw CancellationError() }
                                 let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+                                if partial?.endsRecording == true { self.endedPCMSources.insert(source) }
                                 self.liveTranscript = self.liveTranscript.settingPartial(partial, for: source)
+                                self.liveTranscript.endsRecording = self.hasEveryPCMSourceEnded
                                 self.liveTranscript.revision += 1
                                 self.liveTranscript.availability = .available
                                 self.reconcilePendingSpeech()
@@ -3901,6 +3905,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         snapshot = snapshot.preservingConcurrentPartials(from: self.liveTranscript,
             since: partialsBeforeProjection, committing: committingSource)
         snapshot.revision = self.liveTranscript.revision + 1
+        snapshot.endsRecording = self.hasEveryPCMSourceEnded
         self.liveTranscript = snapshot
         self.reconcilePendingSpeech()
         MeetingTimelineTrace.shared?.record("protected_publication", fields: ["sessionID": sessionID.uuidString,
@@ -3979,6 +3984,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         case let .preview(kind, partial):
             guard self.canShowRetainedPCM(generation: generation) else { return }
             let source: MeetingLiveSpeaker = kind == .microphone ? .you : .them
+            if partial?.endsRecording == true { self.endedPCMSources.insert(source) }
             self.stageRetainedPCMPartial(partial, for: source)
             // Preview-only changes never rebuild the reading history. The projection
             // owner publishes any newer preview once its corresponding history is ready.
@@ -4028,10 +4034,18 @@ final class MeetingSessionCoordinator: ObservableObject {
         return !session.events.contains { $0.kind == .liveTranscriptionDeferred }
     }
 
+    /// The shown text holds the last words of the recording when every track has given its own.
+    private var hasEveryPCMSourceEnded: Bool {
+        !self.endedPCMSources.isEmpty && self.activeSession?.audioTracks.allSatisfy {
+            self.endedPCMSources.contains($0.kind == .microphone ? .you : .them)
+        } == true
+    }
+
     private func showRetainedPCM(_ value: MeetingLiveTranscriptSnapshot) {
         var snapshot = value
         snapshot.revision = self.liveTranscript.revision + 1
         snapshot.availability = .available
+        snapshot.endsRecording = self.hasEveryPCMSourceEnded
         self.liveTranscript = snapshot
         self.reconcilePendingSpeech()
     }

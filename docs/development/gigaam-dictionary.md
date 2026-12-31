@@ -27,7 +27,10 @@ Metal. The original Intel and simulator implementations remain in the archive,
 and the iPhone and iPad slice is rebuilt with
 [quicker CPU kernels](../../Vendor/TranscribeCpp/UPSTREAM.md#iphone-and-ipad-slice);
 the optional API is unavailable there and the existing fallback remains supported.
-This does not enable voice enrollment on mobile. The native ABI and reproducible
+This does not enable encoder features on mobile, where corrected words are
+known by their MFCC features, see
+[words known by their sound](mobile-word-dictionary.md#words-known-by-their-sound).
+The native ABI and reproducible
 package build are documented in
 [ENCODER_FEATURES.md](../../Vendor/TranscribeCpp/ENCODER_FEATURES.md).
 

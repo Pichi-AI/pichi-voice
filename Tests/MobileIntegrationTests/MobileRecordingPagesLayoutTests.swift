@@ -40,11 +40,23 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertTrue(MobileMeetingOperations.claimStopAnnouncement(for: UUID(), in: .active))
     }
 
+    func testAfterStopThePageSaysWhenAllTheTextIsThere() {
+        func text(all: Bool, any: Bool = true, names: Bool = true) -> String {
+            MobileMeetingPage.finishingText(hasAllWords: all, hasText: any, namesSpeakers: names)
+        }
+        let finishing = AppLocalization.text("Finishing recording…")
+        XCTAssertEqual(text(all: false), finishing)
+        XCTAssertEqual(text(all: true, any: false), finishing, "a recording without words has no text to announce")
+        XCTAssertEqual(text(all: true), AppLocalization.text("All the text is here. Checking who said the last words…"))
+        XCTAssertEqual(text(all: true, names: false), AppLocalization.text("All the text is here. Saving…"))
+    }
+
     func testOnlyOneExplanationShowsAboveStop() {
         func notice(
             paused: Bool = false,
             availability: MeetingLiveAvailability = .available,
             hasText: Bool = false,
+            quicker: String? = nil,
             speakers: MeetingSpeakerProcessingMode? = .streaming,
             compact: Bool = false,
             shows: Bool = true
@@ -53,6 +65,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
                 isPaused: paused,
                 availability: availability,
                 hasText: hasText,
+                quickerModel: quicker,
                 speakerLabels: speakers,
                 isCompactHeight: compact,
                 showsContent: shows
@@ -72,6 +85,12 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertNil(notice(compact: true))
         XCTAssertNil(notice(availability: .unavailable(reason: "No model"), shows: false))
         XCTAssertEqual(notice(paused: true, shows: false), .paused)
+        for hasText in [false, true] {
+            XCTAssertEqual(notice(hasText: hasText, quicker: "GigaAM"), .slowModel(quicker: "GigaAM"), "Late text explains itself all along")
+        }
+        XCTAssertEqual(notice(paused: true, quicker: "GigaAM"), .paused)
+        XCTAssertEqual(notice(availability: .degraded(reason: "Behind"), quicker: "GigaAM"), .captions("Behind"))
+        XCTAssertNil(notice(quicker: "GigaAM", compact: true), "Short screens keep their room for the text")
     }
 
     func testShareChoicesFollowWhatTheRecordingStillHas() {
@@ -214,6 +233,8 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         let fixture = try Fixture(speech: speech, storage: .memoryOnly)
         addTeardownBlock { await fixture.cleanup() }
         let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let stopReading = AccessiblePage.startReading()
+        defer { stopReading() }
         let host = try RootWindow(fixture: fixture, variant: variant)
         defer { host.close() }
 
@@ -243,9 +264,22 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             XCTAssertEqual(fixture.coordinator.elapsedTime, frozen)
             XCTAssertEqual(fixture.coordinator.liveTranscript.utterances.map(\.text), prior)
             try await self.shot("\(variant.name)-2b-stopping", to: shots, window: host.window)
+            let saysAllText = AppLocalization.text("All the text is here. Checking who said the last words…")
+            XCTAssertTrue(AccessiblePage.shows(AppLocalization.text("Finishing recording…"), in: host.window))
+            XCTAssertFalse(AccessiblePage.shows(saysAllText, in: host.window))
+            print("LAYOUT_STEP \(variant.name) all text")
+            try await fixture.processing.publishEnd()
+            try await self.waitUntil { AccessiblePage.shows(saysAllText, in: host.window) }
+            XCTAssertEqual(fixture.coordinator.state, .stopping(started.id))
+            self.keepPicture("\(variant.name)-all-text", of: host.window)
+            try await self.shot("\(variant.name)-2c-all-text", to: shots, window: host.window)
             release.finish()
             print("LAYOUT_STEP \(variant.name) processing")
             try await self.waitUntil { fixture.processing.isHolding }
+            XCTAssertTrue(AccessiblePage.shows(saysAllText, in: host.window), "The text stays while the finished page is made")
+            // Work that takes longer gives the page free, with its own progress.
+            try await self.waitUntil { AccessiblePage.shows(AppLocalization.text("Preparing your transcript"), in: host.window) }
+            XCTAssertFalse(AccessiblePage.shows(saysAllText, in: host.window))
             try await self.pause()
             try await self.shot("\(variant.name)-3-processing", to: shots, window: host.window)
         } catch {
@@ -300,7 +334,150 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await self.shot("\(variant.name)-6-share", to: shots, window: sheet.window)
     }
 
+    private func keepPicture(_ name: String, of window: UIWindow) {
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let attachment = XCTAttachment(image: UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        })
+        attachment.name = "\(device)-\(name)"
+        attachment.lifetime = .keepAlways
+        self.add(attachment)
+    }
+
     private func pause() async throws { try await Task.sleep(for: .milliseconds(700)) }
+
+    func testStoppedTextStaysUntilTheFinishedPageShowsItsNewestWords() async throws {
+        try await self.stopWhileReading(earlier: false)
+    }
+
+    func testReaderKeepsThePlaceThroughNamesAndTheFinishedPage() async throws {
+        try await self.stopWhileReading(earlier: true)
+    }
+
+    /// Reads a long recording at its end or higher up, stops it and follows the text frame by frame.
+    private func stopWhileReading(earlier: Bool) async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let speech = InventedSpeech(russian: false, rounds: 8)
+        let stopReading = AccessiblePage.startReading()
+        defer { stopReading() }
+        let fixture = try Fixture(speech: speech, storage: .memoryOnly)
+        addTeardownBlock { await fixture.cleanup() }
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let host = try RootWindow(fixture: fixture, variant: Variant("en-light"))
+        defer { host.close() }
+        try await fixture.processing.publishHistory()
+        try await self.waitUntil { self.captions(in: host.window).map { $0.contentSize.height > $0.bounds.height * 2 } == true }
+        let table = try XCTUnwrap(self.captions(in: host.window))
+        try await self.pause()
+
+        if earlier {
+            table.delegate?.scrollViewWillBeginDragging?(table)
+            table.setContentOffset(CGPoint(x: 0, y: table.contentSize.height / 3), animated: false)
+            table.delegate?.scrollViewDidEndDragging?(table, willDecelerate: false)
+            try await self.pause()
+        }
+        let (barrier, release) = AsyncStream<Void>.makeStream()
+        await fixture.capture.holdStop(until: barrier)
+        fixture.processing.release()
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        defer { release.finish() }
+        try await self.waitUntil { fixture.coordinator.state == .stopping(started.id) }
+        try await fixture.processing.publishEnd()
+        try await self.waitUntil { fixture.coordinator.liveTranscript.endsRecording }
+        try await self.pause()
+
+        // A late answer about who spoke changes a name above the words that are being read.
+        let visible = (table.indexPathsForVisibleRows ?? []).sorted()
+        // Read by its words: a joined paragraph moves every row number after it.
+        let read = try XCTUnwrap(visible.dropFirst().lazy.compactMap { self.saidRound(in: table.cellForRow(at: $0)) }.first)
+        let place = try XCTUnwrap(self.top(of: read, in: table))
+        let end = table.contentSize.height - table.contentOffset.y
+        try await fixture.processing.publishOtherSpeakers()
+        try await self.pause()
+        if earlier {
+            XCTAssertEqual(try XCTUnwrap(self.top(of: read, in: table)), place, accuracy: 1)
+        } else {
+            XCTAssertEqual(table.contentSize.height - table.contentOffset.y, end, accuracy: 1)
+        }
+
+        release.finish()
+        var empty = 0
+        let deadline = ContinuousClock.now + .seconds(10)
+        while self.finishedPage(in: host.window) == nil, ContinuousClock.now < deadline {
+            if self.captions(in: host.window).map({ $0.numberOfRows(inSection: 0) == 0 }) ?? true { empty += 1 }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        _ = try await stop.value
+        XCTAssertEqual(empty, 0, "The page had no text on its way to the finished one")
+        try await self.pause()
+        let page = try XCTUnwrap(self.finishedPage(in: host.window))
+        let bottom = page.contentSize.height - page.bounds.height + page.adjustedContentInset.bottom
+        XCTAssertGreaterThan(bottom, page.bounds.height / 2)
+        if earlier {
+            XCTAssertTrue(AccessiblePage.shows(read, in: host.window), "\(read) is no longer on the page")
+            XCTAssertGreaterThan(page.contentOffset.y, page.bounds.height / 4)
+            XCTAssertLessThan(page.contentOffset.y, bottom - page.bounds.height / 4)
+        } else {
+            XCTAssertEqual(page.contentOffset.y, bottom, accuracy: 60)
+        }
+        self.keepPicture("finished-\(earlier ? "earlier" : "newest")", of: host.window)
+        #endif
+    }
+
+    func testStoppedTextOutlivesTheEmptiedLiveText() {
+        let id = UUID(), other = UUID()
+        var live = MeetingLiveTranscriptSnapshot.empty
+        XCTAssertNil(MobileStoppedText.following(nil, live: live, of: id))
+        live.utterances = [.init(id: UUID(), speaker: .you, text: "Invented", start: 1, end: 2)]
+        let kept = MobileStoppedText.following(nil, live: live, of: id)
+        XCTAssertEqual(kept?.live, live)
+        XCTAssertEqual(MobileStoppedText.following(kept, live: .empty, of: id), kept)
+        XCTAssertNil(MobileStoppedText.following(kept, live: .empty, of: other), "Never the words of another recording")
+
+        XCTAssertEqual(MobileStoppedText.Wait(id, in: .stopping(id)), .capture)
+        XCTAssertEqual(MobileStoppedText.Wait(id, in: .processing(id, .finalizing)), .processing)
+        XCTAssertEqual(MobileStoppedText.Wait(id, in: .completed(id)), .words)
+        for state in [MeetingCoordinatorState.idle, .interrupted(id), .preparing(other), .processing(other, .pending)] {
+            XCTAssertEqual(MobileStoppedText.Wait(id, in: state), .over)
+        }
+    }
+
+    func testReadingPlaceFindsItsParagraph() {
+        let segments = InventedSpeech(russian: false).segments
+        let paragraphs = [segments[0], segments[10], segments[20]].map { MeetingTranscriptExporter.DisplayParagraph(segments: [$0]) }
+        func place(_ start: TimeInterval?) -> MeetingTranscriptSegmentID? {
+            MobileReadingPlace(sessionID: UUID(), start: start).paragraph(in: paragraphs)
+        }
+        XCTAssertEqual(place(nil), segments[20].id)
+        XCTAssertEqual(place(segments[15].start.seconds), segments[10].id)
+        XCTAssertEqual(place(-1), segments[0].id)
+        XCTAssertNil(MobileReadingPlace(sessionID: UUID(), start: nil).paragraph(in: []))
+    }
+
+    /// The words that name one turn, like "Turn 12.", in what a cell says.
+    private func saidRound(in cell: UITableViewCell?) -> String? {
+        guard let cell else { return nil }
+        return (1...99).lazy.map { "Turn \($0)." }.first { AccessiblePage.shows($0, in: cell) }
+    }
+
+    private func top(of words: String, in table: UITableView) -> CGFloat? {
+        table.visibleCells.first { AccessiblePage.shows(words, in: $0) }.map { $0.frame.minY - table.contentOffset.y }
+    }
+
+    private func captions(in view: UIView) -> UITableView? {
+        (view as? UITableView).flatMap { $0.accessibilityIdentifier == "meeting.liveTranscript.viewport" ? $0 : nil }
+            ?? view.subviews.lazy.compactMap(self.captions(in:)).first
+    }
+
+    /// The scroll view that holds the finished paragraphs, once there are any.
+    private func finishedPage(in window: UIWindow) -> UIScrollView? {
+        func paragraph(in view: UIView) -> MobileTranscriptTextView? {
+            (view as? MobileTranscriptTextView) ?? view.subviews.lazy.compactMap(paragraph(in:)).first
+        }
+        return paragraph(in: window)?.page
+    }
 
     /// The host loop photographs the simulator for `<name>.ready` and answers with `<name>.done`.
     private func shot(_ name: String, to directory: URL?, window: UIWindow) async throws {
@@ -364,8 +541,9 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
 
         let speakers: [MeetingSessionSpeaker]
 
-        init(russian: Bool) {
+        init(russian: Bool, rounds: Int = 1) {
             self.russian = russian
+            self.rounds = rounds
             self.speakers = [true, false].map { owner in
                 MeetingSessionSpeaker(
                     id: UUID(),
@@ -379,12 +557,17 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             }
         }
 
+        /// How often the same turns are said, for a text longer than the page.
+        let rounds: Int
+
         /// One word per segment, as a recognizer with word timings delivers them.
         var segments: [MeetingTranscriptSegment] {
             var result: [MeetingTranscriptSegment] = []
             var clock: Int64 = 0
-            for turn in self.turns {
-                for word in turn.text.split(separator: " ") {
+            for (index, turn) in (0..<self.rounds).flatMap({ _ in self.turns }).enumerated() {
+                // A long text names its turns, so a test can find one again.
+                let text = self.rounds > 1 ? "Turn \(index + 1). " + turn.text : turn.text
+                for word in text.split(separator: " ") {
                     result.append(MeetingTranscriptSegment(
                         id: UUID(),
                         start: .init(value: clock, timescale: 1000),
@@ -479,6 +662,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         private let speech: InventedSpeech
         private var checkpoint: (@MainActor (MeetingPCMTranscriptBatch) async throws -> Void)?
         private var preview: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)?
+        private var published: [MeetingTranscriptSegment] = []
         private var held: CheckedContinuation<Void, Never>?
         private var released = false
         var isHolding: Bool { self.held != nil }
@@ -512,9 +696,31 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         func publishHistory() async throws {
             guard let checkpoint, let preview else { throw SyntheticFailure.notPrepared }
             let segments = self.speech.segments
-            try await checkpoint(.init(segments: segments, speakers: self.speech.speakers, isComplete: false))
+            self.published = segments
+            try await checkpoint(.init(segments: segments, speakers: self.speech.speakers))
             let end = segments.last?.end.seconds ?? 0
             try await preview(MeetingLivePartial(id: UUID(), text: self.speech.draft, start: end + 1, end: end + 5))
+        }
+
+        /// The same words, with the first turn given to the other speaker.
+        func publishOtherSpeakers() async throws {
+            guard let checkpoint, let first = published.first else { throw SyntheticFailure.notPrepared }
+            let changed = self.published.prefix { $0.speakerID == first.speakerID }.map { segment in
+                var segment = segment
+                segment.speakerID = self.speech.speakers.first { $0.id != first.speakerID }?.id
+                segment.revision += 1
+                return segment
+            }
+            try await checkpoint(.init(segments: changed, speakers: self.speech.speakers))
+        }
+
+        /// The words recognized after Stop, up to the end of the sound.
+        func publishEnd() async throws {
+            guard let preview else { throw SyntheticFailure.notPrepared }
+            let end = self.speech.segments.last?.end.seconds ?? 0
+            var last = MeetingLivePartial(id: UUID(), text: self.speech.draft, start: end + 1, end: end + 5)
+            last.endsRecording = true
+            try await preview(last)
         }
 
         func cancelMemoryAudio(sessionID: MeetingSessionID) async { self.checkpoint = nil; self.preview = nil }

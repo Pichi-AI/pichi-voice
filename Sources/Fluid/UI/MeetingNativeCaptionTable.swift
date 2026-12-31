@@ -2,6 +2,12 @@
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    /// Hears where the live text is being read after each scroll: the time of the first visible
+    /// paragraph, or nil at the newest words.
+    @Entry var liveTranscriptPlace: ((TimeInterval?) -> Void)?
+}
+
 /// UIKit owns only the viewport. Composition, protected text and the shared row views
 /// remain unchanged; stable cells give native text a measured scrolling extent.
 struct MeetingNativeCaptionTable: UIViewRepresentable {
@@ -174,17 +180,19 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
             let jumpRequested = next.isPinned != publishedFollowing
             if jumpRequested { following = next.isPinned; publishedFollowing = next.isPinned }
             input = next
+            if jumpRequested { tellPlace(table) }
             guard sourceChanged || appearanceChanged || pendingChanged || widthChanged else {
                 if jumpRequested && following { needsFollow = true; table.setNeedsLayout() }
                 return
             }
 
             let oldItems = sourceChanged ? items : []
-            let firstVisible = table.indexPathsForVisibleRows?.min()
-            let anchor = !following ? firstVisible.flatMap { path -> (ID, Int, CGFloat)? in
+            // A new speaker can join the first visible paragraph to the one above it. The next one that
+            // is still there then keeps the place.
+            let anchors = following ? [] : (table.indexPathsForVisibleRows ?? []).sorted().compactMap { path -> (ID, Int, CGFloat)? in
                 guard items.indices.contains(path.row) else { return nil }
                 return (items[path.row].id, path.row, table.rectForRow(at: path).minY - table.contentOffset.y)
-            } : nil
+            }
             var removals: [IndexPath] = [], insertions: [IndexPath] = [], changed: [IndexPath] = []
             if sourceChanged {
                 items = next.documentStyle ? next.paragraphs.map(Item.paragraph) : next.rows.map(Item.bubble)
@@ -251,12 +259,13 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
                 table.beginUpdates()
                 table.endUpdates()
                 table.layoutIfNeeded()
-                let anchorIndex = anchor.flatMap { value in
-                    sourceChanged ? self.items.firstIndex(where: { $0.id == value.0 })
+                let anchor = anchors.lazy.compactMap { value -> (Int, CGFloat)? in
+                    let index = sourceChanged ? self.items.firstIndex(where: { $0.id == value.0 })
                         : (self.items.indices.contains(value.1) && self.items[value.1].id == value.0 ? value.1 : nil)
-                }
-                if let anchor, let index = anchorIndex, !self.following {
-                    let y = table.rectForRow(at: IndexPath(row: index, section: 0)).minY - anchor.2
+                    return index.map { ($0, value.2) }
+                }.first
+                if let anchor, !self.following {
+                    let y = table.rectForRow(at: IndexPath(row: anchor.0, section: 0)).minY - anchor.1
                     table.setContentOffset(CGPoint(x: table.contentOffset.x, y: y), animated: false)
                 }
                 self.applying = false
@@ -399,6 +408,17 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
             previousOffset = table.contentOffset.y
         }
 
+        private func tellPlace(_ scroll: UIScrollView) {
+            guard let tell = input?.environment.liveTranscriptPlace else { return }
+            guard !following, let row = (scroll as? UITableView)?.indexPathsForVisibleRows?.min()?.row,
+                  items.indices.contains(row) else { return tell(nil) }
+            switch items[row] {
+            case .paragraph(let paragraph): tell(paragraph.rows.first?.start)
+            case .bubble(let bubble): tell(bubble.start)
+            case .pending: tell(nil)
+            }
+        }
+
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             userScroll = true; previousOffset = scrollView.contentOffset.y
         }
@@ -422,10 +442,11 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
         }
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             scrollViewDidScroll(scrollView)
-            if !decelerate { userScroll = false }
+            if !decelerate { userScroll = false; tellPlace(scrollView) }
         }
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             scrollViewDidScroll(scrollView); userScroll = false
+            tellPlace(scrollView)
         }
     }
 }

@@ -714,8 +714,12 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
 
         /// The words of the phrase that is not finished yet.
-        func draft(_ text: String?, start: Double = 0) async throws {
-            try await XCTUnwrap(preview)(text.map { MeetingLivePartial(id: UUID(), text: $0, start: start) })
+        func draft(_ text: String?, start: Double = 0, endsRecording: Bool = false) async throws {
+            try await XCTUnwrap(preview)(text.map {
+                var partial = MeetingLivePartial(id: UUID(), text: $0, start: start)
+                partial.endsRecording = endsRecording
+                return partial
+            })
         }
 
         func cancelMemoryAudio(sessionID: MeetingSessionID) async { checkpoint = nil; preview = nil }

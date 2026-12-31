@@ -39,6 +39,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private var step: Task<Void, Never>?
     private var failure: (any Error)?
     private var closed = false
+    private var hurried: Task<Void, Never>?
 
     init(_ session: any MeetingIncrementalNemotronDiarizerSession, maximumLag: Int = maximumLag) {
         self.session = session
@@ -92,6 +93,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
               self.accepted - self.latest.processedThroughSample + samples.count <= self.maximumLag else { return false }
         self.offeredTail = OfferedTail(start: sourceStartSample, samples: samples)
         self.startStep()
+        self.hurry()
         return true
     }
 
@@ -110,6 +112,15 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         }
         self.end = .flushing
         if self.terminal == nil { self.startStep() }
+        self.hurry()
+    }
+
+    /// During a recording words come before speakers. After Stop the person waits for both, so the
+    /// running step gets the priority of the recognizer now, not only when the recognizer is done.
+    private func hurry() {
+        guard let step, self.hurried != step else { return }
+        self.hurried = step
+        Task(priority: .userInitiated) { await step.value }
     }
 
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
@@ -164,6 +175,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
 
     func cleanupStreaming() async {
         self.closed = true
+        self.hurried = nil
         self.step?.cancel()
         await self.step?.value
         self.waiting.removeAll(keepingCapacity: false)
