@@ -381,6 +381,27 @@ extension PichiDictionaryCorrectionFlowTests {
         self.assertSaved("Orbit")
     }
 
+    func testParagraphsOfAFormattedEditorRepeatTheCorrection() async throws {
+        for isRich in [true, false] {
+            self.tracker.cancel()
+            self.panel.dismiss()
+            SettingsStore.shared.customDictionaryEntries = []
+            let writes = self.field.writes
+            self.field.isRich = isRich
+            self.field.value = "Open Orbidesk\nnow Orbidesk"
+            // One line above moves the caret one unit into the last word.
+            self.field.selection = .init(location: self.field.value.utf16.count - 1, length: 0)
+            self.tracker.beginObservingInsertion("Open Orbidesk\n\nnow Orbidesk", targetPID: nil)
+            self.edit("Open Orbit\nnow Orbidesk", caret: 10)
+            await self.finish()
+            self.edit("Open Orbit\nnow Orbidesk", caret: 22)
+            await self.finish()
+            self.assertSaved("Orbit")
+            XCTAssertEqual(self.field.value, isRich ? "Open Orbit\nnow Orbit" : "Open Orbit\nnow Orbidesk")
+            XCTAssertEqual(self.field.writes, writes + (isRich ? 1 : 0))
+        }
+    }
+
     func testAnUncertainPlaceOfTheDictationIsNotWatched() {
         typealias Anchor = DictionaryCorrectionAnchor
         XCTAssertEqual(Anchor.range(of: "Open\n\nnow", value: "Open\nnow", caret: 7), .init(location: 0, length: 8))

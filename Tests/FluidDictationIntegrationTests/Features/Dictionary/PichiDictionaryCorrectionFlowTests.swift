@@ -56,6 +56,7 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var focused = true
     var secure = false
     var answers = true
+    var isRich = false
     enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
     var response = Response.applied
     var nextSnapshotSelection: NSRange?
@@ -68,7 +69,8 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
             selection: self.nextSnapshotSelection ?? self.selection,
             focused: self.focused,
             secure: self.secure,
-            keys: self.keysPressed)
+            keys: self.keysPressed,
+            isRich: self.isRich)
     }
 
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {

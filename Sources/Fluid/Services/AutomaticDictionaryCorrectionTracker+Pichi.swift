@@ -11,6 +11,8 @@ nonisolated struct DictionaryCorrectionSnapshot: Sendable {
     var keys: Int?
     /// Nobody had pressed a key for a while when this read began, nil when that is not known.
     var isRested: Bool?
+    /// A formatted web editor, where every word is typed over in its own place.
+    var isRich = false
 }
 
 /// What is known about the field itself, whichever of its dictations is corrected.
@@ -322,13 +324,13 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
     }
 
     /// Undo in a field that is no longer watched. nil when the field cannot be read or written now.
-    static func undoLeft(_ places: [DictionaryCorrectionPlace], value: String, read: () -> DictionaryCorrectionSnapshot,
+    static func undoLeft(_ places: [DictionaryCorrectionPlace], value: String, hasExactCaret: Bool = true, read: () -> DictionaryCorrectionSnapshot,
                          write: (Self, NSRange, NSRange) -> DictionaryCorrectionWrite, pause: () -> Void = {}) -> Bool? {
         let snapshot = read()
         guard snapshot.focused, !snapshot.secure, let current = snapshot.value, let selection = snapshot.selection else { return nil }
         let undo = self.undoing(DictionaryCorrectionPlace.follow(places, from: value, to: current), in: current)
         guard let plan = undo.plan else { return undo.isComplete }
-        guard let after = plan.mappedRange(selection), write(plan, selection, after) == .sent else { return nil }
+        guard let after = plan.mappedRange(selection) ?? (hasExactCaret ? nil : selection), write(plan, selection, after) == .sent else { return nil }
         for _ in 0..<16 {
             if read().value?.utf16.elementsEqual(plan.text.utf16) == true { return undo.isComplete }
             pause()
@@ -388,4 +390,118 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
         }
         return sent || matches ? .sent : .refused
     }
+}
+
+/// A formatted web editor, such as the message field of Claude, Slack or ChatGPT.
+nonisolated struct DictionaryCorrectionRichField {
+    var canWrite: () -> Bool = { true }
+    let read: () -> DictionaryCorrectionSnapshot
+    /// The text at the editor's own offsets, read without moving the caret.
+    let string: (NSRange) -> String?
+    let selected: () -> String?
+    let select: (NSRange) -> Bool
+    let type: (String) -> Bool
+    var pause: () -> Void = {}
+}
+
+nonisolated extension DictionaryCorrectionReplacementPlan {
+    /// With 10 ms between them a visible window needs a few, and one second is the most a slow one gets.
+    private static let richFieldReads = 100
+
+    /// A whole new text would erase the formatting, and Chromium ignores `AXSelectedText`. So each word is selected,
+    /// checked and typed over, like the person did it. The last word goes first and leaves the others in their places.
+    /// Nobody can press a key unnoticed: every step asks again, and the first doubt ends the write.
+    func typeOnce(before: NSRange, field: DictionaryCorrectionRichField) -> DictionaryCorrectionWrite {
+        // One key event cannot carry more, and a sign can open a menu of the editor.
+        guard self.replacements.allSatisfy({ $0.utf16.count <= 100 && $0.first.map { $0.isLetter || $0.isNumber } == true && !$0.contains(where: \.isNewline) }),
+              let places = self.placesInRichField(string: field.string) else { return .refused }
+        let initial = field.read()
+        guard initial.focused, !initial.secure, self.isCurrent(in: initial.value), initial.selection == before, field.canWrite() else { return .unsent }
+        /// The caret among the words that are already written.
+        var caret = before
+        for place in places {
+            guard let mapped = Self.project(caret, replacing: place, withLength: place.length) else { return .unsent }
+            caret = mapped
+        }
+        let written = NSMutableString(string: self.sourceText)
+        var hasWritten = false
+        for index in self.ranges.indices.reversed() {
+            let place = places[index], word = self.replacements[index]
+            let heard = (self.sourceText as NSString).substring(with: self.ranges[index])
+            func shows(_ snapshot: DictionaryCorrectionSnapshot) -> Bool {
+                snapshot.focused && !snapshot.secure && snapshot.value?.utf16.elementsEqual((written as String).utf16) == true
+            }
+            /// The person's next key would erase a word we left selected.
+            func giveUp(_ outcome: DictionaryCorrectionWrite) -> DictionaryCorrectionWrite {
+                for _ in 0..<30 {
+                    let snapshot = field.read()
+                    if snapshot.isAnswered, snapshot.selection != place || field.select(caret) { break }
+                    field.pause()
+                }
+                // Some places are done. The tracker reads the field and says that others were left.
+                return hasWritten ? .sent : outcome
+            }
+            guard field.canWrite() else { return giveUp(.unsent) }
+            guard field.select(place) else { return giveUp(.refused) }
+            var isSelected = false
+            for _ in 0..<Self.richFieldReads {
+                let snapshot = field.read()
+                if snapshot.isAnswered {
+                    guard shows(snapshot), field.canWrite() else { return giveUp(.unsent) }
+                    isSelected = snapshot.selection == place && field.selected()?.utf16.elementsEqual(heard.utf16) == true
+                }
+                if isSelected { break }
+                field.pause()
+            }
+            guard isSelected else { return giveUp(.refused) }
+            guard field.canWrite() else { return giveUp(.unsent) }
+            guard field.type(word) else { return giveUp(.refused) }
+            written.replaceCharacters(in: self.ranges[index], with: word)
+            let end = NSRange(location: place.location + word.utf16.count, length: 0)
+            var isShown = false, isAtEnd = false
+            for _ in 0..<Self.richFieldReads where !isAtEnd {
+                let snapshot = field.read()
+                isShown = shows(snapshot)
+                isAtEnd = isShown && snapshot.selection == end
+                if !isAtEnd { field.pause() }
+            }
+            guard isShown else { return giveUp(.refused) }
+            hasWritten = true
+            // Typing leaves the caret behind the word. Any other place is the person's own.
+            guard isAtEnd, field.canWrite(), let mapped = Self.project(caret, replacing: place, withLength: word.utf16.count) else { return .sent }
+            caret = mapped
+        }
+        _ = field.select(caret)
+        return .sent
+    }
+
+    // swiftlint:disable discouraged_optional_collection
+    /// Chromium's offsets leave out some line breaks of the value it reports, how many depends on empty paragraphs.
+    /// A word counts only where it stands between the same neighbours, and in one place alone.
+    private func placesInRichField(string: (NSRange) -> String?) -> [NSRange]? {
+        let source = self.sourceText as NSString
+        var places: [NSRange] = []
+        for range in self.ranges {
+            let line = source.lineRange(for: range), start = max(line.location, range.location - 24)
+            var context = NSRange(location: start, length: min(NSMaxRange(line), NSMaxRange(range) + 24) - start)
+            // The break itself is what the offsets disagree about, and half an emoji cannot be read.
+            while NSMaxRange(context) > NSMaxRange(range), !Self.isValid(context, in: self.sourceText) ||
+                source.substring(with: context).last?.isNewline == true { context.length -= 1 }
+            while context.location < range.location, !Self.isValid(context, in: self.sourceText) {
+                context.location += 1
+                context.length -= 1
+            }
+            guard Self.isValid(context, in: self.sourceText) else { return nil }
+            let wanted = source.substring(with: context), breaks = source.substring(to: range.location).filter(\.isNewline).count
+            guard breaks <= 200 else { return nil }
+            let found = (-breaks...breaks).filter { shift in
+                context.location + shift >= 0 &&
+                    string(.init(location: context.location + shift, length: context.length))?.utf16.elementsEqual(wanted.utf16) == true
+            }
+            guard found.count == 1, let shift = found.first else { return nil }
+            places.append(.init(location: range.location + shift, length: range.length))
+        }
+        return places
+    }
+    // swiftlint:enable discouraged_optional_collection
 }

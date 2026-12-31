@@ -187,6 +187,7 @@ final class AutomaticDictionaryCorrectionTracker {
         let insertedRange: NSRange
         let textMap: DictionaryCorrectionTextMap
         let selection: NSRange
+        let isRich: Bool
     }
 
     private struct PendingCorrection {
@@ -214,7 +215,7 @@ final class AutomaticDictionaryCorrectionTracker {
         var originalRange: NSRange?
         /// Places this correction was repeated in. Offsets are in the dictated text, or in `left.value` once its watch ended.
         var repeats: [DictionaryCorrectionPlace] = []
-        var left: (element: AXUIElement, pid: pid_t, value: String)?
+        var left: (element: AXUIElement, pid: pid_t, value: String, hasExactCaret: Bool)?
         var saved: DictionaryAudioLearningService.SavedCorrection?
         init(id: UUID = UUID(), text: String) { self.id = id; self.text = text }
     }
@@ -255,6 +256,8 @@ final class AutomaticDictionaryCorrectionTracker {
         var repeats = DictionaryCorrectionRepeats()
         /// False in a field that reports the caret before the place where the text really ended.
         let hasExactCaret: Bool
+        /// A formatted editor finds each place by its letters, so it needs no exact caret.
+        let isRich: Bool
         var earlier: [ObservationSession] = []
         mutating func projectOthers(_ edit: NSRange, length: Int) {
             self.earlier = self.earlier.compactMap { item in
@@ -865,7 +868,8 @@ final class AutomaticDictionaryCorrectionTracker {
             return nil
         }
 
-        return self.anchoredInsertion(insertedText, in: .init(value: value, selection: selectedRange), element: focus.element, pid: focus.pid)
+        return self.anchoredInsertion(insertedText, in: .init(value: value, selection: selectedRange, isRich: Self.isRichField(focus.element)),
+            element: focus.element, pid: focus.pid)
     }
 
     private nonisolated static func anchoredInsertion(_ insertedText: String, in snapshot: DictionaryCorrectionSnapshot,
@@ -881,7 +885,8 @@ final class AutomaticDictionaryCorrectionTracker {
             expectedValue: value,
             insertedRange: insertedRange,
             textMap: map,
-            selection: selectedRange
+            selection: selectedRange,
+            isRich: snapshot.isRich
         )
     }
 
@@ -967,7 +972,8 @@ final class AutomaticDictionaryCorrectionTracker {
             insertedRange: seed.insertedRange,
             pendingCorrection: nil,
             textMap: seed.textMap,
-            hasExactCaret: seed.selection.location >= NSMaxRange(seed.insertedRange)
+            hasExactCaret: seed.selection.location >= NSMaxRange(seed.insertedRange),
+            isRich: seed.isRich
         )
         self.session?.field = .init(keys: self.keysPressed ?? 0)
         if let before = self.fieldBeforeDictation, CFEqual(before.element, seed.element), before.text != seed.expectedValue {
@@ -975,7 +981,7 @@ final class AutomaticDictionaryCorrectionTracker {
         }
         self.fieldBeforeDictation = nil
         // Such a caret cannot be put back after a write.
-        if self.session?.hasExactCaret == false { self.session?.repeats.stop() }
+        if let session = self.session, !session.hasExactCaret, !session.isRich { self.session?.repeats.stop() }
 
         self.session?.earlier = earlier
         if let learningRecording {
@@ -1405,7 +1411,8 @@ final class AutomaticDictionaryCorrectionTracker {
             scope: session.insertedRange,
             selection: session.lastSelection,
             protectedRanges: protected,
-            map: session.textMap)
+            map: session.textMap,
+            hasExactCaret: session.hasExactCaret)
         self.session = session
         guard let next, let id = session.repeats.dispatchedID else { return }
         let pending = PendingRepeat(id: id,
@@ -1433,7 +1440,7 @@ final class AutomaticDictionaryCorrectionTracker {
         }
         let undo = DictionaryCorrectionReplacementPlan.undoing(places, in: session.lastValue)
         guard let plan = undo.plan else { return self.undoEnded(approval, isComplete: undo.isComplete, done: done) }
-        guard let selection = plan.mappedRange(session.lastSelection) else {
+        guard let selection = plan.mappedRange(session.lastSelection) ?? (session.hasExactCaret ? nil : session.lastSelection) else {
             return self.retryUndo(approval, attempts: attempts, done: done)
         }
         let pending = PendingRepeat(id: approval.id,
@@ -1485,14 +1492,15 @@ final class AutomaticDictionaryCorrectionTracker {
         guard let left = approval.left else { return self.undoEnded(approval, isComplete: nil, done: done) }
         let places = approval.repeats
         if let editor = self.editor {
-            let result = DictionaryCorrectionReplacementPlan.undoLeft(places, value: left.value, read: editor.snapshot, write: { editor.replace($0, selection: $2) ? .sent : .refused })
+            let result = DictionaryCorrectionReplacementPlan.undoLeft(places, value: left.value, hasExactCaret: left.hasExactCaret, read: editor.snapshot, write: { editor.replace($0, selection: $2) ? .sent : .refused })
             return self.undoEnded(approval, isComplete: result, done: done)
         }
-        let element = left.element, pid = left.pid, profile = self.profile, value = left.value
+        let element = left.element, pid = left.pid, profile = self.profile, value = left.value, hasExactCaret = left.hasExactCaret
         Self.accessibilityProbeQueue.async { [weak self] in
             let lease = DictionaryCorrectionLease()
             let result = DictionaryCorrectionReplacementPlan.undoLeft(places,
                 value: value,
+                hasExactCaret: hasExactCaret,
                 read: { Self.readSnapshot(element: element, pid: pid) },
                 write: { plan, before, after in
                     let pending = PendingRepeat(id: UUID(),
@@ -1580,20 +1588,21 @@ final class AutomaticDictionaryCorrectionTracker {
         let canSelect = AXUIElementIsAttributeSettable(target, kAXSelectedTextAttribute as CFString, &selected) == .success && selected.boolValue
         let canSet = AXUIElementIsAttributeSettable(target, kAXValueAttribute as CFString, &value) == .success && value.boolValue
         // Chromium accepts AXSelectedText and changes nothing. Its plain fields take a whole value. A rich
-        // editor, whose paragraphs are children, would lose its formatting that way and is left alone.
-        var node: CFTypeRef?, children: CFTypeRef?
-        let isChromium = AXUIElementCopyAttributeValue(target, "ChromeAXNodeId" as CFString, &node) == .success
-        let isPlain = !isChromium || (AXUIElementCopyAttributeValue(target, kAXChildrenAttribute as CFString, &children) == .success &&
-            (children as? [AnyObject])?.isEmpty == true)
+        // editor would lose its formatting that way: there each word is typed over.
+        let canWrite = {
+            lease.active && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork &&
+                PasteVerifier.secondsSinceLastUserInput() >= 0.35
+        }
+        let read = { self.readSnapshot(element: target, pid: pid) }
+        if self.isRichField(target) {
+            return pending.plan.typeOnce(before: pending.selectionBefore, field: .init(element: target, pid: pid, canWrite: canWrite, read: read))
+        }
         return pending.plan.writeOnce(scope: pending.scope,
             before: pending.selectionBefore,
             after: pending.selectionAfter,
-            access: (canSelect && !isChromium, canSet && isPlain),
-            canWrite: {
-                lease.active && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork &&
-                    PasteVerifier.secondsSinceLastUserInput() >= 0.35
-            },
-            read: { self.readSnapshot(element: target, pid: pid) },
+            access: (canSelect && !self.isChromium(target), canSet),
+            canWrite: canWrite,
+            read: read,
             select: { self.setSelectedRange($0, of: target) },
             send: { text, selected in
                 let attribute = selected ? kAXSelectedTextAttribute : kAXValueAttribute
@@ -1679,7 +1688,7 @@ final class AutomaticDictionaryCorrectionTracker {
         }
     }
 
-    private nonisolated static func setSelectedRange(_ range: NSRange, of element: AXUIElement) -> Bool {
+    nonisolated static func setSelectedRange(_ range: NSRange, of element: AXUIElement) -> Bool {
         var value = CFRange(location: range.location, length: range.length)
         guard let encoded = AXValueCreate(.cfRange, &value) else { return false }
         return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, encoded) == .success
@@ -1785,7 +1794,7 @@ final class AutomaticDictionaryCorrectionTracker {
         for approval in ([session] + session.earlier).flatMap(\.approvals) where !approval.repeats.isEmpty {
             guard let places = self.places(of: approval, in: session) else { continue }
             approval.repeats = places
-            approval.left = (session.element, session.pid, session.lastValue)
+            approval.left = (session.element, session.pid, session.lastValue, session.hasExactCaret)
         }
         if let undo = self.pendingUndo {
             self.pendingUndo = nil
