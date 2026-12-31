@@ -424,7 +424,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)
             #endif
             let tracks = await Self.stopWriters(activeCapture.writers)
-            _ = await activeCapture.windowVideo?.finish()
+            _ = await activeCapture.windowVideo?.finish(within: 10)
             if let probe = activeCapture.comparisonProbe { await probe.stop() }
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseEnd, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)

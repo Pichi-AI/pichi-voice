@@ -761,6 +761,8 @@ final class MeetingCallWindowVideoTests: XCTestCase {
         try await call.checkPage(at: 5.3)
         try await call.checkPage(at: 5.55)
         call.input.offer(nil, at: call.time(5.6))
+        // The encoder takes the green picture first. While it is busy, the next one is written with the following heartbeat.
+        try await Task.sleep(for: .milliseconds(200))
         try await call.checkPage(at: 5.8)
         XCTAssertFalse(call.source.needsPageChecks)
         try await call.tick(at: 7)

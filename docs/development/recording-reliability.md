@@ -135,8 +135,10 @@ a time before the resume are refused, also when the pause is shorter than one ch
 The automatic video continues after a pause because its consent covers the meeting. A
 source chosen by hand ends at a pause.
 
-Stop closes video input before joining audio. The last accepted image can be
-repeated once a second. The stream has a queue depth of three and the encoder
+Stop closes video input before joining audio. A meeting then waits at most ten
+seconds for its video file, so a stuck encoder or disk cannot hold the sound and the text.
+
+The last accepted image can be repeated once a second. The stream has a queue depth of three and the encoder
 receives only the newest queued image. Explicit screen sources use up to 10 fps
 at 720p or 15 fps at 1080p. The call-window prompt uses up to five fps.
 The automatic call window is always fitted into 1920 x 1080 at up to five fps and

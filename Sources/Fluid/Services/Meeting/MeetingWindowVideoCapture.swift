@@ -733,9 +733,12 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
         }
     }
 
+    /// A meeting gives a limit: its sound is already closed, and a stuck encoder or disk may not hold it.
+    /// The file then closes later by itself, and its readable part can be played until then.
     @discardableResult
-    func finish() async -> Status {
+    func finish(within seconds: Double? = nil) async -> Status {
         input.stop(.completed)
-        return await worker.value
+        guard let seconds else { return await worker.value }
+        return await MeetingSupervisedTimeout.run(seconds: seconds) { [worker] in await worker.value } ?? .interrupted
     }
 }
