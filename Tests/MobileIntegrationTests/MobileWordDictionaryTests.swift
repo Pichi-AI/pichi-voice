@@ -169,7 +169,7 @@ final class MobileWordDictionaryTests: XCTestCase {
         var heard = MeetingLiveTranscriptSnapshot(revision: 1, utterances: [.init(id: UUID(), speaker: .you, text: "модель ГИГМ", start: 0, end: 1)])
         heard.endsRecording = true
         let ended = heard
-        var isComplete = false
+        var written: MobileStoppedText.Written?
         let stopReading = AccessiblePage.startReading()
         defer { stopReading() }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -178,7 +178,7 @@ final class MobileWordDictionaryTests: XCTestCase {
         let session = self.liveSession()
         window.rootViewController = UIHostingController(rootView: AdaptiveAppTheme(accent: .purple) {
             MobileLiveTranscript(session: session, snapshot: ended, pending: .init(),
-                                 isComplete: .init(get: { isComplete }, set: { isComplete = $0 }), dictionary: { dictionary })
+                                 hasAllWords: { written = $0 }, dictionary: { dictionary })
                 // The window of a test counts as one in the background, where the list is not drawn.
                 .environment(\.scenePhase, .active)
         })
@@ -195,7 +195,8 @@ final class MobileWordDictionaryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(drawn.last, "GigaAM")
-        XCTAssertTrue(isComplete)
+        XCTAssertEqual(written?.heard, ended)
+        XCTAssertEqual(written?.text.utterances.map(\.text), ["модель GigaAM"], "Told with the words that the page shows")
         XCTAssertFalse(drawn.drop { $0.isEmpty }.contains(""), "The page lost its words: \(drawn)")
     }
 

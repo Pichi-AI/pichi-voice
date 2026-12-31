@@ -20,6 +20,7 @@ struct MobileTranscriptText: UIViewRepresentable {
     func makeUIView(context: Context) -> MobileTranscriptTextView { MobileTranscriptTextView(self.paragraph, words: self.words) }
 
     func updateUIView(_ view: MobileTranscriptTextView, context: Context) {
+        view.belongs(to: self.words)
         view.opens(self.edit)
         view.follows(self.playback, on: self.following, play: self.play)
         view.show(self.paragraph, in: .init(
@@ -61,7 +62,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     /// The word under a finger or a pointer, or the one being rewritten.
     private(set) var marked: NSRange? { didSet { self.showMark() } }
 
-    private let words: MobileTranscriptWords
+    private(set) var words: MobileTranscriptWords
     private var paragraph: Paragraph
     private var style: Style?
     private let mark = WordMark()
@@ -101,6 +102,13 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// The saved text takes the place of the one shown since Stop, and the same paragraph stays on the page.
+    func belongs(to words: MobileTranscriptWords) {
+        guard words !== self.words else { return }
+        self.finishEditing()
+        self.words = words
+    }
 
     /// What opens the whole text, named in the language the app has now.
     func opens(_ edit: @escaping () -> Void) {

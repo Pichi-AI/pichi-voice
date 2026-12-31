@@ -133,7 +133,10 @@ import Foundation
 
     /// Whether the text is still being transcribed or waits for that. The final one will take its place.
     var isUnfinished: Bool {
-        if case .processing(self.session.id, _) = self.coordinator.state { return true }
+        switch self.coordinator.state {
+        case .stopping(self.session.id), .processing(self.session.id, _): return true
+        default: break
+        }
         return self.coordinator.waitingProcessing.contains(self.session.id)
     }
 

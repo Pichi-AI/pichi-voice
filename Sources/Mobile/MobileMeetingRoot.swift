@@ -226,14 +226,14 @@ struct MobileMeetingRoot: View {
     /// no sections, Settings or other meetings, as in restricted mode, but with its live text.
     private var capturingSession: MeetingSession? {
         (Self.captureSessionID(coordinator.state) ?? stoppedText?.sessionID).flatMap { id in
-            coordinator.currentSession?.id == id ? coordinator.currentSession : nil
+            // With all its words a stopped recording is read on its own page.
+            guard stoppedText?.page?.id != id else { return nil }
+            return coordinator.currentSession?.id == id ? coordinator.currentSession : nil
         }
     }
 
-    /// The live text of a recording that was just stopped. Its page stays until the finished one can show
+    /// The live text of a recording that was just stopped. It stays until the finished page can show
     /// the same words, so the text never disappears between them.
-    /// The page shows the last words a moment after they are recognized, as the dictionary writes them.
-    @State private var showsAllWords = false
     private var stoppedText: MobileStoppedText? {
         get { privatePresentation.stoppedText }
         nonmutating set { privatePresentation.stoppedText = newValue }
@@ -379,7 +379,10 @@ struct MobileMeetingRoot: View {
             guard case let .stopping(id) = coordinator.state else { return }
             stoppedText = MobileStoppedText.following(stoppedText, live: coordinator.liveTranscript, of: id)
         }
-        .task(id: stoppedText.map { MobileStoppedText.Wait($0.sessionID, in: coordinator.state) }) { await leaveStoppedPage() }
+        .task(id: stoppedText?.reading) { await showStoppedText() }
+        .task(id: stoppedText.map {
+            MobileStoppedText.Stay(wait: .init($0.sessionID, in: coordinator.state), isOpen: $0.page != nil)
+        }) { await leaveStoppedPage() }
         .onChange(of: coordinator.state) { previous, state in
             if case let .stopping(id) = state, previous != state {
                 stoppedText = MobileStoppedText.following(nil, live: coordinator.liveTranscript, of: id)
@@ -394,9 +397,10 @@ struct MobileMeetingRoot: View {
                MobileMeetingOperations.claimStopAnnouncement(for: id, in: scenePhase) {
                 AccessibilityNotification.Announcement(AppLocalization.text("Finishing recording…")).post()
             }
-            // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.
+            // When capture ends, its meeting opens in Meetings: progress, transcript or recovery. A page that is open
+            // since Stop is not opened again, unless the recording failed and needs an answer.
             if let id = Self.captureSessionID(previous), Self.captureSessionID(state) == nil, state != .idle,
-               privateProfile.isPrivateDataVisible {
+               privateProfile.isPrivateDataVisible, stoppedText?.page?.id != id {
                 destination = .meetings
                 historyPath = [id]
             }
@@ -578,7 +582,10 @@ struct MobileMeetingRoot: View {
             recordingStatus(session, finishing: finishing)
             if canPresent(session) {
                 recordingSubject(session)
-                MobileLiveTranscript(session: session, snapshot: live, pending: coordinator.pendingSpeech, isComplete: $showsAllWords)
+                MobileLiveTranscript(session: session, snapshot: live, pending: coordinator.pendingSpeech, hasAllWords: { written in
+                    guard stoppedText?.sessionID == session.id, stoppedText?.written == nil else { return }
+                    stoppedText?.written = written
+                })
                     .id(session.id)
                     .environment(\.liveTranscriptPlace) { privatePresentation.readingPlace = .init(sessionID: session.id, start: $0) }
                     // This is the recording screen's only vertical scroll owner. Its viewport
@@ -607,10 +614,7 @@ struct MobileMeetingRoot: View {
                 if finishing {
                     HStack(spacing: theme.metrics.spacing.sm) {
                         finishingIndicator
-                        Text(MobileMeetingPage.finishingText(hasAllWords: live.endsRecording && showsAllWords
-                                                                && session.transcriptIsComplete != false,
-                                                             hasText: showsLiveText,
-                                                             namesSpeakers: session.speakerLabelsEnabled != false))
+                        Text(AppLocalization.text("Finishing recording…"))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(theme.typography.bodyStrong)
@@ -672,14 +676,37 @@ struct MobileMeetingRoot: View {
         coordinator.liveTranscript.hasText ? coordinator.liveTranscript : stoppedText?.live ?? coordinator.liveTranscript
     }
 
-    /// Opens the finished page once its words are there. Longer work shows its own progress page instead.
+    /// Opens the recording's own page as soon as all its words are recognized. Who said the last of them is still being
+    /// worked out and follows on that page.
+    private func showStoppedText() async {
+        guard let stopped = stoppedText, let first = stopped.written,
+              [.capture, .processing].contains(MobileStoppedText.Wait(stopped.sessionID, in: coordinator.state)),
+              let text = first.heard == stopped.live ? first.text : await first.words.written(stopped.live),
+              !Task.isCancelled, let session = coordinator.currentSession, session.id == stopped.sessionID,
+              session.transcriptIsComplete != false, canPresent(session) else { return }
+        let page = MobileStoppedText.page(of: session, heard: stopped.live, written: text, lasted: coordinator.elapsedTime)
+        guard page.hasTranscriptText else { return }
+        if stopped.page == nil {
+            await prepareWords(of: page)
+            // The finished text may have come meanwhile, and it is never replaced by this one.
+            guard !Task.isCancelled, stoppedText?.sessionID == page.id,
+                  [.capture, .processing].contains(MobileStoppedText.Wait(page.id, in: coordinator.state)) else { return }
+            destination = .meetings
+            historyPath = [page.id]
+        }
+        stoppedText?.page = page
+    }
+
+    /// Lets the finished text take over once its words are there. Longer work shows its own progress page instead.
     private func leaveStoppedPage() async {
         guard let stopped = stoppedText else { return }
+        // Another recording may be read meanwhile, and its words stay.
+        let isRead = stopped.page == nil || historyPath.last == stopped.sessionID
         switch MobileStoppedText.Wait(stopped.sessionID, in: coordinator.state) {
         case .capture: return
-        case .processing: try? await Task.sleep(for: MobileStoppedText.longestWait)
+        case .processing: try? await Task.sleep(for: stopped.longestWait)
         case .words:
-            if let session = coordinator.currentSession, session.id == stopped.sessionID, canPresent(session) {
+            if isRead, let session = coordinator.currentSession, session.id == stopped.sessionID, canPresent(session) {
                 await prepareWords(of: session)
             }
         case .over: break
@@ -698,8 +725,16 @@ struct MobileMeetingRoot: View {
             }
             let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
                                               dictionary: .shared, accept: acceptCommittedSession)
+            // The finished text takes the place of the one shown since Stop in the same picture.
+            let replacesStopped = stoppedText?.page?.id == session.id && !session.processingAttempts.isEmpty
+            if replacesStopped {
+                await words.prepare()
+                guard privatePresentation.publications.canPublish(admission) else { return }
+                // Whoever reads the last words goes on seeing them, also when they get a paragraph of their own.
+                if following.isAtEnd { privatePresentation.readingPlace = .init(sessionID: session.id, start: nil) }
+            }
             transcriptWords = words
-            await words.prepare()
+            if replacesStopped { stoppedText = nil } else { await words.prepare() }
         }
         await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
     }
@@ -1049,11 +1084,12 @@ struct MobileMeetingRoot: View {
 
     /// A meeting's own page: its progress while processing, then its transcript or recovery.
     @ViewBuilder private func meetingPage(_ id: MeetingSessionID) -> some View {
+        let stopped = stoppedText?.page.flatMap { $0.id == id ? historySnapshot.titled($0.titled(as: coordinator.currentSession)) : nil }
         // The coordinator's own meeting is newer than the list, which may not have read it yet.
-        if let session = coordinator.currentSession.flatMap({ $0.id == id ? historySnapshot.titled($0) : nil })
+        if let session = stopped ?? coordinator.currentSession.flatMap({ $0.id == id ? historySnapshot.titled($0) : nil })
             ?? sessions.first(where: { $0.id == id }) {
             Group {
-                if case .processing(id, let stage) = coordinator.state { processing(session, stage: stage) }
+                if stopped == nil, case .processing(id, let stage) = coordinator.state { processing(session, stage: stage) }
                 else if canPresent(session) {
                     if session.needsTranscript {
                         if historySnapshot.unreadableID == id {
@@ -1101,6 +1137,10 @@ struct MobileMeetingRoot: View {
          MeetingTranscriptExporter.timestampText(session.duration)].joined(separator: " · ")
     }
 
+    /// The recording was just stopped and is not saved yet. Its page looks as it will, and what needs the saved
+    /// recording waits.
+    private func isStopped(_ session: MeetingSession) -> Bool { stoppedText?.page?.id == session.id }
+
     private func transcript(_ session: MeetingSession) -> some View {
         let export = MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest)
         let speakerIndices = MeetingSpeakerPalette.tintIndices(for: session.speakers)
@@ -1123,7 +1163,7 @@ struct MobileMeetingRoot: View {
                                 .accessibilityIdentifier("transcript.endReason")
                         }
                     }
-                    if let cloudPublication {
+                    if let cloudPublication, !isStopped(session) {
                         MobileCloudRecordingStatus(service: cloudPublication, interaction: cloudInteraction,
                             recordingID: session.id, showsActions: true)
                     }
@@ -1157,7 +1197,7 @@ struct MobileMeetingRoot: View {
                         }
                     }
                     // Told until the first correction shows the gesture is known.
-                    if !wordHintSeen, let words, session.hasTranscriptText, !words.isUnfinished {
+                    if !wordHintSeen, let words, session.hasTranscriptText, !words.isUnfinished || isStopped(session) {
                         Text(AppLocalization.text(session.readableSpeakers.isEmpty ? "transcript.word.hint.words" : "transcript.word.hint"))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
@@ -1184,7 +1224,7 @@ struct MobileMeetingRoot: View {
                     following.bring = { reader.scrollTo($0, anchor: .center) }
                     openWhereRead(words, reader)
                 }
-                .onChange(of: words?.session.id) { _, _ in openWhereRead(words, reader) }
+                .onChange(of: words.map(ObjectIdentifier.init)) { _, _ in openWhereRead(words, reader) }
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
@@ -1295,11 +1335,11 @@ struct MobileMeetingRoot: View {
             let copied = copiedSessionID == session.id
             Button { copyTranscript(session) } label: {
                 Label(AppLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
-            }.buttonStyle(.automatic).disabled(!session.hasTranscriptText).accessibilityIdentifier("transcript.copy")
+            }.buttonStyle(.automatic).disabled(!session.hasTranscriptText || isStopped(session)).accessibilityIdentifier("transcript.copy")
                 .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
             Button { privatePresentation.exportRequest = .init(id: session.id) } label: {
                 Label(AppLocalization.text("Export"), systemImage: "square.and.arrow.up")
-            }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything)
+            }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything || isStopped(session))
                 .accessibilityIdentifier("transcript.share")
             Menu {
                 if RecordingSharePresentation.ready(session) {
@@ -1458,7 +1498,8 @@ struct MobileMeetingRoot: View {
             HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.md) {
                 let time = Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
                     .font(theme.typography.caption).monospacedDigit()
-                if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
+                if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil
+                    || isStopped(session) && session.audioStorageMode == .retainedFiles {
                     // The time itself plays from this place.
                     Button {
                         if isAudioExpanded { playback.stop() }
