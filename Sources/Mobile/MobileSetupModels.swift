@@ -204,16 +204,22 @@ final class MobilePrivacyActivation: ObservableObject {
         if settings.meetingPIIRedactionRequested { state = .enabling }
     }
 
-    func restore() {
+    func restore(deferringPreparation: Bool = false) {
         if let scoped = settings.defaults as? PrivateProfileDefaults,
            !PrivateProfileStorage.isReadable(scoped.selectedProfile) { return }
         let requested = settings.meetingPIIRedactionRequested
         let profile = (settings.defaults as? PrivateProfileDefaults)?.selectedProfile
         // Activation belongs to the selected profile, even if the model is cached.
         // A previous profile's active phase is not proof of this profile's choice.
-        if isTransitioningPrivateProfile || preparationProfile != profile { state = .off }
+        if isTransitioningPrivateProfile || preparationProfile != profile {
+            state = .off
+        } else if requested, case .failed = state {
+            // A recording may already have tried before the screen appeared. Leave retry
+            // to the next explicit request instead of starting a second automatic load.
+            return
+        }
         isTransitioningPrivateProfile = false
-        setEnabled(requested)
+        apply(requested, deferringPreparation: deferringPreparation)
     }
 
     func prepareForPrivateProfileTransition() async {
@@ -232,6 +238,10 @@ final class MobilePrivacyActivation: ObservableObject {
     }
 
     func setEnabled(_ enabled: Bool) {
+        apply(enabled, deferringPreparation: false)
+    }
+
+    private func apply(_ enabled: Bool, deferringPreparation: Bool) {
         guard !isTransitioningPrivateProfile else { return }
         let profile = (settings.defaults as? PrivateProfileDefaults)?.selectedProfile
         if enabled, preparationProfile == profile, isRequested,
@@ -247,6 +257,9 @@ final class MobilePrivacyActivation: ObservableObject {
         preparationProfile = profile
         downloadProgress = nil
         state = enabled ? .enabling : .off
+        // The profile transition has joined the old operation. Leave the slot free so
+        // an early recording can start preparation and the first screen can join it.
+        if deferringPreparation, previous == nil { return }
         let prepare = self.prepare
         operation = Task { @MainActor in
             await previous?.value

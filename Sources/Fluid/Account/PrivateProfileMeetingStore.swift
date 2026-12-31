@@ -324,6 +324,13 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         }
     }
 
+    func retryRetainedResult(_ retry: MeetingRetainedResultRetry) async throws {
+        let profile = try readableProfile()
+        guard retry.owner.matches(profile), admissions[retry.id] == nil else { return }
+        try await store(for: profile).retryRetainedResult(retry)
+        try checkReadable(profile)
+    }
+
     func loadRecoverable() async throws -> [MeetingSession] {
         // Startup recovery rewrites state. Shared guest recordings stay available for explicit
         // user actions, without applying another profile's processing settings automatically.

@@ -380,6 +380,8 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private let persistence: MeetingSessionPersistenceQueue
     private var restoreTask: Task<Void, Never>?
+    private var retainedResultRetries: [MeetingRetainedResultRetry] = []
+    private var retiringRecovery = false
     private var isDeleting = false {
         willSet { if newValue != self.isDeleting { self.objectWillChange.send() } }
     }
@@ -1866,8 +1868,9 @@ final class MeetingSessionCoordinator: ObservableObject {
                 throw MeetingCoordinatorError.noRecoverableAudio
             }
             try await self.resetRetainedCheckpointIfRequested(session: session, requestedLanguage: requestedLanguage, restarting: restarting)
-            let retainedLanguage = Self.retainedCompletedLanguage(for: session) ?? session.languageCode
-            let hadVisibleTranscript = Self.retainedCompletedLanguage(for: session) != nil
+            let priorLanguage = session.retainedCompletedLanguage
+            let retainedLanguage = priorLanguage ?? session.languageCode
+            let hadVisibleTranscript = priorLanguage != nil
             var prepared = session
             prepared.languageCode = retainedLanguage
             self.applyPipelineTitleEdit(to: &prepared)
@@ -1922,8 +1925,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.state = .idle
         }
 
-        let retainedLanguage = Self.retainedCompletedLanguage(for: session) ?? session.languageCode
-        let hadVisibleTranscript = Self.retainedCompletedLanguage(for: session) != nil
+        let priorLanguage = session.retainedCompletedLanguage
+        let retainedLanguage = priorLanguage ?? session.languageCode
+        let hadVisibleTranscript = priorLanguage != nil
         var prepared = session
         prepared.languageCode = retainedLanguage
         self.applyPipelineTitleEdit(to: &prepared)
@@ -3293,9 +3297,18 @@ final class MeetingSessionCoordinator: ObservableObject {
             await restoreTask.value
             return
         }
+        guard !self.retiringRecovery, self.terminationTask == nil, self.activeSession == nil else { return }
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.restoreRecoverableSessionIfNeeded()
+            // Keep this task joinable through the final write, even if an earlier save failed.
+            defer {
+                if !self.retainedResultRetries.isEmpty { self.restoreTask = nil }
+            }
+            if self.retainedResultRetries.isEmpty {
+                await self.restoreRecoverableSessionIfNeeded()
+            } else {
+                await self.retryRetainedResults()
+            }
         }
         self.restoreTask = task
         await task.value
@@ -3304,7 +3317,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Clears only in-memory private projections. Stored recovery offers remain unchanged in
     /// their original profile; changing accounts must not dismiss or delete an unfinished meeting.
     func prepareForPrivateProfileTransition() async throws {
-        guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
+        guard self.isQuiescent, !self.retiringRecovery else { throw MeetingCoordinatorError.activityInProgress }
+        self.retiringRecovery = true
+        defer { self.retiringRecovery = false }
         // Waiting meetings belong to the profile being left; they keep their Retry in its history.
         self.waitingProcessing = MeetingWaitingProcessing()
         self.resumedProcessing = nil
@@ -3324,14 +3339,26 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.flushQueuedPersistence()
         guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
         self.refusedPipelineTitleID = nil
+        self.retainedResultRetries.removeAll()
         self.restoreTask = nil; self.activeSession = nil; self.latestCompletedSession = nil
         self.trackHealth = [:]; self.liveTranscript = .empty; self.pendingSpeech = .empty
         self.correctionUndoStacks.removeAll(); self.lastLiveSpeechAt = nil; self.captureStopHandoff = nil
         self.state = .idle
     }
 
+    /// A full scan would re-offer unseen failures and let the next recording dismiss their audio.
+    private func retryRetainedResults() async {
+        let pending = self.retainedResultRetries
+        self.retainedResultRetries.removeAll()
+        for retry in pending {
+            do { try await self.store.retryRetainedResult(retry) } catch {
+                self.retainedResultRetries.append(retry)
+                DebugLogger.shared.log("Meeting recovery save retry failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+            }
+        }
+    }
+
     private func restoreRecoverableSessionIfNeeded() async {
-        guard self.activeSession == nil else { return }
         let recoverable: [MeetingSession]
         do {
             recoverable = try await self.store.loadRecoverable()
@@ -3344,9 +3371,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var viable: [MeetingSession] = []
         for session in recoverable {
-            if let restored = Self.restoringCompletedResult(session) {
+            if let restored = session.restoringCompletedResult() {
                 do { try await self.store.save(restored) } catch {
-                    self.restoreTask = nil
+                    self.retainedResultRetries.append(MeetingRetainedResultRetry(session))
                     DebugLogger.shared.log("Failed to persist retained meeting result for \(session.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
                 }
                 if self.latestCompletedSession.map({ $0.startedAt < restored.startedAt }) ?? true {
@@ -3519,7 +3546,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.mergeLatestMemoryCheckpoint(into: &session)
         await self.tearDownLiveTranscription()
 
-        let retainedResult = Self.restoringCompletedResult(session)
+        let retainedResult = session.restoringCompletedResult()
         session = retainedResult ?? session
         if retainedResult == nil { session.state = .interrupted }
         if !session.events.contains(where: { $0.kind == .appTermination }) {
@@ -5217,33 +5244,6 @@ final class MeetingSessionCoordinator: ObservableObject {
             message: message ?? error.localizedDescription,
             recoverable: recoverable
         )
-    }
-}
-
-private extension MeetingSessionCoordinator {
-    nonisolated static func retainedCompletedLanguage(for session: MeetingSession) -> String? {
-        guard !session.transcriptSegments.isEmpty else { return nil }
-        if session.state == .completed { return session.languageCode }
-        if let completed = session.processingAttempts.last(where: {
-            $0.stage == .completed && $0.completedAt != nil && $0.errorCode == nil && $0.languageCode != nil
-        })?.languageCode { return completed }
-        return session.processingAttempts.reversed().compactMap(\.retainedTranscriptLanguageCode).first
-    }
-
-    nonisolated static func restoringCompletedResult(_ input: MeetingSession) -> MeetingSession? {
-        guard [.processing, .interrupted].contains(input.state),
-              let language = retainedCompletedLanguage(for: input)
-        else { return nil }
-        var session = input
-        session.languageCode = language
-        session.state = .completed
-        let now = Date()
-        for index in session.processingAttempts.indices where session.processingAttempts[index].completedAt == nil {
-            session.processingAttempts[index].completedAt = now
-            session.processingAttempts[index].errorCode = session.processingAttempts[index].errorCode ?? "interrupted"
-        }
-        session.updatedAt = now
-        return session
     }
 }
 

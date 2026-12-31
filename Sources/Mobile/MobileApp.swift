@@ -32,6 +32,7 @@ final class AppServices: ObservableObject {
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
+    private var initialRecoveryTask: Task<Void, Never>?
     private var isTerminating = false
     private var accountValidationTask: Task<Void, Never>?
     private static var didCleanExportStaging = false
@@ -257,7 +258,9 @@ final class AppServices: ObservableObject {
                 guard let self else { throw AccountError.isolationRequired }
                 _ = try await resolveRecordingCipher(profile, false)
                 try await PrivateProfileSources.activate(profile, asr: self.asr)
-                self.privacyActivation.restore()
+                // Apply the profile's choice now. On launch, restoreInitialLocalStateIfReady
+                // starts automatic preparation once the UI and recovery are ready.
+                self.privacyActivation.restore(deferringPreparation: !self.hasRestoredInitialState)
             }, conceal: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
                 await self.privacyActivation.prepareForPrivateProfileTransition()
@@ -330,7 +333,7 @@ final class AppServices: ObservableObject {
     }
 
     private func restoreInitialLocalStateIfReady() async {
-        guard !isTerminating, !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
+        guard isUIReady, !isTerminating, !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
         let profile = PrivateProfileStorage.current
         await meetingSessionCoordinator.ensureRestored()
         // The launch and a protected-data notification can both join the same
@@ -403,8 +406,16 @@ final class AppServices: ObservableObject {
                     DebugLogger.shared.warning("Local recording encryption key unavailable", source: "MobileAppServices")
                     return
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !isTerminating else { return }
                 hasRestoredAccount = true
+                // Let the store scan while the first screen is built. A profile that changed
+                // during unlock gets its own check and recovery after commit.
+                initialRecoveryTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled, !self.isTerminating, !self.hasRestoredInitialState,
+                          self.privateProfiles.isPrivateDataVisible, !self.privateProfiles.isTransitioning,
+                          PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(current) else { return }
+                    await self.meetingSessionCoordinator.ensureRestored()
+                }
                 accountValidationTask = Task { @MainActor in
                     if accountSession.isAwaitingLegacyServerValidation { await accountSession.restoreAfterConnectivity() }
                     guard !Task.isCancelled else { return }
@@ -470,12 +481,15 @@ final class AppServices: ObservableObject {
     }
 
     private func cancelLaunchChores() async {
+        initialRecoveryTask?.cancel()
         launchChores?.cancel()
         await launchChores?.value
         launchChores = nil
         requiredPreparationTask?.cancel()
         await requiredPreparationTask?.value
         requiredPreparationTask = nil
+        await initialRecoveryTask?.value
+        initialRecoveryTask = nil
     }
 
     func shutdownForTermination() async {

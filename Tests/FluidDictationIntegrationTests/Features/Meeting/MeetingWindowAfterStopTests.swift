@@ -892,6 +892,65 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(processing.processedIDs, [first.id, second.id])
     }
 
+    func testRetryingARetainedResultDoesNotDismissAnUnseenMeetingWhenAnotherStarts() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        self.settings.meetingAudioRetentionPolicy = .never
+        let disk = MeetingSessionStore(rootDirectory: dir)
+        let store = GatedSaveStore(inner: disk)
+        var retained = try await self.storeRetryable(in: disk, title: "Retained")
+        retained.recoveryResolvedAt = nil
+        retained.state = .processing
+        retained.transcriptSegments = self.transcript(of: retained)
+        retained.processingAttempts = [MeetingProcessingAttempt(
+            id: UUID(), startedAt: retained.startedAt, completedAt: retained.endedAt, stage: .completed,
+            pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
+            languageCode: "en", diarizationModel: nil, lastCompletedTrackID: nil, errorCode: nil
+        )]
+        try await disk.save(retained)
+        var unseen = self.makeSession(state: .interrupted, endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        unseen.title = "Unseen"
+        try await disk.create(unseen)
+        try await self.writeFinalizedChunkFiles(of: unseen, in: disk)
+        let directory = try await disk.sessionDirectory(for: unseen.id)
+        let chunk = try XCTUnwrap(unseen.audioTracks.first?.chunks.first).fileURL(relativeTo: directory)
+        let before = try Data(contentsOf: chunk)
+        let next = try await self.storeRetryable(in: disk, title: "Next")
+        let processing = GatedProcessingController()
+        processing.segments = self.transcript(of:)
+        processing.openGate()
+        let coordinator = self.makeCoordinator(store: store, processing: processing)
+        await store.refuse(title: retained.title, times: 1)
+        await coordinator.ensureRestored()
+        XCTAssertEqual(coordinator.activeSession?.id, unseen.id)
+        let pending = try await disk.loadTranscript(id: retained.id)
+        XCTAssertEqual(pending?.state, .processing)
+        await coordinator.ensureRestored()
+        XCTAssertEqual(coordinator.activeSession?.id, unseen.id)
+        coordinator.setAsideUnseenFailure(unseen.id)
+        XCTAssertNil(coordinator.activeSession)
+
+        _ = try await coordinator.retryProcessing(sessionID: next.id)
+        XCTAssertEqual(processing.processedIDs, [next.id])
+        self.settings.meetingAudioRetentionPolicy = .afterTranscription
+        await coordinator.shutdownForTermination()
+
+        // A fresh maintenance pass cannot be coalesced with the pipeline's own sweep.
+        let reopened = MeetingSessionStore(rootDirectory: dir)
+        let maintenance = self.makeCoordinator(store: reopened, processing: GatedProcessingController())
+        await maintenance.sweepExpiredAudio()
+        await maintenance.shutdownForTermination()
+        let saved = try await reopened.loadTranscript(id: retained.id)
+        XCTAssertEqual(saved?.state, .completed)
+        let stillWaiting = try await reopened.load(id: unseen.id)
+        XCTAssertEqual(stillWaiting?.state, .interrupted)
+        XCTAssertNil(stillWaiting?.recoveryResolvedAt)
+        XCTAssertNil(stillWaiting?.retention.audioDeletedAt)
+        XCTAssertEqual(stillWaiting?.hasRetryableAudio, true)
+        XCTAssertEqual(try Data(contentsOf: chunk), before)
+    }
+
     /// iPhone and iPad have no page that shows a continued transcription's failure, so it leaves the slot at
     /// once: the queue goes on, and the next recording neither dismisses the meeting nor costs its audio.
     func testContinuedFailureNobodySawKeepsItsAudioAndTheQueue() async throws {

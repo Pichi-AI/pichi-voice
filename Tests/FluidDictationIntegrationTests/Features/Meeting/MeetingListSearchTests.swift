@@ -42,9 +42,39 @@ final class MeetingListSearchTests: XCTestCase {
         let ids = MeetingListSearch.transcriptMatches("  БЮДЖЕТ ", in: all)
         XCTAssertEqual(ids, [said.id])
         let found = MeetingListSearch.Found(query: "БЮДЖЕТ", sessionIDs: ids, revisions: all.map(MeetingListSearch.Revision.init))
-        XCTAssertEqual(all.filter { MeetingListSearch.includes($0, query: "бюджет", found: found) }.map(\.id), [said.id, titled.id])
-        XCTAssertEqual(all.filter { MeetingListSearch.includes($0, query: " ", found: .init()) }.count, 3)
+        XCTAssertEqual(MeetingListSearch.matching(all, query: "бюджет", found: found).map(\.id), [said.id, titled.id])
+        XCTAssertEqual(MeetingListSearch.matching(all, query: " ", found: .init()).count, 3)
         XCTAssertTrue(MeetingListSearch.transcriptMatches("", in: all).isEmpty)
+    }
+
+    func testAListPassKeepsOrderRevisionsAndTheLockedRowBoundary() {
+        let said = self.session(said: ["Проект Ёж"])
+        let titled = self.session(title: "Проект", said: [])
+        var locked = self.session(title: "Проект", said: ["Проект"])
+        locked.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        locked.requiresEncryptedPersistence = true
+        let all = [said, locked, titled]
+        let prior = MeetingListSearch.Found(query: "Про", sessionIDs: [said.id, locked.id], revisions: all.map(MeetingListSearch.Revision.init))
+        XCTAssertEqual(MeetingListSearch.matching(all, query: "", found: prior), [said, titled])
+        var asked: [UUID] = []
+        let visible = MeetingListSearch.matching(all, query: "", found: prior) { row in
+            asked.append(row.id)
+            return true
+        }
+        XCTAssertEqual(visible, all)
+        XCTAssertEqual(asked, [locked.id])
+        for text in [" ", "  проект   "] {
+            let rows = MeetingListSearch.matching(all, query: text, found: prior) { _ in
+                XCTFail("A search must not request the contents of a locked meeting")
+                return true
+            }
+            XCTAssertEqual(rows, [said, titled])
+        }
+        var renamed = said
+        renamed.updatedAt.addTimeInterval(1)
+        XCTAssertEqual(MeetingListSearch.matching([renamed, titled], query: "проект", found: prior), [titled])
+        XCTAssertTrue(MeetingListSearch.matching(all, query: "совсем другое", found: prior).isEmpty)
+        XCTAssertEqual(MeetingListSearch.matching([titled, said], query: "  ", found: prior), [titled, said])
     }
 
     func testFindsTheMeetingByItsNotes() {
@@ -57,9 +87,9 @@ final class MeetingListSearchTests: XCTestCase {
     func testMatchesForReplacedWordsAreNotShownWhileTheNewOnesAreSearched() {
         let said = self.session(said: ["Обсудили бюджет на квартал."])
         let found = MeetingListSearch.Found(query: "бюджет", sessionIDs: [said.id], revisions: [.init(said)])
-        XCTAssertTrue(MeetingListSearch.includes(said, query: "бюджет на", found: found), "Still typing")
-        XCTAssertTrue(MeetingListSearch.includes(said, query: "бюдж", found: found), "Erasing")
-        XCTAssertFalse(MeetingListSearch.includes(said, query: "отпуск", found: found))
+        XCTAssertEqual(MeetingListSearch.matching([said], query: "бюджет на", found: found), [said], "Still typing")
+        XCTAssertEqual(MeetingListSearch.matching([said], query: "бюдж", found: found), [said], "Erasing")
+        XCTAssertTrue(MeetingListSearch.matching([said], query: "отпуск", found: found).isEmpty)
     }
 
     func testAnOlderMatchCannotMoveToAnotherOwnerOrEditedRecording() {
@@ -73,7 +103,7 @@ final class MeetingListSearchTests: XCTestCase {
         other.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
         for session in [edited, other] {
             XCTAssertTrue(found.isSearching("план", in: [session]))
-            XCTAssertFalse(MeetingListSearch.includes(session, query: "план", found: found))
+            XCTAssertTrue(MeetingListSearch.matching([session], query: "план", found: found).isEmpty)
         }
     }
 
