@@ -626,11 +626,6 @@ private extension SettingsStore {
             self.defaults.set(newValue.sorted(), forKey: Self.enabledWordListsKey)
         }
     }
-
-    func requireDictionaryAdmission() throws {
-        guard let scoped = self.defaults as? PrivateProfileDefaults else { return }
-        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(scoped.selectedProfile) else { throw CancellationError() }
-    }
 }
 
 /// A dictionary on disk. It is read once, and whoever holds it keeps its words when the file is replaced or removed.
