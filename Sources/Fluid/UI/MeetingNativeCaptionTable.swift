@@ -401,7 +401,6 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
                   items.indices.contains(row) else { return tell(nil) }
             switch items[row] {
             case .paragraph(let paragraph): tell(paragraph.rows.first?.start)
-            case .bubble(let bubble): tell(bubble.start)
             case .pending: tell(nil)
             }
         }
