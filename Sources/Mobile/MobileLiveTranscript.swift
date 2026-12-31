@@ -3,14 +3,14 @@ import SwiftUI
 /// The words of a running recording as the dictionary writes them. Only what is shown changes: the text heard so far, and
 /// everything that reads it, stays as recognized until the recording ends.
 actor MobileLiveWords {
-    private let correction: Task<MobileWordDictionary.LiveCorrection, Never>?
-    /// Finished turns do not change, so each is looked at once.
-    private var written: [UUID: (heard: String, text: String)] = [:]
+    private let correction: Task<MobileWordDictionary.LiveRowCorrection, Never>?
+    /// The words of an earlier paragraph do not change, so each paragraph is looked at once.
+    private var written: [UUID: (heard: [String], rows: [String])] = [:]
 
     /// Without a dictionary, and for a recording that is cleaned up, the text stays. A dictionary could write a name back that
     /// was hidden only by a misspelling.
     @MainActor init(for session: MeetingSession, dictionary: MobileWordDictionary) {
-        self.correction = session.piiRedactionEnabled == true ? nil : dictionary.liveCorrection(languageCode: session.languageCode)
+        self.correction = session.piiRedactionEnabled == true ? nil : dictionary.liveRowCorrection(languageCode: session.languageCode)
     }
 
     /// Nothing when newer text came while this one waited for its turn. One that was begun is finished, so a slow device
@@ -19,23 +19,38 @@ actor MobileLiveWords {
         let correct = await self.correction?.value
         guard !Task.isCancelled else { return nil }
         guard let correct else { return heard }
-        var snapshot = heard, known: [UUID: (heard: String, text: String)] = [:]
-        let texts = heard.utterances.map(\.text)
-        for (index, turn) in heard.utterances.enumerated() {
-            let text = self.written[turn.id].flatMap { $0.heard == turn.text ? $0.text : nil }
-                ?? correct(turn.text, Array(texts[..<index].suffix(40)), false)
-            known[turn.id] = (turn.text, text)
-            snapshot.utterances[index].text = text
+        // A turn is often a single word, and a name of two words is known only by both. So a whole paragraph is read at once.
+        var known: [UUID: (heard: [String], rows: [String])] = [:], texts: [UUID: String] = [:], lately: [String] = []
+        for paragraph in Self.paragraphs(of: heard) {
+            let rows = paragraph.rows.map(\.text), hasDraft = paragraph.rows.contains(where: \.isPartial)
+            let earlier = self.written[paragraph.id].flatMap { !hasDraft && $0.heard == rows ? $0.rows : nil }
+            let result = earlier ?? correct(rows, paragraph.text(), lately, hasDraft)
+            if !hasDraft { known[paragraph.id] = (rows, result) }
+            for (row, text) in zip(paragraph.rows, result) { texts[row.id] = text }
+            lately = Array((lately + rows).suffix(40))
         }
         self.written = known
+        var snapshot = heard
+        for index in snapshot.utterances.indices { snapshot.utterances[index].text = texts[heard.utterances[index].id] ?? heard.utterances[index].text }
+        // The word before has taken in the whole row.
+        snapshot.utterances.removeAll { texts[$0.id]?.isEmpty == true }
         for (speaker, partial) in heard.partials {
-            let text = correct(partial.text, texts.suffix(40), true)
-            guard text != partial.text else { continue }
+            guard let text = texts[partial.id], text != partial.text else { continue }
             snapshot.partials[speaker]?.text = text
             // It counted the letters that were heard.
             snapshot.partials[speaker]?.stableUTF16Count = nil
+            if text.isEmpty { snapshot.partials[speaker] = nil }
         }
         return snapshot
+    }
+
+    /// The paragraphs of the page. A draft goes on with the words before it, though nobody knows yet who says it.
+    private static func paragraphs(of heard: MeetingLiveTranscriptSnapshot) -> [MeetingLiveCaptionParagraphs.Paragraph] {
+        var rows = MeetingLiveBubbleComposer.rows(for: heard)
+        for index in rows.indices where rows[index].isPartial {
+            rows[index].participant = rows[..<index].last { !$0.isPartial && $0.speaker == rows[index].speaker }?.participant
+        }
+        return MeetingLiveCaptionParagraphs.compose(rows)
     }
 }
 

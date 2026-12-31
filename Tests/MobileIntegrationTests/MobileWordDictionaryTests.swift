@@ -108,6 +108,35 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(hidden, heard)
     }
 
+    /// Recognition with word times finishes one word after another, each as a turn of its own.
+    func testLiveTextOfSingleWordsIsReadAsOnePhrase() async throws {
+        let dictionary = self.dictionary()
+        for list in dictionary.lists { try dictionary.setEnabled(list, true) }
+        let session = self.liveSession(), finished = try XCTUnwrap(dictionary.correction())
+        for (heard, expected) in [
+            ("напиши мне в маттер мост сегодня", "напиши мне в Mattermost сегодня"),
+            ("завтра Sprint Planning в десять", "завтра Sprint Planning в десять"),
+            ("доктор назначил амлодепин и бисапролол", "доктор назначил амлодипин и бисопролол"),
+        ] {
+            let texts = heard.split(separator: " ").map(String.init), ids = texts.map { _ in UUID() }
+            XCTAssertEqual(finished([(texts, heard)], "ru")[0]?.filter { !$0.isEmpty }.joined(separator: " ") ?? heard, expected)
+            let words = MobileLiveWords(for: session, dictionary: dictionary)
+            // The end of the phrase is a draft first, then its words are finished one by one.
+            for count in 1...texts.count {
+                var snapshot = MeetingLiveTranscriptSnapshot(revision: UInt64(count))
+                snapshot.utterances = (0..<count).map { .init(id: ids[$0], speaker: .you, text: texts[$0], start: Double($0), end: Double($0 + 1)) }
+                if count < texts.count {
+                    snapshot.partials[.you] = .init(id: UUID(), text: texts[count...].joined(separator: " "), start: Double(count), stableUTF16Count: 1)
+                }
+                let shown = try await self.written(snapshot, by: words)
+                let text = shown.utterances.map(\.text) + [shown.partials[.you]?.text].compactMap { $0 }
+                XCTAssertEqual(text.joined(separator: " "), expected, "\(count) finished words")
+                XCTAssertFalse(text.contains(""), "A word that joined the one before it leaves no empty row")
+                XCTAssertTrue(Set(shown.utterances.map(\.id)).isSubset(of: ids))
+            }
+        }
+    }
+
     /// Drafts come twice a second. On a slow device those that waited must not pile up behind the newest one.
     func testLiveTextThatIsNoLongerTheNewestIsNotLookedAt() async throws {
         let dictionary = self.dictionary()
@@ -189,20 +218,22 @@ final class MobileWordDictionaryTests: XCTestCase {
     }
 
     /// The owner's limit for one update of live text is 0.2 seconds, on the oldest tablet too and with every list on.
-    /// Words that no list knows take the longest, and this build is many times slower than the one people get.
+    /// Words that no list knows take the longest, and this build is many times slower than the one people get. A paragraph
+    /// is read as a whole and has up to about eighty words before its last sentence ends.
     func testLiveTextIsCorrectedAtOnce() async throws {
         let dictionary = self.dictionary()
         for list in dictionary.lists { try dictionary.setEnabled(list, true) }
         let correct = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "ru"))).value
         let heard = "Доктор назначил амлодепин и бисапролол утром а вечером глебенкламид после еды ".split(separator: " ")
         var slowest: UInt64 = 0
-        for count in 1...60 {
+        for count in 1...100 {
             let draft = (0..<count).map { heard[$0 % heard.count] }.joined(separator: " ")
             // Only the work of this thread counts, not what else the computer does.
             let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), corrected = correct(draft, [], true)
             slowest = max(slowest, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
-            if count == 60 { XCTAssertTrue(corrected.hasPrefix("Доктор назначил амлодипин и бисопролол утром"), corrected) }
+            if count == 100 { XCTAssertTrue(corrected.hasPrefix("Доктор назначил амлодипин и бисопролол утром"), corrected) }
         }
+        print("Live text of 100 words: \(Double(slowest) / 1e9) s")
         XCTAssertLessThan(Double(slowest) / 1e9, 0.2)
     }
 

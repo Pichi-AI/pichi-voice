@@ -109,16 +109,33 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     /// phrase may be only the beginning of one.
     typealias LiveCorrection = @Sendable (_ phrase: String, _ lately: [String], _ isUnfinished: Bool) -> String
 
+    /// Does that for a phrase that came in rows, often one for every word. Each row keeps its part, and one whose word
+    /// was joined to the word before is empty.
+    typealias LiveRowCorrection = @Sendable (_ rows: [String], _ phrase: String, _ lately: [String], _ isUnfinished: Bool) -> [String]
+
     /// The same for a recording that is still being heard, ready once the dictionaries have been read.
     func liveCorrection(languageCode: String) -> Task<LiveCorrection, Never>? {
-        guard self.hasWords else { return nil }
-        let index = self.active
-        return Task.detached(priority: .userInitiated) {
-            let dictionary = index.value
-            return { phrase, lately, isUnfinished in
+        self.live { dictionary in
+            { phrase, lately, isUnfinished in
                 dictionary.corrected(phrase, isRussian: Self.isRussian(lately + [phrase], languageCode: languageCode), isUnfinished: isUnfinished)
             }
         }
+    }
+
+    func liveRowCorrection(languageCode: String) -> Task<LiveRowCorrection, Never>? {
+        self.live { dictionary in
+            { rows, phrase, lately, isUnfinished in
+                let isRussian = Self.isRussian(lately + [phrase], languageCode: languageCode)
+                let corrections = dictionary.corrections(in: phrase, isRussian: isRussian, isUnfinished: isUnfinished)
+                return corrections.isEmpty ? rows : WordRowEdits.rows(rows, readAs: phrase, applying: corrections) ?? rows
+            }
+        }
+    }
+
+    private func live<Correction: Sendable>(_ correction: @escaping @Sendable (WordDictionaryCorrector) -> Correction) -> Task<Correction, Never>? {
+        guard self.hasWords else { return nil }
+        let index = self.active
+        return Task.detached(priority: .userInitiated) { correction(index.value) }
     }
 
     private var hasWords: Bool { !self.words.isEmpty || self.lists.contains { self.enabled.contains($0.id) } }
