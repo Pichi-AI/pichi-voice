@@ -222,11 +222,19 @@ final class AutomaticDictionaryCorrectionTracker {
 
     private nonisolated struct PendingRepeat: Sendable {
         let id: UUID
-        let plan: DictionaryCorrectionReplacementPlan
+        var plan: DictionaryCorrectionReplacementPlan
         let scope: NSRange
         let selectionBefore: NSRange
         let selectionAfter: NSRange
         var isUndo = false
+        var isPartial = false
+
+        func limited(to plan: DictionaryCorrectionReplacementPlan) -> Self {
+            var limited = self
+            limited.plan = plan
+            limited.isPartial = true
+            return limited
+        }
     }
 
     private struct PendingUndo {
@@ -635,9 +643,9 @@ final class AutomaticDictionaryCorrectionTracker {
         self.propagateAcceptedCorrections()
     }
 
-    private func waitForStableField() {
+    private func waitForStableField(_ delay: Duration = .milliseconds(350)) {
         self.selectionSettlingTask?.cancel()
-        self.selectionSettlingTask = self.schedule(.milliseconds(350)) { [weak self] in
+        self.selectionSettlingTask = self.schedule(delay) { [weak self] in
             guard let self else { return }
             self.selectionSettlingTask = nil
             if let editor = self.editor { self.observe(editor.snapshot()) } else { self.requestSnapshot() }
@@ -868,7 +876,7 @@ final class AutomaticDictionaryCorrectionTracker {
             return nil
         }
 
-        return self.anchoredInsertion(insertedText, in: .init(value: value, selection: selectedRange, isRich: Self.isRichField(focus.element)),
+        return self.anchoredInsertion(insertedText, in: .init(value: value, selection: selectedRange, isRich: Self.webField(focus.element) == .rich),
             element: focus.element, pid: focus.pid)
     }
 
@@ -1551,6 +1559,8 @@ final class AutomaticDictionaryCorrectionTracker {
         }
         self.session?.repeats.keepWaiting()
         self.skipped("repeats_waiting")
+        // Only the write itself finds a caret inside a word there. The attempts must last until it has moved.
+        if self.session?.isRich == true { self.waitForStableField(.seconds(2)) }
     }
 
     private func dispatch(_ pending: PendingRepeat, session: ObservationSession) {
@@ -1559,6 +1569,7 @@ final class AutomaticDictionaryCorrectionTracker {
             let snapshot = editor.snapshot()
             guard plan.isCurrent(in: snapshot.value), snapshot.focused, !snapshot.secure,
                   snapshot.selection == pending.selectionBefore else { return self.repeatUnsent(pending) }
+            if let outcome = editor.type(plan, before: pending.selectionBefore) { return self.finish(pending, outcome) }
             _ = editor.replace(plan, selection: pending.selectionAfter)
             self.observe(editor.snapshot())
             if self.session?.pendingRepeat?.id == pending.id { self.verifyRepeat(pending.id) }
@@ -1571,15 +1582,20 @@ final class AutomaticDictionaryCorrectionTracker {
             let outcome = Self.write(pending, target: target, pid: pid, profile: profile, lease: lease)
             DispatchQueue.main.async {
                 guard let self, self.observationID == generation, self.session?.pendingRepeat?.id == pending.id else { return }
-                switch outcome {
-                case .unsent: self.repeatUnsent(pending)
-                case .refused: self.repeatFailed(pending)
-                case .sent:
-                    self.requestSnapshot()
-                    self.verifyRepeat(pending.id)
-                }
+                self.finish(pending, outcome)
             }
         }
+    }
+
+    private func finish(_ pending: PendingRepeat, _ outcome: DictionaryCorrectionWrite) {
+        switch outcome {
+        case .unsent: return self.repeatUnsent(pending)
+        case .refused: return self.repeatFailed(pending)
+        case .sent: break
+        case let .partial(plan): self.session?.pendingRepeat = pending.limited(to: plan)
+        }
+        if let editor = self.editor { self.observe(editor.snapshot()) } else { self.requestSnapshot() }
+        if self.session?.pendingRepeat?.id == pending.id { self.verifyRepeat(pending.id) }
     }
 
     private nonisolated static func write(_ pending: PendingRepeat, target: AXUIElement, pid: pid_t,
@@ -1594,13 +1610,18 @@ final class AutomaticDictionaryCorrectionTracker {
                 PasteVerifier.secondsSinceLastUserInput() >= 0.35
         }
         let read = { self.readSnapshot(element: target, pid: pid) }
-        if self.isRichField(target) {
+        let web = self.webField(target)
+        if web == .unknown { return .unsent }
+        if web == .rich {
+            // A frozen program must not hold the next dictation.
+            AXUIElementSetMessagingTimeout(target, 0.2)
+            defer { AXUIElementSetMessagingTimeout(target, 1) }
             return pending.plan.typeOnce(before: pending.selectionBefore, field: .init(element: target, pid: pid, canWrite: canWrite, read: read))
         }
         return pending.plan.writeOnce(scope: pending.scope,
             before: pending.selectionBefore,
             after: pending.selectionAfter,
-            access: (canSelect && !self.isChromium(target), canSet),
+            access: (canSelect && web == .none, canSet),
             canWrite: canWrite,
             read: read,
             select: { self.setSelectedRange($0, of: target) },
@@ -1635,13 +1656,18 @@ final class AutomaticDictionaryCorrectionTracker {
         if pending.isUndo {
             if let undo = self.pendingUndo {
                 self.pendingUndo = nil
-                self.undoEnded(undo.approval, isComplete: undo.isComplete, done: undo.done)
+                if pending.isPartial {
+                    self.retryUndo(undo.approval, attempts: undo.attempts, done: undo.done)
+                } else {
+                    self.undoEnded(undo.approval, isComplete: undo.isComplete, done: undo.done)
+                }
             }
         } else if let approval = session.approvals.first(where: { $0.id == pending.id }) {
             approval.repeats = places
-            approval.failedRepeat = false
+            approval.failedRepeat = pending.isPartial
             self.overlay.setRepeated(receiptID: pending.id)
-            self.overlay.setRepeatWarning(false, receiptID: pending.id)
+            self.overlay.setRepeatWarning(pending.isPartial, receiptID: pending.id)
+            if pending.isPartial { session.repeats.stop() }
         }
         DebugLogger.shared.info("DICTIONARY_CORRECTION repeats_verified count=\(plan.ranges.count)", source: "DictionaryLearning")
         return true

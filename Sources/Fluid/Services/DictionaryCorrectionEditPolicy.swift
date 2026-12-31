@@ -289,7 +289,7 @@ nonisolated enum DictionaryTrainingSpellingPolicy {
 
 /// One user correction propagates only to identical complete terms in this text.
 /// This does not create a permanent dictionary replacement rule.
-nonisolated struct DictionaryCorrectionReplacementPlan {
+nonisolated struct DictionaryCorrectionReplacementPlan: Equatable {
     let sourceText: String
     let ranges: [NSRange]
     let text: String

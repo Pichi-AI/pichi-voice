@@ -4,7 +4,7 @@ import XCTest
 
 #if DEBUG
 /// A formatted editor of a Chromium program: its offsets leave out line breaks of the value it reports.
-private final class RichEditor {
+final class RichEditor {
     /// The text at the editor's own offsets, and where each paragraph ends in it.
     var paragraphs: [String]
     var selection: NSRange
@@ -13,6 +13,7 @@ private final class RichEditor {
     var ignoresTyping = false, ignoresSelection = false, isFocused = true
     /// Reads that still show the state from before the last action.
     var delay = 0
+    var seconds: TimeInterval = 0
     private var late: [DictionaryCorrectionSnapshot] = []
     var onSelect: ((RichEditor) -> Void)?
     var onType: ((RichEditor) -> Void)?
@@ -24,7 +25,7 @@ private final class RichEditor {
 
     var flat: String { self.paragraphs.joined() }
     var value: String { self.paragraphs.joined(separator: "\n") }
-    private var now: DictionaryCorrectionSnapshot { .init(value: self.value, selection: self.selection, focused: self.isFocused) }
+    private var now: DictionaryCorrectionSnapshot { .init(value: self.value, selection: self.selection, focused: self.isFocused, isRich: true) }
     private func hold() { self.late = Array(repeating: self.now, count: self.delay) }
 
     func snapshot() -> DictionaryCorrectionSnapshot { self.late.isEmpty ? self.now : self.late.removeFirst() }
@@ -47,7 +48,7 @@ private final class RichEditor {
         self.selection = .init(location: self.selection.location + text.utf16.count, length: 0)
     }
 
-    func field(canWrite: @escaping () -> Bool = { true }) -> DictionaryCorrectionRichField {
+    func field(canWrite: @escaping () -> Bool = { true }, pause: @escaping () -> Void = {}) -> DictionaryCorrectionRichField {
         .init(
             canWrite: canWrite,
             read: self.snapshot,
@@ -68,7 +69,9 @@ private final class RichEditor {
                 self.insert(word)
                 self.onType?(self)
                 return true
-            }
+            },
+            pause: pause,
+            elapsed: { self.seconds }
         )
     }
 }
@@ -83,6 +86,13 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
             range: (value as NSString).range(of: heard),
             replacement: fixed,
             matchingCaseVariants: true))
+    }
+
+    /// The lines a partial write says it has left in the field.
+    private func written(_ outcome: DictionaryCorrectionWrite) throws -> [String] {
+        var text: String?
+        if case let .partial(plan) = outcome { text = plan.text }
+        return try XCTUnwrap(text).components(separatedBy: "\n")
     }
 
     func testEveryPlaceIsTypedOverAndTheCaretReturns() throws {
@@ -114,13 +124,62 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
     }
 
     func testAKeyPressedDuringTheSelectionReturnsTheCaretAndTypesNothing() throws {
+        // With a delay the field still reports the old caret, although the word is about to be selected.
+        for delay in [0, 1, 5] {
+            let editor = RichEditor(self.paragraphs, caret: 3)
+            editor.delay = delay
+            var isIdle = true
+            editor.onSelect = { _ in isIdle = false }
+            XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: editor.field(canWrite: { isIdle })), .unsent)
+            XCTAssertEqual(editor.typed, [])
+            XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0), "delay \(delay)")
+            XCTAssertEqual(editor.paragraphs, self.paragraphs)
+        }
+    }
+
+    func testAKeyPressedAfterAWordStillFindsTheCaretInItsPlace() throws {
+        for (text, isWhole) in [(["кодекс и конец"], true), (["кодекс и кодекс"], false)] {
+            let editor = RichEditor(text, caret: 8)
+            var isIdle = true
+            editor.onType = { _ in isIdle = false }
+            let plan = try self.plan(editor), outcome = plan.typeOnce(before: editor.selection, field: editor.field(canWrite: { isIdle }))
+            XCTAssertEqual(editor.typed, ["Codex"])
+            XCTAssertEqual(editor.selection, NSRange(location: isWhole ? 7 : 8, length: 0))
+            if isWhole { XCTAssertEqual(outcome, .sent) } else { XCTAssertEqual(try self.written(outcome), ["кодекс и Codex"]) }
+        }
+    }
+
+    func testASlowProgramEndsTheWriteAndKeepsWhatIsDone() throws {
         let editor = RichEditor(self.paragraphs, caret: 3)
-        var isIdle = true
-        editor.onSelect = { _ in isIdle = false }
-        XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: editor.field(canWrite: { isIdle })), .unsent)
-        XCTAssertEqual(editor.typed, [])
+        editor.onType = { editor in if editor.typed.count == 2 { editor.seconds = 60 } }
+        let outcome = try self.plan(editor).typeOnce(before: editor.selection, field: editor.field())
+        XCTAssertEqual(try self.written(outcome).last, "Именно как Codex работал, конец")
+        XCTAssertEqual(editor.selection.length, 0)
+        XCTAssertLessThanOrEqual(editor.typed.count, 2)
+        let frozen = RichEditor(self.paragraphs, caret: 3)
+        frozen.seconds = 60
+        XCTAssertEqual(try self.plan(frozen).typeOnce(before: frozen.selection, field: frozen.field()), .refused)
+        XCTAssertEqual(frozen.selections, [])
+    }
+
+    func testAProgramThatStopsAnsweringGetsItsCaretBack() throws {
+        let editor = RichEditor(self.paragraphs, caret: 3)
+        let usual = editor.field(pause: { editor.seconds += 0.5 })
+        var isAnswering = true
+        editor.onSelect = { _ in isAnswering = false }
+        let field = DictionaryCorrectionRichField(
+            read: { isAnswering ? editor.snapshot() : .init(value: nil, selection: nil, focused: false, isAnswered: false) },
+            string: usual.string,
+            selected: usual.selected,
+            select: usual.select,
+            type: usual.type,
+            pause: usual.pause,
+            elapsed: usual.elapsed
+        )
+        XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: field), .refused)
         XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
-        XCTAssertEqual(editor.paragraphs, self.paragraphs)
+        XCTAssertEqual(editor.typed, [])
+        XCTAssertLessThan(editor.seconds, 5)
     }
 
     func testAKeyThatErasedTheSelectedWordStopsTheWriteWithoutMovingTheNewCaret() throws {
@@ -138,7 +197,8 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
     func testTheNextWordIsLeftWhenThePersonGoesOnTyping() throws {
         let editor = RichEditor(self.paragraphs, caret: 3)
         editor.onType = { $0.insert("!") }
-        XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: editor.field()), .refused)
+        let outcome = try self.plan(editor).typeOnce(before: editor.selection, field: editor.field())
+        XCTAssertEqual(try self.written(outcome), Array(self.paragraphs.dropLast()) + ["Именно как Codex работал, конец"])
         XCTAssertEqual(editor.typed, ["Codex"])
         XCTAssertEqual(editor.paragraphs.last, "Именно как Codex! работал, конец")
         XCTAssertEqual(editor.selections.count, 1, "The caret belongs to the person")
@@ -147,7 +207,8 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
     func testAMovedCaretAfterOnePlaceKeepsTheOthers() throws {
         let editor = RichEditor(self.paragraphs, caret: 3)
         editor.onType = { $0.selection = .init(location: 1, length: 0) }
-        XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: editor.field()), .sent)
+        let outcome = try self.plan(editor).typeOnce(before: editor.selection, field: editor.field())
+        XCTAssertEqual(try self.written(outcome), editor.paragraphs)
         XCTAssertEqual(editor.typed, ["Codex"])
         XCTAssertEqual(editor.selection, NSRange(location: 1, length: 0))
     }

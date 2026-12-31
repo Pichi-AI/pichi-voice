@@ -94,9 +94,11 @@ nonisolated struct DictionaryCorrectionField {
     }
 }
 
-nonisolated enum DictionaryCorrectionWrite {
+nonisolated enum DictionaryCorrectionWrite: Equatable {
     /// `refused`: the field would not take the write. `unsent`: something changed before it, so it may be tried again.
     case sent, refused, unsent
+    /// Only these places were written, and the others were left.
+    case partial(DictionaryCorrectionReplacementPlan)
 }
 
 @MainActor
@@ -106,12 +108,15 @@ protocol DictionaryCorrectionEditor: AnyObject {
     var endsWithModifier: Bool { get }
     func snapshot() -> DictionaryCorrectionSnapshot
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool
+    /// A field that types over each place tells how far it came. nil: it takes the whole text with `replace`.
+    func type(_ plan: DictionaryCorrectionReplacementPlan, before: NSRange) -> DictionaryCorrectionWrite?
 }
 
 extension DictionaryCorrectionEditor {
     var secondsSinceLastInput: TimeInterval { .infinity }
     var keysPressed: Int? { nil }
     var endsWithModifier: Bool { false }
+    func type(_ plan: DictionaryCorrectionReplacementPlan, before: NSRange) -> DictionaryCorrectionWrite? { nil }
 }
 
 typealias DictionaryCorrectionSchedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
@@ -402,11 +407,23 @@ nonisolated struct DictionaryCorrectionRichField {
     let select: (NSRange) -> Bool
     let type: (String) -> Bool
     var pause: () -> Void = {}
+    /// Seconds since the write began.
+    var elapsed: () -> TimeInterval = { 0 }
 }
 
 nonisolated extension DictionaryCorrectionReplacementPlan {
     /// With 10 ms between them a visible window needs a few, and one second is the most a slow one gets.
     private static let richFieldReads = 100
+    /// The next dictation waits for the same queue, so a slow program ends the write.
+    private static let richFieldSeconds: TimeInterval = 3
+
+    /// The places from this one to the last, when the others were left.
+    private func part(from index: Int) -> Self {
+        let text = NSMutableString(string: self.sourceText)
+        let ranges = Array(self.ranges[index...]), replacements = Array(self.replacements[index...])
+        for (range, word) in zip(ranges, replacements).reversed() { text.replaceCharacters(in: range, with: word) }
+        return Self(source: self.sourceText, ranges: ranges, replacements: replacements, text: text as String)
+    }
 
     /// A whole new text would erase the formatting, and Chromium ignores `AXSelectedText`. So each word is selected,
     /// checked and typed over, like the person did it. The last word goes first and leaves the others in their places.
@@ -414,40 +431,47 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
     func typeOnce(before: NSRange, field: DictionaryCorrectionRichField) -> DictionaryCorrectionWrite {
         // One key event cannot carry more, and a sign can open a menu of the editor.
         guard self.replacements.allSatisfy({ $0.utf16.count <= 100 && $0.first.map { $0.isLetter || $0.isNumber } == true && !$0.contains(where: \.isNewline) }),
-              let places = self.placesInRichField(string: field.string) else { return .refused }
+              let places = self.placesInRichField(string: { field.elapsed() < Self.richFieldSeconds ? field.string($0) : nil }) else { return .refused }
         let initial = field.read()
         guard initial.focused, !initial.secure, self.isCurrent(in: initial.value), initial.selection == before, field.canWrite() else { return .unsent }
-        /// The caret among the words that are already written.
-        var caret = before
-        for place in places {
-            guard let mapped = Self.project(caret, replacing: place, withLength: place.length) else { return .unsent }
-            caret = mapped
-        }
+        guard places.allSatisfy({ Self.project(before, replacing: $0, withLength: $0.length) != nil }) else { return .unsent }
+        /// Where the person's caret belongs, and where our last step left it.
+        var caret = before, own = before
+        var done = self.ranges.count
         let written = NSMutableString(string: self.sourceText)
-        var hasWritten = false
+        func result(_ nothing: DictionaryCorrectionWrite) -> DictionaryCorrectionWrite {
+            done == 0 ? .sent : done == self.ranges.count ? nothing : .partial(self.part(from: done))
+        }
         for index in self.ranges.indices.reversed() {
-            let place = places[index], word = self.replacements[index]
+            let place = places[index], word = self.replacements[index], old = written as String
             let heard = (self.sourceText as NSString).substring(with: self.ranges[index])
             func shows(_ snapshot: DictionaryCorrectionSnapshot) -> Bool {
                 snapshot.focused && !snapshot.secure && snapshot.value?.utf16.elementsEqual((written as String).utf16) == true
             }
-            /// The person's next key would erase a word we left selected.
-            func giveUp(_ outcome: DictionaryCorrectionWrite) -> DictionaryCorrectionWrite {
-                for _ in 0..<30 {
+            /// The person's next key would erase a word we left selected. The field may also report our selection only
+            /// later, so an unchanged caret is set again: requests to one program are carried out in order.
+            func giveUp(_ nothing: DictionaryCorrectionWrite, isTyped: Bool = false) -> DictionaryCorrectionWrite {
+                let limit = field.elapsed() + 1
+                var isAnswered = false
+                for _ in 0..<30 where field.elapsed() < limit {
                     let snapshot = field.read()
-                    if snapshot.isAnswered, snapshot.selection != place || field.select(caret) { break }
+                    if snapshot.isAnswered {
+                        isAnswered = true
+                        guard snapshot.selection == place || snapshot.selection == own && snapshot.focused else { break }
+                        if field.select(caret) { break }
+                    }
                     field.pause()
                 }
-                // Some places are done. The tracker reads the field and says that others were left.
-                return hasWritten ? .sent : outcome
+                if !isAnswered, !isTyped { _ = field.select(caret) }
+                return result(nothing)
             }
-            guard field.canWrite() else { return giveUp(.unsent) }
             guard field.select(place) else { return giveUp(.refused) }
             var isSelected = false
-            for _ in 0..<Self.richFieldReads {
+            for _ in 0..<Self.richFieldReads where field.elapsed() < Self.richFieldSeconds {
                 let snapshot = field.read()
+                guard field.canWrite() else { return giveUp(.unsent) }
                 if snapshot.isAnswered {
-                    guard shows(snapshot), field.canWrite() else { return giveUp(.unsent) }
+                    guard shows(snapshot), snapshot.selection == place || snapshot.selection == own else { return giveUp(.unsent) }
                     isSelected = snapshot.selection == place && field.selected()?.utf16.elementsEqual(heard.utf16) == true
                 }
                 if isSelected { break }
@@ -458,21 +482,29 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
             guard field.type(word) else { return giveUp(.refused) }
             written.replaceCharacters(in: self.ranges[index], with: word)
             let end = NSRange(location: place.location + word.utf16.count, length: 0)
-            var isShown = false, isAtEnd = false
-            for _ in 0..<Self.richFieldReads where !isAtEnd {
+            var isChanged = false, isAtEnd = false
+            for _ in 0..<Self.richFieldReads where field.elapsed() < Self.richFieldSeconds {
                 let snapshot = field.read()
-                isShown = shows(snapshot)
-                isAtEnd = isShown && snapshot.selection == end
-                if !isAtEnd { field.pause() }
+                if snapshot.isAnswered, let value = snapshot.value {
+                    isChanged = !value.utf16.elementsEqual(old.utf16)
+                    isAtEnd = shows(snapshot) && snapshot.selection == end
+                }
+                // A key after our word is an edit of the person, and the tracker tells the two apart.
+                if isAtEnd || isChanged && !field.canWrite() { break }
+                field.pause()
             }
-            guard isShown else { return giveUp(.refused) }
-            hasWritten = true
+            guard isChanged else { return giveUp(.refused, isTyped: true) }
+            done = index
             // Typing leaves the caret behind the word. Any other place is the person's own.
-            guard isAtEnd, field.canWrite(), let mapped = Self.project(caret, replacing: place, withLength: word.utf16.count) else { return .sent }
+            guard isAtEnd, let mapped = Self.project(caret, replacing: place, withLength: word.utf16.count) else { break }
             caret = mapped
+            own = end
+            if index == 0 || !field.canWrite() {
+                _ = field.select(caret)
+                break
+            }
         }
-        _ = field.select(caret)
-        return .sent
+        return result(.refused)
     }
 
     // swiftlint:disable discouraged_optional_collection
