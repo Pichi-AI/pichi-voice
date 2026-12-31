@@ -1,3 +1,4 @@
+import ApplicationServices
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -272,6 +273,32 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
         XCTAssertEqual(plan.typeOnce(before: editor.selection, field: editor.field()), .unsent)
         XCTAssertEqual(editor.selections, [])
         XCTAssertEqual(editor.typed, [])
+    }
+
+    func testAProgramThatHasQuitTakesNothingAndIsNotMistakenForAnotherKindOfField() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try process.run()
+        process.waitUntilExit()
+        let pid = process.processIdentifier, element = AXUIElementCreateApplication(pid)
+        // An unanswered question must not pass for a native field, which takes a whole new text.
+        XCTAssertEqual(AutomaticDictionaryCorrectionTracker.webField(element), .unknown)
+        var mayWrite = false
+        let editor = RichEditor(self.paragraphs, caret: 3)
+        let field = DictionaryCorrectionRichField(element: element, pid: pid, canWrite: { mayWrite }, read: editor.snapshot)
+        XCTAssertFalse(field.canWrite())
+        XCTAssertNil(field.string(.init(location: 0, length: 1)))
+        XCTAssertNil(field.selected())
+        XCTAssertFalse(field.select(.init(location: 0, length: 1)))
+        let start = field.elapsed()
+        field.pause()
+        XCTAssertGreaterThan(field.elapsed(), start)
+        mayWrite = true
+        XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: field), .refused)
+        XCTAssertEqual(editor.paragraphs, self.paragraphs)
+        // Nobody receives the key event of a program that is gone, and none is made without one.
+        XCTAssertTrue(field.type("Codex"))
+        XCTAssertFalse(DictionaryCorrectionRichField(element: element, pid: 0, canWrite: { true }, read: editor.snapshot).type("Codex"))
     }
 
     func testUndoReturnsTheDictatedWordsInTheSameWay() throws {
