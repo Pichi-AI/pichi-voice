@@ -5538,7 +5538,7 @@ struct ContentView: View {
     }
 
     private func presentExclusiveActivityBlockIfNeeded() -> Bool {
-        guard let activity = self.asr.activeExclusiveActivity else { return false }
+        guard let activity = self.asr.activeExclusiveActivity, !self.asr.yieldsToDictation else { return false }
         let message = ASRActivityError.activityInProgress(activity).localizedDescription
         self.asr.presentDictationRefusal(message)
         AccessibilityNotification.Announcement("\(AppLocalization.text("Dictation Unavailable")). \(message)").post()

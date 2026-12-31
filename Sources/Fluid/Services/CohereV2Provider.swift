@@ -21,6 +21,11 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
 
     private(set) var isReady: Bool = false
 
+    /// The library transcribes all windows of a file in one uninterrupted call.
+    var stopsPromptlyWhenCancelled: Bool {
+        false
+    }
+
     var prefersNativeFileTranscription: Bool {
         true
     }

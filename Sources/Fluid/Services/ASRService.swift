@@ -624,6 +624,8 @@ final class ASRService: ObservableObject {
     @Published private(set) var activeExclusiveActivity: ASRExclusiveActivity?
     private var audioCaptureStartWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeActivityLease: ASRActivityLease?
+    let apiRequests = LocalAPITranscriptionRequests()
+    var engineStopsPromptly: Bool { self.transcriptionProvider.stopsPromptlyWhenCancelled }
     private var dictationActivityLease: ASRActivityLease?
     /// The capture lease owns the actual provider through streaming, final ASR and cleanup.
     /// Private preferences may be concealed while this admitted recording continues.
@@ -741,6 +743,7 @@ final class ASRService: ObservableObject {
         #endif
         await learning.pauseForForegroundAdmission()
         defer { learning.resumeAfterForegroundAdmission() }
+        if activity == .dictation { await self.apiRequests.yield(while: { self.yieldsToDictation }) }
         try Task.checkCancellation()
         return try self.acquireExclusiveActivity(activity)
     }
@@ -4641,6 +4644,10 @@ final class ASRService: ObservableObject {
     }
 
     func transcribeSamplesForAPI(_ inputSamples: [Float]) async throws -> ASRTranscriptionResult {
+        try await self.yieldingToDictation { try await self.transcribeSamplesForAPIOnce(inputSamples) }
+    }
+
+    private func transcribeSamplesForAPIOnce(_ inputSamples: [Float]) async throws -> ASRTranscriptionResult {
         let lease = try await self.acquireForegroundActivity(.localAPI)
         defer { self.releaseExclusiveActivity(lease) }
         do {
@@ -4704,6 +4711,10 @@ final class ASRService: ObservableObject {
     }
 
     func transcribeFileForAPI(_ fileURL: URL) async throws -> (result: ASRTranscriptionResult, sampleCount: Int) {
+        try await self.yieldingToDictation { try await self.transcribeFileForAPIOnce(fileURL) }
+    }
+
+    private func transcribeFileForAPIOnce(_ fileURL: URL) async throws -> (result: ASRTranscriptionResult, sampleCount: Int) {
         let lease = try await self.acquireForegroundActivity(.localAPI)
         defer { self.releaseExclusiveActivity(lease) }
         do {

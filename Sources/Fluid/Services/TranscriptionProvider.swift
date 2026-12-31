@@ -261,6 +261,9 @@ protocol TranscriptionProvider {
     /// Whether live and final transcription execute heavy GPU/Metal compute that would contend
     /// with concurrent local LLM Metal work (prewarm, live partial prefill, stop wake).
     var usesGPUDuringTranscription: Bool { get }
+
+    /// Whether a cancelled transcription returns after the current short piece of sound, not after the whole file.
+    var stopsPromptlyWhenCancelled: Bool { get }
 }
 
 /// Optional capability for providers that maintain an incremental streaming session
@@ -287,6 +290,10 @@ extension TranscriptionProvider {
 
     var prefersNativeFileTranscription: Bool {
         false
+    }
+
+    var stopsPromptlyWhenCancelled: Bool {
+        true
     }
 
     var supportsWordTimings: Bool {
