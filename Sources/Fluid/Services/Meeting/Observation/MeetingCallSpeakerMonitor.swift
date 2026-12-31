@@ -46,23 +46,25 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
         self.request(pair: pair) { [readPage] in readPage(page, document, version) }
     }
 
-    func request(pair: MeetingBrowserMuteSample? = nil, ownMicrophoneOn: Bool? = nil, _ read: @escaping @Sendable () async -> [MeetingCallSpeakerTile]) {
+    func request(pair: MeetingBrowserMuteSample? = nil, ownMicrophoneOn: Bool? = nil, isNative: Bool = false,
+                 _ read: @escaping @Sendable () async -> [MeetingCallSpeakerTile]) {
         self.lock.withLock {
             let began = self.clock()
             guard !self.stopped, !self.paused, self.pending == nil, began >= self.nextRequest else { return }
             self.nextRequest = began + 0.5
             self.pending = Task.detached(priority: .utility) { [weak self] in
                 let tiles = Task.isCancelled ? [] : await read()
-                self?.accept(tiles, began: began, pair: pair, ownMicrophoneOn: ownMicrophoneOn)
+                self?.accept(tiles, began: began, pair: pair, ownMicrophoneOn: ownMicrophoneOn, isNative: isNative)
             }
         }
     }
 
     private func accept(_ tiles: [MeetingCallSpeakerTile], began: TimeInterval, pair: MeetingBrowserMuteSample?,
-                        ownMicrophoneOn: Bool?) {
+                        ownMicrophoneOn: Bool?, isNative: Bool) {
         self.lock.withLock {
             self.pending = nil
             guard !self.stopped, !self.paused, !Task.isCancelled else { return }
+            self.timeline.marksOnlyCallAudio = isNative
             let elapsed = self.clock() - began
             self.nextRequest = began + min(1.5, max(0.5, elapsed * 3))
             // Taking a picture of the call window needs most of a second on a busy Mac.

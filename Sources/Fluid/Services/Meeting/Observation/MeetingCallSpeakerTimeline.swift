@@ -49,8 +49,14 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     private var previous: Reading?
     private var exhausted = false
 
-    /// The call, or evidence from this recording, told the user's tile from the others.
-    private(set) var knowsOwnTile = false
+    /// The user's tile was marked in one reading and missing from another, as in Zoom's speaker and gallery views.
+    private var sawOwnTile = false
+    private var missedOwnTile = false
+    /// The call marks only people it hears. Its markers say nothing about a voice at this Mac.
+    var marksOnlyCallAudio = false
+
+    /// The call, or evidence from this recording, tells the user's tile from the others in every reading.
+    var knowsOwnTile: Bool { self.ownKey != nil || (self.sawOwnTile && !self.missedOwnTile) }
 
     var isEmpty: Bool { self.turns.isEmpty && self.ownTurns.isEmpty && self.undecidedTurns.isEmpty }
 
@@ -84,7 +90,12 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         let duplicates = Dictionary(grouping: names, by: Self.key).filter { $0.value.count > 1 }.keys
         self.excluded.formUnion(duplicates)
         self.hadDuplicates = self.hadDuplicates || !duplicates.isEmpty
-        self.knowsOwnTile = self.knowsOwnTile || tiles.contains { $0.isOwn && !$0.ambiguousSelf }
+        let own = tiles.filter { $0.isOwn && !$0.ambiguousSelf }
+        if self.ownKey == nil, own.count == 1, let name = own[0].name, Self.validName(name), !self.excluded.contains(Self.key(name)) {
+            self.makeOwn(Self.key(name))
+        }
+        self.sawOwnTile = self.sawOwnTile || !own.isEmpty
+        self.missedOwnTile = self.missedOwnTile || (own.isEmpty && tiles.count >= 2)
         self.excluded.formUnion(tiles.filter(\.isOwn).compactMap(\.name).map(Self.key))
         self.others.formUnion(tiles.filter { !$0.isOwn }.compactMap(\.name).map(Self.key))
         self.largestCount = max(self.largestCount, tiles.count)
@@ -150,8 +161,13 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     /// The tile called `name` turned out to be the user's own.
     mutating func recognizeOwn(_ name: String) {
         let key = Self.key(name)
-        guard !self.exhausted, !self.knowsOwnTile, self.others.contains(key), !self.excluded.contains(key) else { return }
-        self.knowsOwnTile = true
+        guard !self.exhausted, self.ownKey == nil, self.others.contains(key), !self.excluded.contains(key) else { return }
+        self.makeOwn(key)
+        self.previous = nil
+    }
+
+    /// What was collected under this name belongs to the user. It does not matter when the call told it.
+    private mutating func makeOwn(_ key: String) {
         self.ownKey = key
         self.excluded.insert(key)
         self.ownTurns = (self.ownTurns + self.turns.filter { $0.evidence == .marker && Self.key($0.name) == key }
@@ -159,7 +175,6 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         let others = self.undecidedTurns.filter { Self.key($0.key) != key }.flatMap(\.value)
         self.turns = (self.turns.filter { Self.key($0.name) != key } + others).sorted { $0.start < $1.start }
         self.undecidedTurns = [:]
-        self.previous = nil
     }
 
     private mutating func accept(_ reading: Reading, after last: Reading?) {

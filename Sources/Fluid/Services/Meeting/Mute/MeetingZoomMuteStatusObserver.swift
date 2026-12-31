@@ -76,7 +76,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
             if boundWindowID == call.1.windowID, state != nil, let speakers = self.speakers {
                 let target = MeetingZoomParticipantMonitor(window: call.0, windowID: call.1.windowID,
                     processID: processID, frame: call.1.frame)
-                speakers.request(ownMicrophoneOn: state.map { $0 == .unmuted }) { await target.read() }
+                speakers.request(ownMicrophoneOn: state.map { $0 == .unmuted }, isNative: true) { await target.read() }
             }
             return Snapshot(callWindowID: call.1.windowID, state: state, temporaryHUDVisible: hud)
         } catch { return .unavailable }

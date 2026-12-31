@@ -66,19 +66,28 @@ nonisolated enum MeetingCallSpeakerNamer {
         let remoteSeconds = remote.reduce(0) { $0 + $1.seconds }
         let mainVoices = remote.filter { $0.seconds >= max(self.minimumSeconds, self.minimumVoiceShare * remoteSeconds) }
         let isCallOfTwo = pairAllowed && mainVoices.count == 1 && timeline.hasOneOtherPerson
-        let turns = timeline.turns.filter { $0.evidence == .marker || ($0.evidence == .pair ? pairAllowed : isCallOfTwo) }
+        // The only other person is the main voice of the call. Somebody beside them needs a marker.
+        let main = isCallOfTwo ? mainVoices.first?.index : nil
+        let turns = timeline.turns.filter { $0.evidence == .marker || ($0.evidence == .pair && pairAllowed) }
 
         let taken = Set(session.activeSpeakers.map { Timeline.key($0.displayName) })
         var names: [Int: String] = [:]
         var mixed: [Int] = []
         for voice in voices where self.canName(session.speakers[voice.index], segments: voice.segments) {
             // The microphone also hears the call. Such a voice needs the user's tile to compare with.
-            guard voice.track == .applicationAudio || (voice.track == .microphone && timeline.knowsOwnTile) else { continue }
-            // Being the only other person in the call says nothing about who spoke at this Mac.
-            let heard = voice.track == .microphone
-            let match = self.match(voice.segments, turns: heard ? turns.filter { $0.evidence == .marker } : turns, origin: origin,
-                                   excluded: timeline.excluded, own: heard ? timeline.ownTurns : [])
-            if match.isMixed, voice.track == .applicationAudio { mixed.append(voice.index) }
+            let match: Match
+            if voice.track == .applicationAudio {
+                match = self.match(voice.segments, turns: voice.index == main ? timeline.turns : turns, origin: origin,
+                                   excluded: timeline.excluded, isOnlyOther: voice.index == main)
+                // With the user's tile unknown its words would go to a stranger with the user's name.
+                if match.isMixed, timeline.knowsOwnTile { mixed.append(voice.index) }
+            } else if voice.track == .microphone, timeline.knowsOwnTile, !timeline.marksOnlyCallAudio {
+                // Being the only other person in the call says nothing about who spoke at this Mac.
+                match = self.match(voice.segments, turns: turns.filter { $0.evidence == .marker }, origin: origin,
+                                   excluded: timeline.excluded, own: timeline.ownTurns)
+            } else {
+                continue
+            }
             if let name = match.name, !taken.contains(Timeline.key(name)) { names[voice.index] = name }
         }
         for (index, name) in names { self.assign(name, to: index, in: &session) }
@@ -151,8 +160,9 @@ nonisolated enum MeetingCallSpeakerNamer {
     // MARK: Matching
 
     /// Uncertain speech counts as speech, never as evidence. `own` competes for a voice the microphone heard.
+    /// `isOnlyOther` is the voice of a call where every reading showed the same single other person.
     private static func match(_ segments: [MeetingTranscriptSegment], turns: [MeetingCallSpeakerTimeline.Turn], origin: TimeInterval,
-                              excluded: Set<String>, own: [MeetingCallSpeakerTimeline.Turn] = []) -> Match {
+                              excluded: Set<String>, own: [MeetingCallSpeakerTimeline.Turn] = [], isOnlyOther: Bool = false) -> Match {
         var marked: [String: TimeInterval] = [:]
         var context: [String: TimeInterval] = [:]
         var presence = 0.0
@@ -167,8 +177,8 @@ nonisolated enum MeetingCallSpeakerNamer {
             duration += span.end - span.start
             guard self.isCertain(segment) else { continue }
             self.visit(span, in: turns) { turn, seconds in
-                if turn.evidence == .pair { context[turn.name, default: 0] += seconds } else { marked[turn.name, default: 0] += seconds }
-                if turn.evidence == .onlyOther { presence += seconds }
+                if turn.evidence == .pair, !isOnlyOther { context[turn.name, default: 0] += seconds } else { marked[turn.name, default: 0] += seconds }
+                if turn.evidence != .marker, isOnlyOther { presence += seconds }
             }
             self.visit(span, in: own) { ownSeconds += $1 }
         }
@@ -225,15 +235,19 @@ nonisolated enum MeetingCallSpeakerNamer {
         }.map(Timeline.key))
         let saved = Set(ownNames.map(Timeline.key)).intersection(timeline.otherKeys).subtracting(heardFromCall)
         if saved.count == 1, let name = saved.first { return timeline.recognizeOwn(name) }
-        let microphone = voices.filter { $0.track == .microphone && $0.seconds >= self.maximumOtherVoiceSeconds }
+        let microphone = voices.filter { $0.track == .microphone }
         let known = microphone.filter { session.speakers[$0.index].isLocalUser }
-        let candidates = known.isEmpty ? microphone : known
-        guard candidates.count == 1 else { return }
-        let match = self.match(candidates[0].segments, turns: turns, origin: origin, excluded: timeline.excluded)
-        guard let name = match.name, !heardFromCall.contains(Timeline.key(name)) else { return }
+        // Fragments match nothing and an echo has the name of a voice of the call, so neither hides the user.
+        var held: [String: TimeInterval] = [:]
+        for voice in known.isEmpty ? microphone : known {
+            let match = self.match(voice.segments, turns: turns, origin: origin, excluded: timeline.excluded)
+            if let name = match.name, !heardFromCall.contains(Timeline.key(name)) { held[name, default: 0] += match.best }
+        }
+        guard let (name, seconds) = held.max(by: { $0.value < $1.value }),
+              seconds >= self.minimumShare * held.values.reduce(0, +) else { return }
         let tile = turns.filter { $0.name == name }
         let fromCall = remote.reduce(0) { $0 + self.seconds(of: $1.segments, in: tile, origin: origin) }
-        guard fromCall < self.minimumSeconds || match.best >= self.minimumShare * (match.best + fromCall) else { return }
+        guard fromCall < self.minimumSeconds || seconds >= self.minimumShare * (seconds + fromCall) else { return }
         timeline.recognizeOwn(name)
     }
 
@@ -241,7 +255,8 @@ nonisolated enum MeetingCallSpeakerNamer {
     /// people in a room apart. With a second voice there nobody is marked.
     private static func userVoice(among microphone: [Voice], in session: MeetingSession, origin: TimeInterval,
                                   timeline: MeetingCallSpeakerTimeline, remote: [Voice]?) -> Voice? {
-        let voices = microphone.filter { $0.seconds >= self.maximumOtherVoiceSeconds }
+        let everyone = microphone.reduce(0) { $0 + $1.seconds }
+        let voices = microphone.filter { $0.seconds >= max(self.maximumOtherVoiceSeconds, self.minimumVoiceShare * everyone) }
         guard voices.count == 1, let voice = voices.first else { return nil }
         let speaker = session.speakers[voice.index]
         guard speaker.usesCustomDisplayName != true, speaker.identityCandidates.isEmpty, speaker.generatedParticipantNumber != nil,

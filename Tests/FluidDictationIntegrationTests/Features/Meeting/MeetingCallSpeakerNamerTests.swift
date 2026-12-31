@@ -490,6 +490,78 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         }
     }
 
+    /// Zoom marks the user's tile while they are alone or in the speaker view, and stops in the gallery.
+    func testAViewThatMarkedTheUsersTileDoesNotEndTheSearchForIt() {
+        for named in [false, true] {
+            var session = self.session([(self.owner, 0, 10), (self.first, 11, 21)])
+            session.speakers[0].isLocalUser = false
+            var timeline = MeetingCallSpeakerTimeline()
+            timeline.add([.init(name: named ? "Имя А" : nil, isOwn: true), .init(name: "Имя Б")], at: 90)
+            for second in 0...21 {
+                timeline.add([.init(name: "Имя А", isSpeaking: second <= 10), .init(name: "Имя Б", isSpeaking: second > 10), .init(name: "Имя В")],
+                             at: Double(100 + second))
+            }
+            XCTAssertEqual(timeline.knowsOwnTile, named)
+            XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline), 1)
+            XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false], "named=\(named)")
+            XCTAssertEqual(session.speakers.map(\.displayName).filter { $0.hasPrefix("Имя") }, ["Имя Б"], "The user's own name is not kept")
+        }
+    }
+
+    func testTurnsBeforeTheCallMarkedTheUsersTileAreTheirs() {
+        var timeline = MeetingCallSpeakerTimeline()
+        for second in 0...4 { timeline.add([.init(name: "Имя А", isSpeaking: true), .init(name: "Имя Б")], at: Double(second)) }
+        timeline.add([.init(name: "Имя А", isOwn: true), .init(name: "Имя Б")], at: 5)
+        for second in 6...8 { timeline.add([.init(name: "Имя А", isSpeaking: true), .init(name: "Имя Б")], at: Double(second)) }
+        XCTAssertEqual(timeline.ownTurns, [.init(name: "", start: 0, end: 4), .init(name: "", start: 5, end: 8)])
+        XCTAssertTrue(timeline.turns.isEmpty)
+    }
+
+    func testWithoutTheUsersTileNoWordsMoveToAParticipantWithTheirName() {
+        var session = self.session(self.words(self.first, 5..<17) + self.words(self.first, 18..<23))
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 17), ("Имя А", 18, 23)], own: nil), 1)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Speaker 3"])
+    }
+
+    func testAFragmentAndAnEchoAtTheMicrophoneDoNotHideTheUser() {
+        for isKnown in [true, false] {
+            var session = self.session([(self.owner, 0, 20), (self.second, 21, 23), (self.first, 25, 35)])
+            session.speakers[0].isLocalUser = false
+            session.speakers[2].trackKind = .microphone
+            session.transcriptSegments[1].sourceTrackID = session.audioTracks[0].id
+            XCTAssertEqual(self.apply(to: &session, [("Имя А", 0, 20), ("Имя Б", 21, 35)], own: isKnown ? "Имя А" : nil), 1)
+            XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false], "known=\(isKnown)")
+            XCTAssertEqual(session.speakers[1].displayName, "Имя Б")
+        }
+    }
+
+    /// Zoom keeps the last remote speaker marked while the user talks.
+    func testZoomMarkersNeverNameAMicrophoneVoice() {
+        for isNative in [true, false] {
+            var session = self.session([(self.owner, 0, 10)])
+            session.speakers[0].isLocalUser = false
+            var timeline = self.timeline([("Имя Б", 0, 10)], own: "Имя А")
+            timeline.marksOnlyCallAudio = isNative
+            XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline), isNative ? 0 : 1)
+            XCTAssertEqual(session.speakers[0].displayName, isNative ? "Speaker 1" : "Имя Б")
+        }
+    }
+
+    func testAGuestBesideTheOnlyOtherPersonStaysUnnamed() {
+        for isBrowser in [false, true] {
+            var session = self.session([(self.first, 0, 60), (self.second, 61, 66)])
+            session.applicationAudioScope = .selectedApplication
+            session.capturedApplication = .init(bundleIdentifier: "us.zoom.xos", processID: 42, displayName: "Zoom")
+            var timeline = MeetingCallSpeakerTimeline()
+            for second in 0...66 {
+                timeline.add([.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isOnlyOther: !isBrowser)],
+                             at: Double(100 + second), pairRevision: isBrowser ? 1 : nil)
+            }
+            XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline), 1)
+            XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Speaker 3"], "browser=\(isBrowser)")
+        }
+    }
+
     func testCallOfTwoWithoutTheUsersTileNeedsToKnowWhichNameIsTheirs() {
         let pair = [MeetingCallSpeakerTile(name: "Имя А", isOnlyOther: true, microphoneOn: true),
                     MeetingCallSpeakerTile(name: "Имя Б", isOnlyOther: true, microphoneOn: true)]
