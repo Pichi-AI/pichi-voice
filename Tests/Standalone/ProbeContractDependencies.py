@@ -123,6 +123,7 @@ def communication_metadata():
     for marker in ['static func isMeetCallURL(', 'static func meetDocumentIdentity(']:
         host += declaration(locator, marker) + '\n'
     host += '}\n'
+    host += '\n' + (folder / 'MeetingCallPageBrowser.swift').read_text()
     for path in sorted((folder / 'Modules').glob('*.swift')):
         module = path.read_text()
         for marker in ['renderedFactory: {', 'nativeCallStatusFactory: {']:
