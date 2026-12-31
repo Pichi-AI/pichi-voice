@@ -20,7 +20,10 @@ import Foundation
 
     enum Step { case opening, choose, preview, saved, sharing, confirmGrant, revoked, deleted, closed }
     enum Activity { case loading, preparing, saving, granting, cancelling, checking, revoking, deleting }
-    enum Problem { case access, changed, invalid, tooLarge, unavailable, uncertain, cancellation, recovering, privacy, needsModel }
+    private struct Refusal: Decodable {
+        let code: String
+    }
+    enum Problem { case access, changed, invalid, tooLarge, quota, unavailable, uncertain, cancellation, recovering, privacy, needsModel }
     enum Attempt {
         case save(Share.Preview)
         case grant(Share.Grant)
@@ -143,15 +146,24 @@ import Foundation
 
     func retry() {
         guard !busy, let attempt else { return }
-        if cancelling { cancel() } else { submit(attempt) }
+        if cancelling { cancel() } else { submit(attempt, retrying: true) }
     }
 
-    private func submit(_ attempt: Attempt) {
+    private func submit(_ attempt: Attempt, retrying: Bool = false) {
         switch attempt {
         case .save(let preview):
             run(.saving) {
-                let response = try await self.call(preview.request) {
-                    try await self.services.verify(preview)
+                let response: Data
+                do {
+                    response = try await self.call(preview.request) {
+                        try await self.services.verify(preview)
+                    }
+                } catch Share.Failure.quota where !retrying {
+                    // A first refusal precedes publication. A retry may be
+                    // competing with an earlier upload whose response was lost.
+                    self.attempt = nil
+                    self.problem = .quota
+                    return
                 }
                 self.saved = try preview.verified(response, scope: self.services.scope)
                 self.attempt = nil
@@ -317,10 +329,12 @@ import Foundation
         }
         try check()
         guard success.contains(response.status) else {
-            if case .cancel(.recording, _) = request, response.status == 409,
-               let error = try? JSONDecoder().decode([String: String].self, from: response.body),
-               error["code"] == "ALREADY_SAVED" {
-                throw Share.Failure.alreadySaved
+            if response.status == 409, let error = try? JSONDecoder().decode(Refusal.self, from: response.body) {
+                switch (request, error.code) {
+                case (.save(_, .multipartFile), "MEDIA_QUOTA_EXCEEDED"): throw Share.Failure.quota
+                case (.cancel(.recording, _), "ALREADY_SAVED"): throw Share.Failure.alreadySaved
+                default: break
+                }
             }
             switch response.status {
             case 401, 403, 404: throw Share.Failure.access

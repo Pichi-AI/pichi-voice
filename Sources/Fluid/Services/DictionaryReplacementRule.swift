@@ -111,12 +111,17 @@ nonisolated struct DictionaryReplacementRule {
         onReplacement: ((Self, NSRange, String, String) -> Void)? = nil,
         onInitialReplacement: ((Self) -> Void)? = nil,
         isRejected: @escaping (UUID, String, String) -> Bool = { _, _, _ in false },
+        protectedOffsets: IndexSet = [],
         checkCancellation: () throws -> Void
     ) rethrows -> String {
         var result = text
+        var protected = protectedOffsets
         var interior = try self.protectedInterior(in: text, rules: rules, checkCancellation: checkCancellation)
         // Edits arrive right to left. Shift the boundaries along with each surviving spelling.
         func protect(_ range: NSRange, length: Int) {
+            if length != range.length, !protected.isEmpty {
+                protected.shift(startingAt: NSMaxRange(range), by: length - range.length)
+            }
             if length != range.length, !interior.isEmpty {
                 interior.remove(integersIn: range.location..<NSMaxRange(range))
                 interior.shift(startingAt: NSMaxRange(range), by: length - range.length)
@@ -135,6 +140,7 @@ nonisolated struct DictionaryReplacementRule {
                     onReplacement?(rule, range, heard, replacement)
                 },
                 shouldReplace: { range, heard, replacement in
+                    guard protected.isEmpty || !protected.intersects(integersIn: range.location..<NSMaxRange(range)) else { return false }
                     guard !interior.contains(range.location), !interior.contains(NSMaxRange(range)) else { return false }
                     let rejected = isRejected(rule.entryID, replacement, heard)
                     if rejected || heard == replacement { protect(range, length: range.length) }

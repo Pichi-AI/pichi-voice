@@ -47,8 +47,15 @@ struct RecordingSharePanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
                     if let problem = flow.problem {
-                        Text(problem.message).foregroundStyle(theme.palette.warning)
-                            .accessibilityIdentifier("recordingShare.error")
+                        HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.sm) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .foregroundStyle(theme.palette.readableText(theme.palette.warning))
+                                .accessibilityHidden(true)
+                            Text(problem.message)
+                                .foregroundStyle(theme.palette.readableText(theme.palette.warning, minimumContrast: 4.5))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("recordingShare.error")
+                        }
                     }
                     if let activity = flow.activity {
                         ProgressView(activity.message)
@@ -128,10 +135,11 @@ struct RecordingSharePanel: View {
                 }
                 HStack {
                     Button(AppLocalization.text("Back")) { flow.back() }
+                        .accessibilityIdentifier("recordingShare.backToSelection")
                     Spacer()
                     Button(AppLocalization.text("Save to Pichi")) { flow.save() }
                         .disabled(!flow.canSave)
-                        .shareAction().accessibilityIdentifier("recordingShare.save")
+                        .shareAction(theme).accessibilityIdentifier("recordingShare.save")
                 }
             }
         case .saved:
@@ -146,7 +154,7 @@ struct RecordingSharePanel: View {
                 if let bytes = saved.media?.size { Text(verbatim: size(bytes)) }
                 Link(AppLocalization.text("Open in Pichi"), destination: url)
                 Button(AppLocalization.text("Share via Pichi")) { flow.manage() }
-                    .shareAction().accessibilityIdentifier("recordingShare.manage")
+                    .shareAction(theme).accessibilityIdentifier("recordingShare.manage")
                 Divider()
                 Button(AppLocalization.text("Delete from Pichi"), role: .destructive) { asksToDelete = true }
                     .accessibilityIdentifier("recordingShare.delete")
@@ -163,7 +171,7 @@ struct RecordingSharePanel: View {
                     Button(AppLocalization.text("Back")) { flow.back() }
                     Spacer()
                     Button(AppLocalization.text("Grant access")) { flow.share() }
-                        .shareAction().accessibilityIdentifier("recordingShare.grant")
+                        .shareAction(theme).accessibilityIdentifier("recordingShare.grant")
                 }
             }
         case .deleted: Text(AppLocalization.text("The Pichi copy and its links were deleted."))
@@ -269,6 +277,7 @@ private extension RecordingShareFlow.Problem {
         case .changed: AppLocalization.text("This recording changed or was removed. Reopen it before saving.")
         case .invalid: AppLocalization.text("Pichi could not verify this recording or access request.")
         case .tooLarge: AppLocalization.text("The media file exceeds the 500 MB limit.")
+        case .quota: AppLocalization.text("Not enough storage in your organization. Go back to change the selection or ask an administrator for more space.")
         case .unavailable: AppLocalization.text("Could not complete this action. Try again.")
         case .uncertain: AppLocalization.text("No confirmation received. Retry the same request or cancel it. Check Pichi before starting over.")
         case .cancellation: AppLocalization.text("Cancellation is unconfirmed. Retry cancellation or check Pichi.")
@@ -298,11 +307,13 @@ private extension RecordingShareFlow.Activity {
 
 private extension View {
     /// The Mac draws the main button like every other one in the app; the phone keeps the system's.
-    @ViewBuilder func shareAction() -> some View {
+    @ViewBuilder func shareAction(_ theme: AppTheme) -> some View {
         #if os(macOS)
         self.fluidAction(.primary)
         #else
         self.buttonStyle(.borderedProminent)
+            .tint(theme.palette.accent)
+            .foregroundStyle(theme.palette.accentForeground)
         #endif
     }
 }

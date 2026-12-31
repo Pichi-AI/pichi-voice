@@ -1,4 +1,5 @@
 """Run with python3 -B Tests/Standalone/meeting-browser/host_test.py on macOS."""
+import fcntl
 import json
 from pathlib import Path
 import runpy
@@ -85,15 +86,21 @@ class HostTests(unittest.TestCase):
         source = self.root / "main.swift"
         source.write_text((TOOLS / "host.swift").read_text() + """
 let args = CommandLine.arguments
-guard permits(args[1], manifest: try Data(contentsOf: URL(fileURLWithPath: args[2])), path: args[3])
+guard permits(args[1], manifest: try Data(contentsOf: URL(fileURLWithPath: args[2])), path: args[3]),
+      let executable = retainExecutable(at: args[0])
 else { exit(1) }
 serve { forward($0, to: args[4]) }
+close(executable)
 """)
         test = self.root / "test"
         subprocess.run(["xcrun", "swiftc", "-DHOST_TEST", source, "-o", test], check=True)
+        test.chmod(0o700)
         endpoint = str(self.folder / "events.sock")
         command = [test, ORIGIN, self.manifest, self.host, endpoint]
         self.assertNotEqual(subprocess.run([test, ORIGIN.upper(), *command[2:]], input=b"", timeout=2).returncode, 0)
+        with test.open("rb") as updating:
+            fcntl.flock(updating, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertNotEqual(subprocess.run(command, input=b"", timeout=2).returncode, 0)
         failure = framed(b'{"ok":false}')
         for value in (b"[]", b"{", b"{}", bytes(2049), b""):
             self.assertEqual(subprocess.check_output(command, input=framed(value), timeout=2), failure)
@@ -112,6 +119,9 @@ serve { forward($0, to: args[4]) }
                     process.stdin.flush()
                     connection, _ = listener.accept()
                     with connection:
+                        with test.open("rb") as running:
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         connection.settimeout(2)
                         self.assertEqual(connection.makefile("rb").read(), value)
                         connection.sendall(b"\x01")
@@ -119,6 +129,8 @@ serve { forward($0, to: args[4]) }
                 finally:
                     if process.poll() is None:
                         process.kill()
+        with test.open("rb") as stopped:
+            fcntl.flock(stopped, fcntl.LOCK_EX | fcntl.LOCK_NB)
         Path(endpoint).unlink()
         foreign = self.folder / "unrelated"
         foreign.write_bytes(b"preserve")

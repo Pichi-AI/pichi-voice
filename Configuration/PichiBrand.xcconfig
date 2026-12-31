@@ -4,5 +4,10 @@ PICHI_PRODUCT_NAME = Pichi Voice
 PICHI_BUNDLE_IDENTIFIER = ai.pichi.voice
 PICHI_APP_ICON = PichiAppIcon
 
+// The Mac app and its embedded meeting helper share these defaults.
+// Release builds override CURRENT_PROJECT_VERSION and MARKETING_VERSION together.
+PICHI_MAC_BUILD = 73
+PICHI_MAC_VERSION = 0.2.0
+
 // Unconfigured builds register only an app-owned name, never another Google client.
 PICHI_CALENDAR_GOOGLE_SCHEME = $(PRODUCT_BUNDLE_IDENTIFIER).calendar-google

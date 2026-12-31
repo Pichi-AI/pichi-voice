@@ -227,7 +227,10 @@
     // conflicting controls and ownership of the local toolbar on every transition.
     const unrelated = 'aside,[role=row],[role=listitem],[role=log],.oZRSLe';
     const micGroup = '[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]';
-    function candidate(target) {
+    function candidate(target, added = false) {
+        if (provider === 'microsoft-teams' || provider === 'zoom') {
+            return PichiMeetingSensors.isToolbarMicrophone(target, provider, added);
+        }
         if (!target?.matches?.('button,[role=button],[role=switch]') || target.closest(unrelated)) return false;
         if (provider === 'yandex-telemost') {
             return target.getRootNode() === (stage || document) && !!target.closest(micGroup);
@@ -240,6 +243,16 @@
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
     }
     function microphoneChange({ type, attributeName, target, addedNodes }) {
+        if (provider === 'microsoft-teams' || provider === 'zoom') {
+            // Some toolbars swap two pre-rendered actions instead of changing
+            // their names. A visibility change can also belong to a wrapper.
+            if (type === 'attributes' &&
+                ['hidden', 'aria-hidden', 'inert', 'disabled', 'aria-disabled'].includes(attributeName)) {
+                return candidate(target, true);
+            }
+            if (type === 'characterData') return candidate(target?.parentElement);
+            if (type === 'childList' && candidate(target)) return true;
+        }
         if (type === 'attributes') {
             return ['aria-label', 'title', 'data-is-muted'].includes(attributeName) && candidate(target);
         }
@@ -255,7 +268,7 @@
             const node = addedNodes[i];
             if (provider === 'kontur-talk' && (node?.matches?.('conference-toolbar,.toolbar-buttons,conference-device-button') ||
                 node?.querySelector?.('conference-toolbar'))) return true;
-            if (candidate(node) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
+            if (candidate(node, true) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
                 node.getRootNode() === (stage || document))) return true;
         }
         return false;
@@ -266,7 +279,7 @@
             refresh();
             return;
         }
-        if ((provider === 'google-meet' || provider === 'yandex-telemost' || provider === 'kontur-talk') && changes.some(microphoneChange)) {
+        if (provider && changes.some(microphoneChange)) {
             refresh();
             return;
         }

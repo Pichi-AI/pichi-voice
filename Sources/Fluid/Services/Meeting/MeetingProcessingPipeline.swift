@@ -1437,6 +1437,17 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     private let usesRecordingBackendPin: Bool
     private let hasFixedBackend: Bool
     let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
+
+    /// Freeze feedback alongside the entries, before either the recognizer or the privacy worker can suspend.
+    func dictionaryRejections(for entries: [SettingsStore.CustomDictionaryEntry]) -> MeetingDictionaryRuleSnapshot.RejectionCheck {
+        #if os(macOS)
+        if !entries.isEmpty, DictionaryMatcherExperiment.compareTextNegatives(in: self.settings.defaults) {
+            return DictionaryTextRejectionStore(defaults: self.settings.defaults).frozenRejectionCheck()
+        }
+        #endif
+        return MeetingDictionaryRuleSnapshot.allowAll
+    }
+
     /// Restores the right spelling in all spoken turns of a recording: the rows of each and the text they
     /// read as. Returns the rows of every turn with corrected words, nil for one that stays as it is.
     typealias WordCorrection = @Sendable (_ turns: [(rows: [String], text: String)], _ languageCode: String) -> [[String]?]
@@ -1639,7 +1650,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     coverageGaps: completed.coverageGaps.isEmpty
                         ? session.transcriptCoverageGaps ?? [] : completed.coverageGaps,
                     configuration: configuration, redactor: redactor, privacyIdentity: privacyIdentity,
-                    privacyRuleHits: ruleHits?.recordedHits() ?? [], correctingWords: correctingWords
+                    privacyRuleHits: ruleHits?.recordedHits() ?? [],
+                    isRejected: attempt.dictionaryRules.isRejected,
+                    correctingWords: correctingWords
                 )
             }
             if self.managesModelResidency, redactor != nil {
@@ -1661,6 +1674,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // Only explicitly retained audio has a durable inference input. Load and authenticate
         // its frozen pin off-main before consulting mutable settings or acquiring model scopes.
         let availableDictionary = self.dictionaryEntriesProvider()
+        let isRejected = self.dictionaryRejections(for: availableDictionary)
         let pinTask = Task.detached(priority: .utility) {
             try MeetingRetainedProcessingCheckpoint(sessionDirectory: sessionDirectory)
                 .read(session: session, availableDictionary: availableDictionary)?.pin
@@ -1868,11 +1882,20 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     processed.segments = try await Self.normalizedPublicationSegments(
                         processed.segments, speakers: processed.speakers, session: session,
                         coverageGaps: processed.coverageGaps, configuration: request.configuration,
-                        redactor: nil, privacyIdentity: nil, correctingWords: correctingWords
+                        redactor: nil,
+                        privacyIdentity: nil,
+                        isRejected: isRejected,
+                        correctingWords: correctingWords
                     )
                 case .canonicalEvidence:
-                    processed = try await self.processCanonicalAttempt(plan: plan, backend: backend, redactor: attemptRedactor,
-                                                                      correctingWords: correctingWords, progress: progress)
+                    processed = try await self.processCanonicalAttempt(
+                        plan: plan,
+                        backend: backend,
+                        redactor: attemptRedactor,
+                        isRejected: isRejected,
+                        correctingWords: correctingWords,
+                        progress: progress
+                    )
                 }
                 if self.managesModelResidency, summaryProvider != nil {
                     processed.postProcessing = await MeetingPostProcessingRegistry.shared.process(
@@ -1939,6 +1962,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         redactor: (any TranscriptTextRedacting)?,
         privacyIdentity: String?,
         privacyRuleHits: [MeetingPrivacyRuleHit] = [],
+        isRejected: @escaping MeetingDictionaryRuleSnapshot.RejectionCheck = MeetingDictionaryRuleSnapshot.allowAll,
         correctingWords: WordCorrection? = nil
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
@@ -1952,19 +1976,28 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             context.transcriptCoverageGaps = coverageGaps.isEmpty ? nil : coverageGaps
             let groups = try Self.normalizationGroups(segments, in: context)
             let hitsByFirstSegment = Dictionary(grouping: privacyRuleHits) { $0.pieces.first?.segmentID }
+            var protectedOffsets: [MeetingTranscriptSegmentID: IndexSet] = [:]
             let turns = groups.map { members -> MeetingTranscriptSegment in
                 var turn = members[0]
                 turn.text = MeetingTranscriptExporter.DisplayParagraph(segments: members).text
                 // Live privacy hid a saved rule's trigger: place the rule's replacement where
                 // canonical processing would, before the same normalizer and final privacy pass.
                 let hits = members.flatMap { hitsByFirstSegment[$0.id] ?? [] }
-                turn.text = MeetingPrivacyRuleHitReplay.splicing(turn.text, members: members, hits: hits,
-                                                                 entries: configuration.customDictionaryEntries)
+                let replay = MeetingPrivacyRuleHitReplay.splicing(
+                    turn.text,
+                    members: members,
+                    hits: hits,
+                    entries: configuration.customDictionaryEntries
+                )
+                turn.text = replay.text
+                if !replay.protected.isEmpty { protectedOffsets[turn.id] = replay.protected }
                 return turn
             }
             let formatted = try await MeetingTranscriptNormalizer.normalize(
                 turns, languageCode: configuration.languageCode,
-                dictionaryEntries: configuration.customDictionaryEntries
+                dictionaryEntries: configuration.customDictionaryEntries,
+                isRejected: isRejected,
+                protectedOffsets: protectedOffsets
             )
             var replacements: [MeetingTranscriptSegmentID: String] = [:]
             for (members, turn) in zip(groups, formatted) {
@@ -2162,6 +2195,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         plan: MeetingBackendPlan,
         backend: any MeetingTranscriptionBackend,
         redactor: (any TranscriptTextRedacting)?,
+        isRejected: @escaping MeetingDictionaryRuleSnapshot.RejectionCheck,
         correctingWords: WordCorrection?,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
@@ -2230,7 +2264,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             Self.mergeCanonicalSegments(formattingAssembly.segments), speakers: formattingAssembly.speakers,
             session: request.session, coverageGaps: formattingAssembly.coverageGaps.map(Self.productCoverageGap),
             configuration: request.configuration, redactor: redactor,
-            privacyIdentity: request.privacyFingerprint, correctingWords: correctingWords
+            privacyIdentity: request.privacyFingerprint,
+            isRejected: isRejected,
+            correctingWords: correctingWords
         )
         let assembly: MeetingAssemblyResult
         if request.session.piiRedactionEnabled == true {

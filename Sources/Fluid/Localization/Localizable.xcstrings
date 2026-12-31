@@ -2568,6 +2568,23 @@
         }
       }
     },
+    "Not enough storage in your organization. Go back to change the selection or ask an administrator for more space.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not enough storage in your organization. Go back to change the selection or ask an administrator for more space."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В хранилище организации мало места. Измените выбор на предыдущем шаге или попросите администратора увеличить квоту."
+          }
+        }
+      }
+    },
     "Could not complete this action. Try again.": {
       "extractionState": "manual",
       "localizations": {
