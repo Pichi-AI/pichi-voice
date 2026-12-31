@@ -4,26 +4,81 @@ import SwiftUI
 enum MobileMeetingPage {
     /// The reading column. Wider text is harder to follow on an iPad.
     static let readingWidth: CGFloat = 720
-
-    /// What still happens after Stop. The words are there first, the speakers of the last ones follow.
-    static func finishingText(hasAllWords: Bool, hasText: Bool, namesSpeakers: Bool) -> String {
-        guard hasAllWords, hasText else { return AppLocalization.text("Finishing recording…") }
-        return AppLocalization.text(namesSpeakers ? "All the text is here. Checking who said the last words…" : "All the text is here. Saving…")
-    }
 }
 
 /// The words of a recording from Stop until its finished page can show them.
 struct MobileStoppedText: Equatable {
-    /// Finishing takes well under a second when the words were recognized during the recording. Work that
-    /// takes longer is told on its own page, where the next recording can start.
-    static let longestWait: Duration = .seconds(2)
+    /// All the recorded words as the dictionary writes them, and what goes on writing them so.
+    struct Written: Equatable {
+        let heard: MeetingLiveTranscriptSnapshot
+        let text: MeetingLiveTranscriptSnapshot
+        let words: MobileLiveWords
+
+        static func == (left: Self, right: Self) -> Bool {
+            left.words === right.words && left.heard == right.heard && left.text == right.text
+        }
+    }
 
     let sessionID: MeetingSessionID
     var live: MeetingLiveTranscriptSnapshot
+    var written: Written?
+    /// The recording as its own page shows it before it is saved. The page opens with all the words, and who said
+    /// the last of them follows there.
+    var page: MeetingSession?
 
     /// The newest text wins. An emptied one does not take the words away.
     static func following(_ previous: Self?, live: MeetingLiveTranscriptSnapshot, of id: MeetingSessionID) -> Self? {
-        live.hasText ? .init(sessionID: id, live: live) : previous.flatMap { $0.sessionID == id ? $0 : nil }
+        let kept = previous.flatMap { $0.sessionID == id ? $0 : nil }
+        guard live.hasText else { return kept }
+        var next = kept ?? .init(sessionID: id, live: live)
+        next.live = live
+        return next
+    }
+
+    /// Work that takes longer is told on its own page. With all the words there is nothing to tell for a while.
+    var longestWait: Duration { self.page == nil ? .seconds(2) : .seconds(20) }
+
+    /// The recording with every word that was heard. Words that nobody was named for yet go on with the speaker before
+    /// them. This value is only shown: it is never saved, copied or sent out.
+    static func page(
+        of session: MeetingSession, heard: MeetingLiveTranscriptSnapshot, written: MeetingLiveTranscriptSnapshot, lasted: TimeInterval
+    ) -> MeetingSession {
+        var page = session
+        page.endedAt = session.endedAt ?? session.startedAt.addingTimeInterval(lasted)
+        // The finished transcription is another text and takes the place of this one.
+        page.processingAttempts = []
+        let known = Set(heard.utterances.map(\.id))
+        let texts = Dictionary(written.utterances.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        for index in page.transcriptSegments.indices where known.contains(page.transcriptSegments[index].id) {
+            // A row that is gone was taken in by the word before it.
+            page.transcriptSegments[index].correctWords(texts[page.transcriptSegments[index].id] ?? "")
+        }
+        for (source, draft) in written.partials.sorted(by: { $0.value.start < $1.value.start }) {
+            let kind: MeetingAudioTrackKind = source == .you ? .microphone : .applicationAudio
+            guard let track = page.audioTracks.first(where: { $0.kind == kind }),
+                  !page.transcriptSegments.contains(where: { $0.id == draft.id }) else { continue }
+            let before = page.transcriptSegments.last {
+                $0.sourceTrackID == track.id && !$0.isEcho && $0.hasReadableContent && $0.start.seconds <= draft.start
+            }
+            var last = MeetingTranscriptSegment(
+                id: draft.id,
+                start: .init(value: Int64(draft.start * 1000), timescale: 1000),
+                end: .init(value: Int64(max(draft.start, draft.end ?? lasted) * 1000), timescale: 1000),
+                sourceTrackID: track.id,
+                speakerID: before?.speakerID,
+                text: draft.text,
+                revision: 0,
+                // Words of another standing would open a paragraph of their own and join it only when saved.
+                status: before?.status ?? .final,
+                overlap: before?.overlap ?? .none,
+                completeness: before?.completeness ?? .complete
+            )
+            last.attributionState = before?.attributionState
+            last.speakerAttribution = before?.speakerAttribution
+            last.containsPrivacyReplacement = draft.containsPrivacyReplacement ? true : nil
+            page.transcriptSegments.append(last)
+        }
+        return page
     }
 
     /// What the page still waits for.
@@ -39,6 +94,20 @@ struct MobileStoppedText: Equatable {
             }
         }
     }
+
+    /// The wait begins anew when the page opens.
+    struct Stay: Hashable {
+        let wait: Wait
+        let isOpen: Bool
+    }
+
+    /// One reading of the words for the page.
+    struct Reading: Hashable {
+        let sessionID: MeetingSessionID
+        let revision: UInt64
+    }
+
+    var reading: Reading? { self.written == nil ? nil : .init(sessionID: self.sessionID, revision: self.live.revision) }
 }
 
 /// Where the live text was being read. Without a time it is at the newest words.

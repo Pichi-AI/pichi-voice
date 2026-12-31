@@ -96501,40 +96501,6 @@
         }
       }
     },
-    "All the text is here. Checking who said the last words…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All the text is here. Checking who said the last words…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Весь текст уже здесь. Уточняю, кто сказал последние слова…"
-          }
-        }
-      }
-    },
-    "All the text is here. Saving…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All the text is here. Saving…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Весь текст уже здесь. Сохраняю…"
-          }
-        }
-      }
-    },
     "%@ is too slow for this device": {
       "extractionState": "manual",
       "localizations": {

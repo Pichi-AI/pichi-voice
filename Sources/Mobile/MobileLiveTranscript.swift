@@ -59,8 +59,8 @@ struct MobileLiveTranscript: View {
     let session: MeetingSession
     let snapshot: MeetingLiveTranscriptSnapshot
     let pending: MeetingPendingSpeechSnapshot
-    /// Every recorded word is on the page. It follows the text, not recognition, which is a little ahead.
-    @Binding var isComplete: Bool
+    /// Told when every recorded word is on the page. It follows the text, not recognition, which is a little ahead.
+    var hasAllWords: (MobileStoppedText.Written) -> Void = { _ in }
     var dictionary: @MainActor () -> MobileWordDictionary = { .shared }
     /// Read once for a recording. The screen is drawn anew many times a second.
     @State private var words: MobileLiveWords?
@@ -73,10 +73,12 @@ struct MobileLiveTranscript: View {
                 let words = self.words ?? MobileLiveWords(for: self.session, dictionary: self.dictionary())
                 self.words = words
                 // Speech goes on while a text is looked at, and a late answer never replaces a newer one.
-                guard let written = await words.written(self.snapshot).map({ Self.numbered($0, isWritten: true) }),
-                      written.revision >= self.shown?.revision ?? 0 else { return }
+                let heard = self.snapshot
+                guard let text = await words.written(heard) else { return }
+                let written = Self.numbered(text, isWritten: true)
+                guard written.revision >= self.shown?.revision ?? 0 else { return }
                 self.shown = written
-                self.isComplete = written.endsRecording
+                if text.endsRecording { self.hasAllWords(.init(heard: heard, text: text, words: words)) }
             }
     }
 
