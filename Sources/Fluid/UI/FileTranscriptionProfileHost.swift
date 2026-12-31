@@ -22,9 +22,6 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
     @Published var pendingDeleteEntry: FileTranscriptionEntry?
     @Published var showingClearConfirmation = false
     @Published var rowMetadata: [UUID: RowMetadata] = [:]
-    @Published var filteredEntries: [FileTranscriptionEntry] = []
-    // Only an explicit global-search reveal may move the library viewport.
-    @Published var pendingRevealID: UUID?
     let playback = HistoryInlineAudioPlayback()
     /// The transcript whose player is open. Whatever closes the player ends its sound at once.
     @Published var audioEntryID: UUID? {
@@ -118,8 +115,6 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
         self.pendingDeleteEntry = nil
         self.showingClearConfirmation = false
         self.rowMetadata = [:]
-        self.filteredEntries = []
-        self.pendingRevealID = nil
         self.findSource(of: nil)
         if clearsCurrentReveal { self.clearReveal() }
     }
