@@ -3,9 +3,6 @@ import Foundation
 /// Candidate-cut matching, not unrestricted keyword spotting. The provider owns
 /// word boundaries, exact-rule protection and arbitration between dictionary labels.
 public enum GigaAMAcousticMatcher {
-    public static let encoderCalibrationVersion = "gigaam-encoder-loo-contrast-v1"
-    public static let encoderCorroboratedMatchVersion = "gigaam-encoder-recorded-variant-contrast-v1"
-
     public struct Calibration: Equatable, Sendable {
         public let acceptanceDistance: Float
         public let referenceSpread: Float
