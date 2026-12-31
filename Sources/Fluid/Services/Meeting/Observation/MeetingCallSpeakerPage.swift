@@ -19,6 +19,9 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     /// A moderator can see controls on several tiles, or a transition can
     /// briefly leave two self tiles. Neither one can safely name a remote voice.
     var ambiguousSelf = false
+    /// The other person of a verified native call that shows exactly two tiles and
+    /// no speaking marker. It names nobody in a call that ever showed a third person.
+    var isOnlyOther = false
 }
 
 nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {

@@ -91,7 +91,7 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
 
     func takeTimeline() -> MeetingCallSpeakerTimeline? {
         self.lock.withLock {
-            guard self.stopped, !self.timeline.turns.isEmpty else { return nil }
+            guard self.stopped, !self.timeline.isEmpty else { return nil }
             defer { self.timeline = .init() }
             return self.timeline
         }

@@ -11,8 +11,9 @@ nonisolated extension MeetingCallSpeakerMonitor {
     }
 }
 
-/// Name only an existing anonymous remote identity. Neither the acoustic
-/// assignment nor the user's corrections, local identity or voice profile change.
+/// Name only an existing anonymous remote identity, and mark an anonymous microphone
+/// voice as the user only while the call marked the user's own tile. Neither the acoustic
+/// assignment nor the user's corrections, a known local identity or the voice profile change.
 nonisolated enum MeetingCallSpeakerNamer {
     static let source = "call.activeSpeaker"
     static let minimumSeconds = 3.0
@@ -20,7 +21,7 @@ nonisolated enum MeetingCallSpeakerNamer {
 
     @discardableResult
     static func applyTimeline(to session: inout MeetingSession, timeline: MeetingCallSpeakerTimeline) -> Int {
-        guard let origin = self.origin(of: session), !timeline.turns.isEmpty,
+        guard let origin = self.origin(of: session), !timeline.isEmpty,
               session.audioStorageMode != .memoryOnly, session.piiRedactionEnabled != true,
               session.maskSavedVoices != true, session.speakerLabelsEnabled != false else { return 0 }
         let remote = Set(session.audioTracks.filter { $0.kind == .applicationAudio }.map(\.id))
@@ -29,6 +30,10 @@ nonisolated enum MeetingCallSpeakerNamer {
         let spoken = Dictionary(grouping: session.transcriptSegments.lazy.filter {
             !$0.isEcho && $0.hasReadableContent && $0.speakerID != nil
         }, by: \.speakerID)
+        let remoteVoices = session.speakers.lazy.filter { speaker in
+            spoken[speaker.id]?.contains { remote.contains($0.sourceTrackID) } == true
+        }.count
+        let isCallOfTwo = pairAllowed && remoteVoices == 1 && timeline.hasOneOtherPerson
         var candidates: [Int: String] = [:]
         var used = Set(session.activeSpeakers.map { MeetingCallSpeakerTimeline.key($0.displayName) })
         var claimed = Set<String>()
@@ -36,7 +41,8 @@ nonisolated enum MeetingCallSpeakerNamer {
             let speaker = session.speakers[index]
             guard speaker.mergedIntoSpeakerID == nil, let segments = spoken[speaker.id],
                   segments.allSatisfy({ remote.contains($0.sourceTrackID) }),
-                  let name = self.match(for: segments, origin: origin, in: timeline, pairAllowed: pairAllowed) else { continue }
+                  let name = self.match(for: segments, origin: origin, in: timeline,
+                                        pairAllowed: pairAllowed, isCallOfTwo: isCallOfTwo) else { continue }
             let key = MeetingCallSpeakerTimeline.key(name)
             if !claimed.insert(key).inserted { used.insert(key) }
             // A lone invitee is a suggestion. Preserve it when it agrees with
@@ -56,40 +62,93 @@ nonisolated enum MeetingCallSpeakerNamer {
             self.assign(name, source: self.source, to: index, in: &session)
             count += 1
         }
+        if let user = self.userVoice(in: session, spoken: spoken, origin: origin, timeline: timeline) {
+            try? session.setLocalUserSpeaker(id: user, speakerNameFormat: AppLocalization.text("Speaker %lld"))
+        }
         return count
     }
 
+    /// A tile is marked for everyone at the same microphone. The voice has to own most of
+    /// that time, so two people in one room stay anonymous.
+    private static func userVoice(in session: MeetingSession, spoken: [SessionSpeakerID?: [MeetingTranscriptSegment]],
+                                  origin: TimeInterval, timeline: MeetingCallSpeakerTimeline) -> SessionSpeakerID? {
+        guard !timeline.ownTurns.isEmpty, !session.speakers.contains(where: \.isLocalUser) else { return nil }
+        let microphone = Set(session.audioTracks.filter { $0.kind == .microphone }.map(\.id))
+        let othersTurns = timeline.turns.filter { $0.evidence == .marker }
+        var total = 0.0
+        var best: (speaker: MeetingSessionSpeaker, own: Double, others: Double, duration: Double)?
+        for speaker in session.speakers {
+            guard speaker.mergedIntoSpeakerID == nil, let segments = spoken[speaker.id],
+                  segments.allSatisfy({ microphone.contains($0.sourceTrackID) }) else { continue }
+            var voice = (speaker: speaker, own: 0.0, others: 0.0, duration: 0.0)
+            var through = origin
+            for segment in segments.sorted(by: { $0.start < $1.start }) where self.isCertain(segment) {
+                let start = max(through, origin + segment.start.seconds)
+                let end = origin + segment.end.seconds
+                guard end > start else { continue }
+                through = end
+                voice.duration += end - start
+                voice.own += self.seconds(from: start, to: end, in: timeline.ownTurns)
+                voice.others += self.seconds(from: start, to: end, in: othersTurns)
+            }
+            total += voice.own
+            if voice.own > best?.own ?? 0 { best = voice }
+        }
+        guard let best, best.own >= self.minimumSeconds, best.own >= self.minimumCoverage * best.duration,
+              best.own >= self.minimumCoverage * (best.own + best.others), best.own >= self.minimumCoverage * total,
+              best.speaker.usesCustomDisplayName != true, best.speaker.identityCandidates.isEmpty,
+              best.speaker.generatedParticipantNumber != nil, best.speaker.identityIsProvisional != true,
+              spoken[best.speaker.id]?.contains(where: { $0.isUserSpeakerAssigned == true }) == false else { return nil }
+        return best.speaker.id
+    }
+
+    private static func isCertain(_ segment: MeetingTranscriptSegment) -> Bool {
+        segment.status == .final && segment.completeness == .complete && segment.overlap == .none
+            && (segment.attributionState == nil || segment.attributionState == .assigned)
+            && segment.start.timescale > 0 && segment.end.timescale > 0 && segment.start.value >= 0
+    }
+
+    private static func seconds(from start: TimeInterval, to end: TimeInterval,
+                                in turns: [MeetingCallSpeakerTimeline.Turn]) -> TimeInterval {
+        var index = self.firstTurn(endingAfter: start, in: turns)
+        var total = 0.0
+        while index < turns.count, turns[index].start < end {
+            total += max(0, min(end, turns[index].end) - max(start, turns[index].start))
+            index += 1
+        }
+        return total
+    }
+
     private static func match(for segments: [MeetingTranscriptSegment], origin: TimeInterval,
-                              in timeline: MeetingCallSpeakerTimeline, pairAllowed: Bool) -> String? {
+                              in timeline: MeetingCallSpeakerTimeline, pairAllowed: Bool, isCallOfTwo: Bool) -> String? {
         var candidate: String?
         var marked = 0.0
         var coverage = 0.0
         var duration = 0.0
         var through = origin
         for segment in segments.sorted(by: { $0.start < $1.start }) {
-            guard segment.status == .final, segment.completeness == .complete, segment.overlap == .none,
-                  segment.attributionState == nil || segment.attributionState == .assigned,
-                  segment.start.timescale > 0, segment.end.timescale > 0, segment.start.value >= 0 else { return nil }
+            guard self.isCertain(segment) else { return nil }
             // Overlapping words cannot count the same interval twice.
             let start = max(through, origin + segment.start.seconds)
             let end = origin + segment.end.seconds
             guard end > start else { continue }
             through = end
             duration += end - start
-            var index = self.firstTurn(endingAfter: start, in: timeline)
+            var index = self.firstTurn(endingAfter: start, in: timeline.turns)
             while index < timeline.turns.count, timeline.turns[index].start < end {
                 let turn = timeline.turns[index]
                 index += 1
-                if turn.pairContext && !pairAllowed { continue }
+                if turn.evidence != .marker && !pairAllowed { continue }
                 guard candidate == nil || candidate == turn.name else { return nil }
                 candidate = turn.name
                 let seconds = max(0, min(end, turn.end) - max(start, turn.start))
-                if !turn.pairContext { marked += seconds }
+                if turn.evidence == .marker || (turn.evidence == .onlyOther && isCallOfTwo) { marked += seconds }
                 coverage += seconds
             }
         }
         // Context from a pair can support the same voice after the call grows,
-        // but cannot replace the minimum duration of explicit speech markers.
+        // but cannot replace the minimum duration of explicit speech markers. The only other
+        // tile of a native call can, while the whole recording held one remote voice.
         guard let candidate, marked >= self.minimumSeconds, coverage >= self.minimumCoverage * duration,
               !timeline.excluded.contains(MeetingCallSpeakerTimeline.key(candidate)) else { return nil }
         return candidate
@@ -102,12 +161,12 @@ nonisolated enum MeetingCallSpeakerNamer {
             / Double(timebase.machTimebaseDenominator) / 1_000_000_000
     }
 
-    private static func firstTurn(endingAfter time: TimeInterval, in timeline: MeetingCallSpeakerTimeline) -> Int {
+    private static func firstTurn(endingAfter time: TimeInterval, in turns: [MeetingCallSpeakerTimeline.Turn]) -> Int {
         var low = 0
-        var high = timeline.turns.count
+        var high = turns.count
         while low < high {
             let middle = (low + high) / 2
-            if timeline.turns[middle].end <= time { low = middle + 1 } else { high = middle }
+            if turns[middle].end <= time { low = middle + 1 } else { high = middle }
         }
         return low
     }

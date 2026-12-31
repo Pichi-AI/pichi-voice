@@ -101,7 +101,11 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
         if people.contains(where: \.active) || !self.canAttribute(people) { return Self.tiles(people, outlines: nil) }
         guard people.contains(where: { !$0.isOwn && $0.microphone == .on }),
               people.allSatisfy({ $0.frame.map(frame.contains) == true }),
-              !Task.isCancelled, let image = await capture(), !Task.isCancelled, participants() == people else { return [] }
+              !Task.isCancelled else { return [] }
+        let captured = await capture()
+        guard !Task.isCancelled, participants() == people else { return [] }
+        // A call of two often draws no outline, so it does not depend on the image.
+        guard let image = captured else { return people.count == 2 ? Self.tiles(people, outlines: nil) : [] }
         let outlines = MeetingZoomSpeakerFrame.outlines(in: image, window: frame, tiles: people.compactMap(\.frame))
         return Self.tiles(people, outlines: outlines)
     }
@@ -124,12 +128,13 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
         let marked = people.indices.filter { people[$0].active || outlines?[$0].isFramed == true }
         return people.indices.map { index in
             let tile = people[index]
-            let remote = verified && !tile.isOwn && tile.microphone == .on
+            let audible = verified && tile.microphone == .on
             return MeetingCallSpeakerTile(
                 name: tile.name,
                 isOwn: tile.isOwn,
-                isSpeaking: remote && marked.count == 1 && marked.first == index,
-                ambiguousSelf: !verified && !tile.isOwn
+                isSpeaking: audible && marked.count == 1 && marked.first == index,
+                ambiguousSelf: !verified && !tile.isOwn,
+                isOnlyOther: audible && !tile.isOwn && people.count == 2 && marked.isEmpty
             )
         }
     }
