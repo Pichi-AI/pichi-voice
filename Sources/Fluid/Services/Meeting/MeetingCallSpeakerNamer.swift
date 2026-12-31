@@ -195,7 +195,7 @@ nonisolated enum MeetingCallSpeakerNamer {
 
     private static func visit(_ span: Span, in turns: [MeetingCallSpeakerTimeline.Turn],
                               _ body: (MeetingCallSpeakerTimeline.Turn, TimeInterval) -> Void) {
-        var index = self.firstTurn(endingAfter: span.start, in: turns)
+        var index = turns.partitioningIndex { $0.end > span.start }
         while index < turns.count, turns[index].start < span.end {
             body(turns[index], min(span.end, turns[index].end) - max(span.start, turns[index].start))
             index += 1
@@ -209,16 +209,6 @@ nonisolated enum MeetingCallSpeakerNamer {
             self.visit((start: origin + segment.start.seconds, end: origin + segment.end.seconds), in: turns) { total += $1 }
         }
         return total
-    }
-
-    private static func firstTurn(endingAfter time: TimeInterval, in turns: [MeetingCallSpeakerTimeline.Turn]) -> Int {
-        var low = 0
-        var high = turns.count
-        while low < high {
-            let middle = (low + high) / 2
-            if turns[middle].end <= time { low = middle + 1 } else { high = middle }
-        }
-        return low
     }
 
     // MARK: The user
@@ -288,7 +278,7 @@ nonisolated enum MeetingCallSpeakerNamer {
             return best.value >= self.minimumShare * totals.values.reduce(0, +) ? best.key : nil
         }
         // The call marks a person a moment after they start talking.
-        let next = self.firstTurn(endingAfter: span.end, in: turns)
+        let next = turns.partitioningIndex { $0.end > span.end }
         guard allowsDelay, next < turns.count, turns[next].start - span.end <= self.markerDelay,
               !timeline.isInterrupted(from: span.start, to: turns[next].end) else { return nil }
         return turns[next].name
