@@ -84,7 +84,7 @@ Full runs require an isolated worktree, macOS and full Xcode. The runner prevent
 
 ```bash
 bash scripts/dev/standalone-regression.sh --list
-bash scripts/dev/standalone-regression.sh --only file_export --only file_transcript_relative_date --only ui_contrast
+bash scripts/dev/standalone-regression.sh --only file_export --only ui_contrast
 bash scripts/dev/standalone-regression.sh --jobs 8
 ```
 

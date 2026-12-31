@@ -2004,67 +2004,6 @@
   "touchedByPR91": false
  },
  {
-  "name": "file_transcript_relative_date",
-  "script": "Tests/run_file_transcript_relative_date_tests.sh",
-  "scriptUpstreamOwned": false,
-  "interpreter": "sh",
-  "status": "pass",
-  "wallSeconds": 9.56,
-  "cpuSeconds": 7.39,
-  "compileSeconds": 2.26,
-  "wallMax": 12.26,
-  "scriptLines": 62,
-  "harnessLines": 285,
-  "harness": [
-   "Tests/FileTranscriptRelativeDateTests.swift",
-   "Tests/FileTranscriptRenameTests.swift",
-   "Tests/Support/StandaloneFileHistoryProfile.swift"
-  ],
-  "productionSources": 7,
-  "productionSourcesUpstreamOwned": 3,
-  "literalsMatchingUpstreamFiles": 4,
-  "primary": "A",
-  "secondary": {
-   "C": 10,
-   "B": 10
-  },
-  "mechanisms": [
-   "marker-cut-compile",
-   "whole-file-compile",
-   "source-text-assert",
-   "python-logic",
-   "render-pixels"
-  ],
-  "risk": "ui",
-  "protects": "Относительная дата у расшифровки файла (минуту назад, на нужной локали) должна обновляться только пока строка видна и не должна писать в историю.",
-  "productionFiles": [
-   "Sources/Fluid/UI/FileTranscriptRelativeDateLabel.swift",
-   "Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift",
-   "Sources/Fluid/Theme/Components/FluidPageLayout.swift",
-   "Sources/Fluid/Persistence/PersistedHistory.swift"
-  ],
-  "xctestDuplicates": [],
-  "probeDuplicates": [
-   "file_transcript_rename"
-  ],
-  "uniqueValue": "Реальный SwiftUI TimelineView: остановка тиков при прокрутке за экран, скрытии страницы и исчезновении, byte-for-byte неизменность истории. Форматирование RU/EN частично совпадает с пробой rename.",
-  "decision": "migrate-to-xctest",
-  "blockers": "Текстовая вставка инструментации в форматтер продакшена (замена return formatter.localizedString) и в UserDefaults-двойник; в XCTest нужен внедряемый наблюдатель или проверка по отображаемому тексту. Окружение page-visible вырезается из FluidPageLayout.swift.",
-  "migrationSize": "M",
-  "environmentRisks": "Реальные часы (refresh 0.05 с, ожидания до 3 с на run loop). Окно orderFront за пределами экранов (видимость окна, зависит от NSScreen). Сохраняет PNG-снимки в каталог аргумента, но их не сравнивает.",
-  "evidence": [
-   "Tests/run_file_transcript_relative_date_tests.sh:16",
-   "Tests/run_file_transcript_relative_date_tests.sh:38",
-   "Tests/FileTranscriptRelativeDateTests.swift:110",
-   "Tests/FileTranscriptRelativeDateTests.swift:118",
-   "Sources/Fluid/UI/FileTranscriptRelativeDateLabel.swift:12"
-  ],
-  "historyVerdict": "marker-cost-only",
-  "historyCommits": 5,
-  "historyMarkerUpdates": 1,
-  "touchedByPR91": false
- },
- {
   "name": "file_transcript_rename",
   "script": "Tests/run_file_transcript_rename_tests.sh",
   "scriptUpstreamOwned": true,

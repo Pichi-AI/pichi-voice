@@ -410,8 +410,10 @@ final class AppLocalizationTests: XCTestCase {
     func testRelativeTimesAreWordsInBothInterfaceLanguages() {
         let reference = Date(timeIntervalSince1970: 1_790_000_000)
         let expected: [(PichiInterfaceLanguage, [(TimeInterval, String)])] = [
-            (.russian, [(0, "сейчас"), (-1080, "18 минут назад"), (-7200, "2 часа назад"), (-86400, "вчера")]),
-            (.english, [(0, "now"), (-1080, "18 minutes ago"), (-7200, "2 hours ago"), (-86400, "yesterday")]),
+            (.russian, [(0, "сейчас"), (-1080, "18 минут назад"), (-7200, "2 часа назад"), (-86400, "вчера"),
+                        (-172_800, "позавчера"), (86400, "завтра"), (172_800, "послезавтра")]),
+            (.english, [(0, "now"), (-1080, "18 minutes ago"), (-7200, "2 hours ago"), (-86400, "yesterday"),
+                        (-172_800, "2 days ago"), (86400, "tomorrow"), (172_800, "in 2 days")]),
         ]
         for (language, times) in expected {
             for (offset, text) in times {
