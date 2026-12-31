@@ -128,8 +128,7 @@ final nonisolated class MeetingRecordingReader {
     }
 
     fileprivate static func run(holding packet: Int64, in runs: [Container.Run]) -> Int? {
-        var low = 0, high = runs.count
-        while low < high { let middle = (low + high) / 2; if runs[middle].firstPacket <= packet { low = middle + 1 } else { high = middle } }
+        let low = runs.partitioningIndex { $0.firstPacket > packet }
         guard low > 0, packet < runs[low - 1].firstPacket + Int64(runs[low - 1].sizes.count) else { return nil }
         return low - 1
     }

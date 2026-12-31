@@ -76,11 +76,7 @@ nonisolated enum MeetingReadingSpeakerResolver {
         }
 
         private func through(_ time: Double) -> Double {
-            var low = 0, high = self.intervals.count
-            while low < high {
-                let middle = low + (high - low) / 2
-                if self.intervals[middle].end <= time { low = middle + 1 } else { high = middle }
-            }
+            let low = self.intervals.partitioningIndex { $0.end > time }
             guard low < self.intervals.count else { return self.prefix.last! }
             return self.prefix[low] + max(0, time - self.intervals[low].start)
         }
@@ -317,11 +313,7 @@ nonisolated enum MeetingReadingSpeakerResolver {
                         // source participant. This is not a contextual/acoustic anchor and
                         // never creates an identity link across epochs or privacy barriers.
                         let admitted = admittedByTrack[scope.trackID] ?? []
-                        var low = 0, high = admitted.count
-                        while low < high {
-                            let middle = low + (high - low) / 2
-                            if admitted[middle].start <= time.start { low = middle + 1 } else { high = middle }
-                        }
+                        let low = admitted.partitioningIndex { $0.start > time.start }
                         chosen = (low > 0 ? admitted[low - 1].id : admitted.first?.id)
                     }
                     if chosen == nil { chosen = activeID(source.speakerID) }

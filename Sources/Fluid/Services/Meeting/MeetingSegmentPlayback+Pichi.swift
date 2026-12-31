@@ -168,11 +168,7 @@ nonisolated extension MeetingSegmentPlaybackPlan {
     /// Only for the union returned by stretches(of:). Its ends increase even when speakers
     /// overlap. Single-track pieces can have out-of-order ends and keep their first-match rule.
     static func elapsed(at position: Double, inMerged stretches: [Stretch]) -> Double {
-        var low = 0, high = stretches.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if position < stretches[mid].position + stretches[mid].duration { high = mid } else { low = mid + 1 }
-        }
+        let low = stretches.partitioningIndex { position < $0.position + $0.duration }
         guard low < stretches.count else { return stretches.last.map { $0.elapsed + $0.duration } ?? 0 }
         let piece = stretches[low]
         return piece.elapsed + max(0, position - piece.position)
