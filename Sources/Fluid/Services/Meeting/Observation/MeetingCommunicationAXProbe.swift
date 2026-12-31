@@ -2,6 +2,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreMedia
 import Foundation
 import PichiCallObservation
 
@@ -87,6 +88,8 @@ nonisolated protocol MeetingCommunicationObservationReading: Sendable {
                  allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
+    func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void)
+    func readWindows(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable (MeetingBrowserWindows?) -> Void)
 }
 
 extension MeetingCommunicationObservationReading {
@@ -122,6 +125,9 @@ nonisolated enum MeetingCommunicationAXValue {
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
     typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
+    /// The reader of call video. It tells a single window of an app from the other windows of the app, not only finds it by its frame,
+    /// and uses the rules for video where a service has them.
+    let comparesAllWindows: Bool
     private let queue = DispatchQueue(label: "meeting.communication.ax", qos: .utility)
     private let admissionLock = NSLock()
     private var admitted = 0
@@ -133,6 +139,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
+    private let pages = MeetingCallPageReader()
+
+    init(comparesAllWindows: Bool = false) { self.comparesAllWindows = comparesAllWindows }
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
@@ -163,25 +172,53 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         }
     }
 
-    func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
+    func invalidate() {
+        self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() }
+        self.pages.invalidate()
+    }
+
+    func readPage(_ page: MeetingCallPage, now: @escaping @Sendable () -> CMTime, completion: @escaping @Sendable (MeetingCallPageCheck) -> Void) {
+        self.pages.read(page, now: now, find: { self.elements(of: page) }, completion: completion)
+    }
+
+    func readWindows(of call: MeetingCallPage, _ signs: MeetingBrowserSharingSigns, completion: @escaping @Sendable (MeetingBrowserWindows?) -> Void) {
+        self.pages.readWindows(of: call, signs, completion: completion)
+    }
+
+    func window(of page: MeetingCallPage) -> AXUIElement? { self.pages.window(of: page) { self.elements(of: page) } }
+
+    private func elements(of page: MeetingCallPage) -> MeetingCallPageReader.Elements? {
+        guard let found = self.queue.sync(execute: { self.cache["\(page.window.processID):\(page.window.windowID)"] }),
+              let path = found.areaPath else { return nil }
+        return (path, found.surface)
+    }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                       allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                       otherWindows: Bool) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
+        let modules = self.comparesAllWindows ? modules.forCallVideo : modules
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
         guard !candidates.isEmpty else { return [] }
         let began = mach_absolute_time()
-        let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
-        guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
-        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: boundWindowID) else { return nil }
+        let compared = self.comparesAllWindows && !candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
+            ? boundWindowID : nil
+        let listedWindowID = compared == nil ? boundWindowID : nil
+        let options: CGWindowListOption = listedWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
+        guard let records = CGWindowListCopyWindowInfo(options, listedWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
+        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: listedWindowID) else { return nil }
         if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
             let app = AXUIElementCreateApplication(pid)
             _ = try reader.value(app, kAXRoleAttribute as String)
             let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
+            let (nativeDepth, readsNativeDOMIdentifiers) = Self.nativeReading(bundleIdentifier: application.bundleIdentifier, modules: modules)
+            func readsDOMIdentifiers(at document: String?) -> Bool {
+                readsNativeDOMIdentifiers || self.comparesAllWindows
+                    && Self.readsPageIdentifiers(bundleIdentifier: application.bundleIdentifier, document: document, modules: modules)
+            }
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
             let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
             func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
@@ -212,8 +249,18 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
             }
             guard windows.count <= 16 else { return nil }
+            if let compared {
+                let shown = try windows.compactMap { window in
+                    try reader.frame(window).map { (window: window, frame: $0, title: try reader.string(window, kAXTitleAttribute as String)) }
+                }
+                switch Self.match(compared, among: shown.map { ($0.frame, $0.title) }, descriptors: descriptors) {
+                case .absent: return []
+                case .unclear: return nil
+                case let .found(index): windows = [shown[index].window]
+                }
+            }
             var results: [MeetingCommunicationObservation] = []
-            var candidateDocument: String?
+            var candidateDocument: String?, candidateWindows = 0
             for window in windows {
                 if otherWindows {
                     // Only the top-level document of a verified owner's windows.
@@ -223,12 +270,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                           let doc = Self.documentIdentity(raw),
                           candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: doc) })
                     else { continue }
-                    guard candidateDocument == nil else { return nil }
+                    guard candidateDocument == nil || self.comparesAllWindows else { return nil }
                     candidateDocument = doc
+                    candidateWindows += 1
                 }
                 guard let frame = try reader.frame(window),
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
-                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
+                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors),
+                      compared == nil || compared == descriptor.windowID else { continue }
                 let key = "\(pid):\(descriptor.windowID)"
                 let rediscover = Self.discoveryInterval(
                     browser: browser && (allowFocusedBrowserWindow || otherWindows),
@@ -263,15 +312,17 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
                     var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
                     let frameRule = registrations.count == 1 ? registrations.first?.ownsEmbeddedCall : nil
+                    let readsDOM = readsDOMIdentifiers(at: browserURL)
                     var surface = try Hierarchy.surface(
                         prefix: areaPath ?? [window],
                         browserURL: browserURL,
                         browserDepth: depth,
+                        nativeDepth: nativeDepth,
                         ownsEmbeddedCall: frameRule,
                         reader: &reader
                     ) { item, reader in
                         guard let element = item.path.last else { return false }
-                        let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
+                        let value = try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOM, reader: &reader)
                         guard selectors.contains(where: { $0.matches(value) }) else { return false }
                         if connected.contains(where: { $0.matches(value) }) { anchors.append(item) }
                         else if microphones.contains(where: { $0.matches(value) }) { buttons.append(item) }
@@ -285,6 +336,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         ) { try reader.classes($0) }
                         surface = surface?.keeping(anchors + phases + local)
                     }
+                    if self.comparesAllWindows, registrations.contains(where: \.callPageEndsWithLeaveButton) { surface?.leaveButton = anchors.first }
                     guard let surface else { return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }
@@ -298,9 +350,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                           Self.documentIdentity(raw) == document else { return nil }
                 }
                 guard boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
+                let readsDOM = readsDOMIdentifiers(at: document)
                 let controls = try current.surface.controls.compactMap { item -> CommunicationControlSnapshot? in
                     guard let element = item.path.last else { return nil }
-                    return try self.control(element, ancestors: item.ancestors, reader: &reader)
+                    return try self.control(element, ancestors: item.ancestors, readsDOMIdentifiers: readsDOM, reader: &reader)
                 }
                 let snapshot = CommunicationObservationSnapshot(bundleIdentifier: application.bundleIdentifier, processID: pid,
                     windowID: descriptor.windowID, documentURL: document,
@@ -335,9 +388,12 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty && boundWindowID == nil), let window = initial.first {
                 guard let current = try focused(&reader), CFEqual(window, current) else { return nil }
             }
-            return results
+            return Self.answersForAll(candidateWindows, results: results.count) ? results : nil
         } catch { return nil }
     }
+
+    /// Dropping one of several windows in silence could make a competing call look unique.
+    static func answersForAll(_ candidateWindows: Int, results: Int) -> Bool { candidateWindows <= 1 || results == candidateWindows }
 
     private enum ReadFailure: Error { case unverifiedToolbar, unverifiedMute }
 
@@ -390,6 +446,30 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         return descriptors.count <= 512 ? descriptors : nil
     }
 
+    enum WindowMatch: Equatable { case absent, unclear, found(Int) }
+
+    /// Two windows of an app can have one frame. A window whose title does not tell it from the others is unclear.
+    static func match(
+        _ windowID: UInt32,
+        among windows: [(frame: CGRect, title: String?)],
+        descriptors: [MeetingMuteControlLocator.WindowDescriptor]
+    ) -> WindowMatch {
+        guard let wanted = descriptors.first(where: { $0.windowID == windowID }) else { return .absent }
+        let found = windows.indices.filter { index in
+            MeetingMuteControlLocator.matchingWindow(
+                processID: wanted.processID,
+                frame: windows[index].frame,
+                title: windows[index].title,
+                windows: descriptors
+            )?.windowID == windowID
+        }
+        guard found.count == 1 else { return .unclear }
+        // A window can move after the list is read. The title of another window then shows that the frame is out of date.
+        if let title = windows[found[0]].title, !title.isEmpty, title != wanted.title,
+           descriptors.contains(where: { $0.title == title }) { return .unclear }
+        return .found(found[0])
+    }
+
     static func discoveryInterval(browser: Bool, document: String?, windowID: UInt32?) -> TimeInterval {
         browser && document != nil && windowID == nil ? 0.15 : 1
     }
@@ -408,11 +488,33 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         return [window]
     }
 
-    private func control(_ element: AXUIElement, ancestors: [String], reader: inout MeetingMuteControlLocator.Reader) throws -> CommunicationControlSnapshot {
+    static func nativeReading(
+        bundleIdentifier: String,
+        modules: MeetingCommunicationModuleSnapshot
+    ) -> (depth: Int, readsDOMIdentifiers: Bool) {
+        let registrations = modules.registrations.filter { $0.module.descriptor.nativeBundleIdentifiers.contains(bundleIdentifier) }
+        return (registrations.map(\.nativeControlDepth).max() ?? 12, registrations.contains(where: \.readsNativeDOMIdentifiers))
+    }
+
+    static func readsPageIdentifiers(bundleIdentifier: String, document: String?, modules: MeetingCommunicationModuleSnapshot) -> Bool {
+        modules.registrations.contains { $0.callVideoModule?.matches(bundleIdentifier: bundleIdentifier, documentURL: document) == true }
+    }
+
+    static func identifier(readsDOMIdentifiers: Bool, attribute: (String) throws -> String?) rethrows -> String? {
+        if readsDOMIdentifiers, let identifier = try attribute("AXDOMIdentifier"), !identifier.isEmpty { return identifier }
+        return try attribute(kAXIdentifierAttribute as String)
+    }
+
+    private func control(
+        _ element: AXUIElement,
+        ancestors: [String],
+        readsDOMIdentifiers: Bool,
+        reader: inout MeetingMuteControlLocator.Reader
+    ) throws -> CommunicationControlSnapshot {
         let labels = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
             .compactMap { try reader.string(element, $0 as String) }.filter { $0.utf8.count <= 1024 }
         return .init(role: try reader.string(element, kAXRoleAttribute as String) ?? "",
-            identifier: try reader.string(element, kAXIdentifierAttribute as String), labels: labels,
+            identifier: try Self.identifier(readsDOMIdentifiers: readsDOMIdentifiers) { try reader.string(element, $0) }, labels: labels,
             value: MeetingCommunicationAXValue.string(try reader.value(element, kAXValueAttribute as String)), ancestorIdentifiers: ancestors)
     }
 

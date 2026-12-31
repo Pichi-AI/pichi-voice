@@ -97,6 +97,7 @@ nonisolated struct MeetingVideoEncoding: Equatable, Sendable {
     let height: Int
     let bitsPerSecond: Int
     let fps: Int32
+    var keyFrameSeconds = 3
 
     init(size: CGSize, quality: MeetingVideoQuality, screenRecording: Bool = false) {
         let box = CGSize(width: quality.height * 16 / 9, height: quality.height)
@@ -142,7 +143,7 @@ final nonisolated class MeetingWindowMovieWriter {
                 AVVideoExpectedSourceFrameRateKey: encoding.fps,
                 // Dense text is expensive at every keyframe. Keep the MOV recovery
                 // interval independent from the maximum decoder seek distance.
-                AVVideoMaxKeyFrameIntervalDurationKey: 3,
+                AVVideoMaxKeyFrameIntervalDurationKey: encoding.keyFrameSeconds,
                 AVVideoAllowFrameReorderingKey: false
             ]
         ]

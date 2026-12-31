@@ -163,4 +163,23 @@ final class MeetingVideoStorage {
         }
         return removed
     }
+
+    func hasVideo(of session: MeetingSession) async -> Bool {
+        guard session.isScreenRecording != true,
+              let directory = try? await self.store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        else { return false }
+        return await MeetingVideoFiles.exists(in: directory)
+    }
+
+    /// Unlike the cleanup in the settings, takes a video of any age and state. A screen recording is nothing but its movie.
+    func deleteVideo(of session: MeetingSession, profile: PrivateProfileSnapshot) async throws {
+        try self.validate(profile)
+        guard session.isScreenRecording != true else { throw CocoaError(.featureUnsupported) }
+        guard let directory = try await self.store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        else { throw CocoaError(.fileNoSuchFile) }
+        // Nothing suspends from here on, so no recording or transcription can start before the files are gone.
+        try self.validate(profile)
+        guard self.canRemove(session.id) else { throw MeetingCoordinatorError.activityInProgress }
+        try MeetingAudioReading.whileIdle(session.id) { try MeetingVideoFiles.removeVideo(from: directory) }
+    }
 }

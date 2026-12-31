@@ -372,7 +372,7 @@ final nonisolated class MeetingMuteControlLocator {
         outer.insetBy(dx: -0.5, dy: -0.5).contains(inner)
     }
 
-    private static func sameWindow(_ left: CGRect, _ right: CGRect) -> Bool {
+    static func sameWindow(_ left: CGRect, _ right: CGRect) -> Bool {
         abs(left.minX - right.minX) <= 2 && abs(left.minY - right.minY) <= 2 &&
         abs(left.width - right.width) <= 2 && abs(left.height - right.height) <= 2
     }

@@ -175,6 +175,117 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.browserControlDepth, 16)
     }
 
+    func testOnlyTeamsLooksDeeperInItsOwnWindows() throws {
+        var tree = Tree(links: ["window": ["group1"]], urls: [:])
+        for i in 1..<17 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }
+        tree.links["group11", default: []].append("buttonShallow")
+        tree.links["group12", default: []].append("buttonDeep")
+        tree.links["group15", default: []].append("buttonLeave")
+        tree.links["group16", default: []].append("buttonTooDeep")
+        for registration in MeetingCommunicationModuleHost.snapshot.registrations {
+            let surface = try XCTUnwrap(Hierarchy.surface(
+                prefix: ["window"],
+                browserURL: nil,
+                nativeDepth: registration.nativeControlDepth,
+                reader: &tree
+            ) { _, _ in true })
+            let isTeams = registration.module.descriptor.id == "microsoft-teams"
+            XCTAssertEqual(
+                Set(surface.controls.compactMap(\.path.last)),
+                isTeams ? ["buttonShallow", "buttonDeep", "buttonLeave"] : ["buttonShallow"],
+                registration.module.descriptor.id
+            )
+            XCTAssertEqual(registration.readsNativeDOMIdentifiers, isTeams, registration.module.descriptor.id)
+        }
+    }
+
+    func testTheProgramDecidesHowItsOwnWindowsAreRead() {
+        let expected = [
+            ("com.microsoft.teams2", 16, true),
+            ("us.zoom.xos", 12, false),
+            ("Cisco-Systems.Spark", 12, false),
+            ("com.tinyspeck.slackmacgap", 12, false),
+            ("ru.keepcoder.Telegram", 12, false),
+            ("com.google.Chrome", 12, false),
+        ]
+        for (bundle, depth, readsDOM) in expected {
+            let reading = MeetingCommunicationAXProbe.nativeReading(bundleIdentifier: bundle, modules: MeetingCommunicationModuleHost.snapshot)
+            XCTAssertEqual(reading.depth, depth, bundle)
+            XCTAssertEqual(reading.readsDOMIdentifiers, readsDOM, bundle)
+        }
+    }
+
+    func testOnlyTheVideoOfTeamsReadsIdentifiersOfAPage() {
+        for (document, isRead) in [
+            ("https://teams.microsoft.com/v2/", true), ("https://teams.live.com/v2/", true),
+            ("https://teams.cloud.microsoft/", true),
+            ("https://meet.google.com/abc-defg-hij", false), ("https://example.com/", false),
+        ] {
+            XCTAssertEqual(
+                MeetingCommunicationAXProbe.readsPageIdentifiers(
+                    bundleIdentifier: "com.google.Chrome",
+                    document: document,
+                    modules: MeetingCommunicationModuleHost.snapshot
+                ),
+                isRead,
+                document
+            )
+        }
+    }
+
+    func testButtonsBelongToAWindowOnlyWhenItsFrameOrTitleTellsItFromTheOthers() {
+        let area = CGRect(x: 0, y: 30, width: 1920, height: 1050), side = area.offsetBy(dx: 400, dy: 0)
+        func listed(_ id: UInt32, _ frame: CGRect, _ title: String?) -> MeetingMuteControlLocator.WindowDescriptor {
+            .init(windowID: id, processID: 42, bundleIdentifier: "com.microsoft.teams2", frame: frame, title: title)
+        }
+        func match(
+            _ id: UInt32,
+            _ shown: [(CGRect, String?)],
+            _ descriptors: [MeetingMuteControlLocator.WindowDescriptor]
+        ) -> MeetingCommunicationAXProbe.WindowMatch {
+            MeetingCommunicationAXProbe.match(id, among: shown.map { (frame: $0.0, title: $0.1) }, descriptors: descriptors)
+        }
+        let chats = listed(1, area, "Chats"), call = listed(2, area, "Call")
+        let both: [(CGRect, String?)] = [(area, "Call"), (area, "Chats")]
+        XCTAssertEqual(match(1, both, [chats, call]), .found(1))
+        XCTAssertEqual(match(2, both, [chats, call]), .found(0))
+        XCTAssertEqual(match(1, [(area, "Call")], [chats, call]), .unclear, "The chats are not listed, the call covers their place")
+        XCTAssertEqual(match(1, both, [chats, listed(2, side, "Call")]), .unclear, "The call moved after the list was read")
+        for title in [nil, "", "Teams"] {
+            XCTAssertEqual(match(1, [(area, title), (area, title)], [listed(1, area, title), listed(2, area, title)]), .unclear)
+        }
+        XCTAssertEqual(match(1, [(area, nil), (side, nil)], [listed(1, area, nil), listed(2, side, nil)]), .found(0))
+        XCTAssertEqual(match(1, [(side, "Call")], [chats, listed(2, side, "Call")]), .unclear)
+        XCTAssertEqual(match(1, [(area, "Call")], [chats, listed(2, side, "Call")]), .unclear, "Only the moved call is shown")
+        XCTAssertEqual(match(1, [(area, "Chats, renamed")], [chats, listed(2, side, "Call")]), .found(0))
+        XCTAssertEqual(match(3, both, [chats, call]), .absent)
+        XCTAssertEqual(
+            MeetingMuteControlLocator.matchingWindow(processID: 42, frame: area, title: "Call", windows: [chats])?.windowID,
+            1,
+            "One listed window is matched by its frame alone"
+        )
+        XCTAssertTrue(MeetingCommunicationAXProbe.callWindow.comparesAllWindows)
+        XCTAssertFalse(MeetingCommunicationAXProbe.shared.comparesAllWindows)
+    }
+
+    func testSeveralPagesOfCallServicesNeedAnAnswerEach() {
+        for (windows, results, isWhole) in [(0, 0, true), (1, 0, true), (1, 1, true), (2, 2, true), (2, 1, false), (3, 0, false)] {
+            XCTAssertEqual(MeetingCommunicationAXProbe.answersForAll(windows, results: results), isWhole, "\(windows) \(results)")
+        }
+    }
+
+    func testPageIdentifiersAreReadOnlyOnRequestAndFallBackToTheNativeOne() {
+        func identifier(_ attributes: [String: String], readsDOM: Bool) -> String? {
+            MeetingCommunicationAXProbe.identifier(readsDOMIdentifiers: readsDOM) { attributes[$0] }
+        }
+        let both = ["AXDOMIdentifier": "hangup-button", "AXIdentifier": "native"]
+        XCTAssertEqual(identifier(both, readsDOM: true), "hangup-button")
+        XCTAssertEqual(identifier(both, readsDOM: false), "native")
+        XCTAssertNil(identifier(["AXDOMIdentifier": "hangup-button"], readsDOM: false))
+        XCTAssertEqual(identifier(["AXDOMIdentifier": "", "AXIdentifier": "native"], readsDOM: true), "native")
+        XCTAssertNil(identifier([:], readsDOM: true))
+    }
+
     func testMicrophoneInTheCallToolbarWinsOverOtherPeoplesButtons() throws {
         var tree = Tree(links: [
             "window": ["frameCall"],
@@ -240,13 +351,37 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertNotEqual(state("Включить микрофон", preview: true)?.callState, .inCall)
     }
 
+    func testToolbarsOfLiveKonturAndMTSCallsGiveTheirOwnMicrophone() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        func select(_ id: String, leave: [String], microphones: [[String]]) throws -> [[String]] {
+            let toolbar = try XCTUnwrap(modules.registration(id: id)?.toolbar)
+            func control(_ path: [String]) -> Hierarchy.Control { .init(path: ["window", "frameCall"] + path, ancestors: []) }
+            return Hierarchy.localMicrophone(near: [control(leave)], among: microphones.map(control), toolbar: toolbar) {
+                $0.split(separator: " ").map(String.init)
+            }.map { Array($0.path.dropFirst(2)) }
+        }
+        let bar = ["bottom", "steps _outer", "wrapper", "content", "group"]
+        let konturLeave = bar + ["button", "wrapper _negative", "main-button", "buttonLeave"]
+        let konturMic = bar + ["button", "inner", "wrapper _with-toggler _grayed", "main-button", "buttonMic"]
+        let konturTile = ["participants", "grid-participant", "wrapper", "info-container", "buttonTileMic"]
+        XCTAssertEqual(try select("kontur-talk", leave: konturLeave, microphones: [konturTile, konturMic]), [konturMic])
+        XCTAssertEqual(try select("kontur-talk", leave: konturLeave, microphones: [konturTile]), [])
+
+        let mts = ["webinar-app", "NewStreamToolBar__root___br8En"]
+        let end = mts + ["MeetingOnboardingHint__root___o5b6m", "MeetingOnboardingHint__wrapper___G7Uyz", "UiKitIconButton__container___mm3e4", "buttonEnd"]
+        let mtsMic = mts + ["group", "UiKitSplitButton__root___x5TCD UiKitSplitButton__activeColor", "buttonMic"]
+        let mtsTile = ["webinar-app", "stream-vcs-wrapper", "VcsItem__vcsItem___EzoIY", "VcsItemControls__buttonContainer___jH7kB", "buttonTileMic"]
+        let preview = ["webinar-app", "modal PrepareVCSModal__root___ifWi3", "buttonPreviewMic"]
+        XCTAssertEqual(try select("mts-link", leave: end, microphones: [mtsTile, mtsMic]), [mtsMic])
+        XCTAssertEqual(try select("mts-link", leave: end, microphones: [preview]), [])
+    }
+
     func testKonturRequiresTheSameCentralToolbarForLeaveAndMicrophone() throws {
         let modules = MeetingCommunicationModuleHost.snapshot
         let profile = try XCTUnwrap(modules.registration(id: "kontur-talk")?.toolbar)
-        // Synthetic AX paths assuming the browser exposes these DOM classes.
         let classes = [
-            "center": ["toolbar-buttons", "_center"], "otherCenter": ["toolbar-buttons", "_center"],
-            "side": ["toolbar-buttons", "_right"], "exit": ["wrapper", "_negative"],
+            "center": ["content"], "otherCenter": ["content"],
+            "side": ["side-panel"], "exit": ["wrapper", "_negative"],
             "device": ["wrapper", "_with-toggler", "_grayed"], "second": ["wrapper", "_with-toggler"]
         ]
         func control(_ parts: String...) -> Hierarchy.Control {
@@ -299,7 +434,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             "device": ["mainMic"], "mainMic": ["buttonMic"]
         ], urls: ["frameCall": "https://team.ktalk.ru/sample-room"])
         var classes = [
-            "center": ["toolbar-buttons", "_center"], "exit": ["wrapper", "_negative"],
+            "center": ["content"], "exit": ["wrapper", "_negative"],
             "device": ["wrapper", "_with-toggler", "_grayed"]
         ]
         let found = try XCTUnwrap(self.surface(&tree))
@@ -327,7 +462,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertThrowsError(try sample(Array(unmuted.reversed())))
         XCTAssertEqual(try sample(["Leave meeting", "Turn off camera"]), .indeterminate)
         for (node, replacement) in [
-            ("center", ["toolbar-buttons", "_right"]), ("center", ["_center"]),
+            ("center", ["side-panel"]), ("center", ["_center"]),
             ("exit", ["wrapper"]), ("device", ["participant"]),
             ("device", ["wrapper", "_negative", "_with-toggler"])
         ] {
@@ -372,7 +507,7 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             defer { XCTAssertLessThanOrEqual(reads, 14) }
             return try self.resolve(surface, labels: ["Leave meeting", "Turn off microphone"]) { node in
                 reads += 1
-                return node == "center" ? ["toolbar-buttons", "_center"] : [node]
+                return node == "center" ? ["content"] : [node]
             }?.microphoneState
         }
         XCTAssertEqual(try sample(depth: 7), .unmuted)
@@ -382,14 +517,12 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
     func testCachedUnmuteSkipsClassReadsWithoutARequiredSection() throws {
         let leave = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonLeave"], ancestors: [])
         let mic = Hierarchy.Control(path: ["window", "frameCall", "toolbar", "buttonMic"], ancestors: [])
-        for url in [self.room, "https://my.mts-link.ru/test-room"] {
-            let cached = Hierarchy.Surface(document: url, urlFingerprint: url.hashValue, frames: ["frameCall"], controls: [leave, mic])
-            let evidence = try self.resolve(cached, labels: ["Leave meeting", "Turn off microphone"]) { _ in
-                XCTFail("Only a mandatory toolbar requires another class read")
-                return []
-            }
-            XCTAssertEqual(evidence?.microphoneState, .unmuted)
+        let cached = Hierarchy.Surface(document: self.room, urlFingerprint: self.room.hashValue, frames: ["frameCall"], controls: [leave, mic])
+        let evidence = try self.resolve(cached, labels: ["Leave meeting", "Turn off microphone"]) { _ in
+            XCTFail("Only a mandatory toolbar requires another class read")
+            return []
         }
+        XCTAssertEqual(evidence?.microphoneState, .unmuted)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
@@ -440,5 +573,96 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
             XCTAssertFalse(tree.containersRead.contains("frameOther"))
         }
+    }
+
+    private struct Page: MeetingCallPageElementReading {
+        var tree = Tree(links: ["window": ["group"], "group": ["frameCall"], "frameCall": ["buttonLeave"]], urls: [:])
+        var windowDocument: String?
+        var frames = ["window": CGRect(x: 100, y: 50, width: 1400, height: 900), "frameCall": CGRect(x: 100, y: 137, width: 1400, height: 813)]
+        var documentsRead = 0
+
+        mutating func role(_ node: String) -> String { self.tree.role(node) }
+        mutating func documentURL(_ node: String) -> String? { self.tree.documentURL(node) }
+        mutating func children(_ node: String) -> [String] { self.tree.children(node) }
+        mutating func identifier(_ node: String) -> String? { self.tree.identifier(node) }
+        mutating func windowDocument(_ window: String) -> String? {
+            self.documentsRead += 1
+            return self.windowDocument
+        }
+        mutating func frame(_ node: String) -> CGRect? { self.frames[node] }
+    }
+
+    private func page() throws -> (page: Page, read: (inout Page) throws -> MeetingCallPageReading) {
+        var page = Page()
+        page.tree.urls["frameCall"] = self.room
+        page.windowDocument = self.room
+        let path = try XCTUnwrap(Hierarchy.outerDocument(in: "window", reader: &page))
+        let surface = try XCTUnwrap(Hierarchy.surface(prefix: path, browserURL: self.room, reader: &page) { _, _ in true })
+        page.tree.containersRead = []
+        return (page, { try MeetingCallPageReader.reading(of: surface, at: path, reader: &$0) })
+    }
+
+    func testThePinnedPageGivesItsPlaceInsideTheWindow() throws {
+        var (page, read) = try self.page()
+        let area = CGRect(x: 0, y: 87, width: 1400, height: 813), size = CGSize(width: 1400, height: 900)
+        XCTAssertEqual(try read(&page), .shown(windowSize: size, area: area))
+        page.windowDocument = self.room + "?joined=1#chat"
+        page.frames = page.frames.mapValues { $0.offsetBy(dx: -300, dy: 40) }
+        XCTAssertEqual(try read(&page), .shown(windowSize: size, area: area), "The window may move")
+        page.frames["frameCall"] = nil
+        XCTAssertEqual(try read(&page), .unanswered)
+
+        (page, read) = try self.page()
+        page.tree.links["group"] = []
+        XCTAssertEqual(try read(&page), .unanswered, "An incomplete tree is not another tab")
+    }
+
+    func testTheSameAddressInAnotherElementIsAnotherPage() throws {
+        var (page, read) = try self.page()
+        page.tree.links["group"] = ["frameOther"]
+        page.tree.urls["frameOther"] = self.room
+        XCTAssertEqual(try read(&page), .elsewhere)
+
+        (page, read) = try self.page()
+        page.tree.urls["frameCall"] = "https://telemost.yandex.ru/j/another"
+        XCTAssertEqual(try read(&page), .elsewhere, "The element is reused for another address")
+    }
+
+    func testAPageWithChatsIsOfTheCallOnlyWhileItsLeaveButtonIsThere() throws {
+        for endsWithButton in [false, true] {
+            var page = Page()
+            page.tree.links["frameCall"] = ["bar"]
+            page.tree.links["bar"] = ["buttonLeave"]
+            page.tree.urls["frameCall"] = self.room
+            page.windowDocument = self.room
+            let path = try XCTUnwrap(Hierarchy.outerDocument(in: "window", reader: &page))
+            func surface() throws -> Hierarchy.Surface {
+                var surface = try XCTUnwrap(Hierarchy.surface(prefix: path, browserURL: self.room, reader: &page) { _, _ in true })
+                if endsWithButton { surface.leaveButton = surface.controls.first }
+                return surface
+            }
+            let call = try surface()
+            func isShown() throws -> Bool { try MeetingCallPageReader.reading(of: call, at: path, reader: &page) != .elsewhere }
+            XCTAssertTrue(try isShown())
+            page.tree.links["frameCall"] = ["bar", "chat"]
+            XCTAssertTrue(try isShown(), "A chat beside the call")
+            page.tree.links["bar"] = ["buttonAgain"]
+            XCTAssertEqual(try isShown(), !endsWithButton)
+            XCTAssertEqual(try surface().documentVersion == call.documentVersion, !endsWithButton, "The call is found anew by its new button")
+            page.tree.links["frameCall"] = ["chat"]
+            page.tree.links["bar"] = nil
+            XCTAssertEqual(try isShown(), !endsWithButton, "Only the chat is left at the same address")
+        }
+    }
+
+    func testWhileAnotherTabIsOpenOnlyTheAddressOfTheWindowIsRead() throws {
+        var (page, read) = try self.page()
+        for document in ["https://example.com/private", "https://telemost.yandex.ru/j/another", nil] {
+            page.windowDocument = document
+            page.documentsRead = 0
+            XCTAssertEqual(try read(&page), .elsewhere)
+            XCTAssertEqual(page.documentsRead, 1)
+        }
+        XCTAssertEqual(page.tree.containersRead, [])
     }
 }

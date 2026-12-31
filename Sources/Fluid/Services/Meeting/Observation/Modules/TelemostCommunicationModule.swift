@@ -9,6 +9,8 @@ nonisolated enum TelemostCommunicationModule {
             hosts: ["telemost.yandex.ru", "telemost.yandex.com"], connected: ["Leave", "Leave meeting", "Выйти", "Покинуть встречу", "Выйти из встречи"],
             muted: ["Turn on microphone", "Включить микрофон"], unmuted: ["Turn off microphone", "Выключить микрофон", "Отключить микрофон"],
             prejoin: ["Подключиться", "Присоединиться", "Join meeting", "Join now"]))
+        registration?.allowsCallPageVideo = true
+        registration?.callPageVideoBrowsers = [.chrome]
         registration?.browserControlDepth = 20
         registration?.ownsEmbeddedCall = { self.ownsEmbeddedCall(parent: $0, child: $1) }
         registration?.readsControlsNearLeaveButton = true

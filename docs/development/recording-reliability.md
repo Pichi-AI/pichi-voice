@@ -22,7 +22,7 @@ select the first item automatically. The video countdown defaults to three
 seconds, with five seconds or no delay available. Cancelling, leaving the page,
 losing admission or changing a source during countdown must not start capture.
 
-Audio may follow a call across windows and processes. Video uses a fixed
+Audio may follow a call across windows and processes. A source chosen by hand uses a fixed
 ScreenCaptureKit filter, with no child windows for a single-window capture and
 no recovery to another source. Verify the selected window ID, owner, process
 start and title even if either sound input is off. A closed window or another
@@ -50,10 +50,98 @@ Use a dedicated window when only one tab should be visible. When computer sound 
 call mute does not control the room microphone. Warn before recording it with video.
 Memory-only and encrypted recordings never create video files.
 
+### Automatic call window
+
+When it is on, a recording that captures computer audio and has no source chosen by hand gets
+`MeetingCallWindowVideoSource`. `SettingsStore.meetingVideoEnabled` is the general setting, off
+by default. The switch on the recording page is a choice for the next recording of a call, wherever
+it starts. `MeetingNextVideoChoice` keeps it in memory for the current profile until that
+recording begins or the setting is changed. `MeetingCaptureConfiguration.recordsCallWindow` is the
+choice made in the prompt that offers the sources, for its recording alone. The prompt wins over
+the page and the page over the setting, and neither changes the setting. All are read
+once when the recording begins. While the video is off there is no video status and no
+Accessibility request.
+
+A chosen source always wins, and its behavior does not change. Privacy, storage, profile and
+permission checks are the same for both. `verify` checks Screen Recording access every time and
+ends the video with `permission` once it is taken away.
+
+A communication module opts in with `allowsCallWindowVideo`. `MeetingCallObservationService`
+owns the search schedule: every two seconds, and every ten seconds after half a minute or once
+the window is found. If the recorded application has no such module, the search never starts and
+the recording says so. The window is identified by number, process and bundle, never by title,
+because a call renames its window. When the recording began from a detected call, the window of that call
+is read first and must show the call buttons like any other. The windows of a program are read one by one, so a heavy window
+cannot use up the reading limits of the others. A window that gives no answer is skipped; for a detected window
+the search waits twice before it takes another one. Windows with the same frame are told apart by their titles,
+and without them the whole program is read at once. The chosen window is left for another one of the program
+only when it was read without call buttons and the other one shows the call. Ambiguous calls are not recorded.
+
+While the person shares and the call window is hidden or not found yet, the source captures what is
+shared. The module's optional `sharingFrameTitle` names the frame that the call program draws around it.
+Without that title, sharing is not recorded. The check runs on the same schedule, at most once a
+second. A frame that matches one window gives that window alone. Otherwise a frame that
+matches one display gives the display with the pointer, without the windows of the call program and
+Notification Center. Anything else is not captured, and the last picture stays.
+A window already shared stays the source while it is visible, because the frame lags behind a moved
+window. The frame cannot tell a window that fills the display from the display itself.
+[Privacy](../product/privacy.md#call-video-on-mac) says what can get into the picture.
+
+A module opts in to the page of a browser call with `allowsCallPageVideo` and names the browsers in
+`callPageVideoBrowsers`: Google Meet, Telemost, Teams, Webex, Kontur.Talk and MTS Link, in Chrome only. The stream captures the area of the page inside its
+window. The address and the title change before the picture does, so `MeetingVideoPageGate` holds each picture until the
+same page element has been seen at least half a second before and after it. A doubt, a missed check or a late answer to a
+browser notification drops the held pictures and opens the stream anew. The page is checked four times a second while
+pictures wait and once a second otherwise, on the schedule of `MeetingCallObservationService`. A page that is not shown is
+searched for only by the same address, so a second call with another address does not get into the same movie. With several
+pages of call services open, the one with the call buttons is taken, and only when every such page gave an answer.
+
+Teams and Webex can show chats at the address of the call after it ends. Their modules set `callPageEndsWithLeaveButton`:
+a check then also needs the same Leave button in its place, and a page without it counts as not shown. A button that was
+drawn anew is found by the next search. Teams also has a `callVideoModule`, stricter rules that only the reader of video
+uses: a call is known by the page identifier `hangup-button`, never by the word on a button.
+
+`MeetingVideoBrowserShareSelector` tells what the page shares, without reading translated words. The signs are data of
+the browser: a bar whose title contains the host of the call, the 66 x 20 mark that macOS puts on a captured window, and
+the Control Center window that covers a monitor while a screen is being chosen. A mark on the call window comes from our
+own capture and is ignored. What a bar shares is decided once. A window needs a new mark within two seconds of the bar.
+A shared screen needs the Control Center window just before the bar, no new mark of any window, macOS 27 and a single monitor. A bar
+that is already there in the first list, so sharing that began before the recording, leaves the call page. Pictures of
+what is shared pass the same gate, with a check that it is still shared. These signs were observed in Chrome 159 on
+macOS 27 with one monitor.
+
+`MeetingVideoBrowserTabSelector` finds a shared tab. Chrome puts a bar 56 points high above every page: with two buttons of
+one class above the shared tab and the call, and with more above any other tab. Other bars can look the same, so a bar
+counts only when the window of Chrome where a tab is chosen has closed within the last two seconds, or when the call got its
+bar in that time. That window is known by the classes of its switch and buttons. It must open over a call page without
+such a bar. The windows are read when a new one appears and from the choice to the end of the sharing, also while the call
+is not shown. The tab found first stays the only one until another choice. When the user moves the sharing to another tab
+with the button in the bar, or opens a site that replaces the page element, the video returns to the call page. The address
+of the tab is never read, and the title of a window only tells two windows with one frame apart. The pictures pass the same
+gate, with a check that the same element still has the bar. A failed or incomplete reading is no answer.
+
+The source plugs into the same capture loop, mailbox and writer. Each window, display, pause or
+failure closes one ScreenCaptureKit stream and opens another, and events of an earlier stream
+are ignored. `verify` throws `waiting` until the current stream has a picture. The movie keeps
+the last admitted picture meanwhile, and `restart` gives it the first one of the new stream. The
+times given to the loop always rise, so a picture taken just before a restart is not lost. One
+file therefore holds several windows and displays. A minimized window keeps its last picture. A failed
+stream is tried again after 2, 4, 8 and at most 60 seconds. Stopping screen recording in macOS
+ends the video. Otherwise it ends with the recording, not with the call: the next call goes into
+the same file.
+
+Pause closes the stream synchronously, before the coordinator pauses the sound. Pictures with
+a time before the resume are refused, also when the pause is shorter than one check of the loop.
+The automatic video continues after a pause because its consent covers the meeting. A
+source chosen by hand ends at a pause.
+
 Stop closes video input before joining audio. The last accepted image can be
 repeated once a second. The stream has a queue depth of three and the encoder
 receives only the newest queued image. Explicit screen sources use up to 10 fps
 at 720p or 15 fps at 1080p. The call-window prompt uses up to five fps.
+The automatic call window is always fitted into 1920 x 1080 at up to five fps and
+200 kbit/s, with a key frame at least every 20 seconds. Its stream has a queue depth of eight.
+The quality setting does not apply to it.
 
 For a transcribed recording, `tracks/window.mov` is a fragmented HEVC movie without sound.
 `tracks/window.json` version 1 maps the first frame to `startSeconds` on the

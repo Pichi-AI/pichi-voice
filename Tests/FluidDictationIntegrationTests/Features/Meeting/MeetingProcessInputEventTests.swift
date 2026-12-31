@@ -123,6 +123,36 @@ final class MeetingProcessInputEventTests: XCTestCase {
         XCTAssertFalse(MeetingPendingJoinFocus.subscribe { _ in false })
     }
 
+    func testACallPageNeedsEveryNotificationOfItsBrowser() {
+        let names = MeetingPendingJoinFocus.pageWindowNotifications
+        for name in [kAXTitleChangedNotification, kAXWindowMovedNotification, kAXWindowResizedNotification] {
+            XCTAssertTrue(names.contains(name as String))
+        }
+        XCTAssertFalse(MeetingPendingJoinFocus.pageNotifications.contains(kAXTitleChangedNotification as String), "Any tab renames something")
+        var asked: [String] = []
+        XCTAssertTrue(MeetingPendingJoinFocus.subscribe(to: names, needsAll: true) { asked.append($0); return true })
+        XCTAssertEqual(asked, names)
+        for missing in names { XCTAssertFalse(MeetingPendingJoinFocus.subscribe(to: names, needsAll: true) { $0 != missing }) }
+    }
+
+    func testARefusedSubscriptionIsReportedOnceAfterItsRetry() async {
+        let answered = expectation(description: "The outcome")
+        let focus = MeetingPendingJoinFocus { _ in nil }
+        defer { focus.stop() }
+        focus.observe(
+            processID: Int32.max,
+            installed: { isInstalled in
+                XCTAssertFalse(isInstalled)
+                answered.fulfill()
+            },
+            changed: { _ in XCTFail("Nothing is watched") }
+        )
+        await fulfillment(of: [answered], timeout: 2)
+        var own: [Bool] = []
+        focus.observe(processID: ProcessInfo.processInfo.processIdentifier, installed: { own.append($0) }, changed: { _ in XCTFail("Nothing is watched") })
+        XCTAssertEqual(own, [false])
+    }
+
     func testJoinFocusRetriesOnceOffMainWhenAXIsUnavailable() async throws {
         let attempts = expectation(description: "One initial registration and one retry")
         attempts.expectedFulfillmentCount = 2

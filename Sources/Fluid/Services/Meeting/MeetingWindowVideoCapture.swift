@@ -81,6 +81,9 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
         }
     }
 
+    /// The pictures in question were dropped, so the last one may be repeated again.
+    func stoppedCheckingPicture() { lock.withLock { checkingPicture = false } }
+
     private func enqueue(_ pixels: CVPixelBuffer?, at time: CMTime, admission: Frame.Admission) {
         lock.withLock {
             // An idle screen may never send this slide again. A timer can
@@ -556,25 +559,28 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
     }
 
     static func begin(session: MeetingSession, configuration: MeetingCaptureConfiguration, directory: URL,
-                      origin: CMTime?) -> MeetingWindowVideoCapture? {
-        guard let window = configuration.windowVideo else { return nil }
+                      origin: CMTime?, callVideo: MeetingCallVideoParts = .init()) -> MeetingWindowVideoCapture? {
+        let window = configuration.windowVideo, isWanted = callVideo.takeWanted(for: configuration)
+        guard window != nil || isWanted else { return nil }
         let profile = PrivateProfileStorage.current
-        let log = MeetingWindowVideoLog(target: window.screenTarget)
-        guard let origin, window.permitsVideo(in: configuration),
+        let log = MeetingWindowVideoLog(target: window?.screenTarget)
+        let refusal = window == nil ? callVideo.refusal(for: session) : nil
+        guard let origin, refusal == nil, window?.permitsVideo(in: configuration) ?? true,
               session.audioStorageMode == .retainedFiles, session.requiresEncryptedPersistence != true,
               session.retention.audioDeletedAt == nil,
-              profile.generation == window.generation, (session.profileOwnership ?? .guest).profileID == profile.id
+              window.map({ $0.generation == profile.generation }) ?? true, (session.profileOwnership ?? .guest).profileID == profile.id
         else {
-            // The user chose a video, so its absence must not be silent.
+            // The user asked for a video, so its absence must not be silent.
             log.record(.restricted)
             Task { @MainActor in
                 guard PrivateProfileStorage.isReadable(profile) else { return }
-                MeetingWindowVideoIndicator.shared.show(session: session.id, status: .restricted, nearLimit: false, input: nil)
+                MeetingWindowVideoIndicator.shared.show(session: session.id, status: .restricted, nearLimit: false, input: nil, reason: refusal)
             }
             return nil
         }
         let input = MeetingWindowVideoInput()
-        let source = MeetingWindowScreenSource(window: window)
+        let callWindow = window == nil ? callVideo.source(for: session) : nil
+        guard let source: any MeetingWindowVideoSource = window.map(MeetingWindowScreenSource.init) ?? callWindow else { return nil }
         return MeetingWindowVideoCapture(
             input: input,
             directory: directory,
@@ -596,7 +602,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             progress: { [weak input] status, nearLimit in
                 log.record(status)
                 guard PrivateProfileStorage.isReadable(profile) else { return }
-                MeetingWindowVideoIndicator.shared.show(session: session.id, status: status, nearLimit: nearLimit, input: input)
+                MeetingWindowVideoIndicator.shared.show(session: session.id, status: status, nearLimit: nearLimit, input: input, callWindow: callWindow)
             })
     }
 
