@@ -908,6 +908,40 @@ extension ConfirmedDictionarySpellingTests {
         XCTAssertEqual(self.worker.dictionaryEntries, [entry, other])
     }
 
+    func testANewWordKeepsItsCutWhenTheOldOneIsUndoneAtAnyMoment() async throws {
+        for turns in [0, 1, 2, 4, 8, 16, 32, nil] as [Int?] {
+            let old = Entry(triggers: [], replacement: "Pichhii"), new = Entry(triggers: [], replacement: "Qqtemix")
+            self.settings.customDictionaryEntries = [old, new]
+            let evidence = DictionaryLearningAudioEvidence(recordingID: UUID(),
+                modelKey: "synthetic",
+                observedText: "Zarbina",
+                sourceWordRange: 0..<1,
+                sourceSampleRange: 0..<3,
+                focalSampleRange: 1..<3,
+                samples: [0, 0.25, -0.25])
+            var saved: Worker.SavedCorrection?
+            XCTAssertTrue(self.worker.enqueue(entry: old, evidenceID: UUID(), isValid: { true }, didPersist: { saved = $0 }, prepare: { evidence }))
+            _ = try await self.samples()
+            let receipt = try XCTUnwrap(saved)
+            var undo: Task<Bool, Error>?
+            XCTAssertTrue(self.worker.enqueue(entry: new, evidenceID: UUID(), isValid: { true }, prepare: {
+                undo = Task { try await self.worker.undoSavedCorrection(receipt) }
+                if let turns {
+                    for _ in 0..<turns { await Task.yield() }
+                } else {
+                    _ = try await undo?.value
+                }
+                return evidence
+            }))
+            _ = try await self.samples()
+            _ = try await undo?.value
+            let owners = await self.store.allProfiles().filter { profile in
+                profile.enrollments.contains { $0.sourceRecordingID == evidence.recordingID }
+            }
+            XCTAssertEqual(owners.map(\.dictionaryEntryID), [new.id], turns.map { "After \($0) turns" } ?? "After the whole undo")
+        }
+    }
+
     func testIdempotentReplayDoesNotExtendOwnershipOfAnExpiredClip() async throws {
         let entry = Entry(triggers: [], replacement: "Pichhii")
         let other = Entry(triggers: [], replacement: "Qqtemix")
