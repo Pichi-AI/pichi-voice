@@ -41,6 +41,7 @@ struct MeetingLiveBubbleScrollList: View {
     let rows: [MeetingLiveBubbleComposer.Row]
     var pending: MeetingPendingSpeechSnapshot = .empty
     var hidesPartialFromAccessibility = true
+    /// The Mac shows bubbles or a document. iPhone and iPad always show paragraphs.
     var documentStyle = false
     /// Versioned production callers avoid full-history equality on every capture update.
     /// Unversioned preview/test callers retain value-based invalidation, including corrections.
@@ -80,10 +81,9 @@ struct MeetingLiveBubbleScrollList: View {
     var body: some View {
         #if os(iOS)
         ZStack(alignment: .bottomTrailing) {
-            MeetingNativeCaptionTable(rows: self.rows, paragraphs: self.paragraphs,
-                revision: self.documentStyle ? self.renderedParagraphRevision : self.presentationRevision,
-                textSize: self.dynamicTypeSize,
-                documentStyle: self.documentStyle, pending: self.inlinePending,
+            MeetingNativeCaptionTable(paragraphs: self.paragraphs,
+                revision: self.renderedParagraphRevision,
+                textSize: self.dynamicTypeSize, pending: self.inlinePending,
                 separatePending: self.separatePending,
                 hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
                 isPinned: self.$isPinnedToBottom)
@@ -91,8 +91,7 @@ struct MeetingLiveBubbleScrollList: View {
                 self.latestButton { self.isPinnedToBottom = true }
             }
         }
-        .task(id: self.documentStyle ? self.presentationKey : nil) {
-            guard self.documentStyle else { return }
+        .task(id: self.presentationKey) {
             do {
                 let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
                 try Task.checkCancellation()
