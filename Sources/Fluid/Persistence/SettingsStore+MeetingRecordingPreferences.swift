@@ -17,9 +17,16 @@ extension SettingsStore {
         set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingUseCallSpeakerNames) }
     }
 
+    /// What other people see the user called in calls, as typed: several names are separated by a semicolon.
+    var meetingCallOwnNames: String {
+        get { self.defaults.string(forKey: Keys.meetingCallOwnNames) ?? "" }
+        set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingCallOwnNames) }
+    }
+
     func applyCallObservation(to configuration: inout MeetingCaptureConfiguration) {
         configuration.followCallMicrophone = self.meetingFollowCallMicrophone
         configuration.useCallSpeakerNames = self.meetingUseCallSpeakerNames
+        configuration.callOwnNames = self.meetingUseCallSpeakerNames ? self.meetingCallOwnNames : nil
     }
     #endif
 

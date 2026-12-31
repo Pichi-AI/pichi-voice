@@ -49,6 +49,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
             timeline.add(read.tiles, at: 0)
             timeline.add(read.tiles, at: 0.5)
             XCTAssertTrue(timeline.turns.isEmpty)
+            timeline.add([], at: 0.8)
             let confirmed = try self.read(self.page([
                 self.tile("Имя А", own: true), self.tile("Имя Б", speaking: true), self.tile("Имя В")
             ]))
@@ -67,7 +68,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
             timeline.add(reading.tiles, at: Double(index) * 0.5)
         }
         XCTAssertEqual(timeline.turns, [
-            .init(name: "Б", start: 0, end: 0.5), .init(name: "В", start: 1.5, end: 2)
+            .init(name: "Б", start: 0, end: 0.5), .init(name: "В", start: 1, end: 2)
         ])
     }
 
@@ -101,6 +102,20 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         let toolbar = PageNode("AXStaticText", value: "Участники")
         let single = PageNode("AXGroup", ["rootTeleMessenger_x"])
         XCTAssertEqual(try self.read(self.page([single], extra: [toolbar])).tiles.map(\.name), [nil])
+    }
+
+    func testARepeatedLabelIsOneNameAndADeepCornerHidesNobody() throws {
+        let repeated = PageNode("AXGroup", ["item_x"], children: [
+            PageNode("AXGroup", ["rootTeleMessenger_x"]), self.name("Имя А"), self.name("Имя А"), self.name(""),
+        ])
+        let deep = (0..<50).reduce(PageNode("AXStaticText", value: "Сообщение")) { child, _ in PageNode("AXGroup", children: [child]) }
+        let reading = try self.read(self.page([repeated, self.tile("Имя Б")], extra: [deep]))
+        XCTAssertEqual(reading.status, .complete)
+        XCTAssertEqual(reading.tiles.map(\.name), ["Имя А", "Имя Б"])
+        let different = PageNode("AXGroup", ["item_x"], children: [
+            PageNode("AXGroup", ["rootTeleMessenger_x"]), self.name("Имя А"), self.name("Имя В"),
+        ])
+        XCTAssertEqual(try self.read(self.page([different, self.tile("Имя Б")])).tiles.map(\.name), [nil, "Имя Б"])
     }
 
     func testInterruptedReadGivesNoPeople() throws {

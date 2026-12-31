@@ -26384,6 +26384,57 @@
         }
       }
     },
+    "Your name in calls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your name in calls"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваше имя в звонках"
+          }
+        }
+      }
+    },
+    "Name in the call": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name in the call"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя в звонке"
+          }
+        }
+      }
+    },
+    "The name other people see for you. It helps tell you apart when the call does not mark your tile, and stays on this Mac. Separate several names with a semicolon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The name other people see for you. It helps tell you apart when the call does not mark your tile, and stays on this Mac. Separate several names with a semicolon."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя, под которым вас видят другие. По нему приложение отличает вас, когда звонок не отмечает вашу плитку. Имя остаётся на этом Mac. Несколько имён разделяйте точкой с запятой."
+          }
+        }
+      }
+    },
     "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript.": {
       "extractionState": "manual",
       "localizations": {

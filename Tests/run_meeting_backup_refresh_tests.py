@@ -175,6 +175,7 @@ final class SettingsStore {
     var meetingAutoDetectBrowserEnabled = true
     var meetingFollowCallMicrophone = true
     var meetingUseCallSpeakerNames = false
+    var meetingCallOwnNames = ""
     var meetingAudioRetentionPolicy = 7
     var fluidMeetEnabled = true
 }

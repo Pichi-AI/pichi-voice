@@ -52,6 +52,7 @@ enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String;
     var meetingFollowCallMicrophone = true
     var preferredInputDeviceUID: String?
     var meetingUseCallSpeakerNames = false
+    var meetingCallOwnNames = ""
 }
 class MeetingFloatingCaptionsPanel: NSPanel {}
 '''

@@ -369,7 +369,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
         let speakers = sessionID.flatMap {
-            MeetingCallSpeakerMonitor.enabled(for: configuration) ? MeetingCallSpeakerMonitor(sessionID: $0, ownership: ownership) : nil
+            MeetingCallSpeakerMonitor.enabled(for: configuration) ? MeetingCallSpeakerMonitor(sessionID: $0, ownership: ownership,
+                ownNames: MeetingCallSpeakerMonitor.ownNames(in: configuration.callOwnNames ?? "")) : nil
         }
         return service.makeMicrophoneObservation(application: application, speakers: speakers, onStatus: onStatus, handler: control.observe)
     }
