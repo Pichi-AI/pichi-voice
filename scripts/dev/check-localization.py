@@ -362,8 +362,9 @@ def unused_keys(strings, source_roots=None, allowed=None):
     source_roots = source_roots or [ROOT / name for name in APP_DIRECTORIES if (ROOT / name).is_dir()]
     allowed = ASSEMBLED_KEYS if allowed is None else allowed
     used, patterns = set(allowed), set()
-    # 'Tools' and 'tools' are one directory on a case-insensitive disk.
-    for path in sorted({path.resolve() for root in source_roots for path in root.rglob('*')}):
+    # 'Tools' and 'tools' are one directory on a case-insensitive disk. Build folders such as .build are not the app's.
+    for path in sorted({path.resolve() for root in source_roots for path in root.rglob('*')
+                        if not any(part.startswith('.') for part in path.relative_to(root).parts)}):
         if path.suffix == '.swift':
             source = path.read_text()
             found = []

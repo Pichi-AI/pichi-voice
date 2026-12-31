@@ -260,6 +260,7 @@ Image(systemName: "xmark").help("Dismiss").accessibilityLabel("Close")
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
             return check.unused_keys(dict.fromkeys(keys, {}), source_roots=[root], allowed=allowed or {})
 
@@ -307,6 +308,11 @@ Text("\(first) · \(second)")
         }
         keys = ['From JSON', 'From strings', 'cloud.history', 'cloud.consent', 'Search files', 'Search %@ file']
         self.assertEqual(self.unused(files, keys), ['cloud.consent'])
+
+    def testABuildFolderInsideAPackageIsNotRead(self):
+        files = {'View.swift': 'Text("Used")\n', 'Package/.build/checkouts/Other.swift': 'Text("Only there")\n',
+                 'Package/.build/config.json': '// not plain JSON\n'}
+        self.assertEqual(self.unused(files, ['Used', 'Only there']), ['Only there'])
 
     def testTheCommittedCatalogHasNoUnusedKey(self):
         strings, _ = check.validate_catalog(check.CATALOGS / 'Localizable.xcstrings')
