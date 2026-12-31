@@ -40,6 +40,6 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 ---
 
-**Changes / Изменения:** #327, #330, #331, #341, #343, #344, #345
+**Changes / Изменения:** #327, #330, #331, #341, #343, #344, #345, #346
 
 **Source / Исходный код:** [v0.9.6](https://github.com/Pichi-AI/pichi-voice/tree/v0.9.6)
