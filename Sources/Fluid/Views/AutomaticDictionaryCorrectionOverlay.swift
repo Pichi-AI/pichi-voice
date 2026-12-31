@@ -34,10 +34,6 @@ final class DictionaryCorrectionOverlayController {
         self.state.sessions
     }
 
-    var presentedCandidateID: UUID? {
-        self.state.sessions.first?.candidate.id
-    }
-
     var displayDeadline: ContinuousClock.Instant? {
         self.deadline
     }
