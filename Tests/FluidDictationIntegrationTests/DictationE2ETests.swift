@@ -4598,7 +4598,7 @@ extension DictationE2ETests {
             firstValid = !revokeFirst
             idle = true
             worker.activityDidEnd()
-            // The settings notification precedes the final commitOriginalAudio await.
+            // The settings notification precedes the end of the store write.
             // Wait for the queue to release that request within the same five-second budget.
             let deadline = ContinuousClock.now + .seconds(5)
             await fulfillment(of: [published], timeout: 5)
