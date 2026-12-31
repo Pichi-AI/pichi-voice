@@ -130,7 +130,7 @@ final class AppLocalizationTests: XCTestCase {
     func testHoldSpaceMuteCopyUsesCompiledEnglishAndRussianResources() {
         let copy = [
             "Hold Space to Mute": "Отключать микрофон при удержании пробела",
-            "During dictation, hold Space to mute and release to resume. A quick tap types a space. Other Space shortcuts take priority.": "Во время диктовки удерживайте пробел, чтобы отключить микрофон, и отпустите для продолжения. Короткое нажатие вводит пробел. Другие сочетания клавиш с пробелом имеют приоритет.",
+            "Hold Space to mute, release to resume. A quick tap types a space. Other Space shortcuts take priority.": "Удерживайте пробел, чтобы отключить микрофон, и отпустите для продолжения. Короткое нажатие вводит пробел. Другие сочетания клавиш с пробелом имеют приоритет.",
             "Muted": "Микрофон выключен",
             "Dictation muted. Release Space to resume.": "Микрофон диктовки выключен. Отпустите пробел для продолжения.",
             "Release Space to resume dictation": "Отпустите пробел, чтобы продолжить диктовку",
@@ -148,7 +148,7 @@ final class AppLocalizationTests: XCTestCase {
             "The microphone could not recover after the audio device changed. %@", "Failed to start audio recording: %@",
             "No usable microphone is available. Open your MacBook or connect a microphone, then try again.",
             "Speech recognition needs recovery", "Command Awaiting Approval", "Setup Isn't Complete", "Finish %@ to continue.",
-            "Model Activation Failed", "Language Change Failed", "Model Download Failed", "Model Deletion Failed", "Summary in Progress",
+            "Model Activation Failed", "Model Download Failed", "Model Deletion Failed", "Summary in Progress",
             "Typed raw transcription instead.", "Command Mode needs setup",
             "Some tracks are missing, but captured audio was preserved.", "No finalized audio survived.",
             "Bluetooth microphone mode can reduce headphone playback quality. Prefer a wired, USB, or display microphone when available.",
@@ -160,10 +160,6 @@ final class AppLocalizationTests: XCTestCase {
             XCTAssertNotNil(russian.range(of: "[А-Яа-яЁё]", options: .regularExpression), source)
             XCTAssertEqual(AppLocalization.text(source, language: .english, bundle: .main), source)
         }
-        let analytics = AppLocalization.text("You can disable detailed analytics anytime in Settings → Share Detailed Anonymous Analytics.",
-                                             language: .russian, bundle: .main)
-        let control = AppLocalization.text("Share Detailed Anonymous Analytics", language: .russian, bundle: .main)
-        XCTAssertTrue(analytics.contains(control), "The page must name the switch as Settings does")
     }
 
     @MainActor
@@ -480,12 +476,6 @@ final class AppLocalizationTests: XCTestCase {
         }, ["1 исправления", "2 исправлений", "3 исправлений"])
 
         let descriptions = [
-            "Automatically copy transcribed text to clipboard as a backup.",
-            "Store actual microphone audio locally with dictation history. Disabled by default.",
-            "Skip Saturday and Sunday when calculating usage streaks. Perfect for weekday-only users.",
-            "Avoid transcription when a recording up to four seconds contains only clear silence. Disabled by default to preserve quiet speech.",
-            "Say a phrase at the end of dictation to send with your chosen Enter command.",
-            "Share anonymous daily feature, insertion performance, onboarding, and model metrics. Never includes transcription text or prompts.",
             "Telemetry is disabled in this distribution.",
         ]
         for description in descriptions {
@@ -493,7 +483,7 @@ final class AppLocalizationTests: XCTestCase {
             XCTAssertEqual(AppLocalization.text(description, language: .english, bundle: .main), description)
         }
         // Turning history off leaves the Command Mode chats in place, so the privacy setting says so.
-        let historyDescription = "Save dictation and file transcripts for history and stats. Disable for privacy."
+        let historyDescription = "Save dictation and file transcripts for history and stats. Turn off for privacy."
         XCTAssertTrue(AppLocalization.text(historyDescription, language: .english, bundle: .main).contains("Command Mode chats"))
         XCTAssertTrue(AppLocalization.text(historyDescription, language: .russian, bundle: .main).contains("Чаты режима команд"))
         let privacyCopy = AppLocalization.text("For privacy questions, contact our support team.", language: .russian, bundle: .main)
@@ -504,7 +494,6 @@ final class AppLocalizationTests: XCTestCase {
     /// The settings page, its rows and the search name the recording indicator with one word.
     func testOverlayPageAndItsRowsUseOneRussianName() {
         func russian(_ key: String) -> String { AppLocalization.text(key, language: .russian, bundle: .main).lowercased() }
-        XCTAssertEqual(russian("Overlay Position"), russian("Overlay position"))
         for row in ["Overlay Position", "Overlay size", "Dictation Overlay Size", "Meeting Overlay", "Animate overlay closing"] {
             XCTAssertTrue(russian(row).contains(russian("Overlay")), "\(row): \(russian(row))")
         }

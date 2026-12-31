@@ -91,7 +91,7 @@ final class SpeechModelPickerPichiTests: XCTestCase {
         _ = try await asr.transcribeSamplesForAPI([Float](repeating: 0, count: 16_000))
         await PichiInterfaceLanguageOverride.run(.russian) {
             let host = self.openPicker(VoiceEngineSettingsViewModel(settings: .shared, appServices: .shared))
-            for fact in ["Где выполняется", "Резервный CPU: выполнение на GPU завершилось ошибкой."] {
+            for fact in ["Где выполняется", "Резервный CPU: GPU-экспорт не прошёл проверку."] {
                 let isShown = await host.settle(timeout: 3) { self.shows(fact, in: host) }
                 XCTAssertTrue(isShown, "The picker does not tell: \(fact)")
             }
@@ -206,7 +206,7 @@ private final class SlowedEngine: TranscriptionProvider {
     let name = "Slowed engine"
     let isAvailable = true
     private(set) var isReady = false
-    let executionStatus: TranscriptionExecutionStatus? = .init(backend: .cpu, fallbackReason: "CPU fallback: GPU execution failed.")
+    let executionStatus: TranscriptionExecutionStatus? = .init(backend: .cpu, fallbackReason: "CPU fallback: the GPU export failed validation.")
 
     func modelsExistOnDisk() -> Bool { true }
     func prepare(progressHandler _: ((ModelPreparationProgress) -> Void)?) async throws { self.isReady = true }

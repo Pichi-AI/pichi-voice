@@ -21,9 +21,9 @@ final class MeetingAgentLocalizationTests: XCTestCase {
             tagline: "Fixture", accentLight: "#123456", accentDark: "#654321",
             website: "https://example.invalid", support: "https://example.invalid/support"
         )
-        let message = AppBrand.text("This build of FluidVoice cannot share meetings with coding agents.",
+        let message = AppBrand.text("This build of FluidVoice does not include the plugin for AI agents.",
                                     profile: profile, language: .russian)
-        XCTAssertEqual(message, "В этой сборке Settings нельзя предоставить агентам для программирования доступ к встречам.")
+        XCTAssertEqual(message, "В этой сборке Settings нет плагина для ИИ-агентов.")
         XCTAssertFalse(message.contains("FluidVoice"))
         XCTAssertFalse(message.contains("Настройки"))
     }
