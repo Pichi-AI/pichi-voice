@@ -367,6 +367,7 @@ final class NemotronProvider: TranscriptionProvider {
         var transcriptions: [String] = []
 
         while currentFrame < audioFile.length {
+            try Task.checkCancellation()
             let remainingFrames = AVAudioFrameCount(audioFile.length - currentFrame)
             let framesToRead = min(sourceFramesPerRead, remainingFrames)
             guard let buffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: framesToRead) else {

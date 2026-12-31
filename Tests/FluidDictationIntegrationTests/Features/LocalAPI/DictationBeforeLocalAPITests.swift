@@ -108,6 +108,42 @@ final class DictationBeforeLocalAPITests: XCTestCase {
         _ = await request.result
     }
 
+    func testAnEngineThatTakesAWholeFileAtOnceIsNotInterrupted() async throws {
+        XCTAssertFalse(CohereV2Provider(model: .cohereV2).stopsPromptlyWhenCancelled)
+        let (asr, provider) = self.service()
+        provider.stopsPromptlyWhenCancelled = false
+        let request = Task { @MainActor in try await asr.transcribeSamplesForAPI(self.samples).text }
+        try await self.wait { provider.calls == 1 }
+        do {
+            _ = try await asr.acquireForegroundActivity(.dictation)
+            XCTFail("The key would wait for the whole file")
+        } catch ASRActivityError.activityInProgress(.localAPI) {}
+        XCTAssertEqual(provider.cancelled, 0)
+        request.cancel()
+        _ = await request.result
+    }
+
+    func testDictationInterruptsARequestThatBeganWhileAnotherWasEnding() async throws {
+        let (asr, _) = self.service()
+        var started = 0
+        let requests = (0..<2).map { _ in
+            Task { @MainActor in
+                try await asr.yieldingToDictation { () async throws -> Bool in
+                    started += 1
+                    if started <= 2 { try await Task.sleep(for: .seconds(30)) }
+                    return true
+                }
+            }
+        }
+        try await self.wait { started == 2 }
+        await asr.apiRequests.yield { true }
+        for request in requests {
+            let done = try await request.value
+            XCTAssertTrue(done)
+        }
+        XCTAssertEqual(started, 4)
+    }
+
     private func service() -> (ASRService, InterruptibleProvider) {
         let settings = SettingsStore.shared
         let model = settings.selectedSpeechModel
@@ -139,6 +175,7 @@ private final class InterruptibleProvider: TranscriptionProvider {
     let name = "Synthetic interruptible API provider"
     let isAvailable = true
     let isReady = true
+    var stopsPromptlyWhenCancelled = true
     var answers = false
     var calls = 0
     var cancelled = 0

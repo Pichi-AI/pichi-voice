@@ -203,9 +203,21 @@ final class FileTranscriptionAudioTests: XCTestCase {
         }
     }
 
+    func testCancelledNemotronFileStopsAfterTheCurrentChunk() async throws {
+        var chunks = 0
+        do {
+            try await self.withNemotronFile(mode: .offline, frameCount: 16_000 * 90, eachChunk: {
+                chunks += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+            }) { _, _ in XCTFail("A cancelled file has no transcript") }
+        } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertEqual(chunks, 1)
+    }
+
     private func withNemotronFile(
         mode: NemotronProvider.Mode,
         frameCount: Int,
+        eachChunk: () -> Void = {},
         check: (ASRTranscriptionResult, [[Float]]) throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -217,6 +229,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         var inputs: [[Float]] = []
         let result = try await NemotronProvider(mode: mode).transcribeFile(at: fileURL) { samples in
             inputs.append(samples)
+            eachChunk()
             return "chunk-\(inputs.count)"
         }
         try check(result, inputs)

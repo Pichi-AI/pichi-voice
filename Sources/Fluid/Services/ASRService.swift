@@ -625,6 +625,7 @@ final class ASRService: ObservableObject {
     private var audioCaptureStartWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeActivityLease: ASRActivityLease?
     let apiRequests = LocalAPITranscriptionRequests()
+    var engineStopsPromptly: Bool { self.transcriptionProvider.stopsPromptlyWhenCancelled }
     private var dictationActivityLease: ASRActivityLease?
     /// The capture lease owns the actual provider through streaming, final ASR and cleanup.
     /// Private preferences may be concealed while this admitted recording continues.

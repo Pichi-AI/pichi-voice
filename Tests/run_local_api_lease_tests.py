@@ -159,6 +159,7 @@ executor_path = repo / 'Sources/Fluid/Services/TranscriptionExecutor.swift'
 executor_source = executor_path.read_text() if executor_path.exists() else source
 methods = '\n'.join(declaration(source, 'func', name) for name in (
     'transcribeSamplesForAPI', 'transcribeSamplesForAPIWithLease', 'transcribeFileForAPI', 'transcribeFileForAPIWithLease',
+    'transcribeSamplesForAPIOnce', 'transcribeFileForAPIOnce',
     'refreshExecutionStatus',
 ))
 # acquireExclusiveActivity has two overloads since bcd33777 and 2786fe25: the public
@@ -249,7 +250,14 @@ enum PrivateProfileStorage {
     static var current = PrivateProfileSnapshot(id: "A")
     static func isReadable(_ profile: PrivateProfileSnapshot) -> Bool { acceptsNewWork && current.id == profile.id }
 }
+/// Dictation's right to interrupt a request belongs to DictationBeforeLocalAPITests. Here nobody interrupts.
+struct LocalAPITranscriptionRequests {
+    func yield(while isNeeded: () -> Bool) async {}
+}
 @MainActor final class ASRService {
+    let apiRequests = LocalAPITranscriptionRequests()
+    let yieldsToDictation = false
+    func yieldingToDictation<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T { try await body() }
     var isTerminating = false
     var privateProfileResetInProgress = false
     struct AdmittedProbe {
