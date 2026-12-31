@@ -417,10 +417,10 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
     /// The next dictation waits for the same queue, so a slow program ends the write.
     private static let richFieldSeconds: TimeInterval = 3
 
-    /// The places from this one to the last, when the others were left.
-    private func part(from index: Int) -> Self {
+    /// Only these places, when the others were left.
+    private func part(_ indices: [Int]) -> Self {
         let text = NSMutableString(string: self.sourceText)
-        let ranges = Array(self.ranges[index...]), replacements = Array(self.replacements[index...])
+        let ranges = indices.map { self.ranges[$0] }, replacements = indices.map { self.replacements[$0] }
         for (range, word) in zip(ranges, replacements).reversed() { text.replaceCharacters(in: range, with: word) }
         return Self(source: self.sourceText, ranges: ranges, replacements: replacements, text: text as String)
     }
@@ -434,17 +434,24 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
               let places = self.placesInRichField(string: { field.elapsed() < Self.richFieldSeconds ? field.string($0) : nil }) else { return .refused }
         let initial = field.read()
         guard initial.focused, !initial.secure, self.isCurrent(in: initial.value), initial.selection == before, field.canWrite() else { return .unsent }
-        guard places.allSatisfy({ Self.project(before, replacing: $0, withLength: $0.length) != nil }) else { return .unsent }
+        // The end of a paragraph is for Chromium the start of the next one. Such a selection takes the break along,
+        // the field does not tell, and typing would join the two paragraphs. The person keeps those words.
+        let source = self.sourceText as NSString
+        let safe = self.ranges.indices.filter { index in
+            let end = NSMaxRange(self.ranges[index])
+            return end == source.length || source.substring(with: source.rangeOfComposedCharacterSequence(at: end)).first?.isNewline != true
+        }
+        guard safe.allSatisfy({ Self.project(before, replacing: places[$0], withLength: places[$0].length) != nil }) else { return .unsent }
         /// Where the person's caret belongs, and where our last step left it.
         var caret = before, own = before
-        var done = self.ranges.count
+        var done: [Int] = []
         let written = NSMutableString(string: self.sourceText)
         func result(_ nothing: DictionaryCorrectionWrite) -> DictionaryCorrectionWrite {
-            done == 0 ? .sent : done == self.ranges.count ? nothing : .partial(self.part(from: done))
+            done.isEmpty ? nothing : done.count == self.ranges.count ? .sent : .partial(self.part(done.reversed()))
         }
-        for index in self.ranges.indices.reversed() {
+        for index in safe.reversed() {
             let place = places[index], word = self.replacements[index], old = written as String
-            let heard = (self.sourceText as NSString).substring(with: self.ranges[index])
+            let heard = source.substring(with: self.ranges[index])
             func shows(_ snapshot: DictionaryCorrectionSnapshot) -> Bool {
                 snapshot.focused && !snapshot.secure && snapshot.value?.utf16.elementsEqual((written as String).utf16) == true
             }
@@ -494,12 +501,12 @@ nonisolated extension DictionaryCorrectionReplacementPlan {
                 field.pause()
             }
             guard isChanged else { return giveUp(.refused, isTyped: true) }
-            done = index
+            done.append(index)
             // Typing leaves the caret behind the word. Any other place is the person's own.
             guard isAtEnd, let mapped = Self.project(caret, replacing: place, withLength: word.utf16.count) else { break }
             caret = mapped
             own = end
-            if index == 0 || !field.canWrite() {
+            if index == safe.first || !field.canWrite() {
                 _ = field.select(caret)
                 break
             }

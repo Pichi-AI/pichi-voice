@@ -41,6 +41,10 @@ final class RichEditor {
             if self.selection.location >= start, NSMaxRange(self.selection) <= start + length {
                 let local = NSRange(location: self.selection.location - start, length: self.selection.length)
                 self.paragraphs[index] = (self.paragraphs[index] as NSString).replacingCharacters(in: local, with: text)
+                // A selection up to the end of a paragraph reaches the next one, as measured in Chromium.
+                if local.length > 0, NSMaxRange(local) == length, index + 1 < self.paragraphs.count {
+                    self.paragraphs[index] += self.paragraphs.remove(at: index + 1)
+                }
                 break
             }
             start += length
@@ -115,6 +119,18 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
         let editor = RichEditor(self.paragraphs, caret: 21)
         XCTAssertEqual(try self.plan(editor).typeOnce(before: editor.selection, field: editor.field()), .sent)
         XCTAssertEqual(editor.selection, NSRange(location: 20, length: 0))
+    }
+
+    func testAWordBeforeALineBreakIsLeftSoThatParagraphsAreNotJoined() throws {
+        let editor = RichEditor(["кодекс и кодекс", "кодекс", "кодекс и кодекс"], caret: 8)
+        let outcome = try self.plan(editor).typeOnce(before: editor.selection, field: editor.field())
+        let expected = ["Codex и кодекс", "кодекс", "Codex и Codex"]
+        XCTAssertEqual(editor.paragraphs, expected)
+        XCTAssertEqual(try self.written(outcome), expected)
+        XCTAssertEqual(editor.selection, NSRange(location: 7, length: 0))
+        let only = RichEditor(["и кодекс", "конец"], caret: 0)
+        XCTAssertEqual(try self.plan(only).typeOnce(before: only.selection, field: only.field()), .refused)
+        XCTAssertEqual(only.selections, [])
     }
 
     func testAPhraseAndASurrogatePairBesideTheWord() throws {
@@ -259,17 +275,17 @@ final class PichiDictionaryRichFieldTests: XCTestCase {
     }
 
     func testUndoReturnsTheDictatedWordsInTheSameWay() throws {
-        let editor = RichEditor(["Codex и Codex", "ещё Codex"], caret: 22)
+        let editor = RichEditor(["Codex и Codex.", "ещё Codex"], caret: 23)
         let value = editor.value
-        let places = [NSRange(location: 8, length: 5), NSRange(location: 18, length: 5)].map {
+        let places = [NSRange(location: 8, length: 5), NSRange(location: 19, length: 5)].map {
             DictionaryCorrectionPlace(range: $0, written: "Codex", dictated: "кодекс")
         }
         let isComplete = DictionaryCorrectionReplacementPlan.undoLeft(places, value: value, hasExactCaret: false, read: editor.snapshot, write: { plan, before, _ in
             plan.typeOnce(before: before, field: editor.field())
         })
         XCTAssertEqual(isComplete, true)
-        XCTAssertEqual(editor.paragraphs, ["Codex и кодекс", "ещё кодекс"])
-        XCTAssertEqual(editor.selection, NSRange(location: 24, length: 0))
+        XCTAssertEqual(editor.paragraphs, ["Codex и кодекс.", "ещё кодекс"])
+        XCTAssertEqual(editor.selection, NSRange(location: 25, length: 0))
     }
 }
 #endif
