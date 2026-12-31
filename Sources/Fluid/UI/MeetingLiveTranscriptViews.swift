@@ -87,6 +87,27 @@ extension MeetingLiveBubbleComposer.Row {
 
 extension MeetingLiveCaptionParagraphs.Paragraph {
     var captionLabel: String { rows[0].captionLabel }
+
+    /// The words as one flowing text. A word with no colour from `color` takes the surrounding one.
+    func flowingText(color: (MeetingLiveBubbleComposer.Row) -> Color?) -> Text {
+        var text = AttributedString()
+        for (index, row) in rows.enumerated() {
+            var fragment = AttributedString(Self.separator(
+                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
+            fragment.foregroundColor = color(row)
+            text.append(fragment)
+        }
+        return Text(text)
+    }
+
+    /// What VoiceOver reads: the shown label, the words and captured audio that has none yet.
+    func spokenLabel(_ label: String, includingPartials: Bool, pending: MeetingPendingSpeechSnapshot) -> String {
+        [
+            showsLabel ? label : nil,
+            text(includingPartials: includingPartials),
+            pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
+        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
 }
 
 extension MeetingLiveBubbleRow {
@@ -362,15 +383,7 @@ struct MeetingLiveParagraphRow: View, Equatable {
     }
 
     private var flowingText: Text {
-        var text = AttributedString()
-        for (index, row) in self.paragraph.rows.enumerated() {
-            let separator = MeetingLiveCaptionParagraphs.Paragraph.separator(
-                after: index > 0 ? self.paragraph.rows[index - 1].text : nil, before: row.text)
-            var fragment = AttributedString(separator + row.text)
-            fragment.foregroundColor = row.isPartial ? self.theme.palette.secondaryText : self.theme.palette.primaryText
-            text.append(fragment)
-        }
-        return Text(text)
+        self.paragraph.flowingText { $0.isPartial ? self.theme.palette.secondaryText : self.theme.palette.primaryText }
     }
 
     /// On iPhone and iPad the name takes the height of a finished paragraph's header, which holds
@@ -412,11 +425,8 @@ struct MeetingLiveParagraphRow: View, Equatable {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([
-            self.paragraph.showsLabel ? self.label : nil,
-            self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
-            self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
-        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(self.paragraph.spokenLabel(self.label,
+            includingPartials: !self.hidesPartialFromAccessibility, pending: self.pending))
         .accessibilityHidden(self.hidesPartialFromAccessibility && self.paragraph.rows.allSatisfy(\.isPartial)
             && self.pending.tokens.isEmpty)
         .accessibilityIdentifier("meeting.liveParagraph.\(self.paragraph.id.uuidString)")

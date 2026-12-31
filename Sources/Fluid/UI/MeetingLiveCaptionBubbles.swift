@@ -194,27 +194,17 @@ struct MeetingLiveBubbleRow: View, Equatable {
         .frame(maxWidth: .infinity, alignment: self.isMicrophone && !self.documentStyle ? .trailing : .leading)
         .padding(self.isMicrophone ? .leading : .trailing, self.documentStyle ? 0 : 32)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([
-            self.row.showsLabel ? self.sourceLabel : nil,
-            self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
-            self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
-        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(self.paragraph.spokenLabel(self.sourceLabel,
+            includingPartials: !self.hidesPartialFromAccessibility, pending: self.pending))
         .accessibilityHidden(self.hidesPartialFromAccessibility && self.isPartial && self.pending.tokens.isEmpty)
     }
 
     /// Words of one paragraph flow in the bubble; a partial word keeps the partial color.
     private var flowingText: Text {
-        // `rows` builds a new array on every read; bind it once so a long bubble stays linear.
-        let rows = self.rows
-        let allPartial = rows.allSatisfy(\.isPartial)
-        var text = AttributedString()
-        for (index, row) in rows.enumerated() {
-            var fragment = AttributedString(MeetingLiveCaptionParagraphs.Paragraph.separator(
-                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
-            if row.isPartial && !allPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
-            text.append(fragment)
-        }
-        return Text(text)
+        // `paragraph` builds a new array on every read; bind it once so a long bubble stays linear.
+        let paragraph = self.paragraph
+        let allPartial = paragraph.isPartial
+        return paragraph.flowingText { $0.isPartial && !allPartial ? self.theme.palette.secondaryText : nil }
     }
 
     private var presentationStyle: MeetingBubbleStyle {
