@@ -38,6 +38,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
     private(set) var excluded = Set<String>()
     private var others = Set<String>()
     private var largestCount = 0
+    private var hadDuplicates = false
     private var previous: Reading?
     private var exhausted = false
 
@@ -45,7 +46,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
 
     /// Every reading of the recording showed the same single other person.
     var hasOneOtherPerson: Bool {
-        self.largestCount == 2 && self.others.subtracting(self.excluded).count == 1
+        self.largestCount == 2 && !self.hadDuplicates && self.others.subtracting(self.excluded).count == 1
     }
 
     static func key(_ name: String) -> String {
@@ -64,6 +65,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         let names = tiles.compactMap(\.name)
         let duplicates = Dictionary(grouping: names, by: Self.key).filter { $0.value.count > 1 }.keys
         self.excluded.formUnion(duplicates)
+        self.hadDuplicates = self.hadDuplicates || !duplicates.isEmpty
         self.excluded.formUnion(tiles.filter(\.isOwn).compactMap(\.name).map(Self.key))
         self.others.formUnion(tiles.filter { !$0.isOwn }.compactMap(\.name).map(Self.key))
         self.largestCount = max(self.largestCount, tiles.count)
@@ -95,6 +97,11 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
         guard !candidate.ambiguousSelf, !candidate.isOwn, let name = candidate.name, Self.validName(name),
               !self.excluded.contains(Self.key(name)) else { return }
         self.accept(Reading(name: name, time: time, pairRevision: revision, evidence: evidence, isOwn: false), after: last)
+    }
+
+    /// A reading that took too long says who was there, never who spoke.
+    mutating func addPresence(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval) {
+        self.add(tiles.map(\.silent), at: time)
     }
 
     /// Two agreeing readings in a row support the time between them.

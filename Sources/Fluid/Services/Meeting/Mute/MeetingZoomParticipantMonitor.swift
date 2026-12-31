@@ -99,13 +99,14 @@ nonisolated struct MeetingZoomParticipantMonitor: @unchecked Sendable {
                      capture: () async -> MeetingZoomWindowImage?) async -> [MeetingCallSpeakerTile] {
         guard !Task.isCancelled, let people = participants(), !Task.isCancelled else { return [] }
         if people.contains(where: \.active) || !self.canAttribute(people) { return Self.tiles(people, outlines: nil) }
+        // Without an image nobody is known to speak, but a third tile still has to count.
+        let present = Self.tiles(people, outlines: nil).map(\.silent)
         guard people.contains(where: { !$0.isOwn && $0.microphone == .on }),
-              people.allSatisfy({ $0.frame.map(frame.contains) == true }),
-              !Task.isCancelled else { return [] }
+              people.allSatisfy({ $0.frame.map(frame.contains) == true }) else { return present }
         let captured = await capture()
         guard !Task.isCancelled, participants() == people else { return [] }
         // A call of two often draws no outline, so it does not depend on the image.
-        guard let image = captured else { return people.count == 2 ? Self.tiles(people, outlines: nil) : [] }
+        guard let image = captured else { return people.count == 2 ? Self.tiles(people, outlines: nil) : present }
         let outlines = MeetingZoomSpeakerFrame.outlines(in: image, window: frame, tiles: people.compactMap(\.frame))
         return Self.tiles(people, outlines: outlines)
     }

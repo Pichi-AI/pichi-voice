@@ -22,6 +22,13 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     /// The other person of a verified native call that shows exactly two tiles and
     /// no speaking marker. It names nobody in a call that ever showed a third person.
     var isOnlyOther = false
+
+    var silent: Self {
+        var tile = self
+        tile.isSpeaking = false
+        tile.isOnlyOther = false
+        return tile
+    }
 }
 
 nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {

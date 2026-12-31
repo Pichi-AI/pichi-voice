@@ -18,6 +18,7 @@ nonisolated enum MeetingCallSpeakerNamer {
     static let source = "call.activeSpeaker"
     static let minimumSeconds = 3.0
     static let minimumCoverage = 0.7
+    static let maximumOtherVoiceSeconds = 1.0
 
     @discardableResult
     static func applyTimeline(to session: inout MeetingSession, timeline: MeetingCallSpeakerTimeline) -> Int {
@@ -68,38 +69,39 @@ nonisolated enum MeetingCallSpeakerNamer {
         return count
     }
 
-    /// A tile is marked for everyone at the same microphone. The voice has to own most of
-    /// that time, so two people in one room stay anonymous.
+    /// The call marks one tile for everyone at the same microphone, so it cannot tell two
+    /// people in a room apart. With a second voice there nobody is marked.
     private static func userVoice(in session: MeetingSession, spoken: [SessionSpeakerID?: [MeetingTranscriptSegment]],
                                   origin: TimeInterval, timeline: MeetingCallSpeakerTimeline) -> SessionSpeakerID? {
         guard !timeline.ownTurns.isEmpty, !session.speakers.contains(where: \.isLocalUser) else { return nil }
         let microphone = Set(session.audioTracks.filter { $0.kind == .microphone }.map(\.id))
         let othersTurns = timeline.turns.filter { $0.evidence == .marker }
-        var total = 0.0
-        var best: (speaker: MeetingSessionSpeaker, own: Double, others: Double, duration: Double)?
-        for speaker in session.speakers {
+        let voices = session.speakers.compactMap { speaker -> (speaker: MeetingSessionSpeaker, segments: [MeetingTranscriptSegment])? in
             guard speaker.mergedIntoSpeakerID == nil, let segments = spoken[speaker.id],
-                  segments.allSatisfy({ microphone.contains($0.sourceTrackID) }) else { continue }
-            var voice = (speaker: speaker, own: 0.0, others: 0.0, duration: 0.0)
-            var through = origin
-            for segment in segments.sorted(by: { $0.start < $1.start }) where self.isCertain(segment) {
-                let start = max(through, origin + segment.start.seconds)
-                let end = origin + segment.end.seconds
-                guard end > start else { continue }
-                through = end
-                voice.duration += end - start
-                voice.own += self.seconds(from: start, to: end, in: timeline.ownTurns)
-                voice.others += self.seconds(from: start, to: end, in: othersTurns)
-            }
-            total += voice.own
-            if voice.own > best?.own ?? 0 { best = voice }
+                  segments.contains(where: { microphone.contains($0.sourceTrackID) }) else { return nil }
+            let seconds = segments.reduce(0) { $0 + max(0, $1.end.seconds - $1.start.seconds) }
+            return seconds >= self.maximumOtherVoiceSeconds ? (speaker, segments) : nil
         }
-        guard let best, best.own >= self.minimumSeconds, best.own >= self.minimumCoverage * best.duration,
-              best.own >= self.minimumCoverage * (best.own + best.others), best.own >= self.minimumCoverage * total,
-              best.speaker.usesCustomDisplayName != true, best.speaker.identityCandidates.isEmpty,
-              best.speaker.generatedParticipantNumber != nil, best.speaker.identityIsProvisional != true,
-              spoken[best.speaker.id]?.contains(where: { $0.isUserSpeakerAssigned == true }) == false else { return nil }
-        return best.speaker.id
+        guard voices.count == 1, let (speaker, segments) = voices.first,
+              segments.allSatisfy({ microphone.contains($0.sourceTrackID) && $0.isUserSpeakerAssigned != true }),
+              speaker.usesCustomDisplayName != true, speaker.identityCandidates.isEmpty,
+              speaker.generatedParticipantNumber != nil, speaker.identityIsProvisional != true else { return nil }
+        var own = 0.0
+        var others = 0.0
+        var duration = 0.0
+        var through = origin
+        for segment in segments.sorted(by: { $0.start < $1.start }) where self.isCertain(segment) {
+            let start = max(through, origin + segment.start.seconds)
+            let end = origin + segment.end.seconds
+            guard end > start else { continue }
+            through = end
+            duration += end - start
+            own += self.seconds(from: start, to: end, in: timeline.ownTurns)
+            others += self.seconds(from: start, to: end, in: othersTurns)
+        }
+        guard own >= self.minimumSeconds, own >= self.minimumCoverage * duration,
+              own >= self.minimumCoverage * (own + others) else { return nil }
+        return speaker.id
     }
 
     private static func isCertain(_ segment: MeetingTranscriptSegment) -> Bool {
@@ -138,11 +140,12 @@ nonisolated enum MeetingCallSpeakerNamer {
             while index < timeline.turns.count, timeline.turns[index].start < end {
                 let turn = timeline.turns[index]
                 index += 1
-                if turn.evidence != .marker && !pairAllowed { continue }
+                if turn.evidence == .pair && !pairAllowed { continue }
+                if turn.evidence == .onlyOther && !isCallOfTwo { continue }
                 guard candidate == nil || candidate == turn.name else { return nil }
                 candidate = turn.name
                 let seconds = max(0, min(end, turn.end) - max(start, turn.start))
-                if turn.evidence == .marker || (turn.evidence == .onlyOther && isCallOfTwo) { marked += seconds }
+                if turn.evidence != .pair { marked += seconds }
                 coverage += seconds
             }
         }

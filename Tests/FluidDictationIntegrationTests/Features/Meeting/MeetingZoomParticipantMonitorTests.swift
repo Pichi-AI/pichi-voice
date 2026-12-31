@@ -211,7 +211,13 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         }
         XCTAssertTrue(stale.isEmpty, "A stable layout cannot make the previous self marker current.")
         let denied = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { nil })
-        XCTAssertTrue(denied.isEmpty)
+        XCTAssertEqual(denied, people.map { .init(name: $0.name, isOwn: $0.isOwn) }, "Present, but nobody speaks.")
+        var timeline = MeetingCallSpeakerTimeline()
+        for second in 0...5 { timeline.add([.init(name: "Tile 0", isOwn: true), .init(name: "Tile 1", isOnlyOther: true)], at: Double(second)) }
+        XCTAssertTrue(timeline.hasOneOtherPerson)
+        timeline.addPresence(denied, at: 6)
+        XCTAssertFalse(timeline.hasOneOtherPerson, "A third tile counts although the image was refused.")
+        XCTAssertEqual(timeline.turns.count, 1)
         let absent = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { nil }) {
             XCTFail("No capture without tiles")
             return nil
