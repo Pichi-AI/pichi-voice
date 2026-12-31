@@ -1,7 +1,6 @@
 #if arch(arm64)
 import FluidAudio
 #endif
-import CryptoKit
 import Foundation
 
 /// Existing correction UI owns approval. This service owns only the optional background evidence.
@@ -783,11 +782,7 @@ final class DictionaryAudioLearningService {
         let matches = entries.filter { $0.replacement.caseInsensitiveCompare(label) == .orderedSame }
         guard matches.count <= 1 else { return nil }
         if let existing = matches.first { return existing }
-        var bytes = Array(SHA256.hash(data: Data(("history-acoustic-entry:" + label.lowercased()).utf8)).prefix(16))
-        bytes[6] = (bytes[6] & 0x0f) | 0x80
-        bytes[8] = (bytes[8] & 0x3f) | 0x80
-        let identifier = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                                     bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        let identifier = HistoryDictionaryAudioLearningService.stableID("history-acoustic-entry:" + label.lowercased())
         return SettingsStore.CustomDictionaryEntry(id: identifier, triggers: [], replacement: label)
     }
 

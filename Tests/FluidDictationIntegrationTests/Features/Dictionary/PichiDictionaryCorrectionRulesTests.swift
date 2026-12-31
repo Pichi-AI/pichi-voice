@@ -351,6 +351,13 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertNotEqual(DictionaryCorrectionEditPolicy.identity("José"), DictionaryCorrectionEditPolicy.identity("Jose"))
     }
 
+    /// Stored pronunciations find their word by this ID, so it must not change between versions.
+    func testNewWordIDIsStable() {
+        let id = UUID(uuidString: "328EE9EE-6142-8EC0-ACD3-8E6244902AFB")
+        XCTAssertEqual(DictionaryAudioLearningService.correctionTarget(label: "Pichi", entries: [])?.id, id)
+        XCTAssertEqual(DictionaryAudioLearningService.correctionTarget(label: "PICHI", entries: [])?.id, id)
+    }
+
     func testEnglishAndRussianOrdinarySpeech() async throws {
         await DictionaryAudioLearningService.prepareSpellingLookup()
         let ordinary = ["пить", "печи", "печь", "голос", "тест", "вода", "часы", "кофе", "завтра", "машины",
