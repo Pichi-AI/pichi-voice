@@ -31,9 +31,11 @@ final class HistoryDictionaryAudioLearningService {
             guard let current = self.currentEntry(selection: selection, candidate: candidate, correctionPlan: correctionPlan),
                   current.rawText == initial.rawText, current.audio == audio else { return candidate }
             let alignment = Self.alignmentSelection(history: initial, selection: selection, candidate: candidate, plan: correctionPlan)
+            let context = DictionaryLearningCorrectionContext(recording: recording, delivered: alignment.text,
+                selected: alignment.range, replacements: initial.dictionaryReplacements)
             let evidence = try DictionaryLearningAlignmentResolver.resolve(
-                recording: recording, deliveredTextBeforeEdit: alignment.text,
-                selectedUTF16Range: alignment.range, observedText: alignment.observed
+                recording: recording, deliveredTextBeforeEdit: context.deliveredTextBeforeEdit,
+                selectedUTF16Range: context.selectedUTF16Range, observedText: alignment.observed
             )
             var enriched = candidate
             enriched.audioEvidence = evidence
@@ -128,10 +130,12 @@ final class HistoryDictionaryAudioLearningService {
                     )
                     try Task.checkCancellation()
                     guard approved(), recording.alignment.modelKey == modelKey else { return nil }
+                    let context = DictionaryLearningCorrectionContext(recording: recording, delivered: alignment.text,
+                        selected: alignment.range, replacements: history.dictionaryReplacements)
                     let evidence = try DictionaryLearningAlignmentResolver.resolve(
                         recording: recording,
-                        deliveredTextBeforeEdit: alignment.text,
-                        selectedUTF16Range: alignment.range,
+                        deliveredTextBeforeEdit: context.deliveredTextBeforeEdit,
+                        selectedUTF16Range: context.selectedUTF16Range,
                         observedText: alignment.observed
                     )
                     // The newly decoded spelling belongs only to the audio sample.
@@ -298,6 +302,32 @@ extension PrivateDictationCaptureOutput {
         guard let admission, admission.acceptsDictionaryEvidence, let reservedAudioFileName else { return recording }
         let id = HistoryDictionaryAudioLearningService.recordingID(entryID: admission.entryID, fileName: reservedAudioFileName)
         return DictionaryLearningRecording(recording, id: id)
+    }
+}
+
+nonisolated extension DictionaryLearningCorrectionContext {
+    /// The dictionary may already have rewritten neighbours of the corrected word, so the
+    /// delivered text no longer matches the recognized words. Put back what was heard there,
+    /// and use it only when it repeats the recognition word for word.
+    init(recording: DictionaryLearningRecording, delivered: String, selected: NSRange, replacements: [DictionaryHistoryReplacement]) {
+        let recognized = recording.alignment.words.map(\.text).joined(separator: " ")
+        let heard = Self.heardText(delivered, selected: selected, replacements: replacements)
+            .flatMap { DictionaryLearningAlignmentResolver.hasSameWords($0.text, recognized) ? $0 : nil }
+        self.init(recording: recording, deliveredTextBeforeEdit: heard?.text ?? delivered, selectedUTF16Range: heard?.range ?? selected)
+    }
+
+    private static func heardText(_ text: String, selected: NSRange,
+                                  replacements: [DictionaryHistoryReplacement]) -> (text: String, range: NSRange)? {
+        let hits = replacements.filter { $0.isValid(in: text) }.sorted { $0.location < $1.location }
+        guard !hits.isEmpty, !hits.contains(where: { NSIntersectionRange($0.range, selected).length > 0 }),
+              zip(hits, hits.dropFirst()).allSatisfy({ NSMaxRange($0.range) <= $1.location }) else { return nil }
+        let result = NSMutableString(string: text)
+        var range = selected
+        for hit in hits.reversed() {
+            result.replaceCharacters(in: hit.range, with: hit.heard)
+            if hit.location < range.location { range.location += hit.heard.utf16.count - hit.length }
+        }
+        return (result as String, range)
     }
 }
 

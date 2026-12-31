@@ -219,6 +219,10 @@ nonisolated enum DictionaryLearningAlignmentResolver {
         )
     }
 
+    static func hasSameWords(_ first: String, _ second: String) -> Bool {
+        self.tokens(in: first).map(\.text) == self.tokens(in: second).map(\.text)
+    }
+
     private static func tokens(in text: String) -> [Token] {
         guard let tokenizer else { return [] }
         let source = text as NSString

@@ -775,11 +775,15 @@ extension ConfirmedDictionarySpellingTests {
         var key = "synthetic"
         var wordStart = 0.4
         var observed = "Zarbina"
+        var alignment: DictionaryLearningAlignment?
         var pronunciationProfileModelKey: String? { self.key }
 
         func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {}
         func modelsExistOnDisk() -> Bool { true }
         func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
+            if let alignment {
+                return ASRTranscriptionResult(text: alignment.originalText ?? "", dictionaryLearningAlignment: alignment)
+            }
             let words = [ASRWordTiming(text: "Open", start: 0, end: 0.3),
                          ASRWordTiming(text: self.observed, start: self.wordStart, end: 0.9)]
             return ASRTranscriptionResult(text: "Open " + self.observed, dictionaryLearningAlignment: .init(modelKey: self.key, words: words))
@@ -794,15 +798,12 @@ extension ConfirmedDictionarySpellingTests {
         return await self.store.allProfiles().flatMap(\.enrollments)
     }
 
-    private func correctRecording(_ recognizer: HistoryRecognizer, entry: Entry) async throws -> (UUID, PronunciationEnrollmentCapture) {
+    private func install(_ recognizer: HistoryRecognizer, row: TranscriptionHistoryEntry) throws {
         let asr = AppServices.shared.asr
         let model = SettingsStore.shared.selectedSpeechModel
         let previous = asr.modelProvidersForTesting[model]
         self.restoreRecognizer = { asr.modelProvidersForTesting[model] = previous }
         asr.modelProvidersForTesting[model] = recognizer
-        self.settings.customDictionaryEntries = [entry]
-        let text = "Open " + recognizer.observed
-        let row = TranscriptionHistoryEntry(rawText: text, processedText: text, appName: "Fixture", windowTitle: "", wasAIProcessed: false)
         let recordings = DictationAudioHistoryStore.shared
         let audio = try recordings.save(snapshot: .init(samples: Array(repeating: 0.25, count: 16_000), sampleRate: 16_000, channels: 1),
             entryID: row.id,
@@ -810,6 +811,13 @@ extension ConfirmedDictionarySpellingTests {
             model: recognizer.name)
         self.history.restore(from: [row.replacingAudio(audio)])
         recordings.completePendingSave(fileName: audio.fileName)
+    }
+
+    private func correctRecording(_ recognizer: HistoryRecognizer, entry: Entry) async throws -> (UUID, PronunciationEnrollmentCapture) {
+        self.settings.customDictionaryEntries = [entry]
+        let text = "Open " + recognizer.observed
+        let row = TranscriptionHistoryEntry(rawText: text, processedText: text, appName: "Fixture", windowTitle: "", wasAIProcessed: false)
+        try self.install(recognizer, row: row)
         XCTAssertTrue(try self.edit(row.id, recognizer.observed, entry.replacement))
         let saved = try await self.samples()
         XCTAssertEqual(saved.count, 1)
@@ -1070,6 +1078,157 @@ extension ConfirmedDictionarySpellingTests {
         let remaining = try await self.samples()
         XCTAssertEqual(remaining, [first])
         XCTAssertEqual(self.worker.dictionaryEntries, [entry])
+    }
+}
+
+@MainActor
+private struct NeighbouringCorrection {
+    typealias Entry = SettingsStore.CustomDictionaryEntry
+    let target = Entry(triggers: ["пиччи"], replacement: "Pichi")
+    let neighbour = Entry(triggers: ["гит хаб"], replacement: "GitHub")
+    let original = "открой гит хаб пить сейчас"
+    let seed = PronunciationEnrollmentCapture(values: [0, 1], sourceFrameCount: 4, modelKey: "synthetic")
+
+    var entries: [Entry] { [self.target, self.neighbour] }
+    var trace: DictionaryReplacementTrace {
+        var trace = DictionaryReplacementTrace(text: self.original)
+        let text = DictionaryReplacementRule.applyToDictation(self.original,
+            rules: DictionaryReplacementRule.compile(for: self.entries),
+            onReplacement: { rule, range, _, label in
+                trace.replace(range: range, entryID: rule.entryID, label: label, kind: .textRule)
+            }, isRejected: { _, _, _ in false })
+        XCTAssertEqual(text, "открой GitHub пить сейчас")
+        XCTAssertEqual(trace.text, text)
+        XCTAssertEqual(trace.replacements.count, 1)
+        return trace
+    }
+
+    static func alignment(_ text: String) -> DictionaryLearningAlignment {
+        let words = text.split(separator: " ").enumerated().map { index, word in
+            ASRWordTiming(text: String(word), start: Double(index) / 8, end: (Double(index) + 0.75) / 8)
+        }
+        return .init(modelKey: "synthetic", words: words, originalText: text)
+    }
+
+    func seedDictionary(_ store: PronunciationDictionaryStore) async throws {
+        try await store.upsert(dictionaryEntryID: self.target.id,
+            label: self.target.replacement,
+            modelKey: self.seed.modelKey,
+            enrollments: [self.seed])
+    }
+
+    func check(_ samples: [PronunciationEnrollmentCapture]) throws {
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertTrue(samples.contains(self.seed))
+        let added = try XCTUnwrap(samples.first { $0.sourceRecordingID != nil })
+        XCTAssertEqual(added.observedText, "пить")
+        XCTAssertEqual(added.sourceFocalRange, 6_000..<7_500)
+    }
+}
+
+extension PichiDictionaryCorrectionFlowTests {
+    func testFieldLearnsOnlyTheCorrectedIntervalAfterDictionaryContractionAndCanUndo() async throws {
+        let fixture = NeighbouringCorrection(), trace = fixture.trace
+        SettingsStore.shared.customDictionaryEntries = fixture.entries
+        let store = PronunciationDictionaryStore(fileURL: self.directory.appendingPathComponent("neighbour.json"))
+        try await fixture.seedDictionary(store)
+        let worker = DictionaryAudioLearningService(store: store,
+            extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
+            canProcess: { true })
+        let panel = DictionaryCorrectionOverlayController(audioLearning: worker, presentsPanel: false)
+        let tracker = AutomaticDictionaryCorrectionTracker(editor: self.field, learning: worker, overlay: panel, schedule: self.clock.schedule)
+        self.addTeardownBlock { @MainActor in
+            await tracker.prepareForPrivateProfileTransition()
+            panel.concealPrivatePresentation()
+            await worker.prepareForPrivateProfileTransition()
+        }
+        let audio = try XCTUnwrap(DictionaryLearningRecording(alignment: NeighbouringCorrection.alignment(fixture.original),
+            samples: Array(repeating: 0.25, count: 16_000)))
+        self.field.value = trace.text
+        self.field.selection = NSRange(location: trace.text.utf16.count, length: 0)
+        tracker.beginObservingInsertion(trace.text, targetPID: nil, learningRecording: audio, dictionaryReplacements: trace.replacements)
+        self.field.value = "открой GitHub Pichi сейчас"
+        self.field.selection = NSRange(location: "открой GitHub Pichi".utf16.count, length: 0)
+        tracker.observe(self.field.snapshot())
+        self.clock.advance(.seconds(3))
+        await tracker.settleCorrections()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while worker.pendingCount > 0, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertEqual(worker.pendingCount, 0)
+        XCTAssertEqual(self.entries, fixture.entries)
+        XCTAssertEqual(panel.presentedSessions.count, 1)
+        let receipt = try XCTUnwrap(panel.presentedSessions.first?.savedCorrection)
+        XCTAssertTrue(receipt.protectedSpelling)
+        XCTAssertTrue(receipt.audioWasSaved)
+        let before = await store.allProfiles()
+        try fixture.check(before.flatMap(\.enrollments))
+        let undone = try await worker.undoSavedCorrection(receipt)
+        XCTAssertTrue(undone)
+        let after = await store.allProfiles()
+        XCTAssertEqual(after.flatMap(\.enrollments), [fixture.seed])
+        XCTAssertEqual(self.entries, fixture.entries)
+    }
+}
+
+extension ConfirmedDictionarySpellingTests {
+    func testHistoryLearnsOnlyTheCorrectedIntervalAfterDictionaryContractionAndCanUndo() async throws {
+        let fixture = NeighbouringCorrection(), trace = fixture.trace
+        self.settings.customDictionaryEntries = fixture.entries
+        try await fixture.seedDictionary(self.store)
+        let recognizer = HistoryRecognizer()
+        recognizer.alignment = NeighbouringCorrection.alignment(fixture.original)
+        let row = TranscriptionHistoryEntry(rawText: trace.text, processedText: trace.text, appName: "Fixture", windowTitle: "", wasAIProcessed: false, dictionaryReplacements: trace.replacements)
+        try self.install(recognizer, row: row)
+        XCTAssertTrue(try self.edit(row.id, "пить", "Pichi"))
+        let before = try await self.samples()
+        XCTAssertEqual(self.history.entries.first?.sourceTranscriptText, "открой GitHub Pichi сейчас")
+        XCTAssertEqual(self.worker.dictionaryEntries, fixture.entries)
+        XCTAssertEqual(self.replay("Время пить воду"), "Время пить воду")
+        try fixture.check(before)
+        _ = try self.edit(row.id, "Pichi", "пить")
+        let after = try await self.samples()
+        XCTAssertEqual(after, [fixture.seed])
+        XCTAssertEqual(self.history.entries.first?.sourceTranscriptText, trace.text)
+        XCTAssertEqual(self.worker.dictionaryEntries, fixture.entries)
+    }
+
+    func testHistoryEnrichmentRequiresIntactNonoverlappingNeighboursAndTheSameWords() async throws {
+        let recognizer = HistoryRecognizer()
+        let original = "открой ви эс код пить ай ти"
+        let text = "👩‍💻 открой VSCode пить IT"
+        let left = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "VSCode", heard: "ви эс код", location: (text as NSString).range(of: "VSCode").location, length: 6, kind: .textRule)
+        let right = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "IT", heard: "ай ти", location: (text as NSString).range(of: "IT").location, length: 2, kind: .acoustic)
+        let id = UUID()
+        try self.install(recognizer, row: .init(id: id, rawText: text, processedText: text, appName: "", windowTitle: "", wasAIProcessed: false))
+        let audio = try XCTUnwrap(self.history.entries.first?.audio)
+        func enrich(_ hits: [DictionaryHistoryReplacement], delivered: String = text, decode: String = original) async throws -> DictionaryLearningAudioEvidence? {
+            recognizer.alignment = NeighbouringCorrection.alignment(decode)
+            let row = TranscriptionHistoryEntry(id: id, rawText: delivered, processedText: delivered, appName: "", windowTitle: "", wasAIProcessed: false, audio: audio, dictionaryReplacements: hits)
+            self.history.restore(from: [row])
+            let range = (delivered as NSString).range(of: "пить")
+            let selection = try XCTUnwrap(DictionaryHistoryWordSelection(entryID: id, sourceText: delivered, range: range, isOriginal: true))
+            let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "пить", correctedText: "Pichi", sourceUTF16Range: range)
+            let result = await self.service.enrich(candidate: candidate, selection: selection)
+            return result.audioEvidence
+        }
+
+        let valid = try await enrich([right, left])
+        XCTAssertEqual(valid?.sourceWordRange, 4..<5)
+        XCTAssertEqual(valid?.sourceFocalRange, 8_000..<9_500)
+        XCTAssertEqual(valid?.observedText, "пить")
+        let overlap = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "Code", heard: "код", location: left.location + 2, length: 4, kind: .textRule)
+        var stale = left
+        stale.location -= 1
+        for hits in [[], [stale, right], [left, right, overlap], [left], [right]] {
+            let rejected = try await enrich(hits)
+            XCTAssertNil(rejected)
+        }
+        let repeated = try await enrich([left, right], delivered: text + " пить", decode: original + " пить")
+        XCTAssertEqual(repeated?.sourceWordRange, 4..<5, "Word for word, the order alone tells the first from the second.")
+        let changed = try await enrich([left, right], decode: "открой ви эс код петь ай ти")
+        XCTAssertNil(changed)
+        let unrelated = try await enrich([left, right], decode: "закрой ви эс код пить ай ти")
+        XCTAssertNil(unrelated)
     }
 }
 #endif
