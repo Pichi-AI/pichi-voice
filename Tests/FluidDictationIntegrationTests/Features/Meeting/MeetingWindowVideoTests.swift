@@ -252,6 +252,33 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(second.end?.0, .paused)
     }
 
+    func testAVideoThatClosesLateDoesNotTakeThePlaceOfTheNextRecording() {
+        let indicator = MeetingWindowVideoIndicator()
+        let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
+        let late = UUID(), current = UUID()
+        indicator.show(session: late, status: .recording, nearLimit: false, input: first)
+        indicator.show(session: current, status: .recording, nearLimit: false, input: second)
+        indicator.show(session: late, status: .interrupted, nearLimit: false, input: first)
+        XCTAssertEqual(indicator.session, current)
+        XCTAssertEqual(indicator.status, .recording)
+        indicator.stop(session: current)
+        XCTAssertNotNil(second.end, "The current video can still be stopped")
+        indicator.show(session: current, status: .completed, nearLimit: false, input: second)
+        XCTAssertEqual(indicator.status, .completed)
+        indicator.show(session: late, status: .recording, nearLimit: false, input: first)
+        XCTAssertEqual(indicator.session, late, "A meeting that goes on shows its video again")
+    }
+
+    func testAVideoDeletedBeforeItClosedLeavesNoEntry() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: folder, origin: origin, encoding: encoding)
+        try writer.append(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        for file in [MeetingWindowMovie.url(in: folder), MeetingWindowMovie.index(in: folder)] { try FileManager.default.removeItem(at: file) }
+        let status = await writer.finish(at: origin + CMTime(value: 2, timescale: 1), reason: .completed)
+        XCTAssertEqual(status, .storage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.index(in: folder).path))
+    }
+
     func testPreflightRefusalAndCancellationDoNotOpenAFileOrSwitchWindows() async throws {
         for reason in [Status.storage, .profile, .permission, .interrupted] {
             let source = Source(), input = MeetingWindowVideoInput()

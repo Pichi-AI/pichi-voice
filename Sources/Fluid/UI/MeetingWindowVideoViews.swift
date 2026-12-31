@@ -142,6 +142,10 @@ struct MeetingWindowVideoPicker: View {
     }
 }
 
+private nonisolated extension MeetingWindowMovie.Status {
+    var isActive: Bool { self == .recording || self == .starting || self == .waiting }
+}
+
 @MainActor
 final class MeetingWindowVideoIndicator: ObservableObject {
     static let shared = MeetingWindowVideoIndicator()
@@ -154,9 +158,13 @@ final class MeetingWindowVideoIndicator: ObservableObject {
     private weak var callWindow: MeetingCallWindowVideoSource?
     private var pausedSession: UUID?
     private var heldSession: UUID?
+    private var previousSession: UUID?
 
     func show(session: UUID, status: MeetingWindowMovie.Status, nearLimit: Bool, input: MeetingWindowVideoInput?,
               reason: MeetingCallVideoReason? = nil, callWindow: MeetingCallWindowVideoSource? = nil) {
+        // A video that closed late reports its end after the next recording has begun. That recording keeps its place.
+        guard session != previousSession || status.isActive else { return }
+        if self.session != session { previousSession = self.session }
         if self.session != session || callWindow == nil { self.reason = reason }
         self.session = session
         self.status = status
@@ -181,7 +189,7 @@ final class MeetingWindowVideoIndicator: ObservableObject {
         }
     }
 
-    var active: Bool { status == .recording || status == .starting || status == .waiting }
+    var active: Bool { status.isActive }
     /// The video is not being recorded, or the user turned off the automatic one and the meeting goes on.
     var needsAttention: Bool {
         status == .completed ? reason == .turnedOff : status != .recording && status != .starting

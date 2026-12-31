@@ -128,7 +128,7 @@ actor MeetingDesktopCaptureStopProbe {
         enum End { case completed }
         struct Input: Sendable { func stop(_: End) { fatalError("Window video is outside this transport probe") } }
         let input = Input()
-        func finish() async { fatalError("Window video is outside this transport probe") }
+        func finish(within _: Double?) async { fatalError("Window video is outside this transport probe") }
     }
     private struct ActiveCapture {
         let sessionID: MeetingSessionID

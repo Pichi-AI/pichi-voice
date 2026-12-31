@@ -220,6 +220,8 @@ final nonisolated class MeetingWindowMovieWriter {
             await writer.finishWriting()
         }
         let status = writer.status == .completed ? outcome : self.failure
+        // A video that closed late may have been deleted in the meantime. It must not come back as an entry without a file.
+        guard MeetingWindowMovie.isRegular(MeetingWindowMovie.url(in: directory)) else { return .storage }
         do {
             let movie = MeetingWindowMovie(startSeconds: (first - origin).seconds, endSeconds: (end - origin).seconds, status: status)
             try movie.save(in: directory)
