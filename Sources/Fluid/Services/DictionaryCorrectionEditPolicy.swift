@@ -289,7 +289,7 @@ nonisolated enum DictionaryTrainingSpellingPolicy {
 
 /// One user correction propagates only to identical complete terms in this text.
 /// This does not create a permanent dictionary replacement rule.
-nonisolated struct DictionaryCorrectionReplacementPlan {
+nonisolated struct DictionaryCorrectionReplacementPlan: Equatable {
     let sourceText: String
     let ranges: [NSRange]
     let text: String
@@ -479,7 +479,7 @@ nonisolated struct DictionaryCorrectionRepeats {
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     mutating func next(in text: String, scope: NSRange, selection: NSRange,
-                       protectedRanges: [NSRange], map: DictionaryCorrectionTextMap) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+                       protectedRanges: [NSRange], map: DictionaryCorrectionTextMap, hasExactCaret: Bool = true) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
         self.dispatchedID = nil
         guard self.writes < Self.maximumWrites else { return nil }
         for index in self.corrections.indices where self.corrections[index].isWaiting {
@@ -496,8 +496,8 @@ nonisolated struct DictionaryCorrectionRepeats {
                     protectedRanges: protectedRanges,
                     matchingCaseVariants: true),
                 !plan.text.utf16.elementsEqual(text.utf16) {
-                // A caret inside another occurrence only delays the batch.
-                guard let restored = plan.mappedRange(selection) else { continue }
+                // A caret inside another occurrence only delays the batch. An inexact one is compared where the word is typed.
+                guard let restored = plan.mappedRange(selection) ?? (hasExactCaret ? nil : selection) else { continue }
                 self.corrections[index].isWaiting = false
                 self.offered = index
                 self.writes += 1

@@ -56,12 +56,16 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var focused = true
     var secure = false
     var answers = true
+    /// A formatted editor in place of the plain text above.
+    var rich: RichEditor?
+    var canType: () -> Bool = { true }
     enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
     var response = Response.applied
     var nextSnapshotSelection: NSRange?
     var writable = true
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
+        if let rich = self.rich { return rich.snapshot() }
         defer { self.nextSnapshotSelection = nil }
         guard self.answers else { return .init(value: nil, selection: nil, focused: false, isAnswered: false, keys: self.keysPressed) }
         return .init(value: self.secure ? nil : self.value,
@@ -69,6 +73,12 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
             focused: self.focused,
             secure: self.secure,
             keys: self.keysPressed)
+    }
+
+    func type(_ plan: DictionaryCorrectionReplacementPlan, before: NSRange) -> DictionaryCorrectionWrite? {
+        guard let rich = self.rich else { return nil }
+        self.writes += 1
+        return plan.typeOnce(before: before, field: rich.field(canWrite: self.canType))
     }
 
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {

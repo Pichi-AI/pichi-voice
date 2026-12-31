@@ -381,6 +381,77 @@ extension PichiDictionaryCorrectionFlowTests {
         self.assertSaved("Orbit")
     }
 
+    /// The first word is corrected in a formatted editor whose caret offsets leave out the line breaks.
+    private func correctInRichEditor(_ paragraphs: [String]) async -> RichEditor {
+        let editor = RichEditor(paragraphs, caret: paragraphs.joined().utf16.count)
+        self.field.rich = editor
+        self.tracker.beginObservingInsertion(paragraphs.joined(separator: "\n\n"), targetPID: nil)
+        editor.selection = .init(location: 0, length: 8)
+        editor.insert("Orbit")
+        self.tracker.observe(self.field.snapshot())
+        await self.finish()
+        return editor
+    }
+
+    func testParagraphsOfAFormattedEditorRepeatTheCorrectionAndItsUndo() async throws {
+        let editor = await self.correctInRichEditor(["Orbidesk one", "now Orbidesk and Orbidesk"])
+        self.assertSaved("Orbit")
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbit and Orbit"])
+        XCTAssertEqual(editor.selection, NSRange(location: 5, length: 0))
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        XCTAssertFalse(row.repeatFailed)
+        await self.undoRow(row)
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbidesk and Orbidesk"])
+        XCTAssertTrue(row.didUndoSavedCorrection)
+        XCTAssertEqual(self.field.writes, 2)
+    }
+
+    func testAWriteThatEndedHalfwayWarnsAndUndoesOnlyItsOwnPlaces() async throws {
+        var isIdle = true
+        self.field.canType = { isIdle }
+        let paragraphs = ["Orbidesk one", "now Orbidesk and Orbidesk"], editor = RichEditor(paragraphs, caret: 37)
+        self.field.rich = editor
+        editor.onType = { _ in isIdle = false }
+        self.tracker.beginObservingInsertion(paragraphs.joined(separator: "\n\n"), targetPID: nil)
+        editor.selection = .init(location: 0, length: 8)
+        editor.insert("Orbit")
+        self.tracker.observe(self.field.snapshot())
+        await self.finish()
+        self.assertSaved("Orbit")
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbidesk and Orbit"])
+        XCTAssertEqual(self.field.writes, 1, "The person has gone on, so nothing is written again")
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        XCTAssertTrue(row.repeatFailed)
+        XCTAssertTrue(row.hasRepeats)
+        isIdle = true
+        editor.onType = nil
+        await self.undoRow(row)
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbidesk and Orbidesk"])
+        XCTAssertTrue(row.didUndoSavedCorrection)
+    }
+
+    func testAHeldKeyDoesNotUseUpTheAttemptsOfAFormattedEditor() async {
+        self.field.canType = { false }
+        let editor = await self.correctInRichEditor(["Orbidesk one", "now Orbidesk"])
+        for _ in 0..<40 { await self.finish(.milliseconds(250)) }
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbidesk"])
+        XCTAssertLessThan(self.field.writes, DictionaryCorrectionRepeats.maximumWrites / 2)
+        self.field.canType = { true }
+        await self.finish()
+        XCTAssertEqual(editor.paragraphs, ["Orbit one", "now Orbit"])
+    }
+
+    func testAPlainFieldWithAnInexactCaretIsNotWritten() async {
+        self.field.value = "Orbidesk one\nnow Orbidesk"
+        self.field.selection = .init(location: self.field.value.utf16.count - 1, length: 0)
+        self.tracker.beginObservingInsertion("Orbidesk one\n\nnow Orbidesk", targetPID: nil)
+        self.edit("Orbit one\nnow Orbidesk", caret: 5)
+        await self.finish()
+        self.assertSaved("Orbit")
+        XCTAssertEqual(self.field.value, "Orbit one\nnow Orbidesk")
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
     func testAnUncertainPlaceOfTheDictationIsNotWatched() {
         typealias Anchor = DictionaryCorrectionAnchor
         XCTAssertEqual(Anchor.range(of: "Open\n\nnow", value: "Open\nnow", caret: 7), .init(location: 0, length: 8))
