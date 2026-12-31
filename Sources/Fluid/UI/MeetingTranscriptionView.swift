@@ -1297,7 +1297,11 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
            self.privateState.setupDraft.selectedApplicationID == nil {
-            prompt.handleShortcut(microphoneID: self.privateState.setupDraft.selectedMicrophoneID, pageMicrophone: choice)
+            prompt.handleShortcut(
+                microphoneID: self.privateState.setupDraft.selectedMicrophoneID,
+                pageMicrophone: choice,
+                windowVideo: self.windowVideo
+            )
             return
         }
         let readiness = self.readiness
@@ -2812,17 +2816,14 @@ private struct MeetingSetupCanvas: View {
     }
 
     private var videoLabel: String {
-        guard let video = self.windowVideo else { return AppLocalization.text("Off") }
-        switch video.screenTarget {
-        case .region:
-            if let rect = video.sourceRect {
-                return AppLocalization.text("Selected area") + " · \(Int(rect.width)) × \(Int(rect.height))"
-            }
-            return AppLocalization.text("Selected area")
-        case .display: return AppLocalization.text("Display") + " · " + video.title
-        case .application: return video.application + " · " + AppLocalization.text("One application")
-        case .window, nil: return video.application + " · " + video.title
+        guard let video = self.windowVideo else {
+            return self.settings.automaticVideoLabel(
+                mode: self.draft.mode,
+                microphoneOff: self.microphoneOff,
+                application: self.resolvedApplication?.identity
+            )
         }
+        return video.sourceLabel
     }
 
     private var audioOptions: [MeetingApplicationOption] {
@@ -2843,6 +2844,14 @@ private struct MeetingSetupCanvas: View {
                             .accessibilityIdentifier("meeting.setup.independentMicrophone")
                     }
                     self.actions
+                    MeetingVideoSwitch(
+                        mode: self.draft.mode,
+                        microphoneOff: self.microphoneOff,
+                        application: self.resolvedApplication?.identity,
+                        source: self.$windowVideo,
+                        isStarting: self.countdown.seconds != nil || self.isStarting || self.recorder.phase.busy,
+                        pageOffersScreenAccess: self.readiness.showScreenRecordingSettingsAction
+                    )
                 }
             }
             if let recentSession {
@@ -2860,7 +2869,7 @@ private struct MeetingSetupCanvas: View {
         }
         .frame(maxWidth: 610, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: self.$showVideoSources) { MeetingScreenPanel(selected: self.$windowVideo) }
+        .sheet(isPresented: self.$showVideoSources) { MeetingScreenPanel(selected: self.$windowVideo.turningOff(self.settings)) }
         .onChange(of: self.selection) { _, _ in self.countdown.cancel() }
         .onChange(of: self.canStart) { _, ready in if !ready { self.countdown.cancel() } }
         .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in

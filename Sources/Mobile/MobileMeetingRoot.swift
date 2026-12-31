@@ -859,13 +859,11 @@ struct MobileMeetingRoot: View {
     /// Every meeting, newest first, with Start Recording always below it. A new user sees one place
     /// for meetings and one obvious action; search appears once there is something to search.
     private var meetingList: some View {
-        let matches = sessions.filter { session in
-            // An encrypted meeting stays listed without its content, which search cannot match.
-            if session.isLocalContentConcealed { return search.isEmpty && canAccessOwner(session) }
-            return MeetingListSearch.includes(session, query: search, found: transcriptSearch)
-        }
+        let rows = sessions
+        let query = search
+        let matches = MeetingListSearch.matching(rows, query: query, found: transcriptSearch, showLocked: canAccessOwner)
         // Words said are still being looked up, so an empty list is not yet "no match".
-        let searching = matches.isEmpty && transcriptSearch.isSearching(search, in: sessions)
+        let searching = matches.isEmpty && transcriptSearch.isSearching(query, in: rows)
         return List(matches) { session in
             Button { historyPath = [session.id] } label: {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
@@ -934,8 +932,8 @@ struct MobileMeetingRoot: View {
             }
         }
         // A query stays editable after its last meeting is deleted, so it never hides the next one.
-        .modifier(MeetingSearch(isAvailable: !sessions.isEmpty || !search.isEmpty, text: $privatePresentation.search))
-        .meetingTranscriptSearch(search, in: sessions, found: $transcriptSearch)
+        .modifier(MeetingSearch(isAvailable: !rows.isEmpty || !query.isEmpty, text: $privatePresentation.search))
+        .meetingTranscriptSearch(query, in: rows, found: $transcriptSearch)
         .refreshable { await refreshHistory() }.accessibilityIdentifier("history.list")
         .mobileReadableColumn()
         .modifier(MobileMeetingStartPlacement(control: startBar))

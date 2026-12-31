@@ -2,6 +2,30 @@ import CryptoKit
 import Darwin
 import Foundation
 
+/// A failed recovery save must not pin an entire transcript or reopen another meeting.
+/// Apply it only to the same unfinished attempt, keeping edits made since the first scan.
+nonisolated struct MeetingRetainedResultRetry: Sendable {
+    let id: MeetingSessionID
+    let owner: MeetingProfileOwnership
+    private let startedAt: Date
+    private let attemptID: UUID?
+
+    init(_ session: MeetingSession) {
+        self.id = session.id
+        self.owner = session.profileOwnership ?? .guest
+        self.startedAt = session.startedAt
+        self.attemptID = session.processingAttempts.last?.id
+    }
+
+    func applying(to current: MeetingSession?) -> MeetingSession? {
+        guard let current, current.id == self.id, self.owner.matchesPersistedOwner(current.profileOwnership),
+              current.startedAt == self.startedAt, current.processingAttempts.last?.id == self.attemptID,
+              current.recoveryResolvedAt == nil, current.retention.audioDeletedAt == nil,
+              current.retention.meetingDeletedAt == nil else { return nil }
+        return current.restoringCompletedResult()
+    }
+}
+
 nonisolated protocol MeetingSessionStoring: Sendable {
     /// Freeze local ownership under the existing capture admission, before the first manifest.
     func prepareAutomaticCapture() async throws -> Bool
@@ -26,6 +50,7 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func loadHistoryForMaintenance() async throws -> [MeetingSession]
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession?
     func loadRecoverable() async throws -> [MeetingSession]
+    func retryRetainedResult(_ retry: MeetingRetainedResultRetry) async throws
     func sessionDirectory(for id: MeetingSessionID) async throws -> URL
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL?
     func delete(id: MeetingSessionID) async throws
@@ -51,6 +76,10 @@ nonisolated extension MeetingSessionStoring {
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
         let protectedPublication = try await self.prepareAutomaticCapture()
         return .init(requiresEncryptedPersistence: protectedPublication, requiresPIIRedaction: protectedPublication)
+    }
+
+    func retryRetainedResult(_ retry: MeetingRetainedResultRetry) async throws {
+        if let updated = retry.applying(to: try await self.loadTranscript(id: retry.id)) { try await self.save(updated) }
     }
 
     func loadHistory() async throws -> [MeetingSession] {
@@ -424,6 +453,11 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// keep using load(id:), which still reconciles and validates the requested recording.
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
         try self.readTranscript(id: id)
+    }
+
+    /// No suspension between validating the latest manifest and updating its recovery state.
+    func retryRetainedResult(_ retry: MeetingRetainedResultRetry) throws {
+        if let updated = retry.applying(to: try self.readTranscript(id: retry.id)) { try self.save(updated) }
     }
 
     /// Reads and writes without a suspension, so no other save comes between them.

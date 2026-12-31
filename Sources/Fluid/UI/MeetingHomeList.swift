@@ -66,21 +66,17 @@ struct MeetingHomeList: View {
         self.theme.metrics.spacing.md
     }
 
-    private var filteredSessions: [MeetingSession] {
-        self.sessions.filter { MeetingListSearch.includes($0, query: self.searchText, found: self.transcriptSearch) }
-    }
-
     /// Words said are still being looked up, so an empty list is not yet "no match".
     private var isSearchingTranscripts: Bool {
         self.transcriptSearch.isSearching(self.searchText, in: self.sessions)
     }
 
     /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
-    private var groupedSessions: [(key: String, sessions: [MeetingSession])] {
+    private func groupedSessions(_ matches: [MeetingSession]) -> [(key: String, sessions: [MeetingSession])] {
         let calendar = Calendar.current
         var order: [String] = []
         var buckets: [String: [MeetingSession]] = [:]
-        for session in self.filteredSessions {
+        for session in matches {
             let key = Self.dayLabel(for: session.startedAt, calendar: calendar)
             if buckets[key] == nil {
                 buckets[key] = []
@@ -196,6 +192,7 @@ struct MeetingHomeList: View {
 
     @ViewBuilder
     private var content: some View {
+        let matches = MeetingListSearch.matching(self.sessions, query: self.searchText, found: self.transcriptSearch)
         if let historyErrorMessage, self.sessions.isEmpty {
             ContentUnavailableView(
                 "History unavailable",
@@ -205,10 +202,10 @@ struct MeetingHomeList: View {
         } else if self.isLoading, self.sessions.isEmpty {
             ProgressView("Loading recordings…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if self.filteredSessions.isEmpty, self.isSearchingTranscripts {
+        } else if matches.isEmpty, self.isSearchingTranscripts {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if self.filteredSessions.isEmpty {
+        } else if matches.isEmpty {
             ContentUnavailableView(
                 self.searchText.isEmpty ? AppLocalization.text("No recordings yet") : AppLocalization.text("No matching recordings"),
                 systemImage: self.searchText.isEmpty ? "person.2.wave.2" : "magnifyingglass",
@@ -219,14 +216,14 @@ struct MeetingHomeList: View {
                 )
             )
         } else {
-            self.sessionList
+            self.sessionList(matches)
         }
     }
 
-    private var sessionList: some View {
+    private func sessionList(_ matches: [MeetingSession]) -> some View {
         FluidScrollView {
-            MeetingSessionStack(isShort: self.filteredSessions.count <= 40) {
-                ForEach(self.groupedSessions, id: \.key) { group in
+            MeetingSessionStack(isShort: matches.count <= 40) {
+                ForEach(self.groupedSessions(matches), id: \.key) { group in
                     Section {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {

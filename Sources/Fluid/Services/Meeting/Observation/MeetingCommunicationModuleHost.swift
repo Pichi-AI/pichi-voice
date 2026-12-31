@@ -5,9 +5,19 @@ import PichiCallObservation
 /// Composition-only registration. Module implementations own platform names and selectors.
 nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     typealias RenderedFactory = @Sendable (MeetingApplicationIdentity?, MeetingRenderedMicrophoneBinding?, MeetingCallSpeakerMonitor?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler, @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
-    let module: any CommunicationObservationModule
+    var module: any CommunicationObservationModule
     var renderedFactory: RenderedFactory? = nil
     var renderedBundleIdentifiers: [String] = []
+    var allowsCallWindowVideo = false
+    /// Turned on only after a trial in the real browser.
+    var allowsCallPageVideo = false
+    var callPageVideoBrowsers: [MeetingCallPageBrowser] = []
+    /// The page stays open with the same address after the call and shows chats, so video needs its Leave button in place.
+    var callPageEndsWithLeaveButton = false
+    /// Stricter rules for video alone. In a browser they read the identifiers of the page itself.
+    var callVideoModule: (any CommunicationObservationModule)?
+    /// Title of the window that this program draws around a shared window or screen. Nil: video keeps to the call window.
+    var sharingFrameTitle: String? = nil
     /// A native adapter can prove a connected local call when its toolbar is hidden.
     /// The host creates an attempt-local reader; it adds no polling loop or image capture.
     var nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil
@@ -15,7 +25,12 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// The same URL can span preview, waiting room, call and exit. Even when the
     /// tab reader supplies a URL, the detector must require explicit call controls.
     var requiresExplicitBrowserPhase = false
+    /// The same for single hosts whose call addresses are not known.
+    var explicitPhaseHosts: Set<String> = []
     var browserControlDepth = 16
+    var nativeControlDepth = 12
+    /// The app draws its windows as web pages, where a button has its page identifier only in AXDOMIdentifier.
+    var readsNativeDOMIdentifiers = false
     /// Optional exact correspondence between a room page and its embedded call.
     var ownsEmbeddedCall: (@Sendable (String, String) -> Bool)? = nil
     var readsControlsNearLeaveButton = false
@@ -34,6 +49,15 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
 nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
     let registry: CommunicationModuleRegistry
     let registrations: [MeetingCommunicationModuleRegistration]
+    var forCallVideo: Self {
+        let registrations = self.registrations.map { registration in
+            var registration = registration
+            if let module = registration.callVideoModule { registration.module = module }
+            return registration
+        }
+        return .init(registry: (try? .init(modules: registrations.map(\.module))) ?? .init(), registrations: registrations)
+    }
+
     func registration(id: String) -> MeetingCommunicationModuleRegistration? {
         self.registrations.first { $0.module.descriptor.id == id }
     }
@@ -45,7 +69,8 @@ nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
         return matches.count == 1 ? matches.first : nil
     }
     func recognizesCallURL(host: String, path: String) -> Bool {
-        self.registration(host: host, path: path)?.requiresExplicitBrowserPhase == false
+        guard let registration = self.registration(host: host, path: path) else { return false }
+        return !registration.requiresExplicitBrowserPhase && !registration.explicitPhaseHosts.contains(host.lowercased())
     }
     func resolve(_ snapshot: CommunicationObservationSnapshot) -> CommunicationModuleEvidence? {
         guard let evidence = self.registry.resolve(snapshot: snapshot) else { return nil }
@@ -141,9 +166,11 @@ nonisolated enum MeetingCommunicationProfiles {
         renderedFactory: MeetingCommunicationModuleRegistration.RenderedFactory? = nil,
         nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil,
         legacyWindowMatcher: (@Sendable (String?) -> Bool)? = nil,
-        renderedBundleIdentifiers: [String]? = nil, allowsLegacyURLDetection: Bool = false) -> MeetingCommunicationModuleRegistration? {
+        renderedBundleIdentifiers: [String]? = nil, allowsLegacyURLDetection: Bool = false,
+        allowsCallWindowVideo: Bool = false, sharingFrameTitle: String? = nil) -> MeetingCommunicationModuleRegistration? {
         do { return .init(module: try SemanticCommunicationModule(descriptor: descriptor),
                           renderedFactory: renderedFactory, renderedBundleIdentifiers: renderedBundleIdentifiers ?? descriptor.nativeBundleIdentifiers,
+                          allowsCallWindowVideo: allowsCallWindowVideo, sharingFrameTitle: sharingFrameTitle,
                           nativeCallStatusFactory: nativeCallStatusFactory, allowsLegacyURLDetection: allowsLegacyURLDetection, legacyWindowMatcher: legacyWindowMatcher) }
         catch {
             DebugLogger.shared.warning("Invalid communication module: \(descriptor.id)", source: "MeetingCallObservation")

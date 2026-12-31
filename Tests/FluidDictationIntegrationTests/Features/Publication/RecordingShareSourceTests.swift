@@ -150,6 +150,37 @@ extension RecordingShareSourceTests {
         try await verifyCombinedPreview(status: "paused")
     }
 
+    func testVideoThatWasCutOffIsNeitherOfferedNorSent() async throws {
+        let folder = try RecordingShare.Files()
+        let previous = PrivateProfileStorage.current
+        defer { folder.remove(); PrivateProfileStorage.select(previous) }
+        let profile = try accountProfile(folder)
+        PrivateProfileStorage.select(profile)
+        let session = try ordinaryMeeting(profile, in: folder)
+        try await RecordingShareTests.writeSyntheticMovie(to: MeetingWindowMovie.url(in: folder.directory))
+        let source = RecordingShareSource(session: session, directory: folder.directory)
+        try MeetingWindowMovie(startSeconds: 0.1, endSeconds: 1, status: .completed).save(in: folder.directory)
+        let offered = await source.options()
+        XCTAssertEqual(offered, .init(transcript: true, audio: true, video: true))
+
+        let cutOff: [MeetingWindowMovie.Status] = [
+            .permission, .storage, .profile, .codec, .interrupted, .unavailable, .limitReached, .storageUnavailable, .restricted
+        ]
+        let movies = cutOff.map { MeetingWindowMovie(startSeconds: 0.1, endSeconds: 1, status: $0) }
+            + [MeetingWindowMovie(startSeconds: 0.1, endSeconds: nil, status: .recording)]
+        for movie in movies {
+            try movie.save(in: folder.directory)
+            XCTAssertEqual(MeetingWindowMovie.read(in: folder.directory), movie)
+            let choices = await source.options()
+            XCTAssertEqual(choices, .init(transcript: true, audio: true), movie.status.rawValue)
+            do {
+                let sent = try await source.prepare(.init(audio: true, video: true), profile: profile)
+                sent.files?.remove()
+                XCTFail("Prepared a video that was cut off: \(movie.status.rawValue)")
+            } catch { XCTAssertEqual(error as? RecordingShare.Failure, .changed, movie.status.rawValue) }
+        }
+    }
+
     private func verifyCombinedPreview(status: String) async throws {
         let folder = try RecordingShare.Files()
         let previous = PrivateProfileStorage.current

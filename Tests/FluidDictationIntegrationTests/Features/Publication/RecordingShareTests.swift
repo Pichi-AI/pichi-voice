@@ -1,7 +1,10 @@
 @preconcurrency import AVFoundation
+import SwiftUI
 #if os(macOS)
+import AppKit
 @testable import FluidVoice_Debug
 #else
+import UIKit
 @testable import PichiVoiceMobile
 #endif
 import XCTest
@@ -242,6 +245,188 @@ import XCTest
         XCTAssertEqual(fixture.calls, ["history", "save", "conflict"])
         await flow.close()
     }
+
+    func testFirstQuotaRefusalKeepsSelectionUntilBackAndDoesNotRetryOrPublishText() async throws {
+        let fixture = Fixture()
+        fixture.saveConflict = "MEDIA_QUOTA_EXCEEDED"
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        let preview = try XCTUnwrap(flow.preview)
+        let path = try XCTUnwrap(preview.export.files?.directory.path)
+        flow.save()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .quota)
+        XCTAssertEqual(flow.step, .preview)
+        XCTAssertEqual(flow.preview?.id, preview.id)
+        XCTAssertEqual(flow.selection, all)
+        XCTAssertNil(flow.saved)
+        XCTAssertFalse(flow.hasAttempt)
+        XCTAssertTrue(flow.canSave)
+        flow.retry()
+        await flow.join()
+        flow.back()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(flow.step, .choose)
+        XCTAssertNil(flow.problem)
+        flow.selection = .init(transcript: true)
+        flow.prepare()
+        await flow.join()
+        XCTAssertNil(flow.preview?.export.mediaURL)
+        XCTAssertEqual(fixture.calls, ["history", "save"])
+        await flow.close()
+    }
+
+    func testQuotaOnRetryCannotResolveAnEarlierUploadAndIsNotACancelReceipt() async throws {
+        let fixture = Fixture()
+        fixture.loseSave = true
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        let id = try XCTUnwrap(flow.preview?.id)
+        flow.save()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .uncertain)
+        fixture.saveConflict = "MEDIA_QUOTA_EXCEEDED"
+        flow.retry()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .uncertain)
+        XCTAssertTrue(flow.hasAttempt)
+        XCTAssertFalse(flow.canSave)
+        XCTAssertEqual(fixture.bodies.count, 2)
+        XCTAssertEqual(fixture.bodies.first, fixture.bodies.last)
+        fixture.conflict = fixture.saveConflict
+        flow.cancel()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .cancellation)
+        fixture.conflict = nil
+        flow.retry()
+        await flow.join()
+        XCTAssertEqual(fixture.cancelled, [id])
+        XCTAssertNil(flow.saved)
+        XCTAssertEqual(flow.step, .choose)
+        await flow.close()
+    }
+
+    func testOtherSaveConflictsNeverOfferToStartOverAsAQuotaRefusal() async {
+        let fixture = Fixture()
+        fixture.saveConflict = "SOURCE_ALREADY_SAVED"
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        flow.save()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .invalid)
+        XCTAssertTrue(flow.hasAttempt)
+        XCTAssertFalse(flow.canSave)
+        await flow.close()
+    }
+
+    #if os(macOS) || targetEnvironment(simulator)
+    func testStorageRefusalPanelKeepsTheOwnersChoice() async throws {
+        let fixture = Fixture()
+        fixture.useMovie = true
+        fixture.saveConflict = "MEDIA_QUOTA_EXCEEDED"
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        XCTAssertTrue(flow.canSave)
+        #if os(macOS)
+        PichiHostedAccessibility.turnOn(for: self)
+        let host = PichiMeetingUIHost(RecordingSharePanel(flow: flow), size: NSSize(width: 540, height: 660))
+        defer { host.close() }
+        await host.settle { AccessibilityTree.element("recordingShare.save", under: host.view) != nil }
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("recordingShare.save", under: host.view)))
+        await host.settle { flow.problem == .quota }
+        #else
+        flow.save()
+        #endif
+        await flow.join()
+        XCTAssertEqual(flow.problem, .quota)
+        XCTAssertTrue(flow.canSave)
+        XCTAssertFalse(flow.hasAttempt)
+        // The Mac test scheme pins English before consulting preferences.
+        let initial = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let initial { setenv("PICHI_INTERFACE_LANGUAGE", initial, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        for language in [PichiInterfaceLanguage.russian, .english] {
+            setenv("PICHI_INTERFACE_LANGUAGE", language.rawValue, 1)
+            XCTAssertEqual(AppLocalization.language, language)
+            for dark in [false, true] {
+                try await self.captureRefusal(flow, language: language, dark: dark)
+            }
+        }
+        #if os(macOS)
+        let back = try XCTUnwrap(AccessibilityTree.element("recordingShare.backToSelection", under: host.view))
+        AccessibilityTree.press(back)
+        await host.settle { flow.step == .choose }
+        #else
+        flow.back()
+        #endif
+        XCTAssertEqual(flow.step, .choose)
+        XCTAssertNil(flow.preview)
+        XCTAssertEqual(fixture.calls, ["history", "save"])
+        await flow.close()
+    }
+
+    private func captureRefusal(_ flow: RecordingShareFlow, language: PichiInterfaceLanguage, dark: Bool) async throws {
+        let content = RecordingSharePanel(flow: flow)
+            .environment(\.locale, AppLocalization.locale)
+            .background((dark ? AppTheme.dark : AppTheme.light).palette.contentBackground)
+        let suffix = language.languageCode + (dark ? "-dark" : "-light")
+        #if os(macOS)
+        let host = PichiMeetingUIHost(content, size: NSSize(width: 510, height: 640), dark: dark)
+        defer { host.close() }
+        await host.settle { AccessibilityTree.element("recordingShare.error", under: host.view) != nil }
+        XCTAssertNotNil(AccessibilityTree.element("recordingShare.error", under: host.view))
+        let expected = AppLocalization.text("Not enough storage in your organization. Go back to change the selection or ask an administrator for more space.", language: language, bundle: .main)
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(expected))
+        XCTAssertNotNil(AccessibilityTree.element("recordingShare.backToSelection", under: host.view))
+        XCTAssertNil(AccessibilityTree.element("recordingShare.retry", under: host.view))
+        let bitmap = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds))
+        host.view.cacheDisplay(in: host.view.bounds, to: bitmap)
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let name = "quota-mac-" + suffix
+        #else
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.rootViewController = UIHostingController(rootView: AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) { content })
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        let frame = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        }
+        let data = try XCTUnwrap(frame.pngData())
+        let name = (UIDevice.current.userInterfaceIdiom == .pad ? "quota-ipad-" : "quota-iphone-") + suffix
+        #endif
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+    #endif
 
     func testOnlyASeparateModelDecisionCanPermitDownload() async throws {
         let fixture = Fixture()
@@ -485,6 +670,8 @@ import XCTest
         var downloads: [Bool] = []
         var needsModel = false
         var conflict: String?
+        var saveConflict: String?
+        var useMovie = false
         var mismatch = false
         var alreadySaved = false, loseSave = false, loseGrant = false, refuseCancel = false
         var calls: [String] = [], bodies: [Data] = [], grants: [UUID] = [], cancelled: [UUID] = []
@@ -509,7 +696,13 @@ import XCTest
                     if selection.transcript, self.needsModel, !downloadAllowed { throw RecordingShare.Failure.needsModel }
                     let files = selection.audio ? try RecordingShare.Files() : nil
                     let url = files?.directory.appendingPathComponent("private-title.mp4")
-                    if let url { try Self.media.write(to: url) }
+                    if let url {
+                        if self.useMovie {
+                            try await RecordingShareTests.writeSyntheticMovie(to: url)
+                        } else {
+                            try Self.media.write(to: url)
+                        }
+                    }
                     return .init(
                         revision: Date(),
                         transcript: selection.transcript ? Data(self.text.utf8) : nil,
@@ -545,6 +738,7 @@ import XCTest
                     await withCheckedContinuation { gate = $0; waiter?.resume(); waiter = nil }
                 }
                 if loseSave { loseSave = false; return response("", 503) }
+                if let saveConflict { return response("{\"code\":\"\(saveConflict)\",\"remainingBytes\":7}", 409) }
                 return response(record, 201)
             case .list(.grant): calls.append("grants"); return response("[]")
             case .recipients: return response(#"[{"id":41,"email":"self@example.invalid"},{"id":42,"email":"member@example.invalid"}]"#)

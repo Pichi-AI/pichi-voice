@@ -418,6 +418,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var mayAskForLocationAccess: Bool? = nil
     #if os(macOS)
     var windowVideo: MeetingVideoWindow?
+    /// The choice for this recording alone. Nil follows the general setting.
+    var recordsCallWindow: Bool?
     #endif
 
     init(
@@ -2313,6 +2315,31 @@ extension MeetingSession {
         self.audioTracks.contains { track in
             track.chunks.contains { $0.finalizationState == .finalized && $0.byteCount > 0 }
         }
+    }
+
+    /// The prior transcript may still be valid when a new transcription was interrupted.
+    nonisolated var retainedCompletedLanguage: String? {
+        guard !self.transcriptSegments.isEmpty else { return nil }
+        if self.state == .completed { return self.languageCode }
+        if let completed = self.processingAttempts.last(where: {
+            $0.stage == .completed && $0.completedAt != nil && $0.errorCode == nil && $0.languageCode != nil
+        })?.languageCode { return completed }
+        return self.processingAttempts.reversed().compactMap(\.retainedTranscriptLanguageCode).first
+    }
+
+    nonisolated func restoringCompletedResult() -> Self? {
+        guard [.processing, .interrupted].contains(self.state),
+              let language = self.retainedCompletedLanguage else { return nil }
+        var session = self
+        session.languageCode = language
+        session.state = .completed
+        let now = Date()
+        for index in session.processingAttempts.indices where session.processingAttempts[index].completedAt == nil {
+            session.processingAttempts[index].completedAt = now
+            session.processingAttempts[index].errorCode = session.processingAttempts[index].errorCode ?? "interrupted"
+        }
+        session.updatedAt = now
+        return session
     }
 
     /// Shared retry/recovery predicate: ended, with at least one finalized non-empty chunk.

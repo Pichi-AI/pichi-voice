@@ -83,14 +83,15 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
         let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Покинуть встречу"])
         let room = "https://my.mts-link.ru/test-room"
-        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd, mic])?.callState, .inCall)
+        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd])?.callState, .inCall)
+        XCTAssertEqual(self.evidence(url: room, controls: [ownerEnd, mic])?.callState, .inCall)
         for label in ["Check sound", "Check speakers", "Проверить звук", "Подключиться"] {
             let test = CommunicationControlSnapshot(role: "AXButton", labels: [label])
             let result = self.evidence(url: room, controls: [test, mic, leave])
             XCTAssertNotEqual(result?.callState, .inCall)
             XCTAssertEqual(result?.microphoneState, .indeterminate)
         }
-        XCTAssertEqual(self.evidence(url: room, controls: [ownerEnd, leave, mic])?.callState, .inCall)
+        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd, leave, mic])?.callState, .inCall)
     }
 
     func testRussianWebClientsNeedDistinctUniqueExitAndLocalMic() {
@@ -165,6 +166,113 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertTrue(MeetingCommunicationModuleHost.matchesNativeWindow(window, bundleIdentifier: "us.zoom.xos"))
         let settings = WindowSnapshot(processID: 42, windowID: 8, title: "Настройки Zoom", layer: 0)
         XCTAssertFalse(MeetingCommunicationModuleHost.matchesNativeWindow(settings, bundleIdentifier: "us.zoom.xos"))
+    }
+
+    func testNativeTeamsCallIsKnownByItsHangUpButtonInBothRolesAndAnyLanguage() {
+        for role in ["AXButton", "AXPopUpButton"] {
+            for label in ["Выйти", "Leave", "Verlassen"] {
+                let leave = CommunicationControlSnapshot(role: role, identifier: "hangup-button", labels: [label])
+                XCTAssertEqual(self.teams([leave])?.callState, .inCall, "\(role) \(label)")
+                let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
+                XCTAssertEqual(self.teams([leave, mic])?.microphoneState, .muted, role)
+            }
+        }
+    }
+
+    func testNativeTeamsJoinScreenAndChatsAreNotACall() {
+        func button(_ label: String, id: String? = nil) -> CommunicationControlSnapshot {
+            .init(role: "AXButton", identifier: id, labels: [label])
+        }
+        let surfaces: [(String, [CommunicationControlSnapshot])] = [
+            ("join screen", [button("Присоединиться сейчас", id: "prejoin-join-button"), button("Включить микрофон")]),
+            ("sign out", [button("Выйти")]),
+            ("chat", [button("Leave"), button("Покинуть"), button("Ответить"), button("Выйти", id: "leave-chat")]),
+            ("resume", [button("Возобновить"), button("Resume call")]),
+            ("incoming call", [button("Accept call"), button("Ответить")]),
+        ]
+        for (name, controls) in surfaces {
+            let evidence = self.teams(controls)
+            XCTAssertEqual(evidence?.callState, .indeterminate, name)
+            XCTAssertEqual(evidence?.microphoneState, .indeterminate, name)
+        }
+    }
+
+    func testOtherButtonsOfANativeTeamsCallDoNotChangeItsPhase() {
+        let leave = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Выйти"])
+        let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Выключить микрофон"])
+        for label in ["Ответить", "Accept call", "Возобновить", "Resume"] {
+            let evidence = self.teams([leave, mic, .init(role: "AXButton", labels: [label])])
+            XCTAssertEqual(evidence?.callState, .inCall, label)
+            XCTAssertEqual(evidence?.microphoneState, .unmuted, label)
+        }
+    }
+
+    func testTeamsOnTheWebKeepsItsOwnRules() {
+        let work = "https://teams.microsoft.com/v2/", home = "https://teams.live.com/v2/"
+        let popUp = CommunicationControlSnapshot(role: "AXPopUpButton", identifier: "hangup-button", labels: ["Выйти"])
+        let unnamed = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Verlassen"])
+        for url in [work, home] {
+            for control in [popUp, unnamed] { XCTAssertEqual(self.evidence(url: url, controls: [control])?.callState, .indeterminate, url) }
+        }
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .inCall)
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Ответить"])])?.callState, .ringing)
+        XCTAssertEqual(self.evidence(url: work, controls: [.init(role: "AXButton", labels: ["Возобновить"])])?.callState, .onHold)
+        XCTAssertEqual(self.evidence(url: home, controls: [.init(role: "AXButton", labels: ["Leave"])])?.callState, .indeterminate)
+    }
+
+    func testTheRulesForVideoDoNotChangeTheTeamsApp() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        let rules = [modules, modules.forCallVideo]
+        for (control, state) in [
+            (CommunicationControlSnapshot(role: "AXPopUpButton", identifier: "hangup-button", labels: ["Verlassen"]), CommunicationCallState.inCall),
+            (.init(role: "AXButton", labels: ["Rejoin"]), .ended),
+            (.init(role: "AXButton", labels: ["Leave"]), .indeterminate),
+        ] {
+            for rules in rules {
+                let selectors = try XCTUnwrap(rules.registration(id: "microsoft-teams")).module.descriptor.selectors
+                if state != .indeterminate { XCTAssertTrue(selectors.contains { $0.matches(control) }, "The reader looks for it") }
+                let snapshot = CommunicationObservationSnapshot(
+                    bundleIdentifier: "com.microsoft.teams2",
+                    processID: 42,
+                    windowID: 7,
+                    controls: [control]
+                )
+                XCTAssertEqual(rules.resolve(snapshot)?.callState, state)
+            }
+        }
+        XCTAssertEqual(rules[0].registry.modules.map(\.descriptor.id), rules[1].registry.modules.map(\.descriptor.id))
+    }
+
+    func testTeamsAtItsCloudHostNeedsTheButtonsOfACall() {
+        let leave = CommunicationControlSnapshot(role: "AXButton", identifier: "hangup-button", labels: ["Leave"])
+        let modules = MeetingCommunicationModuleHost.snapshot
+        for (host, isTeams) in [
+            ("teams.cloud.microsoft", true), ("teams.cloud.microsoft.example.com", false), ("evil-teams.cloud.microsoft", false),
+            ("a.teams.cloud.microsoft", false), ("outlook.cloud.microsoft", false), ("cloud.microsoft", false),
+        ] {
+            let url = "https://\(host)/v2/"
+            XCTAssertEqual(self.evidence(url: url, controls: [leave])?.callState, isTeams ? .inCall : nil, host)
+            XCTAssertNotEqual(self.evidence(url: url, controls: [])?.callState, .inCall, host)
+            let page = CommunicationObservationSnapshot(
+                bundleIdentifier: self.chrome,
+                processID: 42,
+                windowID: 7,
+                documentURL: url,
+                controls: [leave]
+            )
+            XCTAssertEqual(modules.forCallVideo.resolve(page)?.callState, isTeams ? .inCall : nil, host)
+            for path in ["/", "/v2/", "/l/meetup-join/abc"] { XCTAssertFalse(MeetingInCallURLMatcher.isInCallURL(host: host, path: path), host + path) }
+        }
+        XCTAssertTrue(MeetingInCallURLMatcher.isInCallURL(host: "teams.microsoft.com", path: "/l/meetup-join/abc"))
+    }
+
+    private func teams(_ controls: [CommunicationControlSnapshot]) -> CommunicationModuleEvidence? {
+        MeetingCommunicationModuleHost.snapshot.resolve(.init(
+            bundleIdentifier: "com.microsoft.teams2",
+            processID: 42,
+            windowID: 7,
+            controls: controls
+        ))
     }
 
     func testTeamsConsumerLegacyURLNeedsNumericIDInOneSegment() {

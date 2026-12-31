@@ -252,6 +252,33 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(second.end?.0, .paused)
     }
 
+    func testAVideoThatClosesLateDoesNotTakeThePlaceOfTheNextRecording() {
+        let indicator = MeetingWindowVideoIndicator()
+        let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
+        let late = UUID(), current = UUID()
+        indicator.show(session: late, status: .recording, nearLimit: false, input: first)
+        indicator.show(session: current, status: .recording, nearLimit: false, input: second)
+        indicator.show(session: late, status: .interrupted, nearLimit: false, input: first)
+        XCTAssertEqual(indicator.session, current)
+        XCTAssertEqual(indicator.status, .recording)
+        indicator.stop(session: current)
+        XCTAssertNotNil(second.end, "The current video can still be stopped")
+        indicator.show(session: current, status: .completed, nearLimit: false, input: second)
+        XCTAssertEqual(indicator.status, .completed)
+        indicator.show(session: late, status: .recording, nearLimit: false, input: first)
+        XCTAssertEqual(indicator.session, late, "A meeting that goes on shows its video again")
+    }
+
+    func testAVideoDeletedBeforeItClosedLeavesNoEntry() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: folder, origin: origin, encoding: encoding)
+        try writer.append(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        for file in [MeetingWindowMovie.url(in: folder), MeetingWindowMovie.index(in: folder)] { try FileManager.default.removeItem(at: file) }
+        let status = await writer.finish(at: origin + CMTime(value: 2, timescale: 1), reason: .completed)
+        XCTAssertEqual(status, .storage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.index(in: folder).path))
+    }
+
     func testPreflightRefusalAndCancellationDoNotOpenAFileOrSwitchWindows() async throws {
         for reason in [Status.storage, .profile, .permission, .interrupted] {
             let source = Source(), input = MeetingWindowVideoInput()
@@ -333,6 +360,35 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(final, .unavailable)
         XCTAssertTrue(source.joined)
         XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingWindowMovie.url(in: folder).path))
+    }
+
+    /// A disk that does not answer keeps the video open. The meeting goes on without it, and the video still ends later.
+    func testMeetingDoesNotWaitForeverForItsVideoToClose() async throws {
+        let source = Source(), input = MeetingWindowVideoInput()
+        let (asked, ask) = AsyncStream.makeStream(of: Void.self), (answer, reply) = AsyncStream.makeStream(of: Void.self)
+        var last: Status?
+        let capture = MeetingWindowVideoCapture(
+            input: input,
+            directory: folder,
+            origin: origin,
+            source: source,
+            quality: { .p720 },
+            admitted: { true },
+            storage: {
+                ask.yield()
+                for await _ in answer { break }
+                return false
+            },
+            progress: { state, _ in last = state }
+        )
+        for await _ in asked { break }
+        let status = await capture.finish(within: 0.1)
+        XCTAssertEqual(status, .interrupted)
+        XCTAssertEqual(input.end?.0, .completed, "Nothing more is recorded")
+        XCTAssertEqual(last, .starting, "The video itself has not ended")
+        reply.finish()
+        _ = await capture.finish()
+        XCTAssertNotEqual(last, .starting)
     }
 
     /// Another tab holds the picture. Neither its frames nor one still queued when the page returns get in.

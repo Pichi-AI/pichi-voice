@@ -97,6 +97,7 @@ nonisolated struct MeetingVideoEncoding: Equatable, Sendable {
     let height: Int
     let bitsPerSecond: Int
     let fps: Int32
+    var keyFrameSeconds = 3
 
     init(size: CGSize, quality: MeetingVideoQuality, screenRecording: Bool = false) {
         let box = CGSize(width: quality.height * 16 / 9, height: quality.height)
@@ -142,7 +143,7 @@ final nonisolated class MeetingWindowMovieWriter {
                 AVVideoExpectedSourceFrameRateKey: encoding.fps,
                 // Dense text is expensive at every keyframe. Keep the MOV recovery
                 // interval independent from the maximum decoder seek distance.
-                AVVideoMaxKeyFrameIntervalDurationKey: 3,
+                AVVideoMaxKeyFrameIntervalDurationKey: encoding.keyFrameSeconds,
                 AVVideoAllowFrameReorderingKey: false
             ]
         ]
@@ -219,6 +220,8 @@ final nonisolated class MeetingWindowMovieWriter {
             await writer.finishWriting()
         }
         let status = writer.status == .completed ? outcome : self.failure
+        // A video that closed late may have been deleted in the meantime. It must not come back as an entry without a file.
+        guard MeetingWindowMovie.isRegular(MeetingWindowMovie.url(in: directory)) else { return .storage }
         do {
             let movie = MeetingWindowMovie(startSeconds: (first - origin).seconds, endSeconds: (end - origin).seconds, status: status)
             try movie.save(in: directory)

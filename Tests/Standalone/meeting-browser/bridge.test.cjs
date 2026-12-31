@@ -197,7 +197,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
     };
     for (const name of manifest.content_scripts[0].js) {
         if (name === 'sensors.js' && !realDOM) {
-            scope.PichiMeetingSensors = { inspect(page, provider) {
+            scope.PichiMeetingSensors = { isToolbarMicrophone: () => false, inspect(page, provider) {
                 scans.push({ page, provider });
                 return { ...api.snapshot };
             } };
@@ -668,6 +668,107 @@ function micChange(attributeName, options = {}) {
             }
         }
     };
+}
+
+for (const [provider, href, audioOn, audioOff] of [
+    ['microsoft-teams', 'https://teams.microsoft.com/meet/123456789', 'Mute microphone', 'Unmute mic'],
+    ['zoom', 'https://zoom.us/wc/12345678/join', 'Mute my audio (⌘ + M)', 'Unmute']
+]) {
+    test(provider + ' retains a short local mute in a hidden tab without granting v2 authority', async t => {
+        const page = tab(t, { href, realDOM: true });
+        const toolbar = {};
+        const button = (label, remote = false) => ({
+            label, attr: 'aria-label', childNodes: [],
+            getAttribute(key) { return key === this.attr ? this.label : null; },
+            matches: selector => selector.includes('button'),
+            closest: selector => remote && selector.includes('listitem') ? {} :
+                selector.includes('[role="toolbar"]') ? toolbar : null,
+            checkVisibility: () => true, getBoundingClientRect: () => ({ width: 20, height: 20 })
+        });
+        const mic = button(audioOn);
+        const controls = [button('Leave'), mic, button(audioOff, true)];
+        let scans = 0;
+        page.document.querySelectorAll = selector => {
+            if (!selector.includes('button')) return [];
+            scans++;
+            return controls;
+        };
+        page.document.hidden = true;
+        page.mutate();
+        page.time.advance(90);
+        await page.host.flush();
+        assert.equal(page.messages.at(-1)?.mute, 'unmuted');
+        const attr = (target, attributeName = 'aria-label') => ({ type: 'attributes', target, attributeName });
+        const baseline = scans;
+        page.mutate(attr(controls[2]), attr(button('Mute (guest)')), attr(button('Turn on camera')));
+        assert.equal(scans, baseline, 'roster and irrelevant buttons still use the ordinary timer');
+        mic.label = audioOff;
+        page.mutate(attr(mic), attr(mic));
+        assert.equal(scans, baseline + 1, 'one read for a burst even with a pending timer');
+        assert.equal(page.messages.at(-1)?.mute, 'muted');
+        mic.label = audioOn;
+        mic.attr = 'title';
+        page.mutate(attr(mic, 'title'));
+        await page.host.flush();
+        assert.deepEqual(page.host.sent.map(r => r.mute), ['unmuted', 'muted', 'unmuted']);
+        for (const row of page.host.sent) {
+            assert.equal(row.provider, provider);
+            assert.equal(row.version, 1);
+            for (const key of ['roomTag', 'pinned', 'sampledAtMs']) assert.equal(Object.hasOwn(row, key), false);
+        }
+        const replacement = button('Включить микрофон');
+        controls[1] = replacement;
+        const bar = { closest: () => null };
+        page.mutate({ type: 'childList', target: bar, addedNodes: [replacement] });
+        assert.equal(page.messages.at(-1)?.mute, 'muted');
+        replacement.attr = '';
+        replacement.firstChild = { nodeType: 3, nodeValue: 'Выключить микрофон', parentElement: replacement };
+        replacement.childNodes = [replacement.firstChild];
+        page.mutate({ type: 'characterData', target: replacement.firstChild });
+        assert.equal(page.messages.at(-1)?.mute, 'unmuted');
+        const wrapped = button(audioOff);
+        const toolbarWrapper = {
+            closest: selector => selector.includes('[role="toolbar"]') ? toolbar : null,
+            firstElementChild: { firstElementChild: button('Settings'), nextElementSibling: wrapped }
+        };
+        controls[1] = wrapped;
+        const beforeReplacement = scans;
+        page.mutate({ type: 'childList', target: bar, addedNodes: [toolbarWrapper] });
+        assert.equal(scans, beforeReplacement + 1);
+        assert.equal(page.messages.at(-1)?.mute, 'muted');
+        wrapped.label = audioOn;
+        page.mutate(attr(wrapped));
+        assert.equal(page.messages.at(-1)?.mute, 'unmuted');
+        const beforeRemote = scans;
+        const remote = { ...toolbarWrapper, firstElementChild: controls[2] };
+        const deep = { ...toolbarWrapper };
+        let child = deep;
+        for (let i = 0; i < 32; i++) child = child.firstElementChild = {};
+        Object.defineProperty(child, 'firstElementChild', {
+            get() { assert.fail('bounded scheduling must not inspect a large subtree'); }
+        });
+        page.mutate({ type: 'childList', target: bar, addedNodes: [remote, deep] });
+        assert.equal(scans, beforeRemote);
+        // The two toolbar actions may be mounted at once. Only the current
+        // visible one may be reported, even when no timer has fired yet.
+        for (const property of ['hidden', 'aria-hidden', 'inert', 'disabled', 'aria-disabled']) {
+            const alternate = button(audioOff);
+            controls.push(alternate);
+            wrapped.checkVisibility = () => false;
+            page.mutate(attr(wrapped, property), attr(alternate, property));
+            assert.equal(page.messages.at(-1)?.mute, 'muted', property);
+            wrapped.checkVisibility = () => true;
+            alternate.checkVisibility = () => false;
+            page.mutate(attr(alternate, property), attr(wrapped, property));
+            assert.equal(page.messages.at(-1)?.mute, 'unmuted', property);
+            controls.pop();
+        }
+        controls.push(button(audioOff));
+        page.mutate(attr(controls.at(-1)));
+        assert.equal(page.messages.at(-1)?.phase, 'unknown', 'conflicting controls still invalidate the call');
+        page.time.advance(100);
+        assert.equal(page.messages.at(-1)?.phase, 'unknown');
+    });
 }
 
 test('a background mic change preempts the pending timer and reads once per mutation batch', async t => {

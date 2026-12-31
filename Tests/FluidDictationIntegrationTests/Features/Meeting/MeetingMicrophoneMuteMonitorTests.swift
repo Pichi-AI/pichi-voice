@@ -971,7 +971,90 @@ private final nonisolated class ModuleObserverTestCapture: @unchecked Sendable {
     var observations: [MeetingMicrophoneMuteObservation] { self.lock.withLock { self.values } }
 }
 
+private final nonisolated class NativeTeamsTestProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var controls: [CommunicationControlSnapshot] = []
+    private var onRequest: (@Sendable () -> Void)?
+
+    func show(_ controls: [CommunicationControlSnapshot], onRequest: @escaping @Sendable () -> Void) {
+        self.lock.withLock { self.controls = controls; self.onRequest = onRequest }
+    }
+
+    func request(
+        application: MeetingApplicationIdentity,
+        boundWindowID: UInt32?,
+        boundDocument: String?,
+        allowFocusedBrowserWindow: Bool,
+        modules: MeetingCommunicationModuleSnapshot,
+        completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void
+    ) {
+        let (controls, onRequest) = self.lock.withLock { (self.controls, self.onRequest) }
+        let snapshot = CommunicationObservationSnapshot(
+            bundleIdentifier: application.bundleIdentifier,
+            processID: application.processID ?? 0,
+            windowID: 7,
+            controls: controls
+        )
+        completion(modules.resolve(snapshot).map { [.init(snapshot: snapshot, evidence: $0, acquiredAtHostTime: mach_absolute_time())] })
+        onRequest?()
+    }
+
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool { false }
+}
+
 final class MeetingModuleMicrophoneObserverTests: XCTestCase {
+    func testANativeTeamsCallWithAnUnknownMicrophoneButtonKeepsTheVoice() async throws {
+        func button(_ label: String, id: String? = nil) -> CommunicationControlSnapshot {
+            .init(role: "AXButton", identifier: id, labels: [label])
+        }
+        let leave = button("Выйти", id: "hangup-button")
+        let steps: [(name: String, controls: [CommunicationControlSnapshot], changes: Bool)] = [
+            ("unknown button", [leave, button("Микрофон", id: "microphone-button")], false),
+            ("reply in the chat", [leave, button("Ответить")], false),
+            ("incoming call", [leave, button("Accept call")], false),
+            ("resume", [leave, button("Возобновить")], false),
+            ("resume without the call buttons", [button("Возобновить")], false),
+            ("no buttons", [], false),
+            ("muted", [leave, button("Включить микрофон")], true),
+            ("muted, then an unknown button", [leave, button("Микрофон")], false),
+            ("muted, then no buttons", [], false),
+            ("unmuted", [leave, button("Выключить микрофон")], true),
+            ("unknown again", [leave], false),
+        ]
+        let probe = NativeTeamsTestProbe(), statuses = ModuleObserverTestLog(), admissions = ModuleObserverTestLog()
+        let gate = MeetingMicrophonePrivacyGate(automaticWatchdog: false)
+        defer { gate.close() }
+        let arrivals = (0..<3).map { self.expectation(description: "microphone transition \($0)") }
+        let capture = ModuleObserverTestCapture(arrivals)
+        let observer = MeetingModuleMicrophoneObserver(
+            application: .init(bundleIdentifier: "com.microsoft.teams2", processID: 42, displayName: "Teams"),
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            logger: { _ in },
+            onStatus: { statuses.append("\($0)") }
+        ) {
+            admissions.append("\(gate.setAdmitted($0.state.admitsMicrophone, observedAtHostTime: $0.observedAtHostTime))")
+            capture.append($0)
+        }
+        observer.start()
+        await self.fulfillment(of: [arrivals[0]], timeout: 2)
+        var transitions = 1
+        for step in steps {
+            let read = self.expectation(description: step.name)
+            probe.show(step.controls) { read.fulfill() }
+            observer.requestPoll()
+            await self.fulfillment(of: [read], timeout: 2)
+            if step.changes {
+                await self.fulfillment(of: [arrivals[transitions]], timeout: 2)
+                transitions += 1
+            }
+        }
+        await observer.stop()
+        XCTAssertEqual(capture.states, [.unmuted, .muted, .unmuted])
+        XCTAssertEqual(admissions.lines, ["true", "false", "true"])
+        XCTAssertEqual(statuses.lines.first, "bound")
+    }
+
     func testDelayedModifierReleaseReachesHandlerAfterNewerRenderedUnmute() async throws {
         let module = try SemanticCommunicationModule(descriptor: .init(id: "test.modifier-release", displayName: "Owned chord",
             browserBundleIdentifiers: ["com.google.Chrome"], urlRules: [.init(host: "call.example.com")],

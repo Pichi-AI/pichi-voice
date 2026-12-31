@@ -558,6 +558,7 @@ struct MeetingResultCanvas: View {
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
     @State private var videoSessionID: UUID?
+    @StateObject private var videoDeletion = MeetingVideoDeletionModel()
     @StateObject private var listening = MeetingTranscriptListening()
     let onCopyTranscript: (MeetingSession, Bool) -> Bool
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
@@ -673,9 +674,9 @@ struct MeetingResultCanvas: View {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
                     MeetingDocumentTabs(selection: self.$documentSection)
-                    if self.videoSessionID == self.session.id {
+                    if [self.videoSessionID, self.videoDeletion.videoSessionID].contains(self.session.id) {
                         HStack(spacing: self.theme.metrics.spacing.md) {
-                            if self.canPlayAudio, self.playback.activeSegmentID == nil {
+                            if self.videoSessionID == self.session.id, self.canPlayAudio, self.playback.activeSegmentID == nil {
                                 Button {
                                     self.playback.playWindowVideo(in: self.session, places: reading.map(MeetingTranscriptListening.places(of:)) ?? [])
                                 } label: {
@@ -684,13 +685,16 @@ struct MeetingResultCanvas: View {
                                 .fluidAction()
                                 .accessibilityIdentifier("meeting.video.play")
                             }
-                            MeetingVideoDownload(session: self.session)
+                            if self.videoSessionID == self.session.id { MeetingVideoDownload(session: self.session) }
+                            MeetingVideoDeletion(session: self.session, model: self.videoDeletion).disabled(!self.isAvailable || self.isWaiting)
                         }
                     }
                 }
-                .task(id: self.session.id) {
-                    let session = self.session
-                    if await self.playback.hasWindowVideo(in: session), !Task.isCancelled { self.videoSessionID = session.id }
+                .modifier(MeetingVideoDeletionAlerts(model: self.videoDeletion))
+                .task(id: MeetingVideoDeletionModel.Check(sessionID: self.session.id, attempts: self.videoDeletion.attempts)) {
+                    let session = self.session, hasVideo = await self.playback.hasWindowVideo(in: session)
+                    if !Task.isCancelled { self.videoSessionID = hasVideo ? session.id : nil }
+                    await self.videoDeletion.check(session)
                 }
 
                 switch self.documentSection {

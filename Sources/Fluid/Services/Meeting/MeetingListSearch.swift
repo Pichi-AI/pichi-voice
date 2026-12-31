@@ -52,10 +52,25 @@ nonisolated enum MeetingListSearch {
         query.localizedStandardContains(found.query) || found.query.localizedStandardContains(query)
     }
 
-    static func includes(_ session: MeetingSession, query: String, found: Found) -> Bool {
-        let query = self.normalized(query)
+    /// Resolve the query once per display pass. With no search the list can share
+    /// its input buffer. A locked account row still requires the caller's approval.
+    static func matching(
+        _ sessions: [MeetingSession], query: String, found: Found,
+        showLocked: (MeetingSession) -> Bool = { _ in false }
+    ) -> [MeetingSession] {
+        let text = self.normalized(query)
+        if text.isEmpty {
+            guard sessions.contains(where: { $0.isLocalContentConcealed }) else { return sessions }
+            return sessions.filter { !$0.isLocalContentConcealed || (query.isEmpty && showLocked($0)) }
+        }
+        let previous = self.stillApplies(found, to: text) ? found : nil
+        return sessions.filter { self.matches($0, query: text, previous: previous) }
+    }
+
+    private static func matches(_ session: MeetingSession, query: String, previous: Found?) -> Bool {
+        guard !session.isLocalContentConcealed else { return false }
         let isNamed = { (speaker: MeetingSessionSpeaker) in speaker.displayName.localizedCaseInsensitiveContains(query) }
-        return query.isEmpty || (self.stillApplies(found, to: query) && found.contains(session))
+        return previous?.contains(session) == true
             || session.displayTitle.localizedCaseInsensitiveContains(query)
             || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true
             // Finding who actually spoke reads the whole transcript, so only a matching name asks for it.

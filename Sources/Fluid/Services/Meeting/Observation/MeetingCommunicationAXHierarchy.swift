@@ -32,6 +32,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let urlFingerprint: Int
         let frames: [Element]
         var embeddedFingerprint: Int?
+        var leaveButton: Element?
     }
 
     struct Surface {
@@ -42,9 +43,18 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let frames: [Element]
         let controls: [Control]
         var embeddedFingerprint: Int?
+        /// Set when the page belongs to the call only as long as this button is in it.
+        var leaveButton: Control?
 
         var documentVersion: DocumentVersion? {
-            self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames, embeddedFingerprint: self.embeddedFingerprint) }
+            self.urlFingerprint.map {
+                DocumentVersion(
+                    urlFingerprint: $0,
+                    frames: self.frames,
+                    embeddedFingerprint: self.embeddedFingerprint,
+                    leaveButton: self.leaveButton?.path.last
+                )
+            }
         }
 
         func keeping(_ controls: [Control]) -> Self {
@@ -56,6 +66,9 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             guard let top = self.frames.first else { return self.document == nil }
             guard let url = try reader.documentURL(top), url.hashValue == self.urlFingerprint,
                   MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
+            if let path = self.leaveButton?.path {
+                guard path.count > 1, try reader.children(path[path.count - 2]).contains(path[path.count - 1]) else { return false }
+            }
             if let embeddedFingerprint {
                 guard self.frames.count == 2, let child = try reader.documentURL(self.frames[1]) else { return false }
                 return child.hashValue == embeddedFingerprint
@@ -92,7 +105,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
                 // A flattened group carrying both wrappers cannot distinguish the two actions.
                 if toolbar.requiredSectionClass != nil, contains(labels, opposite) { return nil }
                 if contains(labels, toolbar.root) {
-                    if let section = toolbar.requiredSectionClass, !labels.contains(section) { return nil }
+                    if let section = toolbar.requiredSectionClass, !contains(labels, section) { return nil }
                     return marked ? node : nil
                 }
                 if contains(labels, marker) { marked = true }
@@ -135,7 +148,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
     /// Keep controls from a single document. An iframe may represent a different call even
     /// on the same conferencing host. A matching call and microphone from separate frames
     /// must never combine into a microphone admission decision.
-    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, browserDepth: Int = 16,
+    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, browserDepth: Int = 16, nativeDepth: Int = 12,
         ownsEmbeddedCall: (@Sendable (String, String) -> Bool)? = nil, reader: inout R,
         relevant: (Control, inout R) throws -> Bool) throws -> Surface? where R.Element == Element {
         guard let root = prefix.last else { return nil }
@@ -165,7 +178,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             // Meet nests its own microphone thirteen levels below the web area.
             // Keep the node, attribute and time budgets shared with the bounded reader.
             guard MeetingCommunicationAXTraversal.descends(role: role, depth: path.count - prefix.count,
-                                                           maximumDepth: browserURL == nil ? 12 : browserDepth) else { continue }
+                                                           maximumDepth: browserURL == nil ? nativeDepth : browserDepth) else { continue }
             let next = ancestors + (try reader.identifier(node).map { [$0] } ?? [])
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }

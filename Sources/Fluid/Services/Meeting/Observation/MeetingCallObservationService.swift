@@ -57,6 +57,8 @@ final class MeetingCallObservationService {
     private var scheduledIntervalNanoseconds: UInt64?
     private var detectionPoll: Task<Void, Never>?
     private var detectionPollID: UUID?
+    private weak var videoWindow: MeetingVideoWindowObservation?
+    private(set) var videoWindowPoll: Task<Void, Never>?
     private var detectionPending = false
     private var generation: UInt64 = 0
     private var lastDetectionPoll = -Double.infinity
@@ -113,8 +115,9 @@ final class MeetingCallObservationService {
     var activeMicrophoneObservationCount: Int { self.microphones.count }
     var hasDetectionDriver: Bool { self.detectionDriver != nil }
     var pollingIntervalNanoseconds: UInt64? {
-        guard self.detectionDriver != nil || !self.microphones.isEmpty else { return nil }
-        return self.microphones.isEmpty ? 2_000_000_000 : 250_000_000
+        guard self.detectionDriver != nil || self.videoWindow != nil || !self.microphones.isEmpty else { return nil }
+        guard self.microphones.isEmpty else { return 250_000_000 }
+        return self.videoWindow?.pageInterval.map { UInt64($0 * 1_000_000_000) } ?? 2_000_000_000
     }
 
     func attachDetection(_ driver: any MeetingCallDetectionDriving) {
@@ -144,6 +147,24 @@ final class MeetingCallObservationService {
         // cannot accumulate old HAL/AX requests while cancellation is being joined.
         self.detectionPoll?.cancel()
         self.reconcileScheduler()
+    }
+
+    /// One recording at a time shows its call. A later observation retires the earlier one.
+    func attachVideoWindow(_ observation: MeetingVideoWindowObservation) {
+        guard !self.shuttingDown, self.videoWindow !== observation else { return }
+        self.videoWindow?.stop()
+        self.videoWindow = observation
+        self.reconcileScheduler()
+    }
+
+    func detachVideoWindow(_ observation: MeetingVideoWindowObservation) {
+        guard self.videoWindow === observation else { return }
+        self.videoWindow = nil
+        self.reconcileScheduler()
+    }
+
+    func videoPageIntervalChanged(of observation: MeetingVideoWindowObservation) {
+        if self.videoWindow === observation { self.reconcileScheduler() }
     }
 
     func makeMicrophoneObservation(application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor? = nil,
@@ -210,6 +231,8 @@ final class MeetingCallObservationService {
     func pollOnce(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if self.pollingIntervalNanoseconds == nil { self.reconcileScheduler(); return }
         for microphone in self.microphones.values { microphone.driver.requestPoll() }
+        self.videoWindow?.pollPage(at: uptime)
+        self.pollVideoWindow(at: uptime)
         self.requestDetection(at: uptime, immediate: false)
     }
 
@@ -239,6 +262,14 @@ final class MeetingCallObservationService {
         }
     }
 
+    private func pollVideoWindow(at uptime: TimeInterval) {
+        guard self.videoWindowPoll == nil, let videoWindow = self.videoWindow, videoWindow.isDue(at: uptime) else { return }
+        self.videoWindowPoll = Task { [weak self] in
+            await videoWindow.poll(at: uptime)
+            self?.videoWindowPoll = nil
+        }
+    }
+
     func shutdown() async {
         self.shuttingDown = true
         self.detectionDriver?.installDetectionWakeup(nil)
@@ -250,11 +281,15 @@ final class MeetingCallObservationService {
         let scheduler = self.scheduler
         self.scheduler = nil
         self.scheduledIntervalNanoseconds = nil
+        let pageChecks = self.videoWindow?.pageChecks ?? []
+        self.videoWindow?.stop()
         self.detectionPoll?.cancel()
         let poll = self.detectionPoll
         let ids = Set(self.microphones.keys).union(self.stoppingMicrophones.keys)
         for id in ids { await self.stopMicrophone(id: id) }
         await poll?.value
+        await self.videoWindowPoll?.value
+        for check in pageChecks { await check.value }
         await scheduler?.value
         MeetingCommunicationAXProbe.shared.invalidate()
         self.shuttingDown = false
