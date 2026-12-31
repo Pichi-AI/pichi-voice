@@ -107,11 +107,8 @@ nonisolated enum GigaAMDictionaryAcoustics {
         // Derive deltas in the original acoustic context, then retain the focal
         // frames. Cutting PCM first would invent artificial edges inside a word.
         let context = try GigaAMAcousticFeatures.extract(samples)
+        guard let features = try context.frames(covering: range) else { return nil }
         let lowerFrame = range.lowerBound / 640
-        let upperFrame = min(context.frameCount, (range.upperBound + 639) / 640)
-        guard lowerFrame < upperFrame else { return nil }
-        let features = try GigaAMAcousticFeatures(values: Array(context.values[
-            (lowerFrame * GigaAMAcousticFeatures.dimension)..<(upperFrame * GigaAMAcousticFeatures.dimension)]))
         guard let mean = features.meanL2 else { return nil }
         let start = Double(range.lowerBound) / 16_000
         let end = Double(range.upperBound) / 16_000

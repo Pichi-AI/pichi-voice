@@ -30,6 +30,13 @@ public struct GigaAMAcousticFeatures: Equatable, Sendable {
         self.values = values
     }
 
+    /// The frames that cover `samples` of the audio these features were extracted from, or nil when there are none.
+    public func frames(covering samples: Range<Int>) throws -> Self? {
+        let first = samples.lowerBound / 640, end = min(self.frameCount, (samples.upperBound + 639) / 640)
+        guard first < end else { return nil }
+        return try Self(values: Array(self.values[(first * Self.dimension)..<(end * Self.dimension)]))
+    }
+
     /// Existing profile metadata uses a mean/L2 summary, while matching below
     /// always uses the full temporal sequence.
     public var meanL2: [Float]? {

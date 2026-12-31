@@ -63,6 +63,15 @@ final class GigaAMAcousticDictionaryTests: XCTestCase {
         }
     }
 
+    func testFramesCoverTheSamplesAsked() throws {
+        let value = try GigaAMAcousticFeatures.extract(Self.signal())
+        let size = GigaAMAcousticFeatures.dimension
+        // One frame is 640 samples, and a frame that is only partly covered belongs to the cut.
+        XCTAssertEqual(try value.frames(covering: 700..<1281)?.values, Array(value.values[size..<(3 * size)]))
+        XCTAssertEqual(try value.frames(covering: 0..<(value.frameCount * 640 + 640)), value)
+        XCTAssertNil(try value.frames(covering: (value.frameCount * 640)..<(value.frameCount * 640 + 640)))
+    }
+
     func testAudioValidationRejectsNonFiniteOversizedAndQuietInputs() throws {
         for samples: [Float] in [[], [0], Array(repeating: 0.1, count: 240001), Array(repeating: .nan, count: 320), Array(repeating: .infinity, count: 320), Array(repeating: 1.1, count: 320), Array(repeating: 1e-8, count: 16000)] {
             XCTAssertThrowsError(try GigaAMAcousticFeatures.extract(samples))

@@ -19,10 +19,7 @@ nonisolated enum MobileWordSoundMatcher {
 
     /// The label of the word that was said at `range`, or nil. The caller has made sure that no lexicon knows what was written there.
     static func label(in samples: [Float], at range: Range<Int>, heard: String, among words: [Known]) throws -> String? {
-        let features = try GigaAMAcousticFeatures.extract(samples), size = GigaAMAcousticFeatures.dimension
-        let first = range.lowerBound / 640, end = min(features.frameCount, (range.upperBound + 639) / 640)
-        guard first < end else { return nil }
-        let query = try GigaAMAcousticFeatures(values: Array(features.values[(first * size)..<(end * size)]))
+        guard let query = try GigaAMAcousticFeatures.extract(samples).frames(covering: range) else { return nil }
         var nearest: (label: String, distance: Float)?, next = Float.infinity
         for word in words {
             guard let distance = try word.references.compactMap({ try GigaAMAcousticMatcher.distance($0, query) }).min() else { continue }

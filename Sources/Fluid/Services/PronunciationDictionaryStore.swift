@@ -244,11 +244,7 @@ actor PronunciationDictionaryStore {
             guard !self.closed, let file = self.inspections[id] else {
                 throw PronunciationDictionaryStoreError.staleEvidence
             }
-            return try file.read { data in
-                let value = try PropertyListDecoder().decode(DictionaryAudioInspection.self, from: data)
-                guard value.isValid else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
-                return value
-            }
+            return try file.read(PronunciationDictionaryStore.decodeInspection)
         }
 
         /// Optional learned evidence may be absent or corrupt. A closed lease or
@@ -258,11 +254,7 @@ actor PronunciationDictionaryStore {
             guard !self.closed else { throw PronunciationDictionaryStoreError.staleEvidence }
             guard let file = self.inspections[id] else { return nil }
             do {
-                return try file.read { data in
-                    let value = try PropertyListDecoder().decode(DictionaryAudioInspection.self, from: data)
-                    guard value.isValid else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
-                    return value
-                }
+                return try file.read(PronunciationDictionaryStore.decodeInspection)
             } catch is CancellationError { throw CancellationError() }
             catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
             catch { return nil }
@@ -825,6 +817,12 @@ actor PronunciationDictionaryStore {
         else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
         defer { file.close() }
         return try file.read { try Self.decodeOriginalAudio($0, capture: capture, entryID: entryID) }
+    }
+
+    private nonisolated static func decodeInspection(_ data: Data) throws -> DictionaryAudioInspection {
+        let value = try PropertyListDecoder().decode(DictionaryAudioInspection.self, from: data)
+        guard value.isValid else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+        return value
     }
 
     private nonisolated static func decodeOriginalAudio(_ data: Data, capture: PronunciationEnrollmentCapture, entryID: UUID) throws -> [Float] {
