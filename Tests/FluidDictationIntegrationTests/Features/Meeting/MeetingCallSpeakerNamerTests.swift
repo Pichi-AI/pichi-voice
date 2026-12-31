@@ -88,6 +88,98 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &saved, timeline: timeline), 0)
     }
 
+    func testTheUsersOwnTileMarksTheirMicrophoneVoice() throws {
+        let own = MeetingCallSpeakerTile(name: "Имя А", isOwn: true, isSpeaking: true)
+        let quiet = MeetingCallSpeakerTile(name: "Имя А", isOwn: true)
+        let other = MeetingCallSpeakerTile(name: "Имя Б", isSpeaking: true)
+        for variant in ["own", "unnamedTile", "short", "partly", "otherTile", "ambiguous", "twoOwn", "typed", "corrected", "known", "echo", "private"] {
+            var session = self.session([(self.owner, 0, 10), (self.first, 11, 16)])
+            session.speakers[0].isLocalUser = variant == "known"
+            var tile = own
+            switch variant {
+            case "unnamedTile": tile.name = nil
+            case "ambiguous": tile.ambiguousSelf = true
+            case "otherTile": tile = other
+            case "typed": session.speakers[0].displayName = "Typed"; session.speakers[0].usesCustomDisplayName = true
+            case "corrected": session.transcriptSegments[0].isUserSpeakerAssigned = true
+            case "echo": session.transcriptSegments[0].isLikelyEcho = true
+            case "private": session.piiRedactionEnabled = true
+            default: break
+            }
+            let marked = variant == "short" ? 0...2 : (variant == "partly" ? 0...5 : 0...10)
+            var timeline = MeetingCallSpeakerTimeline()
+            for second in marked {
+                timeline.add(variant == "twoOwn" ? [tile, quiet] : [tile, .init(name: "Имя Б")], at: Double(100 + second))
+            }
+            MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline)
+            XCTAssertEqual(session.speakers[0].isLocalUser, ["own", "unnamedTile", "known"].contains(variant), variant)
+            XCTAssertFalse(session.speakers[1].isLocalUser, variant)
+            if variant == "typed" { XCTAssertEqual(session.speakers[0].displayName, "Typed") }
+        }
+    }
+
+    func testTwoVoicesAtOneMicrophoneStayAnonymousAndCrosstalkIsNotCounted() {
+        let mine = UUID()
+        func marked(_ parts: [(UUID, Int64, Int64)], _ change: (inout MeetingSession) -> Void = { _ in }) -> [UUID] {
+            var session = self.session(parts)
+            session.speakers[0].isLocalUser = false
+            var second = session.speakers[0]
+            second.id = mine
+            second.generatedParticipantNumber = 4
+            session.speakers.append(second)
+            for index in session.transcriptSegments.indices where session.transcriptSegments[index].speakerID == mine {
+                session.transcriptSegments[index].sourceTrackID = session.audioTracks[0].id
+            }
+            change(&session)
+            var timeline = MeetingCallSpeakerTimeline()
+            for second in 0...20 { timeline.add([.init(isOwn: true, isSpeaking: true), .init(name: "Имя Б")], at: Double(100 + second)) }
+            MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline)
+            return session.speakers.filter(\.isLocalUser).map(\.id)
+        }
+        XCTAssertEqual(marked([(self.owner, 0, 10), (mine, 10, 20)]), [])
+        XCTAssertEqual(marked([(self.owner, 0, 2), (mine, 2, 20)]), [], "A guest who talks more is not the user.")
+        XCTAssertEqual(marked([(self.owner, 0, 1), (mine, 2, 20)]) { $0.transcriptSegments[0].end = .init(value: 400, timescale: 1000) }, [mine])
+        XCTAssertEqual(marked([(self.owner, 0, 10), (self.owner, 30, 50)]) { $0.transcriptSegments[1].overlap = .overlapsOtherTrack }, [self.owner])
+    }
+
+    func testTheOnlyOtherTileNamesTheOnlyRemoteVoice() {
+        let own = MeetingCallSpeakerTile(name: "Имя А", isOwn: true)
+        let other = MeetingCallSpeakerTile(name: "Имя Б", isOnlyOther: true)
+        for variant in ["two", "unnamedOwn", "thirdTile", "slowThirdTile", "sameNames", "anotherPerson", "secondVoice", "systemAudio", "short", "muted"] {
+            var session = self.session(variant == "secondVoice" ? [(self.first, 0, 10), (self.second, 10, 12)] : [(self.first, 0, 10)])
+            if variant != "systemAudio" {
+                session.applicationAudioScope = .selectedApplication
+                session.capturedApplication = .init(bundleIdentifier: "us.zoom.xos", processID: 42, displayName: "Zoom")
+            }
+            var timeline = MeetingCallSpeakerTimeline()
+            for second in variant == "short" ? 0...2 : 0...10 {
+                var tiles = [own, other]
+                if variant == "unnamedOwn" { tiles[0].name = nil }
+                if variant == "muted" { tiles[1].isOnlyOther = second < 4 }
+                timeline.add(tiles, at: Double(100 + second))
+            }
+            if variant == "thirdTile" { timeline.add([own, other, .init()], at: 130) }
+            if variant == "slowThirdTile" { timeline.addPresence([own, other, .init(name: "Имя В", isSpeaking: true)], at: 130) }
+            if variant == "sameNames" { timeline.add([own, .init(name: "Имя А")], at: 130) }
+            if variant == "anotherPerson" { timeline.add([own, .init(name: "Имя В")], at: 130) }
+            let count = MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline)
+            XCTAssertEqual(count, ["two", "unnamedOwn"].contains(variant) ? 1 : 0, variant)
+            XCTAssertEqual(session.speakers[1].displayName, count == 1 ? "Имя Б" : "Speaker 2", variant)
+        }
+    }
+
+    func testTheOnlyOtherTileNeverHidesTheMarkersOfALaterPerson() {
+        var session = self.session([(self.first, 3, 14)])
+        session.applicationAudioScope = .selectedApplication
+        session.capturedApplication = .init(bundleIdentifier: "us.zoom.xos", processID: 42, displayName: "Zoom")
+        var timeline = MeetingCallSpeakerTimeline()
+        let own = MeetingCallSpeakerTile(name: "Имя А", isOwn: true)
+        for second in 0...4 { timeline.add([own, .init(name: "Имя Б", isOnlyOther: true)], at: Double(100 + second)) }
+        for second in 5...14 { timeline.add([own, .init(name: "Имя Б"), .init(name: "Имя В", isSpeaking: true)], at: Double(100 + second)) }
+        XCTAssertEqual(MeetingCallSpeakerNamer.applyTimeline(to: &session, timeline: timeline), 1)
+        XCTAssertEqual(session.speakers[1].displayName, "Имя В")
+    }
+
     func testShortMatchDoesNotNameALongVoice() {
         var session = self.session([(self.first, 5, 45)])
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 10)], own: "Имя А"), 0)

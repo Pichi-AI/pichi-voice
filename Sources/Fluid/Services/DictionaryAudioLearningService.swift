@@ -548,13 +548,14 @@ final class DictionaryAudioLearningService {
         let admittedAt = revisionAt ?? self.ownershipNow()
         guard admittedAt.timeIntervalSince(receipt.savedAt) < Self.ownershipLifetime else { return .expired }
         let task = Task { @MainActor in
-            try await self.performUndo(receipt, isRevision: revisionAt != nil, admittedAt: admittedAt)
+            let outcome = try await self.performUndo(receipt, isRevision: revisionAt != nil, admittedAt: admittedAt)
+            // A save waiting for this Undo can resume before its caller and must not replace the removed sample.
+            if outcome == .undone { receipt.ownership.ended = true }
+            return outcome
         }
         self.undoTasks[receipt.id] = task
         defer { self.undoTasks.removeValue(forKey: receipt.id) }
-        let outcome = try await task.value
-        if outcome == .undone { receipt.ownership.ended = true }
-        return outcome
+        return try await task.value
     }
 
     private func performUndo(_ receipt: SavedCorrection, isRevision: Bool, admittedAt: Date) async throws -> UndoOutcome {

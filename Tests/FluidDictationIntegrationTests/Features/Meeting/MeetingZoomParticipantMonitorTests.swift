@@ -148,6 +148,28 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertTrue(MeetingZoomParticipantMonitor.tiles([local, alias], outlines: nil)[1].isSpeaking)
     }
 
+    func testACallOfTwoNeedsNoImageAndMarksTheOwnTile() async throws {
+        let frame = SyntheticZoomWindow.frame
+        let people = (0...1).map { index in
+            MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: SyntheticZoomWindow.tiles[index], isOwn: index == 0)
+        }
+        let denied = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { nil })
+        XCTAssertEqual(denied, [.init(name: "Tile 0", isOwn: true), .init(name: "Tile 1", isOnlyOther: true)])
+        var left = people
+        let changed = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { left }) {
+            left.removeLast()
+            return nil
+        }
+        XCTAssertTrue(changed.isEmpty)
+        let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 0))
+        let framed = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { image })
+        XCTAssertEqual(framed, [.init(name: "Tile 0", isOwn: true, isSpeaking: true), .init(name: "Tile 1")])
+        var muted = people
+        muted[1] = MeetingZoomParticipant(name: "Tile 1", microphone: .off, frame: people[1].frame)
+        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(muted, outlines: nil).contains(where: \.isOnlyOther))
+        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(people + [muted[1]], outlines: nil).contains(where: \.isOnlyOther))
+    }
+
     func testUnverifiedGallerySkipsImageAndCannotUseAFrameAsRemoteProof() async throws {
         let people = SyntheticZoomWindow.tiles.enumerated().map { index, rect in
             MeetingZoomParticipant(name: "Tile \(index)", microphone: .on, frame: rect)
@@ -163,7 +185,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(people, outlines: outlines).contains(where: \.isSpeaking))
         var local = people
         local[0].isOwn = true
-        XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(local, outlines: outlines).contains(where: \.isSpeaking))
+        XCTAssertEqual(MeetingZoomParticipantMonitor.tiles(local, outlines: outlines).filter(\.isSpeaking).map(\.isOwn), [true])
         local[1].isOwn = true
         XCTAssertFalse(MeetingZoomParticipantMonitor.tiles(local, outlines: outlines).contains(where: \.isSpeaking))
     }
@@ -189,7 +211,13 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         }
         XCTAssertTrue(stale.isEmpty, "A stable layout cannot make the previous self marker current.")
         let denied = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { people }, capture: { nil })
-        XCTAssertTrue(denied.isEmpty)
+        XCTAssertEqual(denied, people.map { .init(name: $0.name, isOwn: $0.isOwn) }, "Present, but nobody speaks.")
+        var timeline = MeetingCallSpeakerTimeline()
+        for second in 0...5 { timeline.add([.init(name: "Tile 0", isOwn: true), .init(name: "Tile 1", isOnlyOther: true)], at: Double(second)) }
+        XCTAssertTrue(timeline.hasOneOtherPerson)
+        timeline.addPresence(denied, at: 6)
+        XCTAssertFalse(timeline.hasOneOtherPerson, "A third tile counts although the image was refused.")
+        XCTAssertEqual(timeline.turns.count, 1)
         let absent = await MeetingZoomParticipantMonitor.read(frame: frame, participants: { nil }) {
             XCTFail("No capture without tiles")
             return nil

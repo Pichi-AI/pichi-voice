@@ -1162,7 +1162,8 @@ final class AutomaticDictionaryCorrectionTracker {
             {
                 if let original = pending.sourceMap.originalRange(for: range) {
                     context = DictionaryLearningCorrectionContext(
-                        recording: recording, deliveredTextBeforeEdit: pending.sourceMap.originalText, selectedUTF16Range: original
+                        recording: recording, delivered: pending.sourceMap.originalText, selected: original,
+                        replacements: self.session?.dictionaryReplacements ?? []
                     )
                 }
             }

@@ -55,7 +55,11 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
             guard !self.stopped, !self.paused, !Task.isCancelled else { return }
             let elapsed = self.clock() - began
             self.nextRequest = began + min(1.5, max(0.5, elapsed * 3))
-            self.timeline.add((0...0.65).contains(elapsed) ? tiles : [], at: began, pairRevision: pair?.currentPairRevision)
+            if (0...0.65).contains(elapsed) {
+                self.timeline.add(tiles, at: began, pairRevision: pair?.currentPairRevision)
+            } else {
+                self.timeline.addPresence(tiles, at: began)
+            }
         }
     }
 
@@ -91,7 +95,7 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
 
     func takeTimeline() -> MeetingCallSpeakerTimeline? {
         self.lock.withLock {
-            guard self.stopped, !self.timeline.turns.isEmpty else { return nil }
+            guard self.stopped, !self.timeline.isEmpty else { return nil }
             defer { self.timeline = .init() }
             return self.timeline
         }
