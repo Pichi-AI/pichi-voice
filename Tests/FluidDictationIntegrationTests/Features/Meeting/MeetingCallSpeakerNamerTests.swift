@@ -363,7 +363,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
             microphone: .init(captureDeviceID: "fixture", displayName: "Mic"))
         XCTAssertFalse(MeetingCallSpeakerMonitor.enabled(for: config))
         reopened.applyCallObservation(to: &config)
-        XCTAssertEqual(config.callOwnNames, ["Last, First", "Nick"])
+        XCTAssertEqual(MeetingCallSpeakerMonitor.ownNames(in: config.callOwnNames ?? ""), ["Last, First", "Nick"])
         reopened.meetingUseCallSpeakerNames = false
         XCTAssertTrue(MeetingCallSpeakerMonitor.enabled(for: config))
         let restricted: [(inout MeetingCaptureConfiguration) -> Void] = [

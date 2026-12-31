@@ -30,6 +30,11 @@ final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
         self.clock = clock
     }
 
+    static func ownNames(in text: String) -> [String] {
+        text.split(separator: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter(MeetingCallSpeakerTimeline.validName).prefix(5).map(\.self)
+    }
+
     static func enabled(for configuration: MeetingCaptureConfiguration) -> Bool {
         configuration.useCallSpeakerNames == true && configuration.mode == .onlineCall
             && configuration.followCallMicrophone != false && configuration.speakerLabelsEnabled != false

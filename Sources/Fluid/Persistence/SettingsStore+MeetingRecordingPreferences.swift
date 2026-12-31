@@ -23,15 +23,10 @@ extension SettingsStore {
         set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingCallOwnNames) }
     }
 
-    static func callOwnNames(in text: String) -> [String] {
-        text.split(separator: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter(MeetingCallSpeakerTimeline.validName).prefix(5).map(\.self)
-    }
-
     func applyCallObservation(to configuration: inout MeetingCaptureConfiguration) {
         configuration.followCallMicrophone = self.meetingFollowCallMicrophone
         configuration.useCallSpeakerNames = self.meetingUseCallSpeakerNames
-        configuration.callOwnNames = self.meetingUseCallSpeakerNames ? Self.callOwnNames(in: self.meetingCallOwnNames) : nil
+        configuration.callOwnNames = self.meetingUseCallSpeakerNames ? self.meetingCallOwnNames : nil
     }
     #endif
 

@@ -404,8 +404,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var followCallMicrophone: Bool?
     /// Opt-in for the bound call only. Absence never authorizes reading names.
     var useCallSpeakerNames: Bool? = nil
-    /// The user's own names in calls, frozen with the choice above.
-    var callOwnNames: [String]? = nil
+    /// The user's own names in calls as typed, frozen with the choice above.
+    var callOwnNames: String? = nil
     /// A frozen local data-handling requirement, independent of the inference backend.
     var requiresEncryptedPersistence: Bool? = nil
     /// An explicit request override, separate from ambient saved-backend preferences.

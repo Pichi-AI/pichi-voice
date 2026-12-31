@@ -82,7 +82,7 @@ final class MeetingCallMicrophoneSwitchTests: XCTestCase {
             var configuration = MeetingCaptureConfiguration(mode: .onlineCall, title: "Synthetic call", applicationAudioScope: .systemAudio,
                 microphone: .init(captureDeviceID: "fixture", displayName: "Mic"))
             store.applyCallObservation(to: &configuration)
-            XCTAssertEqual(configuration.callOwnNames, ["Имя А", "Nick"])
+            XCTAssertEqual(configuration.callOwnNames, "Имя А; Nick")
         }
     }
 

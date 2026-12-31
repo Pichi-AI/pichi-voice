@@ -370,7 +370,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         application?.windowID = nil
         let speakers = sessionID.flatMap {
             MeetingCallSpeakerMonitor.enabled(for: configuration) ? MeetingCallSpeakerMonitor(sessionID: $0, ownership: ownership,
-                ownNames: configuration.callOwnNames ?? []) : nil
+                ownNames: MeetingCallSpeakerMonitor.ownNames(in: configuration.callOwnNames ?? "")) : nil
         }
         return service.makeMicrophoneObservation(application: application, speakers: speakers, onStatus: onStatus, handler: control.observe)
     }
