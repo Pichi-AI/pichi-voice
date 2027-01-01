@@ -893,6 +893,9 @@ struct MeetingSpeakerAttributionTests {
         let roundTrip = try JSONDecoder().decode(MeetingSpeakerAttributionPolicy.self, from: JSONEncoder().encode(policy))
         self.check(roundTrip == policy && roundTrip.fingerprint == policy.fingerprint)
         self.check(policy.fingerprint.count < 100)
+        // The standard one is written out once and kept, and saved recordings already name it so.
+        self.check(policy.fingerprint == "speaker-attribution-v2:c2b27095c340d228635137c4751fedf5ad1dca86d7f014a3ac42c895f0a00482")
+        self.check(MeetingSpeakerAttributionPolicy().fingerprint != policy.fingerprint)
         self.check(MeetingSpeakerAttributionPolicy(maximumCandidateNoiseSeconds: -0.0).fingerprint == MeetingSpeakerAttributionPolicy(maximumCandidateNoiseSeconds: 0).fingerprint)
         self.check(MeetingSpeakerAttributionPolicy(maximumUnknownRunSeconds: 4).fingerprint != policy.fingerprint)
         // Captured from v2 before the additive pause flag existed. Old attempt identity must

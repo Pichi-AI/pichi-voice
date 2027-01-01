@@ -431,6 +431,54 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await self.finish(lastSpeaker: 0)
     }
 
+    /// A large dictionary takes a moment to read, and only a tap on a word needs it.
+    func testThePageAfterStopDoesNotWaitForTheDictionaries() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let speech = InventedSpeech(russian: false, rounds: 4)
+        let fixture = try Fixture(speech: speech, storage: .memoryOnly)
+        addTeardownBlock { await fixture.cleanup() }
+        // The index of all dictionaries is made under its lock, so whoever holds the lock keeps it from being ready.
+        let dictionary = MobileWordDictionary.shared
+        XCTAssertFalse(dictionary.active === dictionary.everything, "A recording needs only the dictionaries that are on")
+        let lock = try XCTUnwrap(Mirror(reflecting: dictionary.everything).descendant("lock") as? NSLock)
+        lock.lock()
+        var isHeld = true
+        func finishReading() {
+            if isHeld { lock.unlock() }
+            isHeld = false
+        }
+        defer { finishReading() }
+
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let host = try RootWindow(fixture: fixture, variant: Variant("en-light"))
+        defer { host.close() }
+        try await fixture.processing.publishHistory()
+        try await self.waitUntil { self.captions(in: host.window).map { $0.numberOfRows(inSection: 0) > 0 } == true }
+        let (barrier, release) = AsyncStream<Void>.makeStream()
+        await fixture.capture.holdStop(until: barrier)
+        fixture.processing.release()
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        defer { release.finish() }
+        try await self.waitUntil { fixture.coordinator.state == .stopping(started.id) }
+        try await fixture.processing.publishEnd()
+        try await self.waitUntil { self.paragraph(saying: speech.draft, in: host.window) != nil && self.captions(in: host.window) == nil }
+        XCTAssertEqual(fixture.coordinator.state, .stopping(started.id))
+        var isPrepared = false
+        let reading = Task { _ = await dictionary.everything.prepared(); isPrepared = true }
+        try await self.pause()
+        XCTAssertFalse(isPrepared, "The page opened while the dictionary was still being read")
+
+        finishReading()
+        await reading.value
+        release.finish()
+        _ = try await stop.value
+        try await self.waitUntil { fixture.coordinator.canMutateSession(started.id) }
+        XCTAssertNotNil(self.paragraph(saying: speech.draft, in: host.window))
+        #endif
+    }
+
     /// The first speaker is the last one before the end, so the last words are first shown as theirs.
     private func finish(lastSpeaker: Int) async throws {
         #if !targetEnvironment(simulator)

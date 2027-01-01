@@ -734,7 +734,9 @@ struct MobileMeetingRoot: View {
                 if following.isAtEnd { privatePresentation.readingPlace = .init(sessionID: session.id, start: nil) }
             }
             transcriptWords = words
-            if replacesStopped { stoppedText = nil } else { await words.prepare() }
+            if replacesStopped { return stoppedText = nil }
+            // Only the first tap on a word needs the dictionaries, so the page opens without waiting for them.
+            privatePresentation.publications.start(affectsBusy: false) { _ in await words.prepare() }
         }
         await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
     }
