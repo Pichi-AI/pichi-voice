@@ -56,19 +56,21 @@ final class MobileAudioExport: ObservableObject {
     /// A short recording is ready before anybody could read a sign.
     @Published private(set) var showsSign = false
     private let patience: Duration
+    private var owner: MeetingProfileOwnership?
     private var attempt: UUID?
     private var job: Task<Void, Never>?
     private var sign: Task<Void, Never>?
 
     init(signAfter patience: Duration = .milliseconds(300)) { self.patience = patience }
 
-    func start(_ id: MeetingSessionID, in publications: MobilePrivatePublicationTasks, report: @escaping @MainActor (Error) -> Void,
+    func start(_ id: MeetingSessionID, owner: MeetingProfileOwnership, in publications: MobilePrivatePublicationTasks,
+               report: @escaping @MainActor (Error) -> Void,
                operation: @escaping @MainActor (MobilePrivatePublicationTasks.Admission) async throws -> Void) {
         guard self.sessionID == nil else { return }
         let attempt = UUID()
         guard let job = publications.start(affectsBusy: false, report: report, finished: { [weak self] in self?.end(attempt) },
                                            operation: operation) else { return }
-        (self.sessionID, self.attempt, self.job) = (id, attempt, job)
+        (self.owner, self.attempt, self.job, self.sessionID) = (owner, attempt, job, id)
         self.sign = Task { [weak self, patience] in
             guard (try? await Task.sleep(for: patience)) != nil, let self, self.attempt == attempt else { return }
             self.showsSign = true
@@ -89,6 +91,11 @@ final class MobileAudioExport: ObservableObject {
         return false
     }
 
+    /// The current recording is exportable before its row has arrived in history.
+    func cancel(ifExporting id: MeetingSessionID, owner: MeetingProfileOwnership) {
+        if self.sessionID == id, self.owner == owner { self.cancel() }
+    }
+
     func cancel() {
         self.job?.cancel()
         if let attempt { self.end(attempt) }
@@ -98,7 +105,7 @@ final class MobileAudioExport: ObservableObject {
     private func end(_ attempt: UUID) {
         guard self.attempt == attempt else { return }
         self.sign?.cancel()
-        (self.sessionID, self.attempt, self.job, self.sign) = (nil, nil, nil, nil)
+        (self.owner, self.attempt, self.job, self.sign, self.sessionID) = (nil, nil, nil, nil, nil)
         self.showsSign = false
     }
 }

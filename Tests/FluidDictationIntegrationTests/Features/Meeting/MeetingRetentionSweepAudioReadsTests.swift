@@ -8,6 +8,32 @@ import XCTest
 /// finished meeting, never its sound: hashing the whole audio library there cost disk and battery.
 @MainActor
 final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
+    func testManualAudioDeletionUpdatesOnlyLoadedHistoryExactlyOnce() async throws {
+        let library = try await self.library(meetings: 1, startedAgo: 60)
+        let coordinator = library.coordinator
+        let store = library.store
+        let session = try XCTUnwrap(library.meetings.first)
+        let history = MeetingHistorySnapshot(store: store)
+        await history.refresh()
+        let unread = MeetingHistorySnapshot(store: store)
+        var changes = 0
+        let observation = coordinator.audioDeletionSaved.sink { saved in
+            changes += 1
+            XCTAssertTrue(history.applyAudioDeletion(saved))
+            XCTAssertFalse(unread.applyAudioDeletion(saved))
+        }
+        defer { observation.cancel() }
+        XCTAssertFalse(history.applyAudioDeletion(session))
+        let result = try await coordinator.deleteAudio(sessionID: session.id, expectedOwnership: .guest)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(history.sessions.first?.retention.audioDeletedAt, result.retention.audioDeletedAt)
+        XCTAssertTrue(unread.sessions.isEmpty)
+
+        _ = try await coordinator.deleteAudio(sessionID: session.id, expectedOwnership: .guest)
+        XCTAssertEqual(changes, 1)
+        await coordinator.shutdownForTermination()
+    }
+
     func testScreenMovieSurvivesBothAudioPoliciesAndManualAudioDeletionButNotMeetingDeletion() async throws {
         for policy in [MeetingAudioRetentionPolicy.afterTranscription, .days7] {
             let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400)
