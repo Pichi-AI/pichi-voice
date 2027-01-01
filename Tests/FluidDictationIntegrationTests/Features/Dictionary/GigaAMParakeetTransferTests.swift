@@ -78,7 +78,10 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         )
     }
 
-    private func saveOriginal(_ store: PronunciationDictionaryStore, recording: UUID, position: Int = 0, level: Float = 0.25) async throws {
+    private func saveOriginal(
+        _ store: PronunciationDictionaryStore, recording: UUID, position: Int = 0, level: Float = 0.25, for word: Entry? = nil
+    ) async throws {
+        let entry = word ?? self.entry
         let samples = [Float](repeating: -0.5, count: 1_280) + [Float](repeating: level, count: 3_840)
             + [Float](repeating: -0.5, count: 1_280)
         let evidence = DictionaryLearningAudioEvidence(
@@ -90,10 +93,10 @@ final class GigaAMParakeetTransferTests: XCTestCase {
             focalSampleRange: 1_280..<5_120,
             samples: samples
         )
-        let revision = await store.revision(for: self.entry.id)
+        let revision = await store.revision(for: entry.id)
         try await store.learnOriginalAudio(
-            entryID: self.entry.id,
-            label: self.entry.replacement,
+            entryID: entry.id,
+            label: entry.replacement,
             evidenceID: UUID(),
             evidence: evidence,
             capture: Capture(
@@ -438,6 +441,142 @@ extension GigaAMParakeetTransferTests {
         }
     }
 
+    func testUnusableParakeetClipCanUseOneIndependentReserveWithoutCachingTheFailure() async throws {
+        for key in [self.gguf, self.coreML] {
+            try await self.withStore { store, _ in
+                try await self.saveNative(store, key: key, recordings: [UUID(), UUID()])
+                try await self.saveOriginal(store, recording: UUID(), level: 0.125)
+                try await self.saveOriginal(store, recording: UUID(), level: 0.25)
+                try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+                let lease = UUID()
+                let input = try self.snapshot(store, key: key, lease: lease)
+                defer { input.pronunciation?.close(leaseID: lease) }
+                let encoder = DonorEncoder()
+                let result = try await Storage.preparedWords(input) { samples in
+                    let frames = try await encoder.encode(samples)
+                    return samples.first == 0.5 ? [] : frames
+                }
+                let reads = await encoder.levels
+                XCTAssertEqual(reads, [0.5, 0.25])
+                XCTAssertEqual(result.words.map(\.term.entryID), [self.entry.id])
+                XCTAssertEqual(result.words.first?.term.references.count, 3)
+                XCTAssertEqual(result.words.first?.term.needsSpellingSupport, true)
+                XCTAssertEqual(result.words.first?.term.observedVariants, ["Alva", "Alva"])
+                XCTAssertEqual(result.feedbackProfileKeys[self.entry.id], Storage.feedbackProfileKey(
+                    try XCTUnwrap(input.pronunciation?.transferProfiles.first), modelKey: key
+                ))
+                XCTAssertFalse(Storage.canCache(result))
+
+                let failed = DonorEncoder()
+                let empty = try await Storage.preparedWords(input) { samples in
+                    _ = try await failed.encode(samples)
+                    return samples.first == 0.125 ? [try Self.frames()] : []
+                }
+                let attempted = await failed.levels
+                XCTAssertEqual(attempted, [0.5, 0.25])
+                XCTAssertTrue(empty.words.isEmpty)
+                XCTAssertFalse(Storage.canCache(empty))
+            }
+        }
+    }
+
+    func testFailedLastReserveCannotOutliveCancellationOrAClosedLease() async throws {
+        try await self.withStore { store, _ in
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease)
+            defer { input.pronunciation?.close(leaseID: lease) }
+            // The encoder can report its own failure even when a task or profile was closed.
+            let cancelled = Task {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.5 { return [] }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw PronunciationDictionaryStoreError.inconsistentEnrollment
+                }
+            }
+            do {
+                try await cancelled.value
+                XCTFail("Cancellation must win over a failed reserve")
+            } catch is CancellationError {}
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.5 { return [] }
+                    input.pronunciation?.close(leaseID: lease)
+                    throw PronunciationDictionaryStoreError.inconsistentEnrollment
+                }
+                XCTFail("A failed reserve must not hide a revoked lease")
+            } catch PronunciationDictionaryStoreError.staleEvidence {}
+        }
+    }
+
+    func testTwoIncompleteTransfersCanFinishOneWordInFourReferenceSlots() async throws {
+        try await self.withStore { store, _ in
+            let other = Entry(triggers: [], replacement: "Beta")
+            for word in [self.entry, other] {
+                for level: Float in [0.125, 0.25, 0.25, 0.5] {
+                    try await self.saveOriginal(store, recording: UUID(), level: level, for: word)
+                }
+            }
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease, others: [other])
+            defer { input.pronunciation?.close(leaseID: lease) }
+            let size = try Self.features().values.count * MemoryLayout<Float>.size
+            for slots in [1, 2, 3, 4] {
+                let encoder = DonorEncoder()
+                let result = try await Storage.preparedWords(input, referenceByteLimit: slots * size) { samples in
+                    let frames = try await encoder.encode(samples)
+                    return samples.first == 0.5 ? [] : frames
+                }
+                let reads = await encoder.levels
+                XCTAssertEqual(reads.filter { $0 == 0.125 }.count, slots < 3 ? 0 : 1)
+                XCTAssertEqual(result.words.map(\.term.entryID), slots < 3 ? [] : [self.entry.id])
+                XCTAssertTrue(result.diagnostics.contains { $0.reason == .capacityExceeded && $0.entryID == other.id })
+                XCTAssertFalse(Storage.canCache(result))
+            }
+        }
+    }
+
+    func testBrokenTransferCannotDisplaceAWritingThatAlreadyCalibrates() async throws {
+        try await self.withStore { store, _ in
+            let other = Entry(triggers: [], replacement: "Beta")
+            try await store.upsert(
+                dictionaryEntryID: other.id,
+                label: other.replacement,
+                modelKey: self.sourceKey,
+                enrollments: [Float(0.1), 0.2, 0.3].map { self.manual($0) },
+                automaticMatchingEnabled: true
+            )
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease, others: [other])
+            defer { input.pronunciation?.close(leaseID: lease) }
+            // Only the reserve would collide with Beta. It must see Beta as a contrast, never the reverse.
+            let prepared = try await Storage.preparedWords(input) { samples in
+                samples.first == 0.5 ? [] : [try Self.frames(context: samples.count == 6_400)]
+            }
+            XCTAssertEqual(prepared.words.map(\.term.entryID), [other.id])
+            XCTAssertFalse(Storage.canCache(prepared))
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.25 { throw CancellationError() }
+                    return samples.first == 0.5 ? [] : [try Self.frames(context: true)]
+                }
+                XCTFail("Cancellation during fallback must abort preparation")
+            } catch is CancellationError {}
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.25 { input.pronunciation?.close(leaseID: lease) }
+                    return samples.first == 0.5 ? [] : [try Self.frames(context: samples.count == 6_400)]
+                }
+                XCTFail("The reserve outlived the lease")
+            } catch PronunciationDictionaryStoreError.staleEvidence {}
+        }
+    }
+
     func testRetryCannotReuseEitherRecordingOrScanTheWholeDonor() async throws {
         try await self.withStore { store, _ in
             let native = UUID(), donor = UUID()
@@ -537,7 +676,7 @@ extension GigaAMParakeetTransferTests {
             try await self.saveOriginal(store, recording: UUID())
             try await self.saveOriginal(store, recording: UUID())
             // Both the minimum and the extra donor example match the veto.
-            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
             let profiles = await store.allProfiles()
             XCTAssertEqual(profiles.count, 2)
             let file = root.appendingPathComponent("veto.plist")
@@ -559,6 +698,12 @@ extension GigaAMParakeetTransferTests {
                 let result = try await Storage.preparedWords(input) { _ in [try Self.frames()] }
                 XCTAssertTrue(result.words.isEmpty)
                 XCTAssertTrue(result.diagnostics.contains { $0.reason == .uncalibrated })
+                let repaired = try await Storage.preparedWords(input) { samples in
+                    samples.first == 0.5 ? [] : [try Self.frames()]
+                }
+                XCTAssertTrue(repaired.words.isEmpty)
+                XCTAssertTrue(repaired.diagnostics.contains { $0.reason == .uncalibrated })
+                XCTAssertFalse(Storage.canCache(repaired))
             }
         }
     }

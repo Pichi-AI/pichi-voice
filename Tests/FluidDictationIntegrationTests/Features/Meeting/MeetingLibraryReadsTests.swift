@@ -447,6 +447,92 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(kept, 9)
     }
 
+    func testCancelledCatalogDoesNotReadTheNextManifestOrReplaceTheOpenMeeting() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let open = self.meeting("Open")
+        let other = self.meeting("Other", hoursLater: 1)
+        for item in [open, other] { try await writer.create(item) }
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        _ = try await store.loadTranscript(id: open.id)
+        let abandoned = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.loadHistoryList()
+        }
+        do {
+            _ = try await abandoned.value
+            XCTFail("The list was no longer wanted")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(reads, [open.id.uuidString])
+        // Visit a different row first, regardless of the file system's enumeration order.
+        _ = try await store.loadListed(id: other.id)
+        let rows = try await store.loadHistoryList()
+        XCTAssertEqual(rows.map(\.id), [other.id, open.id])
+        _ = try await store.loadTranscript(id: open.id)
+        let after = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(after, [open.id.uuidString, other.id.uuidString])
+    }
+
+    @MainActor
+    func testCancellationWhileOpeningFirstManifestSkipsEveryRemainingRow() async throws {
+        final class CancellingReader: FileManager, @unchecked Sendable {
+            override func fileExists(atPath path: String) -> Bool {
+                let exists = super.fileExists(atPath: path)
+                if exists, path.hasSuffix("/session.json") {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                return exists
+            }
+        }
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var originals: [URL: Data] = [:]
+        for title in ["First", "Second", "Third"] {
+            var meeting = self.meeting(title)
+            meeting.defaultTitleBase = title
+            meeting.endedAt = meeting.startedAt.addingTimeInterval(MeetingAutomaticNaming.minimumDuration)
+            let text = String(repeating: "We discussed the budget and next steps for the project. ", count: 40)
+            meeting = PichiMeetingUIFixtures.withTranscript(meeting, texts: [text])
+            XCTAssertNotNil(MeetingAutomaticNaming.applying(to: meeting).automaticTitle)
+            try await writer.create(meeting)
+            let url = try await writer.sessionDirectory(for: meeting.id).appendingPathComponent("session.json")
+            originals[url] = try Data(contentsOf: url)
+        }
+        let store = MeetingSessionStore(rootDirectory: self.directory, fileManager: CancellingReader())
+        let abandoned = Task { try await store.loadHistoryList() }
+        do {
+            _ = try await abandoned.value
+            XCTFail("A partial list cannot replace the current library")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(reads.count, 1)
+        for (url, original) in originals {
+            XCTAssertEqual(try Data(contentsOf: url), original, "A cancelled read must not migrate the title")
+        }
+        let fresh = try await writer.loadHistoryList()
+        XCTAssertEqual(fresh.count, 3)
+        XCTAssertTrue(fresh.allSatisfy { $0.automaticTitle != nil })
+    }
+
+    func testCancelledRecoveryDoesNotInspectOrDismissInterruptedMeetings() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var interrupted = self.meeting("Try again")
+        interrupted.state = .interrupted
+        try await writer.create(interrupted)
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        let abandoned = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.loadRecoverable()
+        }
+        do {
+            _ = try await abandoned.value
+            XCTFail("A cancelled recovery scan is not an empty library")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting
+        XCTAssertTrue(reads.isEmpty)
+        let resumed = try await store.loadRecoverable()
+        XCTAssertEqual(resumed.map(\.id), [interrupted.id])
+    }
+
     func testAChangedFileIsParsedAgainAndADeletedMeetingIsGone() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         var changed = self.meeting("Before")

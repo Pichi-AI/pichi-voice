@@ -1121,7 +1121,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // on every such delivery. Final endpoints always bypass this cadence.
             let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= phrase.samplesBeforeNextPass(phrasePolicy)
             var draftAllowed: Bool {
-                phrase.allowsDraft(phrasePolicy, endingRecording: update.endsRecording, isRead: MeetingLiveTextAudience.shared.isPresent())
+                phrase.allowsDraft(
+                    phrasePolicy,
+                    endingRecording: update.endsRecording,
+                    addedFrames: samples.count - inferredSampleCount,
+                    isRead: MeetingLiveTextAudience.shared.isPresent()
+                )
             }
             // Until a prefix can stand in for an empty final result, another pass can be the only backup.
             var alreadyAcceptedSpeech: Bool {
@@ -1144,6 +1149,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 let inferenceStarted = ProcessInfo.processInfo.systemUptime
                 let inferenceID = UUID().uuidString
                 var skippedNonSpeech = false
+                var passCount = 0
                 MeetingTimelineTrace.shared?.record("asr_request", fields: ["attemptID": attemptID.uuidString,
                     "windowOrdinal": String(epoch.ordinal), "inferenceID": inferenceID,
                     "sourceOffsetSample": String(Int((offset * 16_000).rounded())),
@@ -1179,7 +1185,10 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                                 offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false,
                                 endsRecording: update.endsRecording))
                         },
-                        with: { try await session.transcribeWithTimings($0) })
+                        with: { input in
+                            passCount += 1
+                            return try await session.transcribeWithTimings(input)
+                        })
                     // Drafts that rest in proportion to their own cost must not switch themselves off.
                     // A model that suddenly falls behind pays for them as at the calm pace.
                     if !update.isFinal, phrasePolicy.rest > 0, draftAllowed { timing.endExclusion(since: draftStarted) }
@@ -1205,6 +1214,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         "sampleCount": String(samples.count),
                         "sealed": String(update.isFinal),
                         "skippedConfidentNonSpeech": String(skippedNonSpeech),
+                        "passes": String(passCount),
                         "wallMilliseconds": String((ProcessInfo.processInfo.systemUptime - inferenceStarted) * 1000),
                         "confidence": String(recognized.result.confidence),
                         "acceptedByPrefixPolicy": String(
@@ -1230,7 +1240,10 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         offset: offset, duration: Double(samples.count) / 16_000,
                         attemptID: attemptID, isFinal: update.isFinal, endsRecording: update.isFinal && update.endsRecording))
                 }
-                DebugLogger.shared.info("progressive_speech offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal) heardFrom=\(phrase.heardFrom) passMS=\(Int(phrase.lastPassSeconds * 1_000))", source: "MeetingPCMRuntime")
+                let updateMS = Int((ProcessInfo.processInfo.systemUptime - inferenceStarted) * 1_000)
+                DebugLogger.shared.info("progressive_speech offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal) "
+                    + "heardFrom=\(phrase.heardFrom) passMS=\(Int(phrase.lastPassSeconds * 1_000)) passes=\(passCount) updateMS=\(updateMS)",
+                    source: "MeetingPCMRuntime")
             }
             if update.isFinal {
                 // The last draft already heard the whole phrase, so it is the last pass.
