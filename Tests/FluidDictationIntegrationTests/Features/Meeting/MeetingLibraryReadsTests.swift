@@ -473,6 +473,30 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(after, [open.id.uuidString, other.id.uuidString])
     }
 
+    func testCancellationWhileOpeningFirstManifestSkipsEveryRemainingRow() async throws {
+        final class CancellingReader: FileManager, @unchecked Sendable {
+            override func fileExists(atPath path: String) -> Bool {
+                let exists = super.fileExists(atPath: path)
+                if exists, path.hasSuffix("/session.json") {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                return exists
+            }
+        }
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        for title in ["First", "Second", "Third"] { try await writer.create(self.meeting(title)) }
+        let store = MeetingSessionStore(rootDirectory: self.directory, fileManager: CancellingReader())
+        let abandoned = Task { try await store.loadHistoryList() }
+        do {
+            _ = try await abandoned.value
+            XCTFail("A partial list cannot replace the current library")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(reads.count, 1)
+        let fresh = try await writer.loadHistoryList()
+        XCTAssertEqual(fresh.count, 3)
+    }
+
     func testCancelledRecoveryDoesNotInspectOrDismissInterruptedMeetings() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         var interrupted = self.meeting("Try again")

@@ -144,12 +144,17 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         return nil
     }
 
-    @concurrent static func preparedWords(_ snapshot: GigaAMDictionaryAcoustics.Snapshot, reencode: Reencode? = nil) async throws -> Preparation {
+    @concurrent static func preparedWords(
+        _ snapshot: GigaAMDictionaryAcoustics.Snapshot,
+        referenceByteLimit: Int = GigaAMEncoderDictionary.maximumReferenceBytes,
+        reencode: Reencode? = nil
+    ) async throws -> Preparation {
         try Task.checkCancellation()
         guard snapshot.enabled, let read = snapshot.pronunciation else { return .init(words: [], diagnostics: []) }
         guard self.validModelKey(snapshot.modelKey) else { return .init(words: [], diagnostics: [.init(.wrongModel)]) }
         let profiles = read.profiles
-        guard profiles.count <= GigaAMEncoderDictionary.maximumTerms, snapshot.entries.count <= 4_096 else {
+        guard (0...GigaAMEncoderDictionary.maximumReferenceBytes).contains(referenceByteLimit),
+              profiles.count <= GigaAMEncoderDictionary.maximumTerms, snapshot.entries.count <= 4_096 else {
             return .init(words: [], diagnostics: [.init(.capacityExceeded)])
         }
         let entries = Dictionary(snapshot.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -173,7 +178,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         var pendingBytes = 0
         func charge(_ size: Int) {
             bytes += size
-            while pendingBytes > GigaAMEncoderDictionary.maximumReferenceBytes - bytes, let removed = pending.popLast() {
+            while pendingBytes > referenceByteLimit - bytes, let removed = pending.popLast() {
                 pendingBytes -= removed.bytes
                 diagnostics.append(.init(.capacityExceeded, removed.term.entryID))
             }
@@ -234,9 +239,11 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         do {
                             references.append(try await self.transferredReference(capture, entryID: id, read: read, snapshot: snapshot, reencode: reencode))
                             if capture.isManualReference { hasManualReference = true }
-                        } catch is CancellationError { throw CancellationError() }
-                        catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
-                        catch {
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch PronunciationDictionaryStoreError.staleEvidence {
+                            throw PronunciationDictionaryStoreError.staleEvidence
+                        } catch {
                             guard !missingClip, supplement.reserve != nil else { throw error }
                             missingClip = true
                         }
@@ -267,7 +274,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     }
                 }
                 let size = (references + negatives).reduce(0) { $0 + $1.values.count * MemoryLayout<Float>.size }
-                guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes else {
+                guard size <= referenceByteLimit - bytes else {
                     if supplement != nil { diagnostics.append(.init(.capacityExceeded, id)); continue }
                     return .init(words: [], diagnostics: diagnostics + [.init(.capacityExceeded)])
                 }
@@ -286,7 +293,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 )
                 if missingClip, let reserve = supplement?.reserve {
                     diagnostics.append(.init(.invalidReferences, id))
-                    guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes else {
+                    guard size <= referenceByteLimit - bytes - pendingBytes else {
                         diagnostics.append(.init(.capacityExceeded, id)); continue
                     }
                     pending.append((term, size, feedbackKey, reserve))
@@ -308,7 +315,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             try Task.checkCancellation()
             let id = retry.term.entryID
             guard let capture = reserves[id], let reencode else { continue }
-            let remaining = GigaAMEncoderDictionary.maximumReferenceBytes - bytes
+            let remaining = referenceByteLimit - bytes
             guard remaining >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
                 diagnostics.append(.init(.capacityExceeded, id)); continue
             }
@@ -336,13 +343,13 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 try Task.checkCancellation()
                 let id = item.term.entryID
                 guard terms.count + repairs.count < GigaAMEncoderDictionary.maximumTerms,
-                      GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
+                      referenceByteLimit - bytes - pendingBytes >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
                     diagnostics.append(.init(.capacityExceeded, id)); continue
                 }
                 do {
                     let extra = try await self.transferredReference(item.reserve, entryID: id, read: read, snapshot: snapshot, reencode: reencode)
                     let size = extra.values.count * MemoryLayout<Float>.size
-                    guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes else {
+                    guard size <= referenceByteLimit - bytes - pendingBytes else {
                         diagnostics.append(.init(.capacityExceeded, id)); continue
                     }
                     bytes += size
