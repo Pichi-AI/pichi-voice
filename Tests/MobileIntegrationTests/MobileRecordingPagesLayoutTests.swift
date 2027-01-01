@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CoreMedia
 import CryptoKit
 import Foundation
@@ -182,6 +183,135 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertEqual(MobileTranscriptExportRequest.takeChoice(for: second, in: request), .protectedText)
         XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: second, in: request), "Dismissal must only export once")
         XCTAssertNil(open)
+    }
+
+    /// The window is never busy with an export, so a recording can start, and a late end cannot hide the next sign.
+    func testAudioExportShowsItsSignOnlyWhenItTakesLongAndCanBeStopped() async throws {
+        let publications = MobilePrivatePublicationTasks.visibleProfile(.shared)
+        let export = MobileAudioExport(signAfter: .milliseconds(50)), first = MeetingSessionID(), second = MeetingSessionID()
+        var reports = 0, published: [MeetingSessionID] = []
+        var gates: [MeetingSessionID: CheckedContinuation<Void, Never>] = [:]
+        func start(_ id: MeetingSessionID, waits: Bool = true, fails: Bool = false) {
+            export.start(id, in: publications, report: { _ in reports += 1 }) { admission in
+                if waits { await withCheckedContinuation { gates[id] = $0 } }
+                if fails { throw CocoaError(.fileNoSuchFile) }
+                if publications.canPublish(admission) { published.append(id) }
+            }
+        }
+        start(first, waits: false)
+        XCTAssertEqual(export.sessionID, first)
+        try await self.waitUntil { export.sessionID == nil }
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(export.showsSign, "A quick export shows nothing")
+        XCTAssertEqual(published, [first])
+
+        start(first)
+        XCTAssertFalse(export.showsSign)
+        try await self.waitUntil { export.showsSign && gates[first] != nil }
+        XCTAssertEqual(publications.busyCount, 0, "A recording can start during an export")
+        start(second)
+        XCTAssertEqual(export.sessionID, first, "One export at a time")
+        export.cancel()
+        XCTAssertNil(export.sessionID)
+        XCTAssertFalse(export.showsSign, "The sign leaves at once, also when the work needs a moment to end")
+
+        start(second)
+        try await self.waitUntil { export.showsSign && gates[second] != nil }
+        gates[first]?.resume()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(export.sessionID, second)
+        XCTAssertTrue(export.showsSign, "The end of the stopped export belongs to the stopped export")
+        gates[second]?.resume()
+        try await self.waitUntil { export.sessionID == nil }
+        XCTAssertEqual(published, [first, second], "A stopped export opens nothing")
+        XCTAssertEqual(reports, 0)
+
+        start(first, waits: false, fails: true)
+        try await self.waitUntil { reports == 1 }
+        XCTAssertNil(export.sessionID)
+        XCTAssertFalse(export.showsSign)
+    }
+
+    /// The production page with half an hour of real sound: the sign, its cancel button, then the system share sheet.
+    func testALongAudioExportSaysSoOnItsPage() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let stopReading = AccessiblePage.startReading()
+        defer { stopReading() }
+        let fixture = try Fixture(speech: InventedSpeech(russian: false), storage: .retainedFiles)
+        addTeardownBlock { await fixture.cleanup() }
+        let session = try await self.soundOnly(minutes: 30, in: fixture)
+        let host = try RootWindow(fixture: fixture, variant: Variant("en-light"))
+        defer { host.close() }
+        func element(_ name: String) -> NSObject? {
+            host.window.subviews.lazy.compactMap { AccessiblePage.element(name, in: $0) }.first
+        }
+        func tap(_ name: String) async throws {
+            try await self.waitUntil { element(name) != nil }
+            // A sheet that is still arriving does not take a tap.
+            try await self.pause()
+            let found = element(name)
+            XCTAssertTrue(found?.accessibilityActivate() == true || found.map(self.pressBarButton) == true, "\(name) \(String(describing: found))")
+        }
+        func exportAudio() async throws {
+            try await tap("transcript.share")
+            try await tap("transcript.exportAudio")
+            try await self.waitUntil { element("transcript.exporting") != nil }
+        }
+        try await tap("history.session.\(session.id)")
+        try await exportAudio()
+        self.keepPicture("audio-export", of: host.window)
+        XCTAssertEqual(element("transcript.exporting.cancel")?.accessibilityActivate(), true)
+        try await self.waitUntil { element("transcript.exporting") == nil }
+        XCTAssertNil(host.window.rootViewController?.presentedViewController)
+
+        try await exportAudio()
+        let limit = ContinuousClock.now + .seconds(90)
+        while host.window.rootViewController?.presentedViewController == nil, ContinuousClock.now < limit { try await self.pause() }
+        XCTAssertNotNil(host.window.rootViewController?.presentedViewController, "The share sheet opens when the sound is ready")
+        XCTAssertNil(element("transcript.exporting"))
+        host.window.rootViewController?.dismiss(animated: false)
+        try await self.pause()
+        #endif
+    }
+
+    /// A button of a navigation bar answers a tap through the control around it.
+    private func pressBarButton(_ element: NSObject) -> Bool {
+        var view = element as? UIView
+        while let current = view {
+            if let control = current as? UIControl, !control.allControlEvents.isEmpty {
+                control.sendActions(for: control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside)
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
+    /// A tone written by the real recorder, faster than it would be spoken.
+    private func soundOnly(minutes: Int, in fixture: Fixture) async throws -> MeetingSession {
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var session = MeetingSession(configuration: fixture.configuration, timebase: timebase)
+        try await fixture.store.create(session)
+        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic-mic", sourceDisplayName: "Synthetic microphone",
+                                      format: nil, timebase: timebase, health: .waiting, chunks: [])
+        let writer = try await MeetingAudioChunkWriter(track: track, sessionDirectory: fixture.store.sessionDirectory(for: session.id),
+                                                       chunkDuration: 60) { _ in }
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let second = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+        second.frameLength = 16_000
+        let samples = try XCTUnwrap(second.floatChannelData?[0])
+        for frame in 0..<16_000 { samples[frame] = 0.2 * sin(Float(frame) * 2 * .pi * 440 / 16_000) }
+        for index in 0..<(minutes * 60) {
+            while writer.retainedPCMBytes > 200_000 { try await Task.sleep(for: .milliseconds(1)) }
+            XCTAssertTrue(writer.enqueue(try MeetingCapturePCMConverter.sampleBuffer(buffer: second, presentationTime: CMTime(value: Int64(index), timescale: 1))))
+        }
+        session.audioTracks = [await writer.stop()]
+        session.state = .completed
+        session.endedAt = session.startedAt.addingTimeInterval(Double(minutes * 60))
+        try await fixture.store.save(session)
+        return session
     }
 
     /// One capture source is not named on every turn; two sources still say which one spoke.
@@ -431,6 +561,54 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await self.finish(lastSpeaker: 0)
     }
 
+    /// A large dictionary takes a moment to read, and only a tap on a word needs it.
+    func testThePageAfterStopDoesNotWaitForTheDictionaries() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
+        #else
+        let speech = InventedSpeech(russian: false, rounds: 4)
+        let fixture = try Fixture(speech: speech, storage: .memoryOnly)
+        addTeardownBlock { await fixture.cleanup() }
+        // The index of all dictionaries is made under its lock, so whoever holds the lock keeps it from being ready.
+        let dictionary = MobileWordDictionary.shared
+        XCTAssertFalse(dictionary.active === dictionary.everything, "A recording needs only the dictionaries that are on")
+        let lock = try XCTUnwrap(Mirror(reflecting: dictionary.everything).descendant("lock") as? NSLock)
+        lock.lock()
+        var isHeld = true
+        func finishReading() {
+            if isHeld { lock.unlock() }
+            isHeld = false
+        }
+        defer { finishReading() }
+
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let host = try RootWindow(fixture: fixture, variant: Variant("en-light"))
+        defer { host.close() }
+        try await fixture.processing.publishHistory()
+        try await self.waitUntil { self.captions(in: host.window).map { $0.numberOfRows(inSection: 0) > 0 } == true }
+        let (barrier, release) = AsyncStream<Void>.makeStream()
+        await fixture.capture.holdStop(until: barrier)
+        fixture.processing.release()
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        defer { release.finish() }
+        try await self.waitUntil { fixture.coordinator.state == .stopping(started.id) }
+        try await fixture.processing.publishEnd()
+        try await self.waitUntil { self.paragraph(saying: speech.draft, in: host.window) != nil && self.captions(in: host.window) == nil }
+        XCTAssertEqual(fixture.coordinator.state, .stopping(started.id))
+        var isPrepared = false
+        let reading = Task { _ = await dictionary.everything.prepared(); isPrepared = true }
+        try await self.pause()
+        XCTAssertFalse(isPrepared, "The page opened while the dictionary was still being read")
+
+        finishReading()
+        await reading.value
+        release.finish()
+        _ = try await stop.value
+        try await self.waitUntil { fixture.coordinator.canMutateSession(started.id) }
+        XCTAssertNotNil(self.paragraph(saying: speech.draft, in: host.window))
+        #endif
+    }
+
     /// The first speaker is the last one before the end, so the last words are first shown as theirs.
     private func finish(lastSpeaker: Int) async throws {
         #if !targetEnvironment(simulator)
@@ -651,7 +829,8 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+        // What happens is checked here, not how fast: a loaded Mac in Low Power Mode needs twice its usual time.
+        let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition not reached", file: file, line: line) }
             try await Task.sleep(for: .milliseconds(10))

@@ -47,6 +47,73 @@ struct MobileTranscriptExportRequest: Identifiable, Equatable {
     }
 }
 
+/// The sound of one recording on its way into a file. A long one takes seconds, so its page says so and can stop it.
+/// The window stays usable: a new recording starts meanwhile, and leaving the page ends the export.
+@MainActor
+final class MobileAudioExport: ObservableObject {
+    /// The recording whose sound is being prepared.
+    @Published private(set) var sessionID: MeetingSessionID?
+    /// A short recording is ready before anybody could read a sign.
+    @Published private(set) var showsSign = false
+    private let patience: Duration
+    private var attempt: UUID?
+    private var job: Task<Void, Never>?
+    private var sign: Task<Void, Never>?
+
+    init(signAfter patience: Duration = .milliseconds(300)) { self.patience = patience }
+
+    func start(_ id: MeetingSessionID, in publications: MobilePrivatePublicationTasks, report: @escaping @MainActor (Error) -> Void,
+               operation: @escaping @MainActor (MobilePrivatePublicationTasks.Admission) async throws -> Void) {
+        guard self.sessionID == nil else { return }
+        let attempt = UUID()
+        guard let job = publications.start(affectsBusy: false, report: report, finished: { [weak self] in self?.end(attempt) },
+                                           operation: operation) else { return }
+        (self.sessionID, self.attempt, self.job) = (id, attempt, job)
+        self.sign = Task { [weak self, patience] in
+            guard (try? await Task.sleep(for: patience)) != nil, let self, self.attempt == attempt else { return }
+            self.showsSign = true
+        }
+    }
+
+    func cancel() {
+        self.job?.cancel()
+        if let attempt { self.end(attempt) }
+    }
+
+    /// A cancelled export can still be ending when the next one has begun.
+    private func end(_ attempt: UUID) {
+        guard self.attempt == attempt else { return }
+        self.sign?.cancel()
+        (self.sessionID, self.attempt, self.job, self.sign) = (nil, nil, nil, nil)
+        self.showsSign = false
+    }
+}
+
+struct MobileAudioExportSign: View {
+    let cancel: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                ProgressView()
+                Text(AppLocalization.text("Preparing audio…")).font(self.theme.typography.body)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(AppLocalization.text("Preparing audio…"))
+            .accessibilityIdentifier("transcript.exporting")
+            Spacer(minLength: 0)
+            Button(action: self.cancel) {
+                Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(AppLocalization.text("Cancel"))
+            .accessibilityIdentifier("transcript.exporting.cancel")
+        }
+        .onAppear { AccessibilityNotification.Announcement(AppLocalization.text("Preparing audio…")).post() }
+    }
+}
+
 /// The choices that fit a recording, and which of them can run now.
 struct MobileTranscriptExportOptions: Equatable {
     let hasText: Bool

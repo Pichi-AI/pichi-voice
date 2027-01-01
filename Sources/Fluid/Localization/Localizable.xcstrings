@@ -80405,6 +80405,23 @@
         }
       }
     },
+    "Preparing audio…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing audio…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовим аудио…"
+          }
+        }
+      }
+    },
     "Preparing image…": {
       "extractionState": "manual",
       "localizations": {

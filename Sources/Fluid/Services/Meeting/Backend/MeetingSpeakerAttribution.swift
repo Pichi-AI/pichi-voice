@@ -122,11 +122,15 @@ nonisolated struct MeetingSpeakerAttributionPolicy: Codable, Equatable, Sendable
         self.maximumEmissionContextSeconds = maximumEmissionContextSeconds
     }
 
+    /// Every word of a recording asks for it, and writing it out each time took half of making its paragraphs.
+    var fingerprint: String { self == .standard ? Self.standardFingerprint : self.writtenFingerprint }
+    private static let standardFingerprint = Self.standard.writtenFingerprint
+
     /// Exact, length-framed values avoid locale, delimiter and rounding collisions. Zero has one
     /// representation, including decoded negative zero. Its digest keeps per-word metadata bounded;
     /// the complete immutable policy remains stored once with the attempt, not reconstructed from
     /// its digest. No model or personal identity enters it.
-    var fingerprint: String {
+    private var writtenFingerprint: String {
         func bits(_ value: Double) -> String { String(value == 0 ? 0 : value.bitPattern, radix: 16) }
         var entries: [(key: String, value: String)] = [
             ("attributionVersion", String(self.schemaVersion)),

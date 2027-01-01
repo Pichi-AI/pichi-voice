@@ -734,7 +734,9 @@ struct MobileMeetingRoot: View {
                 if following.isAtEnd { privatePresentation.readingPlace = .init(sessionID: session.id, start: nil) }
             }
             transcriptWords = words
-            if replacesStopped { stoppedText = nil } else { await words.prepare() }
+            if replacesStopped { return stoppedText = nil }
+            // Only the first tap on a word needs the dictionaries, so the page opens without waiting for them.
+            privatePresentation.publications.start(affectsBusy: false) { _ in await words.prepare() }
         }
         await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
     }
@@ -1339,7 +1341,8 @@ struct MobileMeetingRoot: View {
                 .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
             Button { privatePresentation.exportRequest = .init(id: session.id) } label: {
                 Label(AppLocalization.text("Export"), systemImage: "square.and.arrow.up")
-            }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything || isStopped(session))
+            }.buttonStyle(.automatic)
+                .disabled(!MobileTranscriptExportOptions(session).offersAnything || isStopped(session) || privatePresentation.audioExport.sessionID != nil)
                 .accessibilityIdentifier("transcript.share")
             Menu {
                 if RecordingSharePresentation.ready(session) {
@@ -1383,6 +1386,7 @@ struct MobileMeetingRoot: View {
     private func leavePage() {
         playback.stop(); participantEdit = nil
         privatePresentation.exportRequest = nil
+        privatePresentation.audioExport.cancel()
     }
 
     private func performPendingExport(_ session: MeetingSession) {
@@ -1411,6 +1415,9 @@ struct MobileMeetingRoot: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("transcript.copyNotice")
                 }
+            }
+            if privatePresentation.audioExport.showsSign, privatePresentation.audioExport.sessionID == session.id {
+                transcriptBar { MobileAudioExportSign { privatePresentation.audioExport.cancel() } }
             }
             if let message = playback.errorMessage {
                 transcriptBar {
@@ -1803,8 +1810,8 @@ struct MobileMeetingRoot: View {
     }
 
     private func exportAudio(_ session: MeetingSession) {
-        guard canPresent(session) else { return }
-        runPrivate { admission in
+        guard canPresent(session), !isBusy else { return }
+        privatePresentation.audioExport.start(session.id, in: privatePresentation.publications, report: report) { admission in
             let reading = MeetingAudioReading(session.id)
             defer { withExtendedLifetime(reading) {} }
             guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
@@ -1879,6 +1886,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     var offeredRecovery = false
     var initialHistory: MobileHistoryEntry?
     let publications: MobilePrivatePublicationTasks
+    let audioExport = MobileAudioExport()
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.
     var recordAccountRoute: ((Bool) -> Void)?
@@ -1894,8 +1902,9 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         }.store(in: &observers)
         profiles.$projectionRevision.dropFirst().sink { [weak self] _ in self?.invalidate() }
             .store(in: &observers)
-        publications.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
-            .store(in: &observers)
+        for change in [publications.objectWillChange, audioExport.objectWillChange] {
+            change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &observers)
+        }
     }
 
     func invalidate() {
@@ -1935,6 +1944,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         }
         historyPath = []; search = ""
         copiedSessionID = nil; copyNoticeSessionID = nil; exportRequest = nil
+        audioExport.cancel()
         edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
         share?.cleanup(); share = nil
         pichiShare = nil
