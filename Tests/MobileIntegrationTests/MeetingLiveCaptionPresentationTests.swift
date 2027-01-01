@@ -532,9 +532,14 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         snapshot.revision = 3
         host.model.snapshot = snapshot
         try await settle(host, "A single burst reaches the table without a follow-up update") {
-            self.descendants(in: host.controller.view).compactMap { $0 as? UITextView }.contains {
-                $0.attributedText.string.contains("последнее")
-            }
+            guard let table = self.scrollViews(in: host.controller.view)
+                .compactMap({ $0 as? UITableView })
+                .first(where: { $0.accessibilityIdentifier == "meeting.liveTranscript.viewport" }),
+                table.window === host.window, self.nearBottom(table) else { return false }
+            let text = table.visibleCells.flatMap { self.descendants(in: $0) }
+                .compactMap { ($0 as? UITextView)?.attributedText.string }
+                .joined(separator: " ")
+            return text.contains("слово") && text.contains("последнее")
         }
         capture(host, step: "first-protected-caption", scheme: .light)
     }
