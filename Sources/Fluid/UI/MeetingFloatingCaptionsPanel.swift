@@ -92,8 +92,11 @@ enum MeetingOverlayVisibility {
 }
 
 @MainActor
-final class MeetingFloatingCaptionsController {
+final class MeetingFloatingCaptionsController: ObservableObject {
     static let shared = MeetingFloatingCaptionsController()
+
+    /// The window is kept but ordered out.
+    @Published private(set) var isWindowHidden = false
 
     private enum Phase { case settled, opening, closing }
 
@@ -137,6 +140,7 @@ final class MeetingFloatingCaptionsController {
         }
         guard MeetingOverlayVisibility.isVisible(for: coordinator.state) else { self.hide(); return }
         let panel = self.panelOrCreate(coordinator: coordinator)
+        if self.isWindowHidden { self.isWindowHidden = false }
         // A state update while open must not undo the user's move or resize.
         let isReopening = self.phase == .closing
         guard !panel.isVisible || isReopening else {
@@ -196,6 +200,8 @@ final class MeetingFloatingCaptionsController {
         self.morphGeneration += 1
         self.phase = .settled
         self.panel?.orderOut(nil)
+        let keepsHiddenWindow = self.panel != nil
+        if self.isWindowHidden != keepsHiddenWindow { self.isWindowHidden = keepsHiddenWindow }
     }
 
     func deactivate() {
@@ -205,6 +211,7 @@ final class MeetingFloatingCaptionsController {
         }
         self.screenParametersObserver = nil
         self.panel = nil
+        if self.isWindowHidden { self.isWindowHidden = false }
     }
 
     private func setFrame(
@@ -301,7 +308,13 @@ final class MeetingFloatingCaptionsController {
 struct MeetingFloatingCaptionsContent: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
 
+    @ObservedObject private var controller = MeetingFloatingCaptionsController.shared
     @Environment(\.theme) private var theme
+
+    /// The window is kept after it closes, so nothing in it may go on ticking then.
+    private var isShown: Bool {
+        self.coordinator.isRecording && !self.controller.isWindowHidden
+    }
 
     private static let cornerRadius = MeetingOverlayPresentation.pill.visibleSize.height / 2
     private static var fluidVoiceIcon: NSImage { BrandMarkView.appIcon }
@@ -327,7 +340,7 @@ struct MeetingFloatingCaptionsContent: View {
 
             MeetingOverlayControlBar(coordinator: self.coordinator) {
                 Button { MeetingRecordingPillController.shared.collapse() } label: {
-                    MeetingOverlayLevels(coordinator: self.coordinator)
+                    MeetingOverlayLevels(coordinator: self.coordinator, isShown: self.isShown)
                         .frame(width: 88)
                         .contentShape(Rectangle())
                 }
@@ -381,7 +394,7 @@ struct MeetingFloatingCaptionsContent: View {
                 Text(verbatim: AppBrand.meetingName)
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.theme.palette.primaryText)
-                if let startedAt = self.coordinator.activeSession?.startedAt {
+                if self.isShown, let startedAt = self.coordinator.activeSession?.startedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Text(MeetingTranscriptExporter.durationText(context.date.timeIntervalSince(startedAt)))
                             .font(self.theme.typography.codeCaption)

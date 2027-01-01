@@ -167,6 +167,34 @@ final class MeetingMeterTicksTests: XCTestCase {
         XCTAssertNotEqual(try pill(), quiet)
     }
 
+    /// The windows of the pill and the captions are kept after a meeting. Their meter went on drawing four times a
+    /// second until the app was closed and kept about a tenth of a processor core busy.
+    func testTheMeterDrawsOnlyInAShownWindowWhileRecording() async throws {
+        let coordinator = try await self.startRecording()
+        func draws(isShown: Bool) async throws -> Int {
+            let host = LayoutCountingHost(rootView: MeetingOverlayLevels(coordinator: coordinator, isShown: isShown).frame(width: 88, height: 36))
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 88, height: 36), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.contentView = nil; window.close() }
+            try await Task.sleep(for: .milliseconds(400))
+            host.layouts = 0
+            try await Task.sleep(for: .milliseconds(1_500))
+            return host.layouts
+        }
+        let shown = try await draws(isShown: true)
+        XCTAssertGreaterThanOrEqual(shown, 3, "The meter follows the voice while its window is open")
+        let hidden = try await draws(isShown: false)
+        XCTAssertEqual(hidden, 0, "A hidden window does no work")
+
+        XCTAssertTrue(MeetingOverlayLevels.isLive(isShown: true, state: coordinator.state, isPaused: false))
+        XCTAssertFalse(MeetingOverlayLevels.isLive(isShown: true, state: coordinator.state, isPaused: true))
+        for state in [MeetingCoordinatorState.idle, .completed(UUID())] {
+            XCTAssertFalse(MeetingOverlayLevels.isLive(isShown: true, state: state, isPaused: false), "\(state)")
+        }
+    }
+
     /// The page already said why no words come; the floating window kept saying "Listening…".
     func testTheFloatingCaptionsSayWhyTranscriptionWaits() async throws {
         PichiHostedAccessibility.turnOn(for: self)
@@ -266,6 +294,16 @@ final class MeetingMeterTicksTests: XCTestCase {
     /// The level each bar tells assistive apps, which is also the part of the bar that is filled.
     private func levels(in view: NSView) -> [String] {
         AccessibilityTree.values(ofElementsWhoseNameEndsWith: " level", under: view)
+    }
+}
+
+/// Counts how often SwiftUI draws its page again.
+final class LayoutCountingHost<Content: View>: NSHostingView<Content> {
+    var layouts = 0
+
+    override func layout() {
+        self.layouts += 1
+        super.layout()
     }
 }
 
