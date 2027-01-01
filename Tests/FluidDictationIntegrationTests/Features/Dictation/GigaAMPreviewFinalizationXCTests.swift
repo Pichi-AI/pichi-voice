@@ -98,10 +98,9 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
     ) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-preview-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let priorProfile = PrivateProfileStorage.current
         let priorEntries = SettingsStore.shared.customDictionaryEntries
-        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(profile)
+        let guest = try TemporaryGuestProfile(root: root)
+        let profile = guest.profile
         SettingsStore.shared.customDictionaryEntries = []
         PrivateProfileDefaults.shared.set(true, forKey: "DictionarySharedFeatureMatcherEnabled")
         let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("pronunciations.json"), profile: profile)
@@ -110,7 +109,7 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         let native = NativeFixture(output: output)
         if isLoaded { provider.usePreparedRuntimeForTesting(native, fingerprint: descriptor.fingerprint) }
         defer {
-            PrivateProfileStorage.select(priorProfile)
+            guest.restore()
             SettingsStore.shared.customDictionaryEntries = priorEntries
             try? FileManager.default.removeItem(at: root)
         }
@@ -661,14 +660,13 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         XCTAssertGreaterThan(samples.count, 60 * 16_000)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-real-reuse-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let priorProfile = PrivateProfileStorage.current
         let priorEntries = SettingsStore.shared.customDictionaryEntries
-        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(profile)
+        let guest = try TemporaryGuestProfile(root: root)
+        let profile = guest.profile
         SettingsStore.shared.customDictionaryEntries = []
         PrivateProfileDefaults.shared.set(true, forKey: "DictionarySharedFeatureMatcherEnabled")
         defer {
-            PrivateProfileStorage.select(priorProfile)
+            guest.restore()
             SettingsStore.shared.customDictionaryEntries = priorEntries
             try? FileManager.default.removeItem(at: root)
         }

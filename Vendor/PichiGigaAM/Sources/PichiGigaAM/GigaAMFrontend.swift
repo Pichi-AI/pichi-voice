@@ -13,6 +13,7 @@ final class GigaAMFrontend {
     private let setup: vDSP_DFT_Setup
     private let window: [Float]
     private let filters: [Float]
+    private let bands: [Range<Int>]
 
     init(windowURL: URL? = nil, melFilterbankURL: URL? = nil) throws {
         // The pinned published binary stores [bin, mel], matching this DFT loop.
@@ -33,6 +34,7 @@ final class GigaAMFrontend {
         if let supplied {
             self.window = supplied.window
             self.filters = supplied.filters
+            self.bands = Self.activeBands(supplied.filters)
             return
         }
         self.window = (0..<Self.fftSize).map { index in
@@ -52,6 +54,20 @@ final class GigaAMFrontend {
             }
         }
         self.filters = filters
+        self.bands = Self.activeBands(filters)
+    }
+
+    // Trim only leading and trailing zeros. Imported tables can have holes,
+    // negative coefficients, or entirely empty channels.
+    private static func activeBands(_ filters: [Float]) -> [Range<Int>] {
+        let bins = 0..<binCount
+        return (0..<melCount).map { mel in
+            let active = { (bin: Int) in filters[bin * melCount + mel] != 0 }
+            guard let first = bins.first(where: active), let last = bins.last(where: active) else {
+                return 0..<0
+            }
+            return first..<(last + 1)
+        }
     }
 
     private static func readTable(_ url: URL, count: Int) throws -> [Float] {
@@ -92,11 +108,14 @@ final class GigaAMFrontend {
             for bin in 0..<Self.binCount {
                 power[bin] = outputReal[bin] * outputReal[bin] + outputImaginary[bin] * outputImaginary[bin]
             }
+            // Finite PCM can overflow Float power. Keep zero * infinity (NaN)
+            // and the original summation order on those frames.
+            let finite = power.allSatisfy(\.isFinite)
             for mel in 0..<Self.melCount {
                 // Double accumulation matches the existing JS frontend, which computes
                 // its filter sum in IEEE double before storing the float32 result.
                 var sum = 0.0
-                for bin in 0..<Self.binCount {
+                for bin in finite ? self.bands[mel] : 0..<Self.binCount {
                     sum += Double(power[bin]) * Double(self.filters[bin * Self.melCount + mel])
                 }
                 packed[mel * frameCount + frame] = Float(log(min(max(sum, 1e-9), 1e9)))

@@ -148,13 +148,17 @@ public enum GigaAMAcousticMatcher {
         for index in 0..<contrastCount {
             try Task.checkCancellation()
             let score = try self.encoderScore(count: references.count) { try contrast($0, index) }
-            if let score { closestContrast = min(closestContrast ?? score, score) }
+            guard let score else { continue }
+            // The nearest contrast can only get closer. Once it overlaps,
+            // no later example can restore the required separation.
+            guard score - maximumError >= max(0.01, maximumError * 0.1) else {
+                try Task.checkCancellation()
+                return nil
+            }
+            closestContrast = min(closestContrast ?? score, score)
         }
         let threshold: Float
         if let closestContrast {
-            // Overlapping reference/contrast distributions require better examples,
-            // not a wider threshold. Identical contradictory examples fail closed.
-            guard closestContrast - maximumError >= max(0.01, maximumError * 0.1) else { return nil }
             threshold = min(Self.maximumEncoderDistance, (maximumError + closestContrast) / 2)
         } else {
             // A single dictionary term remains useful without assuming an unseen
@@ -270,9 +274,18 @@ public enum GigaAMAcousticMatcher {
     }
 
     private static func encoderScore(count: Int, distance: (Int) throws -> Float?) throws -> Float? {
-        let scores = try (0..<count).compactMap(distance).sorted()
-        guard scores.count >= 2 else { return nil }
-        return (scores[0] + scores[1]) / 2
+        var first = Float.infinity, second = Float.infinity
+        for index in 0..<count {
+            guard let value = try distance(index) else { continue }
+            if value < first {
+                second = first
+                first = value
+            } else if value < second {
+                second = value
+            }
+        }
+        guard second.isFinite else { return nil }
+        return (first + second) / 2
     }
 
     public static func distanceEncoder(_ reference: GigaAMEncoderFeatures, _ query: GigaAMEncoderFeatures) throws -> Float? {

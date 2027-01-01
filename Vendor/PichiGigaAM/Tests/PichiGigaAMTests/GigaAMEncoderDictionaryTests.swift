@@ -151,6 +151,61 @@ final class GigaAMEncoderDictionaryTests: XCTestCase {
         catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
     }
 
+    func testEncoderScoresMatchSortedDistancesIncludingTiesAndMissingValues() throws {
+        typealias Matcher = GigaAMAcousticMatcher
+        let short = try self.word(frames: 5)
+        let long = try self.word(frames: 17)
+        let far = try self.word(label: 1, frames: 9)
+        let near = try self.word(frames: 9, variation: 0.15)
+        let repeated = try self.word(frames: 9)
+        let samples = try [self.word(frames: 10, variation: 0.25), self.word(frames: 8), repeated,
+                           near, near, repeated, near, repeated, repeated, repeated]
+        for count in 3...10 {
+            let refs = Array(samples.prefix(count))
+            let calibration = try XCTUnwrap(Matcher.calibrateEncoder(references: refs, contrastReferences: [far]))
+            for query in [short, long, near, repeated, far] {
+                let expected = try self.sortedScore(refs, query)
+                let match = try Matcher.matchEncoder(query: query, references: refs, calibration: calibration)
+                XCTAssertEqual(match?.distance.bitPattern, expected?.bitPattern)
+                XCTAssertEqual(match?.accepted, expected.map { $0 <= calibration.acceptanceDistance })
+            }
+        }
+    }
+
+    func testContrastSeparationMatchesExhaustiveMinimumInEitherOrder() throws {
+        typealias Matcher = GigaAMAcousticMatcher
+        let refs = try [8, 9, 10].map { try self.word(frames: $0, variation: Float($0 - 8) / 10) }
+        let missing = try self.word(frames: 17)
+        let far = try self.word(label: 1, frames: 9)
+        let closer = try self.word(frames: 9, variation: 0.9)
+        let errors = try refs.indices.map { index -> Float in
+            var others = refs
+            let heldOut = others.remove(at: index)
+            return try XCTUnwrap(self.sortedScore(others, heldOut))
+        }
+        let error = try XCTUnwrap(errors.max())
+        for contrasts in [[missing], [missing, far, closer, closer], [refs[0], missing, closer, far]] {
+            let minimum = try contrasts.compactMap { try self.sortedScore(refs, $0) }.min()
+            let separated = minimum.map { $0 - error >= max(0.01, error * 0.1) } ?? true
+            for ordered in [contrasts, Array(contrasts.reversed())] {
+                let result = try Matcher.calibrateEncoder(references: refs, contrastReferences: ordered)
+                XCTAssertEqual(result != nil, separated)
+                if separated {
+                    let threshold = minimum.map { min(0.45, (error + $0) / 2) } ?? min(0.30, max(0.025, error * 1.2 + 0.01))
+                    XCTAssertEqual(result?.acceptanceDistance.bitPattern, threshold.bitPattern)
+                    XCTAssertEqual(result?.nearestContrastDistance?.bitPattern, minimum?.bitPattern)
+                    XCTAssertEqual(result?.maximumLeaveOneOutDistance.bitPattern, error.bitPattern)
+                }
+            }
+        }
+    }
+
+    private func sortedScore(_ refs: [GigaAMEncoderFeatures], _ query: GigaAMEncoderFeatures) throws -> Float? {
+        let values = try refs.compactMap { try GigaAMAcousticMatcher.distanceEncoder($0, query) }.sorted()
+        guard values.count >= 2 else { return nil }
+        return (values[0] + values[1]) / 2
+    }
+
     func testSharedCohortDistancesPreserveEveryOrderedCalibrationAndDecision() throws {
         typealias Matcher = GigaAMAcousticMatcher
         let unrelated = try self.word(label: 1, frames: 8)

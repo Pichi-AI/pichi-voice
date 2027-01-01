@@ -102,11 +102,10 @@ extension PichiGigaAMIntegrationTests {
     func testAcousticDictionaryPersistsSamplesAndReplacesOnlyTheOriginalWordSpan() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-dictionary-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let prior = PrivateProfileStorage.current
-        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(profile)
+        let guest = try TemporaryGuestProfile(root: root)
+        let profile = guest.profile
         defer {
-            PrivateProfileStorage.select(prior)
+            guest.restore()
             try? FileManager.default.removeItem(at: root)
         }
         let key = GigaAMDictionaryAcoustics.modelKey(fingerprint: "synthetic-artifact-v1")

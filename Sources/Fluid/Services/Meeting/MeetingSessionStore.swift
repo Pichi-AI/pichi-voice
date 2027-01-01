@@ -1,6 +1,73 @@
 import CryptoKit
 import Darwin
 import Foundation
+#if canImport(yyjson)
+import yyjson
+#endif
+
+#if canImport(yyjson)
+/// The history scan needs the recovery fields, never individual words. Validate
+/// a prefix of the array in bounded space. Leave every other byte to JSONDecoder.
+/// A full read (including recovery of a recording) always uses the original manifest.
+nonisolated enum MeetingRecoveryManifest {
+    private static let marker = Data(#""transcriptSegments":["#.utf8)
+    private struct Root: Decodable { let transcriptSegments: [Int] }
+
+    static func removingScannedSegments(_ data: Data) throws -> Data? {
+        let prefixLimit = 64 * 1024
+        guard data.count >= prefixLimit, data.count <= 16 * 1024 * 1024, data.first == UInt8(ascii: "{"),
+              let match = data.range(of: self.marker, in: data.startIndex..<(data.startIndex + prefixLimit)) else { return nil }
+
+        // Only the compact app encoding. Closing just the array and the root must
+        // yield a complete object, so a match inside another object cannot qualify.
+        guard match.lowerBound > data.startIndex else { return nil }
+        let separator = data[match.lowerBound - 1]
+        guard separator == UInt8(ascii: "{") || separator == UInt8(ascii: ",") else { return nil }
+        let begin = match.upperBound
+        var compact = Data(data[..<begin])
+        compact.append(contentsOf: "]}".utf8)
+        guard (try? JSONDecoder().decode(Root.self, from: compact)) != nil else { return nil }
+        compact.removeLast(2)
+
+        let start = begin - data.startIndex
+        let end = try data.withUnsafeBytes { try self.endOfScannedPrefix(in: $0, from: start) }
+        guard let end, end - start >= 32 * 1024, data.count - end <= 128 * 1024 else { return nil }
+        compact.append(contentsOf: data[(data.startIndex + end)...])
+        return compact
+    }
+
+    private static func endOfScannedPrefix(in bytes: UnsafeRawBufferPointer, from start: Int) throws -> Int? {
+        guard let base = bytes.bindMemory(to: CChar.self).baseAddress else { return nil }
+        var index = start
+        var nextCheck = index
+        while index < bytes.count {
+            if index >= nextCheck {
+                try Task.checkCancellation()
+                nextCheck = index + 64 * 1024
+            }
+            // If an unusual object follows thousands of normal ones, leave it
+            // and the rest of the array intact for JSONDecoder. Never splice at
+            // a closing bracket after a comma, which could hide a trailing comma.
+            guard bytes[index] == UInt8(ascii: "{") else { return nil }
+            let remaining = bytes.count - index
+            let flags = YYJSON_READ_STOP_WHEN_DONE | YYJSON_READ_NUMBER_AS_RAW
+            guard let doc = yyjson_read(base.advanced(by: index), min(4096, remaining), flags) else {
+                return remaining > 4096 ? index : nil
+            }
+            let length = yyjson_doc_get_read_size(doc)
+            let values = yyjson_doc_get_val_count(doc)
+            yyjson_doc_free(doc)
+            guard length > 0, length < remaining else { return nil }
+            guard values < 384 else { return index }
+            index += length
+            if bytes[index] == UInt8(ascii: "]") { return index }
+            guard bytes[index] == UInt8(ascii: ",") else { return nil }
+            index += 1
+        }
+        return nil
+    }
+}
+#endif
 
 /// A failed recovery save must not pin an entire transcript or reopen another meeting.
 /// Apply it only to the same unfinished attempt, keeping edits made since the first scan.
@@ -521,7 +588,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             track.chunks.contains { $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1 && $0.captureAnalysisAsset?.presence == .ready }
         }
         let current = needsCopies ? try self.cachedMetadata(id: session.id, at: url) ?? self.decodeSession(at: url) : nil
-        guard let fields = try current.map(RecoveryFields.init) ?? self.readRecoveryFields(id: session.id),
+        guard let fields = try current.map(RecoveryFields.init) ?? self.readRecoveryFields(id: session.id, forHistory: false),
               (session.profileOwnership ?? .guest).matchesPersistedOwner(fields.profileOwnership) else {
             throw CocoaError(.fileWriteNoPermission)
         }
@@ -698,7 +765,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 start = cached.start
             } else {
                 // A failure only suppresses this preview row. The full catalog still owns errors.
-                start = try? self.readRecoveryFields(id: id)?.startedAt
+                start = try? self.readRecoveryFields(id: id, forHistory: true)?.startedAt
             }
             if let start { order.append((id, start)) }
         }
@@ -834,7 +901,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             try Task.checkCancellation()
             do {
                 let file = FileSignature(of: self.sessionManifestURL(for: id))
-                guard let fields = try self.readRecoveryFields(id: id) else { continue }
+                guard let fields = try self.readRecoveryFields(id: id, forHistory: true) else { continue }
                 if let file, fields.requiresEncryptedPersistence != true {
                     self.recoveredStarts[id] = (file, fields.startedAt)
                 }
@@ -855,13 +922,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return candidates
     }
 
-    private func readRecoveryFields(id: MeetingSessionID) throws -> RecoveryFields? {
+    private func readRecoveryFields(id: MeetingSessionID, forHistory: Bool) throws -> RecoveryFields? {
         guard !self.tombstonedIDs.contains(id) else { return nil }
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         if let cached = self.cachedMetadata(id: id, at: url) { return RecoveryFields(cached) }
         let manifest = try self.manifestData(at: url, id: id)
-        let fields = try self.decoder.decode(RecoveryFields.self, from: manifest.data)
+        var data = manifest.data
+        #if canImport(yyjson)
+        if forHistory, !manifest.isEnvelope, let compact = try MeetingRecoveryManifest.removingScannedSegments(data) {
+            data = compact
+        }
+        #endif
+        let fields = try self.decoder.decode(RecoveryFields.self, from: data)
         guard fields.schemaVersion > 0, fields.schemaVersion <= MeetingSession.currentSchemaVersion else {
             throw MeetingModelValidationError.unsupportedSchema(fields.schemaVersion)
         }
