@@ -329,9 +329,6 @@ struct MeetingFloatingCaptionsContent: View {
                 if self.coordinator.activeSession?.isLocalContentConcealed == true {
                     MeetingLocalContentConcealmentView()
                         .frame(maxHeight: .infinity, alignment: .topLeading)
-                } else if self.controller.isWindowHidden {
-                    // Nobody sees the words, and every new one would be laid out after the whole text.
-                    Spacer(minLength: 0)
                 } else {
                     self.captions
                 }
@@ -381,8 +378,9 @@ struct MeetingFloatingCaptionsContent: View {
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         } else {
-            MeetingLiveTranscriptScrollList(snapshot: self.coordinator.liveTranscript,
-                pending: self.coordinator.pendingSpeech, hidesPartialFromAccessibility: false)
+            MeetingFloatingCaptionsText(snapshot: self.coordinator.liveTranscript,
+                pending: self.coordinator.pendingSpeech, isHidden: self.controller.isWindowHidden)
+                .equatable()
             if self.coordinator.isPaused { self.pausedNotice }
         }
     }
@@ -432,5 +430,19 @@ struct MeetingFloatingCaptionsContent: View {
                 .fixedSize()
             FluidHairline()
         }
+    }
+}
+
+/// The words of the captions window. While it is hidden they stay as they were: nobody sees them, and every new word
+/// would be laid out after the whole text. The list itself is kept, so the window opens where the user was reading.
+private struct MeetingFloatingCaptionsText: View, Equatable {
+    let snapshot: MeetingLiveTranscriptSnapshot
+    let pending: MeetingPendingSpeechSnapshot
+    let isHidden: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.isHidden && rhs.isHidden }
+
+    var body: some View {
+        MeetingLiveTranscriptScrollList(snapshot: self.snapshot, pending: self.pending, hidesPartialFromAccessibility: false)
     }
 }

@@ -196,7 +196,7 @@ final class MeetingMeterTicksTests: XCTestCase {
     }
 
     /// The closed captions stay in memory. They went on laying out the whole text for every new word.
-    func testTheClosedCaptionsShowNoWordsAndTheOpenOnesShowThemAgain() async throws {
+    func testTheClosedCaptionsWaitAndTheOpenOnesShowTheNewWords() async throws {
         let profile = try PichiMeetingGuestProfile()
         let meetingsEnabled = SettingsStore.shared.fluidMeetEnabled
         let frame = PichiDefaultsSnapshot(.standard, keys: ["NSWindow Frame MeetingFloatingCaptions"])
@@ -214,24 +214,35 @@ final class MeetingMeterTicksTests: XCTestCase {
         func open() { captions.show(coordinator: coordinator, anchor: .init(centerX: 600, bottomY: 60), screenVisible: screen, from: nil) }
         open()
         let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame == captions.visibleFrame })
-        func textLists() -> Int {
-            func count(_ view: NSView) -> Int { (view is NSScrollView ? 1 : 0) + view.subviews.reduce(0) { $0 + count($1) } }
+        func list(_ view: NSView?) -> NSScrollView? {
+            guard let view else { return nil }
+            return view as? NSScrollView ?? view.subviews.lazy.compactMap { list($0) }.first
+        }
+        func textHeight() -> CGFloat {
             window.contentView?.layoutSubtreeIfNeeded()
-            return window.contentView.map(count) ?? 0
+            return list(window.contentView)?.documentView?.frame.height ?? 0
         }
-        func expect(_ lists: Int, _ why: String) async throws {
-            for _ in 0..<80 where textLists() != lists { try await Task.sleep(for: .milliseconds(25)) }
-            XCTAssertEqual(textLists(), lists, why)
+        func settledHeight(above height: CGFloat) async throws -> CGFloat {
+            for _ in 0..<80 where textHeight() <= height { try await Task.sleep(for: .milliseconds(25)) }
+            try await Task.sleep(for: .milliseconds(300))
+            return textHeight()
         }
-        try await self.processing.show("Добрый день")
-        try await expect(1, "The open window shows the words")
+        let long = Array(repeating: "Добрый день всем, начинаем.", count: 120).joined(separator: " ")
+        try await self.processing.show(long)
+        let first = try await settledHeight(above: window.frame.height)
+        XCTAssertGreaterThan(first, window.frame.height, "The open window shows the words")
+        let scroll = try XCTUnwrap(list(window.contentView))
+
         captions.hide()
-        try await expect(0, "The closed window lays out nothing")
-        try await self.processing.show("Добрый день всем")
-        try await expect(0, "A new word changes nothing there")
+        try await self.processing.show(long + " " + long)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(textHeight(), first, accuracy: 1, "The closed window lays out nothing new")
+
         open()
         XCTAssertEqual(window.frame, captions.visibleFrame, "It is the same window")
-        try await expect(1, "Opened again, it shows the words")
+        let second = try await settledHeight(above: first + 1)
+        XCTAssertGreaterThan(second, first * 1.5, "Opened again, it shows every word")
+        XCTAssertTrue(list(window.contentView) === scroll, "The list stays, and with it the place the user was reading")
     }
 
     /// The page already said why no words come; the floating window kept saying "Listening…".
