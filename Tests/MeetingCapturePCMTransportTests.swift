@@ -751,6 +751,7 @@ struct MeetingCapturePCMTransportTests {
         catch MeetingMemoryAudioError.invalidPCM { }
         try require(wrongFormatProbe.snapshot.2 == 1, "malformed PCM emits one terminal event")
         try await progressiveTransport()
+        try await successorWhileRecognizingFullWindow()
         try await stopDuringProgressiveRecognition()
         try await stopWithoutBorrowablePCM()
         try await pauseEndpointTransport()
@@ -1160,6 +1161,74 @@ struct MeetingCapturePCMTransportTests {
             } catch MeetingMemoryAudioError.invalidBudget { }
         }
         print("Progressive PCM: growing windows, delta coalescing, empty seal, exact budget, waiter cancellation and joined cleanup passed.")
+    }
+
+    static func successorWhileRecognizingFullWindow() async throws {
+        let full = 320_000, slice = 16_000, tail = 48_000
+        let expected = (full..<(full + slice)).map { (Float($0) / 32_000).bitPattern }
+        let blocked = Latch(), offered = Latch(), stopped = Latch()
+        let offers = DiagnosticProbe(), feedback = WindowFeedbackProbe(), progress = ProgressiveProbe()
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 20,
+            maximumPendingSeconds: 24,
+            initialPreviewSeconds: 0.25,
+            previewIntervalSeconds: 0.25,
+            endActivityInput: { offers.record("stop") },
+            pauseEndpointSilenceSeconds: 0.768,
+            recognize: { window, offset in
+                defer { window.setSuccessorHandler(nil) }
+                var received = 0
+                window.setSuccessorHandler { prefix, start in
+                    offers.record(start == full && prefix.map(\.bitPattern) == expected ? "exact" : "wrong")
+                    await offered.wait()
+                }
+                while let update = try await window.next() {
+                    let start = Int(offset * 16_000) + received
+                    try require(update.samples.enumerated().allSatisfy {
+                        $0.element.bitPattern == (Float(start + $0.offset) / 32_000).bitPattern
+                    }, "ASR still receives each original sample in order")
+                    received += update.samples.count
+                    if update.isFinal {
+                        if offset == 0 {
+                            try require(!update.endsRecording && received == full, "full window cannot close the recording")
+                            await blocked.wait()
+                            await stopped.wait()
+                        } else {
+                            try require(update.endsRecording && received == tail, "only actual Stop closes the successor")
+                        }
+                    }
+                }
+                return MeetingPCMTranscriptBatch(segments: [], speakers: [])
+            },
+            checkpoint: { _ in progress.checkpoint() },
+            didProcessWindow: { feedback.record($0) },
+            failure: { _ in progress.failed() }
+        )
+        for start in stride(from: 0, to: full, by: 64_000) {
+            try require(consumer.enqueue(try sequenceSample(frames: 64_000, startFrame: Int64(start))), "full first window")
+        }
+        try await awaitEntered(blocked, "ASR is busy on the full window")
+        try require(consumer.enqueue(try sequenceSample(frames: slice - 1, startFrame: Int64(full))), "short first part")
+        try require(offers.snapshot.isEmpty, "never loan an incomplete slice")
+        try require(consumer.enqueue(try sequenceSample(frames: 1_601, startFrame: Int64(full + slice - 1))), "cross threshold")
+        try await awaitEntered(offered, "second speaker step can start before Stop and ASR completion")
+        try require(offers.snapshot == ["exact"] && feedback.snapshot.isEmpty, "only the unacknowledged prefix is lent")
+        try require(consumer.enqueue(try sequenceSample(frames: tail - 17_600, startFrame: Int64(full + 17_600))), "keep recording")
+        await blocked.release()
+        try await awaitEntered(stopped, "ready to release ASR")
+        let stop = Task { try await consumer.finish() }
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while !offers.snapshot.contains("stop") && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        await stopped.release()
+        try require(offers.snapshot == ["exact", "stop"] && progress.snapshot.2 == 0, "no early release of the pending budget")
+        await offered.release()
+        try await stop.value
+        try require(progress.snapshot.2 == 2 && progress.snapshot.3 == 0 &&
+                    feedback.snapshot.map(\.chargedPendingFrames) == [tail, 0] && offers.snapshot == ["exact", "stop"],
+                    "both protected checkpoints keep the loaned frames charged until ordinary recognition")
+        print("PASS 23 s capture, one successor slice before ASR completes, full pending budget and no duplicate PCM")
     }
 
     static func stopDuringProgressiveRecognition() async throws {

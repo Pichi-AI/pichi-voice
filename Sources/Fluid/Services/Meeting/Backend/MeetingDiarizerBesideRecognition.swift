@@ -15,15 +15,16 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private let maximumLag: Int
     private var waiting: [Float] = []
     private var accepted = 0
-    /// Stop may lend us the next sealed window while ASR still owns the previous one.
-    /// Its native result stays private until the ordinary worker delivers the whole window.
-    private nonisolated struct OfferedTail {
+    /// A loan never advances the controller's source or activity clock until
+    /// the controller has checked the same samples in its ordinary delivery.
+    private nonisolated struct OfferedPCM {
         let start: Int
         let samples: [Float]
         var end: Int { self.start + self.samples.count }
         var score: MeetingIncrementalDiarizationUpdate?
     }
-    private var offeredTail: OfferedTail?
+    private var offeredTail: OfferedPCM?
+    private var livePrefix: OfferedPCM?
     /// Native work is over, but ASR can still protect the last two windows.
     /// Report a speculative failure only at the ordinary join point.
     private var terminalFailure: (any Error)?
@@ -61,6 +62,26 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
         guard !samples.isEmpty, samples.count <= Self.maximumPortion else { throw MeetingIncrementalDiarizationError.invalidInput }
         guard sourceStartSample == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        if let prefix = self.livePrefix, self.accepted == prefix.start {
+            guard samples.elementsEqual(prefix.samples, by: { $0.bitPattern == $1.bitPattern }) else {
+                throw MeetingIncrementalDiarizationError.invalidInput
+            }
+            self.accepted += samples.count
+            // An ordinary append within budget cannot observe its own score.
+            // Preserve the same evidence boundary even if inference finished early.
+            let previous = self.snapshot()
+            if let score = prefix.score {
+                self.latest = score
+                self.livePrefix = nil
+            }
+            return previous
+        }
+        if let terminalFailure, let prefix = self.livePrefix {
+            // Let ASR protect this window, without queuing more native work.
+            guard self.accepted - prefix.start + samples.count <= Self.maximumPortion else { throw terminalFailure }
+            self.accepted += samples.count
+            return self.snapshot()
+        }
         if let tail = self.offeredTail {
             guard self.accepted < tail.end else { throw MeetingIncrementalDiarizationError.alreadyFinished }
             let expected = tail.samples.dropFirst(self.accepted - tail.start).prefix(samples.count)
@@ -83,14 +104,35 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         return self.snapshot()
     }
 
+    var isIdle: Bool { self.step == nil && self.waiting.isEmpty }
+
+    /// While ASR closes a full window, start the next ordinary owner slice early.
+    /// Only borrow into an idle worker. A busy model already has useful work to do.
+    func offerLivePrefix(_ samples: [Float], sourceStartSample: Int) -> Bool {
+        guard !Task.isCancelled, !self.closed, self.failure == nil, self.terminalFailure == nil,
+              self.end == .recording, self.isIdle,
+              self.livePrefix == nil, self.offeredTail == nil, sourceStartSample == self.accepted,
+              samples.count == MeetingPCMProgressiveWindow.successorFrames,
+              self.accepted - self.latest.processedThroughSample + samples.count <= self.maximumLag else { return false }
+        self.livePrefix = OfferedPCM(start: sourceStartSample, samples: samples)
+        self.startStep()
+        return true
+    }
+
+    /// The preceding window may checkpoint while a later speaker step has
+    /// already failed. Report it after the affected text is protected, or at EOF.
+    func checkPrefixFailure(afterWindowStartingAt start: Int) throws {
+        if let terminalFailure, let prefix = self.livePrefix, prefix.start <= start { throw terminalFailure }
+    }
+
     /// Reserve the last append and flush together, or leave normal delivery untouched.
     /// Neither accepting this offer nor scoring it advances the recognizer's clock.
     func offerFinalTail(_ samples: [Float], sourceStartSample: Int) -> Bool {
         guard !Task.isCancelled, !self.closed, self.failure == nil, self.end == .recording,
-              self.offeredTail == nil, sourceStartSample == self.accepted,
+              self.livePrefix == nil, self.offeredTail == nil, sourceStartSample == self.accepted,
               !samples.isEmpty, samples.count <= 2 * 16_000,
               self.accepted - self.latest.processedThroughSample + samples.count <= self.maximumLag else { return false }
-        self.offeredTail = OfferedTail(start: sourceStartSample, samples: samples)
+        self.offeredTail = OfferedPCM(start: sourceStartSample, samples: samples)
         self.startStep()
         return true
     }
@@ -102,7 +144,9 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     func startFinishing(totalSamples: Int) throws {
         try self.requireOpen()
         guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
-        guard totalSamples == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        guard totalSamples == self.accepted, totalSamples >= (self.livePrefix?.end ?? 0) else {
+            throw MeetingIncrementalDiarizationError.nonContiguousInput
+        }
         if let tail = self.offeredTail {
             guard totalSamples == tail.end else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
             if let score = tail.score {
@@ -170,6 +214,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         await self.step?.value
         self.waiting.removeAll(keepingCapacity: false)
         self.offeredTail = nil
+        self.livePrefix = nil
         self.terminalFailure = nil
         self.terminal = nil
         await self.session.cleanupStreaming()
@@ -233,6 +278,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private func nextStep() -> Work? {
         if !self.closed, self.failure == nil, self.terminalFailure == nil {
             if self.retainedFrom > self.releasedThrough { return .discard(self.retainedFrom) }
+            if let prefix = self.livePrefix, prefix.score == nil { return .append(prefix.samples, start: prefix.start) }
             if !self.waiting.isEmpty {
                 let start = (self.offeredTail?.start ?? self.accepted) - self.waiting.count
                 let portion = Array(self.waiting.prefix(Self.maximumPortion))
@@ -251,6 +297,10 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private func scored(_ update: MeetingIncrementalDiarizationUpdate, accepted: Int, final: Bool) throws {
         try update.validate(after: self.offeredTail?.score ?? self.latest, accepted: accepted, retainedFrom: self.releasedThrough, final: final)
         if final { self.terminal = update; return }
+        if accepted == self.livePrefix?.end {
+            if self.accepted < accepted { self.livePrefix?.score = update; return }
+            self.livePrefix = nil
+        }
         if accepted == self.offeredTail?.end {
             if self.end == .recording { self.offeredTail?.score = update; return }
             self.offeredTail = nil
@@ -261,6 +311,13 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private func released(_ floor: Int) { self.releasedThrough = floor }
 
     private func failed(_ error: any Error, during work: Work) {
+        if !(error is CancellationError), case let .append(_, start) = work, start == self.livePrefix?.start {
+            // A failed native call may already have advanced the model. Keep the
+            // prefix for exact acknowledgement and stop buffering speaker audio.
+            self.waiting = []
+            self.terminalFailure = error
+            return
+        }
         if !(error is CancellationError), let tail = self.offeredTail {
             switch work {
             case .finish, .append(_, start: tail.start):

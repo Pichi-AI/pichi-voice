@@ -15,9 +15,10 @@ end = source.index('/// Bounded PCM transport')
 helper = '''
 extension MeetingPCMProgressiveWindow {
     nonisolated static func fixture(samples: [Float] = [], final: Bool = false,
+        pauseEndpointSilenceFrames: Int? = nil,
         confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil) -> MeetingPCMProgressiveWindow {
         let window = MeetingPCMProgressiveWindow(initialFrames: 1, intervalFrames: 1,
-                                                 confidentlyNonSpeech: confidentlyNonSpeech)
+            confidentlyNonSpeech: confidentlyNonSpeech, pauseEndpointSilenceFrames: pauseEndpointSilenceFrames)
         window.fixtureAppend(samples, final: final)
         return window
     }

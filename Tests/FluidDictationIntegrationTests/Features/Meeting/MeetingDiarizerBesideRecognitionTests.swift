@@ -320,6 +320,88 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         }
     }
 
+    func testStopAtTwentyOneSecondsKeepsBothWordsAndThePriorSpeakerClock() async throws {
+        try await self.stopDuringFirstPass(windows: [320_000, 16_000], chunk: 320_000, expectPrefix: true)
+        try await self.stopDuringFirstPass(windows: [320_000, 48_000], chunk: 320_000, expectPrefix: true)
+    }
+
+    func testLivePrefixFailureStillProtectsTheLastSecondBeforeAborting() async throws {
+        try await self.stopDuringFirstPass(
+            windows: [320_000, 16_000], chunk: 320_000, failAppend: true, expectPrefix: true
+        )
+        try await self.stopDuringFirstPass(
+            windows: [320_000, 48_000], chunk: 320_000, failAppend: true, protect: true, expectPrefix: true
+        )
+    }
+
+    func testSlowLivePrefixKeepsItsClockAndNeverReplaysTheLoan() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        let slice = self.audio(16_000)
+        let early = await beside.offerLivePrefix(slice, sourceStartSample: 0)
+        XCTAssertTrue(early)
+        await model.waitForSteps(1)
+        await self.expect(MeetingIncrementalDiarizationError.nonContiguousInput) {
+            try await beside.startFinishing(totalSamples: 0)
+        }
+        await self.expect(MeetingIncrementalDiarizationError.invalidInput) {
+            _ = try await beside.appendStreaming(self.audio(15_999), sourceStartSample: 0)
+        }
+        let acknowledged = try await beside.appendStreaming(slice, sourceStartSample: 0)
+        XCTAssertEqual(acknowledged.acceptedThroughSample, 16_000)
+        XCTAssertEqual(acknowledged.processedThroughSample, 0)
+        _ = try await beside.appendStreaming(self.audio(320), sourceStartSample: 16_000)
+        try await beside.startFinishing(totalSamples: 16_320)
+        await model.finishStep()
+        await model.finishStep()
+        let final = try await beside.finishStreaming(totalSamples: 16_320)
+        XCTAssertEqual(final.processedThroughSample, 16_320)
+        await beside.cleanupStreaming()
+        let events = await model.events
+        XCTAssertEqual(events, ["0+16000", "16000+320", "finish 16320", "cleanup"])
+    }
+
+    func testLatePrefixFailureDropsOnlyNativeBacklogUntilTheAffectedCheckpoint() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        let slice = self.audio(16_000)
+        _ = try await beside.appendStreaming(slice, sourceStartSample: 0)
+        await model.finishStep()
+        try await self.waitForIdle(beside)
+        let early = await beside.offerLivePrefix(slice, sourceStartSample: 16_000)
+        XCTAssertTrue(early)
+        await model.waitForSteps(2)
+        let accepted = try await beside.appendStreaming(slice, sourceStartSample: 16_000)
+        XCTAssertEqual(accepted.acceptedThroughSample, 32_000)
+        XCTAssertEqual(accepted.processedThroughSample, 16_000)
+        _ = try await beside.appendStreaming(slice, sourceStartSample: 32_000)
+        await model.finishStep(failing: true)
+        try await self.waitForIdle(beside)
+        try await beside.checkPrefixFailure(afterWindowStartingAt: 0)
+        let last = try await beside.appendStreaming(slice, sourceStartSample: 48_000)
+        XCTAssertEqual(last.acceptedThroughSample, 64_000)
+        XCTAssertEqual(last.processedThroughSample, 16_000)
+        try await beside.startFinishing(totalSamples: 64_000)
+        await self.expect(SlowSpeakerModel.Failure.step) {
+            try await beside.checkPrefixFailure(afterWindowStartingAt: 16_000)
+        }
+        await self.expect(SlowSpeakerModel.Failure.step) {
+            _ = try await beside.finishStreaming(totalSamples: 64_000)
+        }
+        await beside.cleanupStreaming()
+        let events = await model.events
+        XCTAssertEqual(events, ["0+16000", "16000+16000", "cleanup"])
+    }
+
+    func testCancelPendingLivePrefixJoinsTheNativeStep() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        await model.obeyCancellation()
+        let early = await beside.offerLivePrefix(self.audio(16_000), sourceStartSample: 0)
+        XCTAssertTrue(early)
+        await model.waitForSteps(1)
+        await beside.cleanupStreaming()
+        let events = await model.events
+        XCTAssertEqual(events, ["0+16000", "cleanup"])
+    }
+
     func testStopFlushesOnePauseSuccessorWhileASRIsBlocked() async throws {
         try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true)
         // Stop schedules a window still below the mobile delivery threshold itself.
@@ -355,7 +437,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
 
     private func stopDuringFirstPass(
         windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false,
-        protect: Bool = false, active: Bool = false
+        protect: Bool = false, active: Bool = false, expectPrefix: Bool = false
     ) async throws {
         let expectsFailure = failAppend || failFlush
         let first = windows[0], total = windows.reduce(0, +)
@@ -374,11 +456,17 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         let prefix = try packets(0..<first), tail = try packets(first..<total)
         let entered = expectation(description: "First sealed ASR pass")
         let stopped = expectation(description: "Capture closed")
-        let flushed = expectation(description: "Native finish during first ASR pass")
-        flushed.isInverted = !expectEarly
+        let flushed = expectation(description: "Native finish or successor prefix during first ASR pass")
+        flushed.isInverted = !(expectEarly || expectPrefix)
         let (release, resume) = AsyncStream.makeStream(of: Void.self)
         let probe = PauseStopProbe(
-            entered: entered, release: release, flushed: flushed, failFlush: failFlush, failAt: failAppend ? first : nil, active: active
+            entered: entered,
+            release: release,
+            flushed: flushed,
+            failFlush: failFlush,
+            failAt: failAppend ? first : nil,
+            active: active,
+            livePrefixAt: expectPrefix ? first : nil
         )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -405,15 +493,16 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         let state = protect ? try MeetingStreamingTranscriptState(
             attemptID: attemptID, track: track, configuration: configuration, privacyContext: nil
         ) : nil
+        let beside = MeetingDiarizerBesideRecognition(probe)
         let session = MeetingPreparedStreamingRuntime(
             runtime: runtime,
             asr: probe,
-            diarizer: MeetingDiarizerBesideRecognition(probe),
+            diarizer: beside,
             trackID: track.id,
             attemptID: attemptID,
             configuration: configuration,
             speakerNameFormat: "Speaker %lld",
-            collectOwnerEvidence: expectEarly,
+            collectOwnerEvidence: expectEarly || expectPrefix,
             useAdaptiveOwnerEvidence: true,
             inferenceGate: shared ? MeetingStreamingInferenceGate() : nil,
             onProgress: {
@@ -424,7 +513,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         let controller = MeetingStreamingPCMController.deferred { body in try await body(session) }
         let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
             chunkSeconds: Double(chunk) / 16_000,
-            initialPreviewSeconds: active ? Double(first) / 16_000 : 0.25,
+            initialPreviewSeconds: active || expectPrefix ? Double(first) / 16_000 : 0.25,
             previewIntervalSeconds: 0.25,
             confidentlyNonSpeech: { start, end in !active && start > 0 && end == Double(first) / 16_000 },
             endActivityInput: { stopped.fulfill() },
@@ -432,6 +521,10 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             recognize: { window, offset in
                 let observation = try await controller.recognize(window: window, offset: offset)
                 XCTAssertFalse(observation.isFinal)
+                if expectPrefix, offset > 0, windows[1] == 16_000 || failAppend {
+                    XCTAssertEqual(observation.processedThroughSample, first)
+                    XCTAssertEqual(observation.asrStableThroughSample, total)
+                }
                 if let state { return try await state.observe(observation).safeBatch }
                 return observation.batch
             },
@@ -456,17 +549,22 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         )
         for packet in prefix { XCTAssertTrue(consumer.enqueue(packet)) }
         await fulfillment(of: [entered], timeout: 5)
+        if expectPrefix { try await self.waitForIdle(beside) }
         for packet in tail { XCTAssertTrue(consumer.enqueue(packet)) }
+        if expectPrefix {
+            await fulfillment(of: [flushed], timeout: 5)
+            try await self.waitForIdle(beside)
+        }
         let stop = Task { try await consumer.finish() }
         await fulfillment(of: [stopped], timeout: 5)
-        await fulfillment(of: [flushed], timeout: expectEarly ? 5 : 0.1)
+        if !expectPrefix { await fulfillment(of: [flushed], timeout: expectEarly ? 5 : 0.1) }
         await probe.checkBlocked(first: first, total: total, expectEarly: expectEarly)
         resume.finish()
         do {
             try await stop.value
             XCTAssertFalse(expectsFailure)
             try session.requireFinished()
-            if expectEarly {
+            if expectEarly || expectPrefix {
                 let clips = try XCTUnwrap(session.ownerEvidence()?.samples.first?.clips)
                 XCTAssertEqual(clips.map(\.count), [80_000, 80_000])
                 XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<82_560]) == true)
@@ -622,6 +720,14 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         await beside.cleanupStreaming()
     }
 
+    private func waitForIdle(_ beside: MeetingDiarizerBesideRecognition) async throws {
+        for _ in 0..<1_000 {
+            if await beside.isIdle { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Speaker worker did not reach its idle boundary")
+    }
+
     /// Feeds single frames of audio until an answer covers `samples`; leaves a step running.
     private func waitUntilProcessed(_ samples: Int, beside: MeetingDiarizerBesideRecognition, model: SlowSpeakerModel) async throws {
         for _ in 0..<200 {
@@ -653,6 +759,7 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private let failFlush: Bool
     private let failAt: Int?
     private let active: Bool
+    private let livePrefixAt: Int?
     private let entered: XCTestExpectation
     private let release: AsyncStream<Void>
     private let flushed: XCTestExpectation
@@ -663,8 +770,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private var saved: [String] = []
     private var blocked = true
 
-    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool, failAt: Int?, active: Bool) {
+    init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool,
+         failAt: Int?, active: Bool, livePrefixAt: Int?) {
         self.active = active
+        self.livePrefixAt = livePrefixAt
         self.failAt = failAt
         self.entered = entered
         self.release = release
@@ -691,10 +800,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
         XCTAssertEqual(sourceStartSample, self.scored.count)
         self.scored.append(contentsOf: samples)
-        if self.failAt == sourceStartSample {
-            if self.blocked { self.flushed.fulfill() }
-            throw FlushFailure()
+        if self.blocked, self.failAt == sourceStartSample || self.livePrefixAt == sourceStartSample {
+            self.flushed.fulfill()
         }
+        if self.failAt == sourceStartSample { throw FlushFailure() }
         return self.update(final: false)
     }
 
@@ -734,11 +843,13 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
         XCTAssertTrue(self.saved.isEmpty)
         XCTAssertEqual(self.terminals, expectEarly && self.failAt == nil ? [total] : [])
         if expectEarly { XCTAssertEqual(self.scored.count, total) }
+        if let livePrefixAt { XCTAssertEqual(self.scored.count, livePrefixAt + 16_000) }
     }
 
     func checkCompleted(speech: [Float], windows: [Int], protected: Bool) {
         XCTAssertEqual(self.terminals, self.failAt == nil ? [speech.count] : [])
-        XCTAssertTrue(self.scored.elementsEqual(speech))
+        let scoredCount = self.failAt != nil && self.livePrefixAt != nil ? windows[0] + 16_000 : speech.count
+        XCTAssertTrue(self.scored.elementsEqual(speech.prefix(scoredCount)))
         if self.active {
             XCTAssertEqual(self.recognized.map(\.count), [windows[0], speech.count])
             XCTAssertTrue(self.recognized.first?.elementsEqual(speech.prefix(windows[0])) == true)

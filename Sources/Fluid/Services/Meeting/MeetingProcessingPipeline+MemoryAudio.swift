@@ -134,8 +134,10 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
     private var endsRecording = false
     private var deliveredFinal = false
     private var speechBoundarySample: Int?
-    typealias FinalTailHandler = @Sendable ([Float], Int) async -> Void
-    private var finalTailHandler: FinalTailHandler?
+    static let successorFrames = 16_000
+    typealias OfferHandler = @Sendable ([Float], Int) async -> Void
+    private var finalTailHandler: OfferHandler?
+    private var successorHandler: OfferHandler?
     private var terminalError: Error?
     private var waiter: CheckedContinuation<MeetingPCMWindowUpdate?, Error>?
 
@@ -163,8 +165,28 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
 
     var usesPauseEndpoint: Bool { self.pauseEndpointSilenceFrames != nil }
 
-    func setFinalTailHandler(_ handler: FinalTailHandler?) {
+    func setFinalTailHandler(_ handler: OfferHandler?) {
         self.lock.withLock { self.finalTailHandler = handler }
+    }
+
+    func setSuccessorHandler(_ handler: OfferHandler?) {
+        self.lock.withLock { self.successorHandler = handler }
+    }
+
+    /// The consumer holds its transport lock. The successor has no reader yet,
+    /// so its first slice will also be the first ordinary delivery to the model.
+    func successorOffer(from successor: MeetingPCMProgressiveWindow, start: Int) -> (@Sendable () async -> Void)? {
+        let handler = self.lock.withLock {
+            self.terminalError == nil && self.deliveredFinal && !self.endsRecording
+                && self.speechBoundarySample == nil ? self.successorHandler : nil
+        }
+        guard let handler else { return nil }
+        let pending = successor.lock.withLock { successor.pending }
+        guard pending.count >= Self.successorFrames else { return nil }
+        return {
+            let prefix = pending.count == Self.successorFrames ? pending : Array(pending.prefix(Self.successorFrames))
+            await handler(prefix, start)
+        }
     }
 
     /// Called under the transport lock. If next() has already taken the EOF delta,
@@ -361,6 +383,8 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     private var openProgressiveStart: TimeInterval = 0
     private var openProgressiveScheduled = false
     private var activeProgressiveJob: (window: MeetingPCMProgressiveWindow, offset: TimeInterval)?
+    private weak var fullPredecessor: MeetingPCMProgressiveWindow?
+    private var successorOffer: Task<Void, Never>?
     private let checkpoint: @Sendable (MeetingPCMTranscriptBatch) async throws -> Void
     private let didProcessWindow: (@Sendable (MeetingPCMWindowProcessingFeedback) async throws -> Void)?
     private let finalize: (@Sendable () async throws -> MeetingPCMTranscriptBatch?)?
@@ -567,7 +591,17 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                         self.jobs.append(.progressive(window, self.openProgressiveStart))
                         self.openProgressiveScheduled = true
                     }
-                    if isFinal { self.openProgressiveWindow = nil }
+                    if priorFrames < MeetingPCMProgressiveWindow.successorFrames,
+                       priorFrames + count >= MeetingPCMProgressiveWindow.successorFrames,
+                       self.shed.episodes == 0, let active = self.activeProgressiveJob,
+                       self.fullPredecessor === active.window, self.successorOffer == nil,
+                       let offer = active.window.successorOffer(from: window, start: sourceStartFrame + position - (priorFrames + count)) {
+                        self.successorOffer = Task(priority: .utility) { await offer() }
+                    }
+                    if isFinal {
+                        self.fullPredecessor = window
+                        self.openProgressiveWindow = nil
+                    }
                 } else {
                     let windowFrames = self.emittedInitialWindow ? self.chunkFrames : self.initialChunkFrames
                     if self.tail.isEmpty { self.tailStart = Double(sourceStartFrame + position) / 16_000 }
@@ -595,6 +629,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     /// Called with the transport lock held. A measured source gap is an ASR boundary,
     /// not acoustic silence. The next job retains the contiguous compact inference clock.
     private func sealSourceBoundaryLocked() {
+        self.fullPredecessor = nil
         if let window = self.openProgressiveWindow {
             window.seal()
             if !self.openProgressiveScheduled { self.jobs.append(.progressive(window, self.openProgressiveStart)) }
@@ -663,6 +698,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             let boundarySample = Int((offset * 16_000).rounded()) + frames
             guard let suffix = window.detachSuffixAndSeal(totalFrames: frames,
                 boundarySample: boundarySample) else { return false }
+            self.fullPredecessor = nil
             self.openProgressiveWindow = nil
             self.openProgressiveScheduled = false
             if !suffix.isEmpty {
@@ -776,12 +812,28 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         case (.sealed(let recognize), .sealed(let samples, let start)):
             batch = try await recognize(samples, start)
         case (.progressive(_, let recognize), .progressive(let window, let start)):
-            batch = try await recognize(window, start)
+            do {
+                batch = try await recognize(window, start)
+            } catch {
+                await self.joinSuccessorOffer(cancelling: true)
+                throw error
+            }
+            await self.joinSuccessorOffer(cancelling: false)
             guard window.consumedFinal else { throw MeetingMemoryAudioError.invalidPCM }
         default: throw MeetingMemoryAudioError.invalidPCM
         }
         try Task.checkCancellation()
         return (batch, job.start, job.frameCount, Int((ProcessInfo.processInfo.systemUptime - started) * 1000))
+    }
+
+    /// Join only the loan handoff. The speaker worker owns and joins native inference.
+    private func joinSuccessorOffer(cancelling: Bool) async {
+        let task = self.lock.withLock {
+            defer { self.successorOffer = nil }
+            return self.successorOffer
+        }
+        if cancelling { task?.cancel() }
+        await task?.value
     }
 
     private func consumeJobs() async {
@@ -825,6 +877,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             self.jobs.removeAll(keepingCapacity: false)
             self.pendingFrames = 0
             self.worker?.cancel()
+            self.successorOffer?.cancel()
             return state
         }
         if let pending {

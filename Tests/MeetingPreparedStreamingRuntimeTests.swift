@@ -286,7 +286,12 @@ private actor SyntheticDiarizer: MeetingIncrementalNemotronDiarizerSession {
     private(set) var accepted = 0
     private var retained = 0
     let invalid: Bool
-    init(_ recorder: Recorder, invalid: Bool = false) { self.recorder = recorder; self.invalid = invalid }
+    let invalidAt: Int?
+    init(_ recorder: Recorder, invalid: Bool = false, invalidAt: Int? = nil) {
+        self.recorder = recorder
+        self.invalid = invalid
+        self.invalidAt = invalidAt
+    }
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
         guard sourceStartSample == self.accepted else { throw FixtureFailure.invalid }
         self.recorder.event("dia:\(sourceStartSample):\(samples.count)")
@@ -302,7 +307,7 @@ private actor SyntheticDiarizer: MeetingIncrementalNemotronDiarizerSession {
     func cleanupStreaming() async { self.recorder.event("cleanup") }
     func diarize(samples: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { throw FixtureFailure.invalid }
     private func update(final: Bool) -> MeetingIncrementalDiarizationUpdate {
-        let processed = self.invalid ? self.accepted + 1 : self.accepted
+        let processed = self.invalid || self.accepted == self.invalidAt ? self.accepted + 1 : self.accepted
         let intervals: [MeetingNemotronSpeakerSegment] = self.accepted > self.retained
             ? [.init(slotIndex: 0, start: Double(self.retained) / 16_000, end: Double(self.accepted) / 16_000)] : []
         return .init(activity: intervals, acceptedThroughSample: self.accepted, processedThroughSample: processed,
@@ -599,7 +604,130 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         print("PASS speaker flush during gated final ASR, empty Stop marker, intermediate window and shared admission")
     }
 
+    private static func speakerPrefixDuringFullASR() async throws {
+        let prefix = (0..<16_000).map { Float($0) / 32_000 }
+        let recorder = Recorder(), native = SyntheticDiarizer(recorder)
+        let beside = MeetingDiarizerBesideRecognition(native)
+        let short = Array(prefix.dropLast())
+        try require(!(await beside.offerLivePrefix(short, sourceStartSample: 0)), "Only borrow a full owner slice")
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 1)), "Reject a discontinuous offer")
+        try require(await beside.offerLivePrefix(prefix, sourceStartSample: 0), "Idle worker takes the exact prefix")
+        try await self.waitUntil { await beside.isIdle }
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 0)), "One loan at a time")
+        try require(!(await beside.offerFinalTail(prefix, sourceStartSample: 0)), "The same input cannot also be EOF")
+        do {
+            try await beside.startFinishing(totalSamples: 0)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.nonContiguousInput {}
+        do {
+            try await beside.discardActivity(beforeSample: 1)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.invalidWatermark {}
+        for mismatch in [short, prefix + [0], [-Float.zero] + Array(prefix.dropFirst())] {
+            do {
+                _ = try await beside.appendStreaming(Array(mismatch), sourceStartSample: 0)
+                throw FixtureFailure.invalid
+            } catch MeetingIncrementalDiarizationError.invalidInput {}
+        }
+        try require(recorder.snapshot == ["dia:0:16000"], "An unconfirmed slice can neither publish nor flush")
+        let first = try await beside.appendStreaming(prefix, sourceStartSample: 0)
+        try require(first.acceptedThroughSample == prefix.count && !first.isFinal && first.processedThroughSample == 0
+            && first.activity.isEmpty, "The acknowledgement must not publish the loan's own score")
+        _ = try await beside.appendStreaming([0.1, 0.2, 0.3], sourceStartSample: prefix.count)
+        let final = try await beside.finishStreaming(totalSamples: 16_003)
+        try require(final.isFinal && final.processedThroughSample == 16_003 &&
+            recorder.snapshot == ["dia:0:16000", "dia:16000:3", "finish:16003"], "Contiguous native PCM, no double feed or early finish")
+        await beside.cleanupStreaming()
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 16_003)), "Closed workers cannot take new PCM")
+        let busy = MeetingDiarizerBesideRecognition(SyntheticDiarizer(Recorder()), maximumLag: 15_999)
+        try require(!(await busy.offerLivePrefix(prefix, sourceStartSample: 0)), "A loan may not increase the lag budget")
+        await busy.cleanupStreaming()
+
+        let bad = Recorder()
+        let failed = MeetingDiarizerBesideRecognition(SyntheticDiarizer(bad, invalid: true))
+        try require(await failed.offerLivePrefix(prefix, sourceStartSample: 0), "Exercise invalid native result")
+        try await self.waitUntil { await failed.isIdle }
+        _ = try await failed.appendStreaming(prefix, sourceStartSample: 0)
+        do {
+            _ = try await failed.finishStreaming(totalSamples: prefix.count)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.invalidWatermark {}
+        await failed.cleanupStreaming()
+        try require(bad.snapshot == ["dia:0:16000", "cleanup"], "An invalid score fails the attempt without native retry")
+        print("PASS live speaker prefix, exact PCM acknowledgement, no premature EOF, lag and failure boundaries")
+    }
+
+    /// Keep the first ASR call suspended across the full fast speaker step.
+    /// Even an invalid result must not take the successor's text with it.
+    private static func stopAfterLivePrefix() async throws {
+        for (count, invalid) in [(16_000, false), (16_000, true), (48_000, false), (48_000, true)] {
+            let recorder = Recorder(), gate = StreamingScopeFixture(blockEncoder: true)
+            let asr = LifecycleASR(recorder, decisions: [false], gate: gate)
+            let beside = MeetingDiarizerBesideRecognition(SyntheticDiarizer(recorder, invalidAt: invalid ? 336_000 : nil))
+            let runtime = MeetingPreparedStreamingRuntime(
+                runtime: .init(),
+                asr: asr,
+                diarizer: beside,
+                trackID: UUID(),
+                attemptID: UUID(),
+                configuration: .init(),
+                speakerNameFormat: "Speaker %lld",
+                collectOwnerEvidence: true,
+                useAdaptiveOwnerEvidence: true,
+                onProgress: { recorder.observation($0) }
+            )
+            let audio = [Float](repeating: 0.1, count: 320_000)
+            let first = MeetingPCMProgressiveWindow.fixture(samples: audio, final: true, pauseEndpointSilenceFrames: 12_288)
+            let pending = Task { try await runtime.recognize(window: first, offset: 0, preview: nil) }
+            try await self.waitUntil { recorder.snapshot.contains("asr:320000") }
+            try await self.waitUntil { await beside.isIdle }
+            let next = MeetingPCMProgressiveWindow.fixture(samples: Array(audio.prefix(count)), pauseEndpointSilenceFrames: 12_288)
+            let offer = first.successorOffer(from: next, start: 320_000)
+            await offer?()
+            try await self.waitUntil { await beside.isIdle }
+            let early = recorder.snapshot
+            next.fixtureEndRecording()
+            gate.releaseEncoder()
+            let initial = try await pending.value
+            try require(offer != nil && early.last == "dia:320000:16000" && initial.asrStableThroughSample == 320_000,
+                "The native prefix must run inside the first ASR call without sealing the successor")
+            try await runtime.recordWindowProcessing(.init(
+                sourceStartSample: 0,
+                sourceFrameCount: 320_000,
+                chargedPendingFrames: count,
+                maximumPendingFrames: 960_000
+            ))
+            let last = try await runtime.recognize(window: next, offset: 20, preview: nil)
+            let total = 320_000 + count
+            try require(last.asrStableThroughSample == total && last.acceptedThroughSample == total
+                && !last.batch.segments.isEmpty && !last.isFinal, "The final words must reach the checkpoint even on failure")
+            if count == 16_000 || invalid {
+                try require(last.processedThroughSample == 320_000, "Do not show the score on its own acknowledgement")
+            }
+            do {
+                try await runtime.recordWindowProcessing(.init(
+                    sourceStartSample: 320_000,
+                    sourceFrameCount: count,
+                    chargedPendingFrames: 0,
+                    maximumPendingFrames: 960_000
+                ))
+                try require(!invalid, "The protected checkpoint must surface the failed speaker step")
+                let final = try await runtime.finishStreaming()
+                try require(final.isFinal && final.processedThroughSample == total, "Finish must include every sample")
+                try runtime.requireFinished()
+            } catch MeetingIncrementalDiarizationError.invalidWatermark where invalid {
+                try require(!recorder.snapshot.contains("finish:\(total)"), "Failed native work cannot be retried or flushed")
+            }
+            await runtime.cleanup()
+            try require(recorder.snapshot.filter { $0 == "dia:320000:16000" }.count == 1 && recorder.snapshot.last == "cleanup",
+                "The loan is scored once and cleanup joins it")
+        }
+        print("PASS 21 and 23 second Stop during ASR, prior evidence, final words and early native failure")
+    }
+
     static func main() async throws {
+        try await speakerPrefixDuringFullASR()
+        try await stopAfterLivePrefix()
         try await multipleSourceScopeAndNativeAdmission()
         try await speakerFlushDuringFinalASR()
         try await integerClockOwnsTranscriptOffsets()
@@ -732,7 +860,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         try await v5ShortOwnerProductionRoute()
         try await v5OwnerFinalBoundaries()
         try await v5TwoSourcesAndCancellation()
-        print("43 prepared streaming runtime contract groups passed")
+        print("45 prepared streaming runtime contract groups passed")
     }
 
     private nonisolated static var ownerDecisionLines: [String] {
