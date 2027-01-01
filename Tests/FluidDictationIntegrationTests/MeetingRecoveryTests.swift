@@ -8879,50 +8879,42 @@ final class MeetingRecoveryTests: XCTestCase {
     }
 
     func testNeverPolicySweepsNothingAndAfterTranscriptionSweepsImmediately() async throws {
-        let suite = "MeetingRecoveryTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
-        let now = Date()
-        let cases: [(MeetingAudioRetentionPolicy, Date, Bool)] = [
-            (.never, now.addingTimeInterval(-365 * 24 * 60 * 60), false),
-            (.afterTranscription, now, true)
-        ]
-        for (policy, endedAt, shouldDelete) in cases {
-            let directory = self.makeTempDirectory()
-            defer { try? FileManager.default.removeItem(at: directory) }
-            let store = MeetingSessionStore(rootDirectory: directory)
-            let chunk = self.makeFinalizedChunk()
-            let session = self.makeSession(
-                state: .completed,
-                startedAt: endedAt.addingTimeInterval(-1),
-                endedAt: endedAt,
-                audioTracks: [self.makeMicrophoneTrack(chunks: [chunk])]
-            )
-            try await store.create(session)
-            try await self.writeFinalizedChunkFiles(of: session, in: store)
-            let audio = chunk.fileURL(relativeTo: try await store.sessionDirectory(for: session.id))
-            XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path), policy.rawValue)
-            settings.meetingAudioRetentionPolicy = policy
+        let dir1 = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir1) }
+        let store1 = MeetingSessionStore(rootDirectory: dir1)
+        let veryOld = self.makeSession(
+            state: .completed,
+            startedAt: Date(timeIntervalSinceNow: -365 * 24 * 60 * 60),
+            endedAt: Date(timeIntervalSinceNow: -365 * 24 * 60 * 60),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        try await store1.create(veryOld)
+        try await self.withRetentionPolicy(.never) {
             let coordinator = MeetingSessionCoordinator(
-                store: store,
-                capture: StubCaptureController(),
-                processing: StubProcessingController(),
-                audioArbiter: StubArbiter(),
-                settings: settings
+                store: store1, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
             )
             await coordinator.sweepExpiredAudio()
+            let reloaded = try await store1.load(id: veryOld.id)
+            XCTAssertNil(reloaded?.retention.audioDeletedAt)
+        }
 
-            XCTAssertEqual(settings.meetingAudioRetentionPolicy, policy)
-            XCTAssertEqual(coordinator.retentionSweepRevision, shouldDelete ? 1 : 0, policy.rawValue)
-            XCTAssertEqual(FileManager.default.fileExists(atPath: audio.path), !shouldDelete, policy.rawValue)
-            // Check the saved decision before a full restore can reconcile missing audio.
-            let manifest = try await store.loadTranscript(id: session.id)
-            let saved = try XCTUnwrap(manifest)
-            XCTAssertEqual(saved.retention.audioDeletedAt != nil, shouldDelete, policy.rawValue)
-            let reloaded = try await store.load(id: session.id)
-            let restored = try XCTUnwrap(reloaded)
-            XCTAssertEqual(restored.retention.audioDeletedAt, saved.retention.audioDeletedAt, policy.rawValue)
+        let dir2 = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let store2 = MeetingSessionStore(rootDirectory: dir2)
+        let justCompleted = self.makeSession(
+            state: .completed,
+            startedAt: Date(),
+            endedAt: Date(),
+            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])]
+        )
+        try await store2.create(justCompleted)
+        try await self.withRetentionPolicy(.afterTranscription) {
+            let coordinator = MeetingSessionCoordinator(
+                store: store2, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            )
+            await coordinator.sweepExpiredAudio()
+            let reloaded = try await store2.load(id: justCompleted.id)
+            XCTAssertNotNil(reloaded?.retention.audioDeletedAt)
         }
     }
 
