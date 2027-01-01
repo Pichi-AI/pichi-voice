@@ -455,8 +455,10 @@ nonisolated enum GigaAMEncoderDictionary {
                 if best.corroborated { diagnostics.append(.init(.recordedVariantCorroborated, term.entryID)) }
                 let match = best.match, effectiveLimit = best.limit
                 let complete = GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label)
-                let unconfirmed = prepared.hasCompetingEnding && range.count == 1 &&
-                    !complete && !lexical.matchesObservedVariant
+                // A second CTC token may belong to the next word of the sentence.
+                // Check the ending even when the recognizer split the name.
+                let unconfirmed = prepared.hasCompetingEnding && !complete && !lexical.matchesObservedVariant &&
+                    !self.supportsSplitEnding(range, words: source, label: term.label)
                 candidates.append(AcceptedSpan(entryID: term.entryID, label: term.label, wordRange: range,
                     frameRange: cutRange, distance: match.distance, acceptanceDistance: effectiveLimit,
                     spellingSupport: lexical.phoneticSimilarity, canonicalSupport: lexical.canonicalSimilarity,
@@ -468,6 +470,19 @@ nonisolated enum GigaAMEncoderDictionary {
         }
         let arbitration = self.arbitrate(candidates)
         return self.output(transcript, accepted: arbitration.accepted, diagnostics: diagnostics + arbitration.diagnostics)
+    }
+
+    /// A distorted shared first word need not hide a clear ending. Compare
+    /// the whole suffix so CTC can join or split words, but cannot discard a
+    /// neighbour. This veto never gives priority over an accepted short name.
+    private static func supportsSplitEnding(_ range: ClosedRange<Int>, words: [GigaAMWordTiming], label: String) -> Bool {
+        guard range.count > 1 else { return false }
+        let parts = label.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        guard parts.count == 2 else { return false }
+        let heard = words[range].dropFirst().map(\.text).joined(separator: " ")
+        let ending = String(parts[1])
+        return GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: ending) &&
+            !GigaAMDictionaryLexicalEvidence.dropsSourceComponents(heard: heard, canonical: ending)
     }
 
     /// Prefix labels are not competitors when an accepted complete registered term
