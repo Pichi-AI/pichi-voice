@@ -596,8 +596,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         let session = try self.decodeSession(at: url)
+        try Task.checkCancellation()
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(session)
-        if timeline != session { try self.writeSession(timeline) }
+        if timeline != session {
+            try Task.checkCancellation()
+            try self.writeSession(timeline)
+        }
         return self.migrateAutomaticTitle(in: timeline)
     }
 
@@ -646,7 +650,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             // Existing frozen languages and future versions are no-ops in the helper.
         }
         let named = MeetingAutomaticNaming.applying(to: session)
-        guard named.automaticTitle != session.automaticTitle else { return session }
+        guard named.automaticTitle != session.automaticTitle, !Task.isCancelled else { return session }
         do {
             try MeetingSavedSummary.migrateLegacySummaries(in: self.sessionDirectoryURL(for: session.id), for: session)
             try self.writeSession(named)

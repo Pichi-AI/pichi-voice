@@ -273,6 +273,8 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         negatives.append(try GigaAMEncoderFeatures(values: frames.values))
                     }
                 }
+                // A failed read is retryable even if the surviving pair cannot fit.
+                if missingClip { diagnostics.append(.init(.invalidReferences, id)) }
                 let size = (references + negatives).reduce(0) { $0 + $1.values.count * MemoryLayout<Float>.size }
                 guard size <= referenceByteLimit - bytes else {
                     if supplement != nil { diagnostics.append(.init(.capacityExceeded, id)); continue }
@@ -292,7 +294,6 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     needsSpellingSupport: !hasManualReference
                 )
                 if missingClip, let reserve = supplement?.reserve {
-                    diagnostics.append(.init(.invalidReferences, id))
                     guard size <= referenceByteLimit - bytes - pendingBytes else {
                         diagnostics.append(.init(.capacityExceeded, id)); continue
                     }
