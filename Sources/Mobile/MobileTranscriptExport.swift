@@ -76,13 +76,17 @@ final class MobileAudioExport: ObservableObject {
     }
 
     /// The window stays usable, so the sound can be ready while the user types or has another sheet open. It waits for its turn.
-    /// What is checked last takes a moment too, so the turn counts only when nothing was opened during that.
-    static func turn<Checked>(after isOccupied: @MainActor () -> Bool, check: @MainActor () async -> Checked) async -> Checked {
-        while true {
-            while isOccupied(), (try? await Task.sleep(for: .milliseconds(100))) != nil {}
-            let checked = await check()
-            if !isOccupied() || Task.isCancelled { return checked }
+    /// The sound may be deleted meanwhile, also by something other than its page: then there is nothing to wait for. That
+    /// check takes a moment too, so the turn counts only when nothing was opened during it.
+    static func turn(after isOccupied: @MainActor () -> Bool, while isStillThere: @MainActor () async -> Bool) async -> Bool {
+        while await isStillThere() {
+            guard isOccupied() else { return true }
+            let nextCheck = ContinuousClock.now + .seconds(1)
+            while isOccupied(), ContinuousClock.now < nextCheck {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return false }
+            }
         }
+        return false
     }
 
     func cancel() {

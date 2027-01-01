@@ -233,34 +233,45 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
     }
 
     func testReadySoundWaitsForItsTurnAndAStoppedExportDoesNotWait() async throws {
-        var occupied = true, turns = 0
-        let waiting = Task { await MobileAudioExport.turn(after: { occupied }, check: {}); turns += 1 }
+        var occupied = true, turns: [Bool] = []
+        func wait() -> Task<Void, Never> {
+            Task { await turns.append(MobileAudioExport.turn(after: { occupied }, while: { true })) }
+        }
+        let waiting = wait()
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertEqual(turns, 0, "Another sheet is open")
+        XCTAssertEqual(turns, [], "Another sheet is open")
         occupied = false
         await waiting.value
-        XCTAssertEqual(turns, 1)
+        XCTAssertEqual(turns, [true])
 
         occupied = true
-        let stopped = Task { await MobileAudioExport.turn(after: { occupied }, check: {}); turns += 1 }
+        let stopped = wait()
         try await Task.sleep(for: .milliseconds(50))
         stopped.cancel()
         await stopped.value
-        XCTAssertEqual(turns, 2, "A stopped export ends although the other sheet is still open")
+        XCTAssertEqual(turns, [true, false], "A stopped export ends although the other sheet is still open")
     }
 
     /// Reading the saved recording before sharing takes a moment, and the page can be used meanwhile.
     func testASheetOpenedDuringTheLastCheckIsWaitedForToo() async {
         var occupied = false, checks = 0
-        let answer = await MobileAudioExport.turn(after: { occupied }) { () -> Int in
+        let isItsTurn = await MobileAudioExport.turn(after: { occupied }, while: {
             checks += 1
-            guard checks == 1 else { return checks }
+            guard checks == 1 else { return true }
             occupied = true
             Task { try? await Task.sleep(for: .milliseconds(150)); occupied = false }
-            return checks
-        }
+            return true
+        })
+        XCTAssertTrue(isItsTurn)
         XCTAssertFalse(occupied, "The other sheet is still open")
-        XCTAssertEqual(answer, 2, "What was checked before the other sheet closed is checked again")
+        XCTAssertEqual(checks, 2, "What was checked before the other sheet closed is checked again")
+    }
+
+    func testReadySoundThatIsDeletedStopsWaitingBehindAnotherSheet() async {
+        var checks = 0
+        let isItsTurn = await MobileAudioExport.turn(after: { true }, while: { checks += 1; return checks == 1 })
+        XCTAssertFalse(isItsTurn)
+        XCTAssertEqual(checks, 2)
     }
 
     /// The production page with half an hour of real sound: the sign, its cancel button, then the system share sheet.
@@ -299,17 +310,18 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertNil(host.window.rootViewController?.presentedViewController)
 
         try await exportAudio()
-        let limit = ContinuousClock.now + .seconds(90)
-        while host.window.rootViewController?.presentedViewController == nil, ContinuousClock.now < limit { try await self.pause() }
-        XCTAssertNotNil(host.window.rootViewController?.presentedViewController, "The share sheet opens when the sound is ready")
+        // Encoding took 2 s alone and 34 s beside many other jobs on the same Mac.
+        try await self.waitUntil(within: .seconds(120)) { host.window.rootViewController?.presentedViewController != nil }
         XCTAssertNil(element("transcript.exporting"))
+        // A person closes it once it is there, and only then does it tell the page that it has gone.
+        try await self.waitUntil { host.window.rootViewController?.presentedViewController?.isBeingPresented == false }
         host.window.rootViewController?.dismiss(animated: false)
-        // The sheet tells the page that it has gone; until then the next one would wait.
+        try await self.waitUntil { host.window.rootViewController?.presentedViewController == nil }
         try await Task.sleep(for: .seconds(1))
 
         try await exportAudio()
         _ = try await fixture.coordinator.deleteAudio(sessionID: session.id)
-        try await self.waitUntil { element("transcript.exporting") == nil }
+        try await self.waitUntil(within: .seconds(120)) { element("transcript.exporting") == nil }
         try await Task.sleep(for: .seconds(3))
         XCTAssertNil(host.window.rootViewController?.presentedViewController, "Deleted sound is not shared")
         #endif
@@ -864,12 +876,13 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
     }
 
     private func waitUntil(
+        within limit: Duration = .seconds(30),
         _ condition: @MainActor () -> Bool,
         file: StaticString = #filePath,
         line: UInt = #line
     ) async throws {
         // What happens is checked here, not how fast: a loaded Mac in Low Power Mode needs twice its usual time.
-        let deadline = ContinuousClock.now + .seconds(30)
+        let deadline = ContinuousClock.now + limit
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition not reached", file: file, line: line) }
             try await Task.sleep(for: .milliseconds(10))
