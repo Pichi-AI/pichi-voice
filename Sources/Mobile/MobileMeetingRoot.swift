@@ -1828,7 +1828,10 @@ struct MobileMeetingRoot: View {
             guard privatePresentation.publications.canPublish(admission) else { return }
             let payload = try await MeetingSharePayload.audio(session: fresh, directory: source.directory)
             await MobileAudioExport.turn { privatePresentation.isOccupied }
-            guard privatePresentation.publications.canPublish(admission) else { payload.cleanup(); return }
+            // The sound may have been deleted meanwhile, also by something other than this page.
+            let saved = try? await historySnapshot.storedSource(of: session, in: store)?.session
+            guard privatePresentation.publications.canPublish(admission), let saved, saved.retention.audioDeletedAt == nil
+            else { payload.cleanup(); return }
             share?.cleanup(); share = payload
         }
     }
