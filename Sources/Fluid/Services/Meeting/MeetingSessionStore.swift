@@ -621,6 +621,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return listed.session
         }
         self.listedSessions[id] = nil
+        // A different row must not evict the open transcript before its own
+        // turn in the catalog. Release this row's segments as soon as possible.
+        let open = self.parsedSessions
+        defer { self.parsedSessions = open }
         guard let session = try self.readTranscript(id: id)?.listed else { return nil }
         // A migration may have written the file just now; then it is parsed once more.
         if session.requiresEncryptedPersistence != true, let signature, signature == FileSignature(of: url) {
@@ -700,8 +704,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
         // No suspension between checking order and reading the first screen. If a file
         // changed in another process, leave the result to the authoritative full read.
-        let previous = self.parsedSessions
-        defer { if !self.keepsTranscripts { self.parsedSessions = previous } }
         var rows: [MeetingSession] = []
         for item in order {
             try Task.checkCancellation()
@@ -740,8 +742,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
             try Task.checkCancellation()
             await Task.yield()
             try Task.checkCancellation()
-            let before = self.parsedSessions
-            defer { self.parsedSessions = before }
             for id in ids[offset..<min(offset + 4, ids.count)] where self.listedSessions[id] == nil {
                 try Task.checkCancellation()
                 guard !self.requiresEncryption(for: id) else { continue }

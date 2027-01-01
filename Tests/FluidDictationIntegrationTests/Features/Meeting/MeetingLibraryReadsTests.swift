@@ -464,11 +464,33 @@ final class MeetingLibraryReadsTests: XCTestCase {
         } catch is CancellationError {}
         let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
         XCTAssertEqual(reads, [open.id.uuidString])
+        // Visit a different row first, regardless of the file system's enumeration order.
+        _ = try await store.loadListed(id: other.id)
         let rows = try await store.loadHistoryList()
         XCTAssertEqual(rows.map(\.id), [other.id, open.id])
         _ = try await store.loadTranscript(id: open.id)
         let after = await store.parsedFilesForTesting.filter { $0 != "index" }
         XCTAssertEqual(after, [open.id.uuidString, other.id.uuidString])
+    }
+
+    func testCancelledRecoveryDoesNotInspectOrDismissInterruptedMeetings() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var interrupted = self.meeting("Try again")
+        interrupted.state = .interrupted
+        try await writer.create(interrupted)
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        let abandoned = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.loadRecoverable()
+        }
+        do {
+            _ = try await abandoned.value
+            XCTFail("A cancelled recovery scan is not an empty library")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting
+        XCTAssertTrue(reads.isEmpty)
+        let resumed = try await store.loadRecoverable()
+        XCTAssertEqual(resumed.map(\.id), [interrupted.id])
     }
 
     func testAChangedFileIsParsedAgainAndADeletedMeetingIsGone() async throws {
