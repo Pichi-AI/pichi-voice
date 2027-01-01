@@ -746,6 +746,29 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(result.saved.last, "раз два три четыре")
     }
 
+    func testStopJustAfterAWholeScreenPassSavesEvenTheWordInTheLastHundredMilliseconds() async throws {
+        // The two lengths and the first pass cost were observed on a tablet.
+        // The fourth word ends at 3.1 s, after the visible text and before Stop.
+        let speech = Speech("one two three four", secondsPerWord: 0.8, gap: 0.1)
+        let first = 48_421, last = 50_027
+        for policy in [MeetingGrowingPhrasePolicy.screen, .reader] {
+            let clock = Clock(secondsPerPass: 0.759)
+            let timing = MeetingPCMWindowComputeTiming(now: { clock.now })
+            let recognizer = SlowRecognizer(speech, policy: policy, clock: clock)
+            let result = try await self.recognize(
+                seconds: [Double(first) / 16_000, Double(last - first) / 16_000],
+                with: recognizer, timing: timing, waitsForLast: false
+            )
+            let heard = await recognizer.heardFrames
+            XCTAssertEqual(heard.first, first)
+            XCTAssertEqual(heard.last, last)
+            XCTAssertEqual(heard.count, policy == .screen ? 2 : 3, "Input lengths \(heard)")
+            XCTAssertTrue(result.previews.contains("one two three"))
+            XCTAssertEqual(result.saved, ["one two three four"])
+            XCTAssertEqual(result.coveredFrames, [last])
+        }
+    }
+
     func testStopOnTheVisibleScreenGoesStraightToTheFinalPass() async throws {
         let text = (1...22).map { "слово\($0)" }.joined(separator: " ")
         let speech = Speech(text, secondsPerWord: 0.5, gap: 0.1)
