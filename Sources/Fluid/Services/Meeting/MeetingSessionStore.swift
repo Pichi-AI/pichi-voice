@@ -13,7 +13,7 @@ nonisolated enum MeetingRecoveryManifest {
     private static let marker = Data(#""transcriptSegments":["#.utf8)
     private struct Root: Decodable { let transcriptSegments: [Int] }
 
-    static func prefixThroughArray(in data: Data) -> Data? {
+    private static func prefixThroughArray(in data: Data) -> Data? {
         let prefixLimit = 64 * 1024
         guard data.count >= prefixLimit, data.count <= 16 * 1024 * 1024, data.first == UInt8(ascii: "{"),
               let match = data.range(of: self.marker, in: data.startIndex..<(data.startIndex + prefixLimit)) else { return nil }

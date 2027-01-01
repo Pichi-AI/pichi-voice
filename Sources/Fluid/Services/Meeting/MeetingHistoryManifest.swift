@@ -106,8 +106,7 @@ nonisolated enum MeetingHistoryManifest {
 
         private func string(at raw: UnsafePointer<CChar>) throws -> String {
             let bytes = UnsafeRawBufferPointer(start: raw, count: yyjson_get_len(node))
-            guard let string = String(validating: bytes.bindMemory(to: UInt8.self), as: UTF8.self)
-            else { throw Fallback.useFoundation }
+            guard let string = String(bytes: bytes, encoding: .utf8) else { throw Fallback.useFoundation }
             return string
         }
 
