@@ -119,6 +119,17 @@ final class PronunciationRetentionTests: XCTestCase {
         XCTAssertEqual(retained, manual + earlier + legacy.suffix(4))
     }
 
+    func testBulkTrainingKeepsTheUniqueSpellingWhenItsRecordingAlsoHasARepeatedSpelling() {
+        let manual = (0..<3).map { _ in self.manual() }
+        let earlier = (0..<5).map { self.correction("variant\($0)") }
+        let id = UUID()
+        let unique = self.correction("original", recording: id)
+        let repeated = self.correction("shared", recording: id, position: 1)
+        let newest = self.correction("SHARED!")
+        let retained = PronunciationDictionaryStore.retainedEnrollments(manual + earlier + [unique, repeated, newest])
+        XCTAssertEqual(retained, manual + earlier + [unique, newest])
+    }
+
     func testDistinctSpellingsSurviveWhenOtherRecordingsAlreadyCoverTheMinimum() {
         let variants = (0..<9).map { self.correction("variant\($0)") }
         let repeats = (0..<3).map { _ in self.correction("repeat") }

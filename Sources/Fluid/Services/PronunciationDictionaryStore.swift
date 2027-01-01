@@ -745,30 +745,19 @@ actor PronunciationDictionaryStore {
                 distinct.append(index)
             } else { repeated.append(index) }
         }
-        // Learning appends one confirmation. Keep it even without a spelling key,
-        // and protect three prior recordings independently of manual training so
-        // undo can remove the confirmation without losing contextual calibration.
+        // A confirmation can repeat the spelling of a recent recording. Protect
+        // the new sample and the last three independent votes so undo preserves
+        // calibration. Bulk training instead picks representatives by spelling.
         let ranked = distinct + repeated
-        let newest = captures.indices.last
-        if let newest { selected.insert(newest) }
-        // A single correction can repeat the spelling of a recent recording and
-        // demote it to the end of ranked. Preserve the previous votes in recency
-        // order for undo. Bulk training still prioritizes spelling diversity.
-        let priority = protectingPriorRecordings ? Array(captures.indices.reversed()) : ranked
-        var latest: [UUID: Int] = [:]
-        for index in captures.indices.dropLast() {
+        if protectingPriorRecordings, let newest = captures.indices.last { selected.insert(newest) }
+        let priority = protectingPriorRecordings ? Array(captures.indices.dropLast().reversed()) : ranked
+        var recordings = Set<UUID>()
+        let contextual = priority.filter { index in
             let capture = captures[index]
-            if let id = capture.sourceRecordingID, capture.observedText?.isEmpty == false {
-                latest[id] = index
-            }
+            guard let id = capture.sourceRecordingID, capture.observedText?.isEmpty == false else { return false }
+            return recordings.insert(id).inserted
         }
-        let contextual = priority.compactMap { index -> Int? in
-            guard index != newest, let id = captures[index].sourceRecordingID else { return nil }
-            return latest.removeValue(forKey: id)
-        }
-        let legacy = priority.filter { index in
-            index != newest && captures[index].sourceRecordingID == nil && captures[index].originalAudioID != nil
-        }
+        let legacy = priority.filter { captures[$0].sourceRecordingID == nil && captures[$0].originalAudioID != nil }
         selected.formUnion((contextual + legacy).prefix(3))
         // Fill remaining slots with the newest representative of each spelling,
         // then the newest repeats or legacy references.
