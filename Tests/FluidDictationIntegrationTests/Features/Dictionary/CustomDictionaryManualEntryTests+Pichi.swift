@@ -9,8 +9,14 @@ extension CustomDictionaryManualEntryTests {
         _ body: (PrivateProfileSnapshot, DictionaryCorrectionArchiveSaveCoordinator) async throws -> Void
     ) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ArchiveMerge-\(UUID())")
-        let profile = PrivateProfileSnapshot(id: "archive-test-\(UUID())", context: nil, generation: UUID(),
-            rootDirectory: root, legacyRootDirectory: root, isReadable: true)
+        let profile = PrivateProfileSnapshot(
+            id: "archive-test-\(UUID())",
+            context: nil,
+            generation: UUID(),
+            rootDirectory: root,
+            legacyRootDirectory: root,
+            isReadable: true
+        )
         let guest = TemporaryGuestProfile(profile: profile)
         let coordinator = DictionaryCorrectionArchiveSaveCoordinator()
         defer {
@@ -18,8 +24,12 @@ extension CustomDictionaryManualEntryTests {
             UserDefaults().removePersistentDomain(forName: AppBrand.storageNamespace + ".private-profile." + profile.id)
             try? FileManager.default.removeItem(at: root)
         }
-        do { try await body(profile, coordinator) }
-        catch { await coordinator.retireAndJoin(); throw error }
+        do {
+            try await body(profile, coordinator)
+        } catch {
+            await coordinator.retireAndJoin()
+            throw error
+        }
         await coordinator.retireAndJoin()
     }
 }
