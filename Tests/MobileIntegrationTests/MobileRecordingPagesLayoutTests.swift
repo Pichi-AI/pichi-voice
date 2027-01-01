@@ -211,7 +211,10 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertEqual(publications.busyCount, 0, "A recording can start during an export")
         start(second)
         XCTAssertEqual(export.sessionID, first, "One export at a time")
-        export.cancel()
+        export.cancel(ifExporting: second)
+        XCTAssertEqual(export.sessionID, first, "Deleting another recording leaves this export alone")
+        XCTAssertTrue(export.showsSign)
+        export.cancel(ifExporting: first)
         XCTAssertNil(export.sessionID)
         XCTAssertFalse(export.showsSign, "The sign leaves at once, also when the work needs a moment to end")
 

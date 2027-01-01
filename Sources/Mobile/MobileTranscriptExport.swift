@@ -89,6 +89,10 @@ final class MobileAudioExport: ObservableObject {
         return false
     }
 
+    func cancel(ifExporting id: MeetingSessionID) {
+        if self.sessionID == id { self.cancel() }
+    }
+
     func cancel() {
         self.job?.cancel()
         if let attempt { self.end(attempt) }

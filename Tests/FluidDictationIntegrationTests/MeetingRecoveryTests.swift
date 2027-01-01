@@ -8644,7 +8644,21 @@ final class MeetingRecoveryTests: XCTestCase {
             store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
         )
 
+        let history = MeetingHistorySnapshot(store: store)
+        await history.refresh()
+        let unread = MeetingHistorySnapshot(store: store)
+        var changes = 0
+        let observation = coordinator.audioDeletionSaved.sink { saved in
+            changes += 1
+            XCTAssertTrue(history.applyAudioDeletion(saved))
+            XCTAssertFalse(unread.applyAudioDeletion(saved))
+        }
+        defer { observation.cancel() }
+        XCTAssertFalse(history.applyAudioDeletion(session))
         let result = try await coordinator.deleteAudio(sessionID: session.id)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(history.sessions.first?.retention.audioDeletedAt, result.retention.audioDeletedAt)
+        XCTAssertTrue(unread.sessions.isEmpty)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: tracksURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: checkpointURL.path))
@@ -8657,6 +8671,7 @@ final class MeetingRecoveryTests: XCTestCase {
         // Idempotent: a second call is a no-op, not a throw. (The reloaded copy round-trips
         // through ISO8601 seconds-precision, so compare with a sub-second tolerance.)
         let second = try await coordinator.deleteAudio(sessionID: session.id)
+        XCTAssertEqual(changes, 1)
         let firstDeletedAt = try XCTUnwrap(result.retention.audioDeletedAt)
         let secondDeletedAt = try XCTUnwrap(second.retention.audioDeletedAt)
         XCTAssertEqual(secondDeletedAt.timeIntervalSince1970, firstDeletedAt.timeIntervalSince1970, accuracy: 1.0)

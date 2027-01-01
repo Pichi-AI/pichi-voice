@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import PichiVoiceMobile
@@ -16,6 +17,43 @@ final class MobileRecordingDeletionTests: XCTestCase {
         let cold = MeetingSessionStore(rootDirectory: fixture.root)
         let remaining = try await cold.loadHistory()
         XCTAssertEqual(remaining.map(\.id), [survivor.id])
+    }
+
+    func testAudioDeletionReachesAnOlderRecordingWithoutReloadingOrReplacingAnotherProfile() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.close() }
+        let (original, _) = try await fixture.storedAudio(daysAgo: 8)
+        let other = try await fixture.save("Other")
+        let history = MeetingHistorySnapshot(load: { [original, other] in [original, other] })
+        await history.refresh()
+        var commits = 0
+        let observation = fixture.coordinator.audioDeletionSaved.sink { saved in
+            commits += 1
+            XCTAssertTrue(history.applyAudioDeletion(saved))
+        }
+        defer { observation.cancel() }
+        do {
+            try await fixture.coordinator.deleteAudio(sessionID: original.id, expectedOwnership: foreignOwnership)
+            XCTFail("A different owner cannot delete the sound")
+        } catch { XCTAssertEqual(commits, 0) }
+        XCTAssertFalse(history.applyAudioDeletion(original))
+        XCTAssertNotEqual(fixture.coordinator.currentSession?.id, original.id)
+        let deleted = try await fixture.coordinator.deleteAudio(sessionID: original.id, expectedOwnership: .guest)
+        let shown = try XCTUnwrap(history.sessions.first(where: { $0.id == original.id }))
+        XCTAssertNotNil(shown.retention.audioDeletedAt)
+        XCTAssertFalse(shown.hasFinalizedAudio)
+        XCTAssertEqual(shown.transcriptSegments, original.transcriptSegments)
+        XCTAssertEqual(history.sessions.first(where: { $0.id == other.id }), other)
+        try await fixture.coordinator.deleteAudio(sessionID: original.id, expectedOwnership: .guest)
+        XCTAssertEqual(commits, 1)
+
+        var foreign = deleted
+        foreign.profileOwnership = foreignOwnership
+        XCTAssertFalse(history.applyAudioDeletion(foreign))
+        XCTAssertEqual(history.sessions.first(where: { $0.id == original.id }), shown)
+        let unloaded = MeetingHistorySnapshot(load: { [] })
+        XCTAssertFalse(unloaded.applyAudioDeletion(deleted))
+        XCTAssertTrue(unloaded.sessions.isEmpty)
     }
 
     func testRetiredAdmissionLeavesRecordingAndHistoryUntouched() async throws {

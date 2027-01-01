@@ -252,6 +252,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
     let generatedTitleSaved = PassthroughSubject<MeetingSession, Never>()
+    /// Manual deletion can affect a past recording open in another window. Sweeps still signal once per batch.
+    let audioDeletionSaved = PassthroughSubject<MeetingSession, Never>()
     /// When live captions last heard words in the current recording. Nil without live captions.
     private(set) var lastLiveSpeechAt: Date?
 
@@ -2859,6 +2861,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             try self.requireExpiredAudio(current, owner: expectedOwnership, profile: sweepProfile)
         }
         try await self.store.save(target)
+        if sweepProfile == nil { self.audioDeletionSaved.send(target) }
         if self.refusedPipelineTitleID == target.id { self.refusedPipelineTitleID = nil }
         do {
             if let owner = expectedOwnership ?? target.profileOwnership {

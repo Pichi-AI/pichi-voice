@@ -341,7 +341,7 @@ struct MobileMeetingRoot: View {
                         try await deleteMeeting(session)
                     case .audio(let session):
                         guard canPresent(session) else { return }
-                        acceptCommittedSession(try await coordinator.deleteAudio(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest))
+                        try await coordinator.deleteAudio(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest)
                     }
                 }
             }
@@ -377,6 +377,10 @@ struct MobileMeetingRoot: View {
         .onChange(of: coordinator.retentionSweepRevision) { _, _ in Task { await refreshHistory() } }
         // A word was recognized by its sound after the text had been shown.
         .onReceive(MobileWordSounds.corrected) { acceptCommittedSession($0) }
+        .onReceive(coordinator.audioDeletionSaved) { session in
+            guard canPresent(session), historySnapshot.applyAudioDeletion(session) else { return }
+            privatePresentation.audioExport.cancel(ifExporting: session.id)
+        }
         .onChange(of: coordinator.liveTranscript.revision) { _, _ in
             guard case let .stopping(id) = coordinator.state else { return }
             stoppedText = MobileStoppedText.following(stoppedText, live: coordinator.liveTranscript, of: id)
@@ -1237,8 +1241,8 @@ struct MobileMeetingRoot: View {
                     privatePresentation.pichiShare?.id == session.id ? privatePresentation.pichiShare : nil
                 }, set: { privatePresentation.pichiShare = $0 })) { RecordingShareSheet(presentation: $0) }
                 .onChange(of: session.retention.audioDeletedAt) { _, _ in
-                    privatePresentation.pichiShare = nil
-                    privatePresentation.audioExport.cancel()
+                    if privatePresentation.pichiShare?.id == session.id { privatePresentation.pichiShare = nil }
+                    privatePresentation.audioExport.cancel(ifExporting: session.id)
                 }
                 .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
