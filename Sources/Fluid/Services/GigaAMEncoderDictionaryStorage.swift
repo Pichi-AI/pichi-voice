@@ -339,28 +339,38 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         // a manual reference or be cached as evidence on the next dictation.
         var repairs: [GigaAMEncoderDictionary.Term] = []
         if let reencode {
-            for item in pending {
+            // Give the first repair a chance to finish before reserving space for
+            // later pairs. Otherwise two pairs can fill four slots without a word.
+            while !pending.isEmpty {
                 try Task.checkCancellation()
+                let item = pending.removeFirst()
+                pendingBytes -= item.bytes
                 let id = item.term.entryID
+                let remaining = referenceByteLimit - bytes - item.bytes
                 guard terms.count + repairs.count < GigaAMEncoderDictionary.maximumTerms,
-                      referenceByteLimit - bytes - pendingBytes >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
+                      remaining >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
                     diagnostics.append(.init(.capacityExceeded, id)); continue
                 }
                 do {
                     let extra = try await self.transferredReference(item.reserve, entryID: id, read: read, snapshot: snapshot, reencode: reencode)
                     let size = extra.values.count * MemoryLayout<Float>.size
-                    guard size <= referenceByteLimit - bytes - pendingBytes else {
+                    guard size <= remaining else {
                         diagnostics.append(.init(.capacityExceeded, id)); continue
                     }
-                    bytes += size
+                    charge(item.bytes + size)
                     var term = item.term
                     term.references.append(extra)
                     if item.reserve.isManualReference { term.needsSpellingSupport = false }
                     repairs.append(term)
                     feedback[id] = item.key
-                } catch is CancellationError { throw CancellationError() }
-                catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
-                catch { /* Already marked invalid so a later dictation can retry. */ }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch PronunciationDictionaryStoreError.staleEvidence {
+                    throw PronunciationDictionaryStoreError.staleEvidence
+                } catch {
+                    // Already marked invalid so a later dictation can retry.
+                    continue
+                }
             }
         }
         let prepared = try GigaAMEncoderDictionary.finish(baseline, extras: extras, repairs: repairs)

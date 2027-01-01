@@ -228,10 +228,11 @@ nonisolated enum GigaAMEncoderDictionary {
 
     static func calibrate(terms: [Term], modelKey: String, prior: [Term] = []) throws -> Calibration {
         try Task.checkCancellation()
-        let all = prior + terms
-        guard !modelKey.isEmpty, modelKey.utf8.count <= 1_024, all.count <= self.maximumTerms else {
+        guard !modelKey.isEmpty, modelKey.utf8.count <= 1_024, terms.count <= self.maximumTerms,
+              prior.count <= self.maximumTerms - terms.count else {
             return Calibration(words: [], diagnostics: [.init(.capacityExceeded)])
         }
+        let all = prior.isEmpty ? terms : prior + terms
         guard Set(all.map(\.entryID)).count == all.count else {
             return Calibration(words: [], diagnostics: [.init(.duplicateEntryID)])
         }
@@ -261,7 +262,7 @@ nonisolated enum GigaAMEncoderDictionary {
             }
             valid.append(term)
         }
-        let vocabulary = prior + valid
+        let vocabulary = prior.isEmpty ? valid : prior + valid
         var result: [PreparedTerm] = []
         var retries: [(term: Term, contrasts: [GigaAMEncoderFeatures])] = []
         for term in valid {
@@ -325,7 +326,7 @@ nonisolated enum GigaAMEncoderDictionary {
             for index in prior.indices {
                 if let extra = extras[prior[index].entryID] { prior[index].references.append(extra) }
             }
-            let added = try self.calibrate(terms: repairs, modelKey: first.modelKey, prior: prior)
+            let added = try self.calibrate(terms: repairs, modelKey: prior.first?.modelKey ?? first.modelKey, prior: prior)
             result += added.words
             diagnostics += added.diagnostics
         }
