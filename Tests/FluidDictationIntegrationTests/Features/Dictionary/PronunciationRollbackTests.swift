@@ -8,18 +8,7 @@ final class PronunciationRollbackTests: XCTestCase {
     private let entry = UUID()
     private var fileURL: URL { self.directory.appendingPathComponent("profiles.json") }
 
-    private func learn(_ store: PronunciationDictionaryStore, evidenceID: UUID,
-                       entryID: UUID? = nil, label: String = "Probe", replacing: (entryID: UUID, evidenceID: UUID)? = nil,
-                       confirm: (@MainActor @Sendable (Bool) async throws -> Void)? = nil) async throws {
-        let evidence = DictionaryLearningAudioEvidence(
-            recordingID: UUID(),
-            modelKey: "synthetic",
-            observedText: "heard",
-            sourceWordRange: 0..<1,
-            sourceSampleRange: 0..<3,
-            focalSampleRange: 1..<3,
-            samples: [0, 0.2, -0.5]
-        )
+    private func capture() -> PronunciationEnrollmentCapture {
         var capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 1, modelKey: "synthetic")
         capture.pendingInspection = DictionaryAudioInspection(
             samples: [Float](repeating: 0.25, count: 1280),
@@ -29,12 +18,28 @@ final class PronunciationRollbackTests: XCTestCase {
             selectedStart: 0,
             selectedEnd: 0.08
         )
+        return capture
+    }
+
+    private func learn(_ store: PronunciationDictionaryStore, evidenceID: UUID,
+                       entryID: UUID? = nil, label: String = "Probe", replacing: (entryID: UUID, evidenceID: UUID)? = nil,
+                       recordingID: UUID = UUID(), heard: String = "heard", offset: Int = 0,
+                       confirm: (@MainActor @Sendable (Bool) async throws -> Void)? = nil) async throws {
+        let evidence = DictionaryLearningAudioEvidence(
+            recordingID: recordingID,
+            modelKey: "synthetic",
+            observedText: heard,
+            sourceWordRange: 0..<1,
+            sourceSampleRange: offset..<(offset + 3),
+            focalSampleRange: 1..<3,
+            samples: [0, 0.2, -0.5]
+        )
         let inserted = try await store.learnOriginalAudio(
             entryID: entryID ?? self.entry,
             label: label,
             evidenceID: evidenceID,
             evidence: evidence,
-            capture: capture,
+            capture: self.capture(),
             expectedRevision: store.revision(for: entryID ?? self.entry),
             replacing: replacing,
             confirmPublication: confirm
@@ -63,6 +68,55 @@ final class PronunciationRollbackTests: XCTestCase {
 
     private func reloaded() async -> [PronunciationDictionaryProfile] {
         await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+    }
+
+    func testUndoAfterReopeningKeepsIndependentRecordingsAndManualAudioAtCapacity() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let recordings = [UUID(), UUID(), UUID()]
+        try await store.upsert(
+            dictionaryEntryID: self.entry,
+            label: "Probe",
+            modelKey: "synthetic",
+            enrollments: (0..<3).map { _ in self.capture() },
+            automaticMatchingEnabled: true
+        )
+        for id in recordings.prefix(2) {
+            try await self.learn(store, evidenceID: UUID(), recordingID: id)
+        }
+        for index in 0..<7 {
+            try await self.learn(
+                store,
+                evidenceID: UUID(),
+                recordingID: recordings[2],
+                heard: "variant\(index)",
+                offset: index * 4
+            )
+        }
+        let before = await self.reloaded()
+        let prior = PronunciationDictionaryStore.transferCaptures(try XCTUnwrap(before.first))
+        XCTAssertEqual(prior.count, 6)
+        XCTAssertEqual(prior.compactMap(\.sourceRecordingID), Array(recordings.reversed()))
+        let extra = UUID()
+        try await self.learn(store, evidenceID: extra)
+        let reopened = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let saved = await reopened.allProfiles()
+        let captures = try XCTUnwrap(saved.first?.enrollments)
+        XCTAssertEqual(captures.count, 10)
+        let newest = try XCTUnwrap(captures.last)
+        XCTAssertEqual(newest.originalAudioID, extra)
+        try await reopened.removeSavedSample(newest, dictionaryEntryID: self.entry, expectedProfileLabel: "Probe")
+
+        let finalStore = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let profiles = await finalStore.allProfiles()
+        let profile = try XCTUnwrap(profiles.first)
+        XCTAssertEqual(profile.enrollments, Array(captures.dropLast()))
+        XCTAssertEqual(PronunciationDictionaryStore.transferCaptures(profile), prior)
+        XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(profile.enrollments), prior)
+        for sample in profile.enrollments {
+            let samples = try await finalStore.savedAudioSamples(for: sample, dictionaryEntryID: self.entry, expectedProfileLabel: "Probe")
+            XCTAssertEqual(samples, sample.isManualReference ? [Float](repeating: 0.25, count: 1280) : [0.2, -0.5])
+        }
     }
 
     func testFailedProfileWriteAtCapacityKeepsAllFilesAndReleasesNewEvidence() async throws {
