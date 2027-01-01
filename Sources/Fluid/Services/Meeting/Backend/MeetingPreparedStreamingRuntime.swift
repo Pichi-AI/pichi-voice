@@ -190,6 +190,21 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         if window.usesPauseEndpoint, self.inferenceGate == nil, self.configuration.speakerLabelsEnabled,
            self.configuration.effectiveSpeakerProcessingMode == .streaming,
            let beside = self.diarizer as? MeetingDiarizerBesideRecognition {
+            if self.useAdaptiveOwnerEvidence {
+                window.setSuccessorHandler { [attemptID = self.attemptID.uuidString] samples, start in
+                    #if os(iOS)
+                    let reserved = await DebugLogger.$pipelineID.withValue(attemptID) {
+                        await beside.offerLivePrefix(samples, sourceStartSample: start)
+                    }
+                    #else
+                    let reserved = await beside.offerLivePrefix(samples, sourceStartSample: start)
+                    #endif
+                    if reserved {
+                        MeetingTimelineTrace.shared?.record("diarizer_prefix_reserved", fields: [
+                            "attemptID": attemptID, "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
+                    }
+                }
+            }
             window.setFinalTailHandler { [attemptID = self.attemptID.uuidString] samples, start in
                 // An idle worker restarts from the capture task, outside the controller's logging scope.
                 #if os(iOS)
@@ -205,7 +220,10 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 }
             }
         }
-        defer { window.setFinalTailHandler(nil) }
+        defer {
+            window.setFinalTailHandler(nil)
+            window.setSuccessorHandler(nil)
+        }
         let phase = try await self.runtime.recognizeProgressivePCMPhase(session: self.asr, window: window,
             offset: sourceOffset, epoch: epoch, attemptID: self.attemptID, timing: timing,
             permitsIntermediateObservations: self.pacing.permitsIntermediateObservations, preview: growingPreview,
@@ -221,7 +239,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 // lag. Feed the same PCM in bounded slices before optional owner lookback
                 // can evict its unscored tail. Publication still occurs once per ASR delta.
                 // Without adaptive owner evidence the whole (never empty) delta is one slice.
-                let slice = self.useAdaptiveOwnerEvidence ? 16_000 : max(1, samples.count)
+                let slice = self.useAdaptiveOwnerEvidence ? MeetingPCMProgressiveWindow.successorFrames : max(1, samples.count)
                 for local in stride(from: 0, to: samples.count, by: slice) {
                     try Task.checkCancellation()
                     let end = min(samples.count, local + slice)

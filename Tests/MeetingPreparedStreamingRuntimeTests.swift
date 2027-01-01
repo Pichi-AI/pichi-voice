@@ -599,7 +599,60 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         print("PASS speaker flush during gated final ASR, empty Stop marker, intermediate window and shared admission")
     }
 
+    private static func speakerPrefixDuringFullASR() async throws {
+        let prefix = (0..<16_000).map { Float($0) / 32_000 }
+        let recorder = Recorder(), native = SyntheticDiarizer(recorder)
+        let beside = MeetingDiarizerBesideRecognition(native)
+        let short = Array(prefix.dropLast())
+        try require(!(await beside.offerLivePrefix(short, sourceStartSample: 0)), "Only borrow a full owner slice")
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 1)), "Reject a discontinuous offer")
+        try require(await beside.offerLivePrefix(prefix, sourceStartSample: 0), "Idle worker takes the exact prefix")
+        try await self.waitUntil { await native.accepted == 16_000 }
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 0)), "One loan at a time")
+        try require(!(await beside.offerFinalTail(prefix, sourceStartSample: 0)), "The same input cannot also be EOF")
+        do {
+            try await beside.startFinishing(totalSamples: 0)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.nonContiguousInput {}
+        do {
+            try await beside.discardActivity(beforeSample: 1)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.invalidWatermark {}
+        for mismatch in [short, prefix + [0], [-Float.zero] + Array(prefix.dropFirst())] {
+            do {
+                _ = try await beside.appendStreaming(Array(mismatch), sourceStartSample: 0)
+                throw FixtureFailure.invalid
+            } catch MeetingIncrementalDiarizationError.invalidInput {}
+        }
+        try require(recorder.snapshot == ["dia:0:16000"], "An unconfirmed slice can neither publish nor flush")
+        let first = try await beside.appendStreaming(prefix, sourceStartSample: 0)
+        try require(first.acceptedThroughSample == prefix.count && !first.isFinal, "Ordinary delivery acknowledges exactly once")
+        _ = try await beside.appendStreaming([0.1, 0.2, 0.3], sourceStartSample: prefix.count)
+        let final = try await beside.finishStreaming(totalSamples: 16_003)
+        try require(final.isFinal && final.processedThroughSample == 16_003 &&
+            recorder.snapshot == ["dia:0:16000", "dia:16000:3", "finish:16003"], "Contiguous native PCM, no double feed or early finish")
+        await beside.cleanupStreaming()
+        try require(!(await beside.offerLivePrefix(prefix, sourceStartSample: 16_003)), "Closed workers cannot take new PCM")
+        let busy = MeetingDiarizerBesideRecognition(SyntheticDiarizer(Recorder()), maximumLag: 15_999)
+        try require(!(await busy.offerLivePrefix(prefix, sourceStartSample: 0)), "A loan may not increase the lag budget")
+        await busy.cleanupStreaming()
+
+        let bad = Recorder()
+        let failed = MeetingDiarizerBesideRecognition(SyntheticDiarizer(bad, invalid: true))
+        try require(await failed.offerLivePrefix(prefix, sourceStartSample: 0), "Exercise invalid native result")
+        try await self.waitUntil { !bad.snapshot.isEmpty }
+        do {
+            _ = try await failed.appendStreaming(prefix, sourceStartSample: 0)
+            _ = try await failed.finishStreaming(totalSamples: prefix.count)
+            throw FixtureFailure.invalid
+        } catch MeetingIncrementalDiarizationError.invalidWatermark {}
+        await failed.cleanupStreaming()
+        try require(bad.snapshot == ["dia:0:16000", "cleanup"], "An invalid score fails the attempt without native retry")
+        print("PASS live speaker prefix, exact PCM acknowledgement, no premature EOF, lag and failure boundaries")
+    }
+
     static func main() async throws {
+        try await speakerPrefixDuringFullASR()
         try await multipleSourceScopeAndNativeAdmission()
         try await speakerFlushDuringFinalASR()
         try await integerClockOwnsTranscriptOffsets()
