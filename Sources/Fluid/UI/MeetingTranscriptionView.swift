@@ -2180,7 +2180,9 @@ struct MeetingTranscriptionView: View {
                 // The list has the meeting without its transcript.
                 let session = try await self.historySnapshot.withTranscript(session)
                 guard self.privateState.accepts(stamp) else { return }
-                try Self.transcriptFile(of: session, format: format, includeEchoes: includeEchoes).write(to: url, options: .atomic)
+                let data = try await Self.transcriptFile(of: session, format: format, includeEchoes: includeEchoes)
+                guard self.privateState.accepts(stamp) else { return }
+                try data.write(to: url, options: .atomic)
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
                 self.privateState.actionErrorMessage = AppLocalization.format("Export failed: %@", error.localizedDescription)
@@ -2188,13 +2190,17 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    static func transcriptFile(of session: MeetingSession, format: MeetingTranscriptExportFormat, includeEchoes: Bool) throws -> Data {
+    /// The text of a long meeting takes a noticeable time to build, so it is made off the main thread.
+    nonisolated static func transcriptFile(of session: MeetingSession, format: MeetingTranscriptExportFormat, includeEchoes: Bool) async throws -> Data {
         guard !session.needsTranscript else { throw MeetingDomainError.transcriptNotLoaded }
-        return switch format {
-        case .text: Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
-        case .markdown: Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
-        case .json: try MeetingTranscriptExporter.json(for: session)
-        }
+        let language = AppLocalization.language
+        return try await Task.detached(priority: .userInitiated) {
+            switch format {
+            case .text: Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: language).utf8)
+            case .markdown: Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes, language: language).utf8)
+            case .json: try MeetingTranscriptExporter.json(for: session)
+            }
+        }.value
     }
 
     private static func requestMicrophoneAccess() async -> Bool {

@@ -109,8 +109,11 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         try await waitForOverlay { pill.currentOverlayFrame != nil }
         let home = try XCTUnwrap(pill.currentOverlayFrame)
         let capsule = try XCTUnwrap(NSApp.windows.first { $0 is MeetingFloatingCaptionsPanel && $0.isVisible && $0.frame.contains(home) })
+        XCTAssertFalse(pill.isPillHidden)
         pill.expand()
         try await waitForOverlay { captions.isSettled }
+        XCTAssertTrue(pill.isPillHidden, "The covered pill must not go on drawing its meter")
+        XCTAssertFalse(captions.isWindowHidden)
         let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame == captions.visibleFrame })
 
         pill.collapse()
@@ -126,7 +129,40 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         let returned = try XCTUnwrap(pill.currentOverlayFrame)
         XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.contains(returned) })
         XCTAssertNil(captions.visibleFrame)
+        XCTAssertFalse(pill.isPillHidden)
+        XCTAssertTrue(captions.isWindowHidden)
         XCTAssertTrue(coordinator.isRecording)
+
+        // The same pages as in the kept windows, in hosts that count their redraws.
+        let pillPage = LayoutCountingHost(rootView: AnyView(MeetingRecordingPillContent(coordinator: coordinator)))
+        let captionsPage = LayoutCountingHost(rootView: AnyView(MeetingFloatingCaptionsContent(coordinator: coordinator)))
+        let pages = [pillPage, captionsPage].map { page in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 420), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = page
+            window.orderFrontRegardless()
+            return window
+        }
+        defer { pages.forEach { $0.contentView = nil; $0.close() } }
+        func redraws() async throws -> [Int] {
+            try await Task.sleep(for: .milliseconds(500))
+            pillPage.layouts = 0
+            captionsPage.layouts = 0
+            try await Task.sleep(for: .milliseconds(1_500))
+            return [pillPage.layouts, captionsPage.layouts]
+        }
+        let open = try await redraws()
+        XCTAssertGreaterThan(open[0], 0, "The meter of the open pill moves")
+        XCTAssertEqual(open[1], 0, "The closed captions do no work")
+
+        pill.dismissPill()
+        XCTAssertTrue(pill.isPillHidden, "A dismissed pill must not go on drawing its meter")
+        let dismissed = try await redraws()
+        XCTAssertEqual(dismissed, [0, 0], "Nothing draws while both windows are hidden")
+        pill.deactivate()
+        XCTAssertFalse(pill.isPillHidden, "Without a kept window nothing is hidden")
+        XCTAssertFalse(captions.isWindowHidden)
+        XCTAssertNil(window.contentView, "A closed window must not go on following the meeting")
     }
 
     @MainActor

@@ -114,30 +114,44 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         await beside.cleanupStreaming()
     }
 
-    func testStopRaisesTheRunningStepBeforeAnybodyWaitsForIt() async throws {
+    func testTheLastWordsComeBeforeTheLastSpeakersAfterStop() async throws {
         for offersTail in [true, false] {
             let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
             _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
             await model.waitForSteps(1)
-            let during = await model.stepPriority
-            XCTAssertEqual(during, .utility, "Words come first while the recording runs")
             if offersTail {
                 let taken = await beside.offerFinalTail(self.audio(4_000), sourceStartSample: 16_000)
                 XCTAssertTrue(taken)
+                await model.finishStep()
             } else {
                 try await beside.startFinishing(totalSamples: 16_000)
             }
-            await model.expectHurry()
             await model.finishStep()
-            if offersTail { await model.finishStep() }
-            var after: TaskPriority?
-            for _ in 0..<1_000 where after == nil {
-                after = await model.finishPriority
+            var during: TaskPriority?
+            for _ in 0..<1_000 where during == nil {
+                during = await model.finishPriority
                 try await Task.sleep(for: .milliseconds(5))
             }
-            XCTAssertEqual(after, .userInitiated, "offers tail: \(offersTail)")
+            XCTAssertEqual(during, .utility, "The last words are still being recognized, offers tail: \(offersTail)")
             await beside.cleanupStreaming()
         }
+    }
+
+    func testTheLastSpeakersHurryOnceTheWordsAreThere() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
+        await model.waitForSteps(1)
+        let before = await model.stepPriority
+        XCTAssertEqual(before, .utility)
+        try await beside.startFinishing(totalSamples: 16_000)
+        await model.expectHurry()
+        let end = Task(priority: .userInitiated) { try await beside.finishStreaming(totalSamples: 16_000) }
+        await model.finishStep()
+        let final = try await end.value
+        XCTAssertTrue(final.isFinal)
+        let after = await model.finishPriority
+        XCTAssertEqual(after, .userInitiated)
+        await beside.cleanupStreaming()
     }
 
     func testWorkerCarriesTheRecordingContextThroughTheTerminalPass() async throws {

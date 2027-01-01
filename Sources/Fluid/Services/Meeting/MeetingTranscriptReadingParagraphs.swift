@@ -100,7 +100,7 @@ nonisolated extension MeetingTranscriptExporter {
     ) -> String {
         if segment.isUserSpeakerAssigned != true, let speakerID = segment.speakerID {
             let resolved = self.resolvedAliasID(speakerID, in: session)
-            if let speaker = session.activeSpeakers.first(where: { $0.id == resolved }), speaker.identityIsProvisional != nil {
+            if let speaker = session.speakers.first(where: { $0.id == resolved && $0.mergedIntoSpeakerID == nil }), speaker.identityIsProvisional != nil {
                 if speaker.identityIsProvisional == true {
                     return [resolved.uuidString, "provisional"].joined(separator: "|")
                 }
@@ -117,7 +117,9 @@ nonisolated extension MeetingTranscriptExporter {
     }
 
     static func chronological(_ segments: [MeetingTranscriptSegment]) -> [MeetingTranscriptSegment] {
-        segments.enumerated().sorted {
+        // A saved recording is nearly always in order, and sorting copies every word several times.
+        guard !zip(segments, segments.dropFirst()).allSatisfy({ ($0.start, $0.end) <= ($1.start, $1.end) }) else { return segments }
+        return segments.enumerated().sorted {
             ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
         }.map(\.element)
     }

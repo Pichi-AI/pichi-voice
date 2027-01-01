@@ -35,7 +35,7 @@ def main():
         sources[path] = (subprocess.check_output(["git", "show", f"{args.baseline_ref}:{path}"], cwd=ROOT, text=True)
                          if args.baseline_ref else (ROOT / path).read_text())
     classes = [declaration(sources[paths[index]], "final class " + name)
-               for index, name in [(0, "MeetingRecordingPillController:"), (1, "MeetingFloatingCaptionsController {"),
+               for index, name in [(0, "MeetingRecordingPillController:"), (1, "MeetingFloatingCaptionsController"),
                                    (2, "MeetingDetectionPromptController:"), (2, "MeetingStillRecordingNudgeController:"),
                                    (3, "DeliveryFailureOverlayController {")]]
     entries = ["private func show(coordinator:", "func show(", "func present(_ request:",
@@ -87,6 +87,7 @@ struct DebugLogger { static let shared = Self(); func log(_ value: String, sourc
             guard_body = "let profile = PrivateProfileStorage.current\n" + guard_body
         output.append(f"@MainActor final class Probe{index} {{\n")
         output.append('''var profileSubscription: AnyCancellable?; var stateSubscription: AnyCancellable?
+var isPillHidden = false; var isWindowHidden = false
 var panel: PanelDouble? = PanelDouble(); var hostingView: String? = "private"; var generation: UInt64 = 0
 var dismissTask: Task<Void, Never>?; var startTask: Task<Void, Never>?; var autoDismissTask: Task<Void, Never>?
 var suppressionRetryTask: Task<Void, Never>?; var autoDismissLegStartedAt: Date?; var remainingAutoDismissSeconds: TimeInterval = 10

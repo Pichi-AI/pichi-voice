@@ -56,6 +56,24 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(try self.corrected("Открой пичи", by: dictionary), "Открой Pichi Voice")
     }
 
+    /// A tablet has only a few threads for all tasks, and the page after Stop needs one of them.
+    func testWaitingForLargeDictionariesLeavesTheThreadsToOtherWork() async throws {
+        let index = self.dictionary().everything
+        let lock = try XCTUnwrap(Mirror(reflecting: index).descendant("lock") as? NSLock)
+        lock.lock()
+        var ready = 0, others = 0
+        let readers = (0..<ProcessInfo.processInfo.activeProcessorCount * 2).map { _ in Task { _ = await index.prepared(); ready += 1 } }
+        try await Task.sleep(for: .milliseconds(200))
+        let other = Task { await Task.detached(priority: .userInitiated) {}.value; others += 1 }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(ready, 0)
+        XCTAssertEqual(others, 1, "Other work waits for the dictionaries")
+        lock.unlock()
+        await other.value
+        for reader in readers { await reader.value }
+        XCTAssertEqual(ready, readers.count)
+    }
+
     // MARK: - Recordings
 
     func testARecordingIsCorrectedByTheDictionaryAsItWasAtItsStart() throws {
