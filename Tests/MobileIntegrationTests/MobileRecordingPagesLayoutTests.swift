@@ -320,8 +320,10 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
 
         try await exportAudio()
-        _ = try await fixture.coordinator.deleteAudio(sessionID: session.id)
-        try await self.waitUntil(within: .seconds(120)) { element("transcript.exporting") == nil }
+        let deleted = try await fixture.coordinator.deleteAudio(sessionID: session.id)
+        let reason = AppLocalization.text(try XCTUnwrap(deleted.missingTranscriptReason))
+        try await self.waitUntil { element("transcript.exporting") == nil && AccessiblePage.shows(reason, in: host.window) }
+        self.keepPicture("audio-deleted", of: host.window)
         try await Task.sleep(for: .seconds(3))
         XCTAssertNil(host.window.rootViewController?.presentedViewController, "Deleted sound is not shared")
         #endif
