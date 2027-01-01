@@ -42,6 +42,7 @@ Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift
 Sources/Fluid/Services/ASRActivityLease.swift
 Sources/Fluid/Services/ASRService+iOS.swift
 Sources/Fluid/Services/AudioBufferConverter.swift
+Sources/Fluid/Services/ShortAudioSilenceAssessment.swift
 Sources/Fluid/Services/CohereV2SpeechModelCatalog.swift
 Sources/Fluid/Services/AudioSpectrumMeter.swift
 Sources/Fluid/Services/AutomaticDictionaryCorrectionDetector.swift

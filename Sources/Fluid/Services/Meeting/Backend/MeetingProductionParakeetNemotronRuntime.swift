@@ -1124,7 +1124,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 phrase.allowsDraft(
                     phrasePolicy,
                     endingRecording: update.endsRecording,
-                    addedFrames: samples.count - inferredSampleCount,
+                    samples: samples,
                     isRead: MeetingLiveTextAudience.shared.isPresent()
                 )
             }

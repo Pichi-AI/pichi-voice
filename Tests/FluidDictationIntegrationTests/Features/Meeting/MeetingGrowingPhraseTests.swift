@@ -774,21 +774,24 @@ final class MeetingGrowingPhraseTests: XCTestCase {
     func testShortStopTailKeepsReadersDraftsAndTheNormalScreenCadence() async throws {
         var phrase = MeetingGrowingPhrase()
         let script = Script(Self.twoSentences, secondsPerWord: 1)
-        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
+        let samples = script.speech.samples(6.5)
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: [0], isRead: false))
         _ = try await script.pass(over: 4, of: &phrase, policy: .screen)
-        XCTAssertFalse(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
-        XCTAssertFalse(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 7_999, isRead: false))
-        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 8_000, isRead: false))
-        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: true))
-        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: false, addedFrames: 1, isRead: false))
+        for added in [0, 1, 7_999, 8_000] {
+            let input = Array(samples.prefix(64_000 + added))
+            XCTAssertEqual(phrase.allowsDraft(.screen, endingRecording: true, samples: input, isRead: false),
+                           added == 0 || added >= 8_000)
+            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: input, isRead: true))
+            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: false, samples: input, isRead: false))
+        }
         _ = try await script.pass(over: 6, of: &phrase, policy: .screen)
         XCTAssertTrue(phrase.isDrafted)
         for added in [0, 1, 7_999, 8_000] {
-            XCTAssertEqual(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: added, isRead: false),
-                           added == 0 || added >= 8_000)
-            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: added, isRead: true))
-            XCTAssertTrue(phrase.allowsDraft(.reader, endingRecording: true, addedFrames: added, isRead: false))
-            XCTAssertFalse(phrase.allowsDraft(.calm, endingRecording: true, addedFrames: added, isRead: false))
+            let input = Array(samples.prefix(96_000 + added))
+            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: input, isRead: false))
+            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: input, isRead: true))
+            XCTAssertTrue(phrase.allowsDraft(.reader, endingRecording: true, samples: input, isRead: false))
+            XCTAssertFalse(phrase.allowsDraft(.calm, endingRecording: true, samples: input, isRead: false))
         }
     }
 
@@ -799,7 +802,10 @@ final class MeetingGrowingPhraseTests: XCTestCase {
             _ = try await script.pass(over: seconds, of: &phrase, policy: .reader)
         }
         XCTAssertTrue(phrase.isDrafted)
-        let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: false)
+        var quiet = script.speech.samples(12.1)
+        quiet.replaceSubrange((quiet.count - 8_000)..., with: repeatElement(Float.zero, count: 8_000))
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: quiet, isRead: false))
+        let allowed = phrase.allowsDraft(.screen, endingRecording: true, samples: script.speech.samples(12.1), isRead: false)
         var drafts: [String] = []
         let final = try await script.pass(
             over: 12.1,
@@ -814,8 +820,37 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertGreaterThan(phrase.heardFrom, 0)
     }
 
-    func testShortStopAfterADraftTradesAnEarlierLastWordForOneLessPass() async throws {
-        let text = "one two three four five six seven"
+    func testShortStopAfterALongDraftShowsTheLastWordBeforeTheWholePass() async throws {
+        let text = (1...19).map { "слово\($0)" }.joined(separator: " ")
+        var phrase = MeetingGrowingPhrase()
+        let script = Script(text, secondsPerWord: 1)
+        for seconds in [4.0, 6, 10, 14, 18.7] {
+            _ = try await script.pass(over: seconds, of: &phrase, policy: .screen)
+        }
+        XCTAssertTrue(phrase.isDrafted)
+        XCTAssertNotEqual(script.text(until: 18.7), text)
+        let stop = script.clock
+        var firstSeen: Double?
+        let allowed = phrase.allowsDraft(.screen, endingRecording: true, samples: script.speech.samples(18.8), isRead: false)
+        let final = try await script.pass(
+            over: 18.8,
+            of: &phrase,
+            policy: .screen,
+            isFinal: true,
+            wantsDraft: allowed,
+            endsRecording: true
+        ) { draft in
+            XCTAssertEqual(draft, text)
+            firstSeen = script.clock - stop
+        }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(firstSeen), 2 * MeetingGrowingPhrase.quickPass)
+        XCTAssertEqual(final, text)
+        XCTAssertEqual(phrase.heardFrom, 0)
+        XCTAssertEqual(script.heardSeconds.last, 18.8)
+    }
+
+    func testShortStopAfterAQuietDraftKeepsListenersAndChecksTheEntireInterval() async throws {
+        let text = "one two three four five six"
         for reader in [false, true] {
             var phrase = MeetingGrowingPhrase()
             let script = Script(text, secondsPerWord: 0.9)
@@ -823,9 +858,22 @@ final class MeetingGrowingPhraseTests: XCTestCase {
                 _ = try await script.pass(over: seconds, of: &phrase, policy: .screen)
             }
             XCTAssertTrue(phrase.isDrafted)
-            let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
-            let stop = script.clock
-            var firstSeen: Double?
+            let samples = script.speech.samples(6.5)
+            for added in [0, 1, 7_999, 8_000] {
+                let input = Array(samples.prefix(96_000 + added))
+                XCTAssertEqual(phrase.allowsDraft(.screen, endingRecording: true, samples: input, isRead: reader),
+                               reader || added == 0 || added >= 8_000)
+                XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: false, samples: input, isRead: false))
+            }
+            let quiet = script.speech.samples(6.1)
+            let peaks: [(Int, Float)] = [(quiet.count - 8_000, 0.012), (quiet.count - 1, 0.012), (96_001, .nan)]
+            for (index, level) in peaks {
+                var speech = quiet
+                speech[index] = level
+                XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, samples: speech, isRead: false))
+            }
+            let allowed = phrase.allowsDraft(.screen, endingRecording: true, samples: quiet, isRead: reader)
+            var drafts: [String] = []
             let final = try await script.pass(
                 over: 6.1,
                 of: &phrase,
@@ -833,30 +881,24 @@ final class MeetingGrowingPhraseTests: XCTestCase {
                 isFinal: true,
                 wantsDraft: allowed,
                 endsRecording: true
-            ) { draft in
-                XCTAssertEqual(draft, text)
-                firstSeen = script.clock - stop
-            }
+            ) { drafts.append($0) }
             XCTAssertEqual(final, text)
             XCTAssertEqual(script.heardSeconds.count, reader ? 4 : 3)
-            XCTAssertEqual(firstSeen != nil, reader)
-            let delay = firstSeen ?? (script.clock - stop)
-            let firstPass = try XCTUnwrap(script.heardSeconds.dropFirst(2).first)
-            XCTAssertEqual(delay, firstPass * script.secondsPerSpokenSecond, accuracy: 0.001)
-            if reader { XCTAssertLessThan(delay, 6.1 * script.secondsPerSpokenSecond) }
+            XCTAssertEqual(drafts, reader ? [text] : [])
             XCTAssertEqual(phrase.heardFrom, 0)
+            XCTAssertEqual(script.heardSeconds.last, 6.1)
         }
     }
 
     func testShortStopWithoutTailTimingsRunsTheWholePassOnlyOnce() async throws {
         for reader in [false, true] {
             var phrase = MeetingGrowingPhrase()
-            let script = Script(Self.twoSentences, secondsPerWord: 1)
+            let script = Script("one two three four five six", secondsPerWord: 0.9)
             for seconds in [4.0, 6] {
                 _ = try await script.pass(over: seconds, of: &phrase, policy: .screen)
             }
             script.speech.part = .withoutTimes
-            let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
+            let allowed = phrase.allowsDraft(.screen, endingRecording: true, samples: script.speech.samples(6.1), isRead: reader)
             let final = try await script.pass(
                 over: 6.1,
                 of: &phrase,
@@ -892,13 +934,38 @@ final class MeetingGrowingPhraseTests: XCTestCase {
                 waitsForLast: false
             )
             let heard = await recognizer.heardFrames
-            XCTAssertEqual(heard.count, 3)
+            XCTAssertEqual(heard.count, 4)
             XCTAssertEqual(heard.first, 64_000)
             XCTAssertLessThan(try XCTUnwrap(heard.dropFirst().first), 96_000)
             XCTAssertEqual(heard.last, 96_000 + added)
             XCTAssertTrue(result.previews.contains("one two three four five six"))
             XCTAssertEqual(result.saved, [rejectsFinal ? "one two three four" : text])
             XCTAssertEqual(result.coveredFrames, [rejectsFinal ? 64_000 : 96_000 + added])
+        }
+    }
+
+    func testShortStopWithQuietTailAtTabletCadenceFinalizesOnceAndPreservesCoverage() async throws {
+        for rejectsFinal in [false, true] {
+            let clock = Clock(secondsPerPass: 0.5)
+            let speech = Speech("one two three four five six seven eight", secondsPerWord: 1, gap: 0.2)
+            let recognizer = SlowRecognizer(
+                speech,
+                policy: .screen,
+                longestPassWithSpeech: rejectsFinal ? 9.2 : .infinity,
+                clock: clock
+            )
+            let result = try await self.recognize(
+                seconds: [4, 3, 2.156, 0.144],
+                with: recognizer,
+                timing: .init(now: { clock.now }),
+                waitsForLast: false
+            )
+            let heard = await recognizer.heardFrames
+            XCTAssertEqual(heard.count, 4)
+            XCTAssertEqual(heard.first, 64_000)
+            XCTAssertEqual(heard.last, 148_800)
+            XCTAssertEqual(result.saved, [rejectsFinal ? "one two three four" : "one two three four five six seven eight"])
+            XCTAssertEqual(result.coveredFrames, [rejectsFinal ? 64_000 : 148_800])
         }
     }
 
