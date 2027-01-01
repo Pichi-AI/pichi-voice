@@ -175,7 +175,7 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
 
     /// The consumer holds its transport lock. The successor has no reader yet,
     /// so its first slice will also be the first ordinary delivery to the model.
-    fileprivate func successorOffer(from successor: MeetingPCMProgressiveWindow, start: Int) -> (@Sendable () async -> Void)? {
+    func successorOffer(from successor: MeetingPCMProgressiveWindow, start: Int) -> (@Sendable () async -> Void)? {
         let handler = self.lock.withLock {
             self.terminalError == nil && self.deliveredFinal && !self.endsRecording
                 && self.speechBoundarySample == nil ? self.successorHandler : nil

@@ -1169,8 +1169,12 @@ struct MeetingCapturePCMTransportTests {
         let blocked = Latch(), offered = Latch(), stopped = Latch()
         let offers = DiagnosticProbe(), feedback = WindowFeedbackProbe(), progress = ProgressiveProbe()
         let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
-            chunkSeconds: 20, maximumPendingSeconds: 24, initialPreviewSeconds: 0.25, previewIntervalSeconds: 0.25,
-            endActivityInput: { offers.record("stop") }, pauseEndpointSilenceSeconds: 0.768,
+            chunkSeconds: 20,
+            maximumPendingSeconds: 24,
+            initialPreviewSeconds: 0.25,
+            previewIntervalSeconds: 0.25,
+            endActivityInput: { offers.record("stop") },
+            pauseEndpointSilenceSeconds: 0.768,
             recognize: { window, offset in
                 defer { window.setSuccessorHandler(nil) }
                 var received = 0
@@ -1195,8 +1199,11 @@ struct MeetingCapturePCMTransportTests {
                     }
                 }
                 return MeetingPCMTranscriptBatch(segments: [], speakers: [])
-            }, checkpoint: { _ in progress.checkpoint() }, didProcessWindow: { feedback.record($0) },
-            failure: { _ in progress.failed() })
+            },
+            checkpoint: { _ in progress.checkpoint() },
+            didProcessWindow: { feedback.record($0) },
+            failure: { _ in progress.failed() }
+        )
         for start in stride(from: 0, to: full, by: 64_000) {
             try require(consumer.enqueue(try sequenceSample(frames: 64_000, startFrame: Int64(start))), "full first window")
         }

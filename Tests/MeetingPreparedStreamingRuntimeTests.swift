@@ -665,9 +665,16 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             let asr = LifecycleASR(recorder, decisions: [false], gate: gate)
             let beside = MeetingDiarizerBesideRecognition(SyntheticDiarizer(recorder, invalidAt: invalid ? 336_000 : nil))
             let runtime = MeetingPreparedStreamingRuntime(
-                runtime: .init(), asr: asr, diarizer: beside, trackID: UUID(), attemptID: UUID(),
-                configuration: .init(), speakerNameFormat: "Speaker %lld", collectOwnerEvidence: true,
-                useAdaptiveOwnerEvidence: true, onProgress: { recorder.observation($0) }
+                runtime: .init(),
+                asr: asr,
+                diarizer: beside,
+                trackID: UUID(),
+                attemptID: UUID(),
+                configuration: .init(),
+                speakerNameFormat: "Speaker %lld",
+                collectOwnerEvidence: true,
+                useAdaptiveOwnerEvidence: true,
+                onProgress: { recorder.observation($0) }
             )
             let audio = [Float](repeating: 0.1, count: 320_000)
             let first = MeetingPCMProgressiveWindow.fixture(samples: audio, final: true, pauseEndpointSilenceFrames: 12_288)
@@ -675,16 +682,21 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             try await self.waitUntil { recorder.snapshot.contains("asr:320000") }
             try await self.waitUntil { await beside.isIdle }
             let next = MeetingPCMProgressiveWindow.fixture(samples: Array(audio.prefix(count)), pauseEndpointSilenceFrames: 12_288)
-            let offered = await first.fixtureOffer(from: next, start: 320_000)
+            let offer = first.successorOffer(from: next, start: 320_000)
+            await offer?()
             try await self.waitUntil { await beside.isIdle }
             let early = recorder.snapshot
             next.fixtureEndRecording()
             gate.releaseEncoder()
             let initial = try await pending.value
-            try require(offered && early.last == "dia:320000:16000" && initial.asrStableThroughSample == 320_000,
+            try require(offer != nil && early.last == "dia:320000:16000" && initial.asrStableThroughSample == 320_000,
                 "The native prefix must run inside the first ASR call without sealing the successor")
-            try await runtime.recordWindowProcessing(.init(sourceStartSample: 0, sourceFrameCount: 320_000,
-                chargedPendingFrames: count, maximumPendingFrames: 960_000))
+            try await runtime.recordWindowProcessing(.init(
+                sourceStartSample: 0,
+                sourceFrameCount: 320_000,
+                chargedPendingFrames: count,
+                maximumPendingFrames: 960_000
+            ))
             let last = try await runtime.recognize(window: next, offset: 20, preview: nil)
             let total = 320_000 + count
             try require(last.asrStableThroughSample == total && last.acceptedThroughSample == total
@@ -693,8 +705,12 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
                 try require(last.processedThroughSample == 320_000, "Do not show the score on its own acknowledgement")
             }
             do {
-                try await runtime.recordWindowProcessing(.init(sourceStartSample: 320_000, sourceFrameCount: count,
-                    chargedPendingFrames: 0, maximumPendingFrames: 960_000))
+                try await runtime.recordWindowProcessing(.init(
+                    sourceStartSample: 320_000,
+                    sourceFrameCount: count,
+                    chargedPendingFrames: 0,
+                    maximumPendingFrames: 960_000
+                ))
                 try require(!invalid, "The protected checkpoint must surface the failed speaker step")
                 let final = try await runtime.finishStreaming()
                 try require(final.isFinal && final.processedThroughSample == total, "Finish must include every sample")

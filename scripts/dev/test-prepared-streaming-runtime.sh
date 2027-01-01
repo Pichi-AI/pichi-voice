@@ -22,11 +22,6 @@ extension MeetingPCMProgressiveWindow {
         window.fixtureAppend(samples, final: final)
         return window
     }
-    nonisolated func fixtureOffer(from successor: MeetingPCMProgressiveWindow, start: Int) async -> Bool {
-        guard let offer = self.successorOffer(from: successor, start: start) else { return false }
-        await offer()
-        return true
-    }
     nonisolated func fixtureEndRecording() { self.seal(endingRecording: true) }
     nonisolated func fixtureAppend(_ samples: [Float], final: Bool) {
         if !samples.isEmpty { samples.withUnsafeBufferPointer { self.append($0, isFinal: final) } }

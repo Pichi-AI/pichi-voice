@@ -429,8 +429,13 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         flushed.isInverted = !(expectEarly || expectPrefix)
         let (release, resume) = AsyncStream.makeStream(of: Void.self)
         let probe = PauseStopProbe(
-            entered: entered, release: release, flushed: flushed, failFlush: failFlush,
-            failAt: failAppend ? first : nil, active: active, livePrefixAt: expectPrefix ? first : nil
+            entered: entered,
+            release: release,
+            flushed: flushed,
+            failFlush: failFlush,
+            failAt: failAppend ? first : nil,
+            active: active,
+            livePrefixAt: expectPrefix ? first : nil
         )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
