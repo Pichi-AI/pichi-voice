@@ -757,7 +757,9 @@ final class MeetingGrowingPhraseTests: XCTestCase {
             let recognizer = SlowRecognizer(speech, policy: policy, clock: clock)
             let result = try await self.recognize(
                 seconds: [Double(first) / 16_000, Double(last - first) / 16_000],
-                with: recognizer, timing: timing, waitsForLast: false
+                with: recognizer,
+                timing: timing,
+                waitsForLast: false
             )
             let heard = await recognizer.heardFrames
             XCTAssertEqual(heard.first, first)

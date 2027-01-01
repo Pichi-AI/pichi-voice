@@ -1121,8 +1121,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // on every such delivery. Final endpoints always bypass this cadence.
             let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= phrase.samplesBeforeNextPass(phrasePolicy)
             var draftAllowed: Bool {
-                phrase.allowsDraft(phrasePolicy, endingRecording: update.endsRecording,
-                                   addedFrames: samples.count - inferredSampleCount, isRead: MeetingLiveTextAudience.shared.isPresent())
+                phrase.allowsDraft(
+                    phrasePolicy,
+                    endingRecording: update.endsRecording,
+                    addedFrames: samples.count - inferredSampleCount,
+                    isRead: MeetingLiveTextAudience.shared.isPresent()
+                )
             }
             // Until a prefix can stand in for an empty final result, another pass can be the only backup.
             var alreadyAcceptedSpeech: Bool {

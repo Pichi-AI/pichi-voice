@@ -541,7 +541,15 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         let coveredEnd = ((melFrames + 3) / 4) * 640
         let missing = range.upperBound > coveredEnd ? (640 - samples.count % 640) % 640 : 0
         let input = missing == 0 ? samples : samples + [Float](repeating: 0, count: missing)
-        let extracted = try await reencode(input)
+        let extracted: [DictionaryLearningFeatureFrames]
+        do {
+            extracted = try await reencode(input)
+        } catch {
+            // An encoder may throw its own error as its task or profile closes.
+            // Do not let an optional retry turn either event into a missing clip.
+            try requireOpenLease()
+            throw error
+        }
         try requireOpenLease()
         guard let cut = try self.focalFeatures(extracted, sampleCount: samples.count, range: range) else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
