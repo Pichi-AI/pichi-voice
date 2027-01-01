@@ -10,8 +10,12 @@ struct TemporaryGuestProfile {
     let profile: PrivateProfileSnapshot
 
     init(root: URL) throws {
+        try self.init(profile: PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+    }
+
+    init(profile: PrivateProfileSnapshot) {
         _ = FileLogger.shared
-        self.profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        self.profile = profile
         PrivateProfileStorage.select(self.profile)
     }
 

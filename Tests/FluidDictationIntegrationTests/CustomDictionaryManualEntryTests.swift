@@ -2082,14 +2082,13 @@ extension CustomDictionaryManualEntryTests {
     private func withSyntheticArchiveProfile(
         _ body: (PrivateProfileSnapshot, DictionaryCorrectionArchiveSaveCoordinator) async throws -> Void
     ) async throws {
-        let original = PrivateProfileStorage.current
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ArchiveMerge-\(UUID())")
         let profile = PrivateProfileSnapshot(id: "archive-test-\(UUID())", context: nil, generation: UUID(),
             rootDirectory: root, legacyRootDirectory: root, isReadable: true)
-        PrivateProfileStorage.select(profile)
+        let guest = TemporaryGuestProfile(profile: profile)
         let coordinator = DictionaryCorrectionArchiveSaveCoordinator()
         defer {
-            PrivateProfileStorage.select(original)
+            guest.restore()
             UserDefaults().removePersistentDomain(forName: AppBrand.storageNamespace + ".private-profile." + profile.id)
             try? FileManager.default.removeItem(at: root)
         }
