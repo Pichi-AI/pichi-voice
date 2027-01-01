@@ -748,17 +748,24 @@ actor PronunciationDictionaryStore {
         let ranked = distinct + repeated
         let newest = captures.indices.last
         if let newest { selected.insert(newest) }
-        let contextual = ranked.filter { captures[$0].sourceRecordingID != nil }
-        let legacy = ranked.filter { captures[$0].sourceRecordingID == nil }
-        var recordings = Set<UUID>()
-        for index in contextual + legacy where index != newest {
-            if recordings.count == 3 { break }
+        // Rank recordings by spelling diversity, but keep the most recent eligible
+        // occurrence within each recording, just as transfer and GigaAM do. Otherwise
+        // another spelling from that recording can replace its voice after undo.
+        var latest: [UUID: Int] = [:]
+        for index in captures.indices.dropLast() {
             let capture = captures[index]
-            guard let id = capture.sourceRecordingID ?? capture.originalAudioID,
-                  capture.sourceRecordingID == nil || capture.observedText?.isEmpty == false,
-                  recordings.insert(id).inserted else { continue }
-            selected.insert(index)
+            if let id = capture.sourceRecordingID, capture.observedText?.isEmpty == false {
+                latest[id] = index
+            }
         }
+        let contextual = ranked.compactMap { index -> Int? in
+            guard index != newest, let id = captures[index].sourceRecordingID else { return nil }
+            return latest.removeValue(forKey: id)
+        }
+        let legacy = ranked.filter { index in
+            index != newest && captures[index].sourceRecordingID == nil && captures[index].originalAudioID != nil
+        }
+        selected.formUnion((contextual + legacy).prefix(3))
         // Fill remaining slots with the newest representative of each spelling,
         // then the newest repeats or legacy references.
         for index in ranked {

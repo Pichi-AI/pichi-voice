@@ -73,13 +73,35 @@ final class PronunciationRetentionTests: XCTestCase {
                 XCTAssertEqual(PronunciationDictionaryStore.matchingEnrollments(retained), manual + context.suffix(3 - count))
             }
             let priorVotes = GigaAMEncoderDictionaryStorage.retainedCaptures(retained)
-            for spelling in ["same", String(repeating: "a", count: 81)] {
+            for spelling in ["same", "VARIANT6!", String(repeating: "a", count: 81)] {
                 let added = self.correction(spelling)
                 let saved = PronunciationDictionaryStore.retainedEnrollments(retained + [added])
                 XCTAssertEqual(saved.count, 10)
                 XCTAssertEqual(saved.last?.originalAudioID, added.originalAudioID)
                 let undone = saved.filter { $0.originalAudioID != added.originalAudioID }
                 XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(undone), priorVotes)
+            }
+        }
+    }
+
+    func testNewSpellingCannotChangeThePreviousVoteFromTheSameRecordingAfterUndo() {
+        for count in 0...3 {
+            let manual = (0..<count).map { _ in self.manual() }
+            let earlier = [self.correction("one"), self.correction("two")]
+            let id = UUID()
+            let repeats = (0..<(8 - count)).map { self.correction("word\($0)", recording: id, position: $0) }
+            let before = manual + earlier + repeats
+            let previous = GigaAMEncoderDictionaryStorage.retainedCaptures(before)
+            XCTAssertEqual(previous, manual + repeats.suffix(1) + earlier.reversed())
+            for source in [id, UUID()] {
+                let added = self.correction("WORD\(repeats.count - 1)!", recording: source, position: repeats.count)
+                let saved = PronunciationDictionaryStore.retainedEnrollments(before + [added])
+                XCTAssertEqual(saved.count, 10)
+                XCTAssertEqual(saved.last, added)
+                let undone = Array(saved.dropLast())
+                XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(undone), previous)
+                XCTAssertEqual(PronunciationDictionaryStore.matchingEnrollments(undone),
+                               PronunciationDictionaryStore.matchingEnrollments(before))
             }
         }
     }

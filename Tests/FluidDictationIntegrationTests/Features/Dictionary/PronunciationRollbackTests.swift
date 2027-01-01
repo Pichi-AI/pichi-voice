@@ -81,8 +81,8 @@ final class PronunciationRollbackTests: XCTestCase {
             enrollments: (0..<3).map { _ in self.capture() },
             automaticMatchingEnabled: true
         )
-        for id in recordings.prefix(2) {
-            try await self.learn(store, evidenceID: UUID(), recordingID: id)
+        for (index, id) in recordings.prefix(2).enumerated() {
+            try await self.learn(store, evidenceID: UUID(), recordingID: id, heard: "earlier\(index)")
         }
         for index in 0..<7 {
             try await self.learn(
@@ -98,7 +98,9 @@ final class PronunciationRollbackTests: XCTestCase {
         XCTAssertEqual(prior.count, 6)
         XCTAssertEqual(prior.compactMap(\.sourceRecordingID), Array(recordings.reversed()))
         let extra = UUID()
-        try await self.learn(store, evidenceID: extra)
+        // The new confirmation and the last occurrence of the previous recording
+        // share a spelling. Undo must restore the exact same audio, even after restart.
+        try await self.learn(store, evidenceID: extra, heard: "VARIANT6!")
         let reopened = PronunciationDictionaryStore(fileURL: self.fileURL)
         let saved = await reopened.allProfiles()
         let captures = try XCTUnwrap(saved.first?.enrollments)
