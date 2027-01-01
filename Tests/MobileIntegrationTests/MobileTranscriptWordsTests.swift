@@ -65,11 +65,29 @@ final class MobileTranscriptWordsTests: XCTestCase {
     }
 
     func testAnOrdinaryWordChangesWhereItWasTappedAndOffersTheOtherPlaces() async throws {
-        let fixture = try await MobileWordFixture("Откройте печи сегодня.", "Печи и ещё раз печи.", for: self), words = fixture.words
+        try await self.verifyOrdinaryWord(recognizesName: false)
+    }
+
+    func testAnOrdinaryWordStillOffersOtherPlacesWhenTheCheckerRecognizesTheName() async throws {
+        try await self.verifyOrdinaryWord(recognizesName: true)
+    }
+
+    private func verifyOrdinaryWord(recognizesName: Bool) async throws {
+        // UITextChecker can know the name on one device and reject it on another.
+        // Russian "печи" still goes through the real Russian lexicon in both cases.
+        let fixture = try await MobileWordFixture(
+            paragraphs: ["Откройте печи сегодня.", "Печи и ещё раз печи."],
+            checkSpelling: { _, _ in recognizesName },
+            for: self
+        )
+        let words = fixture.words
         try fixture.correct("печи", in: 0, to: "Pichi")
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Откройте Pichi сегодня.", "Печи и ещё раз печи."])
-        XCTAssertEqual(words.notice?.kind, .corrected(places: 1, dictionary: .savedWithout(heard: "печи"), isHidden: false))
+        let outcome: MobileWordDictionary.Outcome = recognizesName ? .ordinary : .savedWithout(heard: "печи")
+        XCTAssertEqual(words.notice?.kind, .corrected(places: 1, dictionary: outcome, isHidden: false))
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), recognizesName ? [] : ["Pichi"])
+        XCTAssertEqual(fixture.dictionary.words.map(\.triggers), recognizesName ? [] : [[]])
         XCTAssertEqual(words.notice?.others?.count, 2)
         words.correctOthers()
         await words.settle()
@@ -313,7 +331,13 @@ final class MobileTranscriptWordsTests: XCTestCase {
 
     /// The first "Pichi" still stands in the recording when the second one turns out to be a stove.
     func testAWordTaughtTwiceIsNotForgottenWithOneOfItsPlaces() async throws {
-        let fixture = try await MobileWordFixture("Открой печи и закрой печи.", hasLongRows: true, for: self), words = fixture.words
+        let fixture = try await MobileWordFixture(
+            paragraphs: ["Открой печи и закрой печи."],
+            hasLongRows: true,
+            checkSpelling: { _, _ in false },
+            for: self
+        )
+        let words = fixture.words
         var stages: [String] = []
         for _ in 0..<2 {
             try fixture.correct("печи", in: 0, to: "Pichi")
@@ -801,14 +825,19 @@ final class MobileWordFixture {
     }
 
     init(
-        paragraphs: [String], speaker: String? = nil, hasLongRows: Bool = false, redactor: MobileWordRedactor? = nil, for test: XCTestCase
+        paragraphs: [String], speaker: String? = nil, hasLongRows: Bool = false, redactor: MobileWordRedactor? = nil,
+        checkSpelling: ((String, String) -> Bool)? = nil, for test: XCTestCase
     ) async throws {
         let name = "MobileWordFixture.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         test.addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
         let settings = SettingsStore(defaults: defaults)
-        let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
+        let dictionary = MobileWordDictionary(
+            folder: root.appendingPathComponent("Dictionaries"),
+            settings: settings,
+            checkSpelling: checkSpelling
+        )
         let store = MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings"))
         let services = AppServices(store: store, settings: settings, privacyRedactor: redactor, wordDictionary: { dictionary })
         var session = Self.session(paragraphs, speaker: speaker, hasLongRows: hasLongRows)
