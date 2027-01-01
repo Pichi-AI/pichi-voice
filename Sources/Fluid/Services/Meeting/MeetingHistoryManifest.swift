@@ -12,9 +12,28 @@ nonisolated enum MeetingHistoryManifest {
     private static let escaped = Data(#"\u"#.utf8)
 
     static func decode(_ data: Data, with decoder: JSONDecoder) throws -> MeetingSession? {
-        guard data.count >= 128 * 1024, let prefix = MeetingRecoveryManifest.prefixThroughArray(in: data) else { return nil }
+        guard data.count >= 128 * 1024, let scan = try MeetingRecoveryManifest.scan(data) else { return nil }
         do {
-            return try self.read(data, prefix: prefix, decoder: decoder)
+            let compact = scan.compact
+            let start = scan.scanned.lowerBound
+            // Never substitute an array when there could be two spellings of its key.
+            let before = start - self.key.count - 2
+            guard compact.range(of: self.escaped) == nil,
+                  compact.range(of: self.key, in: 0..<before) == nil,
+                  compact.range(of: self.key, in: start..<compact.endIndex) == nil else { return nil }
+            // Check the metadata before building thousands of rows. If migration
+            // might write the manifest, only the original decoder can supply it.
+            try Task.checkCancellation()
+            var session = try decoder.decode(MeetingSession.self, from: compact)
+            guard session.requiresEncryptedPersistence != true,
+                  session.transcriptTimeDomain != nil || session.resultSidecarReference == nil,
+                  !MeetingAutomaticNaming.mayApply(to: session) else { return nil }
+            var segments = try self.read(data, scanned: scan.scanned, decoder: decoder)
+            // A large object near the end stays in the compact document, along
+            // with every following object. The prefix must precede them all.
+            segments.append(contentsOf: session.transcriptSegments)
+            session.transcriptSegments = segments
+            return session
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -23,11 +42,9 @@ nonisolated enum MeetingHistoryManifest {
         }
     }
 
-    private static func read(_ data: Data, prefix: Data, decoder: JSONDecoder) throws -> MeetingSession? {
-        var compact = prefix
-        let start = compact.count
+    private static func read(_ data: Data, scanned: Range<Int>, decoder: JSONDecoder) throws -> [MeetingTranscriptSegment] {
         var segments: [MeetingTranscriptSegment] = []
-        let end = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int? in
+        try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             var pending: Range<Int>?
             // Uncommon shapes (such as attribution candidate arrays) stay with
             // JSONDecoder. Group adjacent objects without copying the whole array.
@@ -39,7 +56,7 @@ nonisolated enum MeetingHistoryManifest {
                 segments += try decoder.decode([MeetingTranscriptSegment].self, from: block)
                 pending = nil
             }
-            let offset = try MeetingRecoveryManifest.endOfScannedPrefix(in: bytes, from: start) { root, range in
+            let offset = try MeetingRecoveryManifest.endOfScannedPrefix(in: bytes, from: scanned.lowerBound) { root, range in
                 if let segment = try? MeetingTranscriptSegment(from: Value(node: root)) {
                     try flush()
                     segments.append(segment)
@@ -49,25 +66,11 @@ nonisolated enum MeetingHistoryManifest {
                     if range.upperBound - first >= 64 * 1024 { try flush() }
                 }
             }
-            // Recovery may stop at an unusual object. The list needs every word.
-            guard let offset, bytes[offset] == UInt8(ascii: "]"), bytes.count - offset <= 128 * 1024 else { return nil }
+            guard offset == scanned.upperBound else { throw Fallback.useFoundation }
             try flush()
-            return offset
         }
-        guard let end else { return nil }
         try Task.checkCancellation()
-        compact.append(contentsOf: data[(data.startIndex + end)...])
-        // Never substitute an array when there could be two spellings of its key.
-        let before = start - self.key.count - 2
-        guard compact.range(of: self.escaped) == nil,
-              compact.range(of: self.key, in: 0..<before) == nil,
-              compact.range(of: self.key, in: start..<compact.endIndex) == nil else { return nil }
-        var session = try decoder.decode(MeetingSession.self, from: compact)
-        guard session.transcriptSegments.isEmpty, session.requiresEncryptedPersistence != true,
-              session.transcriptTimeDomain != nil || session.resultSidecarReference == nil else { return nil }
-        session.transcriptSegments = segments
-        guard !MeetingAutomaticNaming.mayApply(to: session) else { return nil }
-        return session
+        return segments
     }
 
     /// The decoder is private to synchronous MeetingTranscriptSegment decoding.
@@ -103,7 +106,8 @@ nonisolated enum MeetingHistoryManifest {
 
         private func string(at raw: UnsafePointer<CChar>) throws -> String {
             let bytes = UnsafeRawBufferPointer(start: raw, count: yyjson_get_len(node))
-            guard let string = String(bytes: bytes, encoding: .utf8) else { throw Fallback.useFoundation }
+            guard let string = String(validating: bytes.bindMemory(to: UInt8.self), as: UTF8.self)
+            else { throw Fallback.useFoundation }
             return string
         }
 

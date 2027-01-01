@@ -212,19 +212,35 @@ final class MeetingLibraryReadsTests: XCTestCase {
         return session
     }
 
+    /// Confined to one synchronous decoding call, just like the store's own decoder.
+    private nonisolated final class CountingDecoder: JSONDecoder, @unchecked Sendable {
+        var ordinaryRows = 0
+        var cancelAfterBatch = false
+
+        override func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+            let result = try super.decode(type, from: data)
+            if let rows = result as? [MeetingTranscriptSegment] {
+                self.ordinaryRows += rows.count
+                if self.cancelAfterBatch { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            return result
+        }
+    }
+
     func testHistoryDecodesLongMixedSegmentsExactlyAndKeepsOnlyTheDigest() async throws {
         let session = self.longRecording()
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         try await writer.create(session)
         let file = self.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent("session.json")
         let original = try Data(contentsOf: file)
-        let decoder = JSONDecoder()
+        let decoder = CountingDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
         let expected = try decoder.decode(MeetingSession.self, from: original)
         let slice = (Data([0, 0]) + original).dropFirst(2)
         let decoded = try XCTUnwrap(MeetingHistoryManifest.decode(slice, with: decoder))
         XCTAssertEqual(decoded, expected)
         XCTAssertEqual(decoded.asSaved, expected.asSaved)
+        XCTAssertEqual(decoder.ordinaryRows, 122)
         XCTAssertEqual(decoded.transcriptSegments[1].text, "ещё")
         XCTAssertEqual(decoded.transcriptSegments[2].text, "ещ<unk>")
         XCTAssertEqual(decoded.transcriptSegments[7].revision, 9_007_199_254_740_993)
@@ -240,6 +256,17 @@ final class MeetingLibraryReadsTests: XCTestCase {
         let opened = try await reader.loadTranscript(id: session.id)
         XCTAssertEqual(opened, expected)
         XCTAssertEqual(try Data(contentsOf: file), original)
+
+        var edited = try XCTUnwrap(opened)
+        edited.transcriptSegments[2].text = "C# и C++"
+        edited.transcriptSegments[2].isUserTextEdited = true
+        try await reader.save(edited)
+        let cold = MeetingSessionStore(rootDirectory: self.directory)
+        let updatedRow = try await cold.loadListed(id: session.id)
+        let reopened = try await cold.loadTranscript(id: session.id)
+        XCTAssertEqual(updatedRow, edited.listed)
+        XCTAssertEqual(reopened, edited)
+        XCTAssertEqual(reopened?.asSaved, edited.asSaved)
     }
 
     func testHistoryOnlySubstitutesACompleteUnambiguousArrayAndPreservesFallbacks() throws {
@@ -263,7 +290,10 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertNil(try MeetingHistoryManifest.decode(Data(duplicate.utf8), with: decoder))
 
         var changed = session
-        changed.transcriptSegments[500].text = String(repeating: "x", count: 5_000)
+        changed.transcriptSegments[559].text = String(repeating: "x", count: 5_000)
+        let late = try encoder.encode(changed)
+        XCTAssertEqual(try MeetingHistoryManifest.decode(late, with: decoder), try decoder.decode(MeetingSession.self, from: late))
+        changed.transcriptSegments[20].text = String(repeating: "x", count: 5_000)
         XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
         changed = session
         changed.requiresEncryptedPersistence = true
@@ -271,7 +301,9 @@ final class MeetingLibraryReadsTests: XCTestCase {
         changed = session
         changed.defaultTitleBase = "Meeting"
         changed.endedAt = changed.startedAt.addingTimeInterval(3_600)
-        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
+        let migration = CountingDecoder()
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: migration))
+        XCTAssertEqual(migration.ordinaryRows, 0)
         changed = session
         changed.transcriptTimeDomain = nil
         changed.resultSidecarReference = .init(formatVersion: 1, fileName: "result", sha256: "fixture", byteCount: 1)
@@ -303,6 +335,16 @@ final class MeetingLibraryReadsTests: XCTestCase {
         do {
             _ = try await cancelled.value
             XCTFail("A cancelled list cannot publish")
+        } catch is CancellationError {}
+
+        let interrupted = Task {
+            let decoder = CountingDecoder()
+            decoder.cancelAfterBatch = true
+            return try MeetingHistoryManifest.decode(original, with: decoder)
+        }
+        do {
+            _ = try await interrupted.value
+            XCTFail("Cancellation during a batch must discard the partial transcript")
         } catch is CancellationError {}
 
         try FileManager.default.createDirectory(at: self.directory.appendingPathComponent(session.id.uuidString),

@@ -32,18 +32,22 @@ nonisolated enum MeetingRecoveryManifest {
     }
 
     static func removingScannedSegments(_ data: Data) throws -> Data? {
+        try self.scan(data)?.compact
+    }
+
+    static func scan(_ data: Data) throws -> (compact: Data, scanned: Range<Int>)? {
         guard var compact = self.prefixThroughArray(in: data) else { return nil }
         let start = compact.count
         let end = try data.withUnsafeBytes { try self.endOfScannedPrefix(in: $0, from: start) }
         guard let end, end - start >= 32 * 1024, data.count - end <= 128 * 1024 else { return nil }
         compact.append(contentsOf: data[(data.startIndex + end)...])
-        return compact
+        return (compact, start..<end)
     }
 
     /// A visitor only borrows the current object. Offsets are relative to the supplied bytes.
     static func endOfScannedPrefix(
         in bytes: UnsafeRawBufferPointer, from start: Int,
-        visit: ((UnsafeMutablePointer<yyjson_val>, Range<Int>) throws -> Void)? = nil
+        visit: (UnsafeMutablePointer<yyjson_val>, Range<Int>) throws -> Void = { _, _ in }
     ) throws -> Int? {
         guard let base = bytes.bindMemory(to: CChar.self).baseAddress else { return nil }
         var index = start
@@ -66,7 +70,7 @@ nonisolated enum MeetingRecoveryManifest {
             let length = yyjson_doc_get_read_size(doc)
             guard length > 0, length < remaining, let root = yyjson_doc_get_root(doc) else { return nil }
             guard yyjson_doc_get_val_count(doc) < 384 else { return index }
-            try visit?(root, index..<(index + length))
+            try visit(root, index..<(index + length))
             index += length
             if bytes[index] == UInt8(ascii: "]") { return index }
             guard bytes[index] == UInt8(ascii: ",") else { return nil }
@@ -1140,6 +1144,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         #if canImport(yyjson)
         if forListing, !isEnvelope, !knownEncrypted {
             listing = try MeetingHistoryManifest.decode(data, with: self.decoder)
+            try Task.checkCancellation()
         }
         #endif
         let session = try listing ?? self.decoder.decode(MeetingSession.self, from: data)
