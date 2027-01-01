@@ -210,6 +210,8 @@ final class MeetingFloatingCaptionsController: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         self.screenParametersObserver = nil
+        // AppKit can hold a closed window for a while, and its page would go on following the meeting.
+        self.panel?.contentView = nil
         self.panel = nil
         if self.isWindowHidden { self.isWindowHidden = false }
     }
@@ -327,6 +329,9 @@ struct MeetingFloatingCaptionsContent: View {
                 if self.coordinator.activeSession?.isLocalContentConcealed == true {
                     MeetingLocalContentConcealmentView()
                         .frame(maxHeight: .infinity, alignment: .topLeading)
+                } else if self.controller.isWindowHidden {
+                    // Nobody sees the words, and every new one would be laid out after the whole text.
+                    Spacer(minLength: 0)
                 } else {
                     self.captions
                 }

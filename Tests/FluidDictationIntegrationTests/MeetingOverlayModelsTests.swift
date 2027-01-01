@@ -162,6 +162,7 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         pill.deactivate()
         XCTAssertFalse(pill.isPillHidden, "Without a kept window nothing is hidden")
         XCTAssertFalse(captions.isWindowHidden)
+        XCTAssertNil(window.contentView, "A closed window must not go on following the meeting")
     }
 
     @MainActor

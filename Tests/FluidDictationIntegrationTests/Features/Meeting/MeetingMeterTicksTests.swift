@@ -195,6 +195,45 @@ final class MeetingMeterTicksTests: XCTestCase {
         }
     }
 
+    /// The closed captions stay in memory. They went on laying out the whole text for every new word.
+    func testTheClosedCaptionsShowNoWordsAndTheOpenOnesShowThemAgain() async throws {
+        let profile = try PichiMeetingGuestProfile()
+        let meetingsEnabled = SettingsStore.shared.fluidMeetEnabled
+        let frame = PichiDefaultsSnapshot(.standard, keys: ["NSWindow Frame MeetingFloatingCaptions"])
+        let captions = MeetingFloatingCaptionsController.shared
+        self.addTeardownBlock { @MainActor in
+            captions.deactivate()
+            SettingsStore.shared.fluidMeetEnabled = meetingsEnabled
+            frame.restore()
+            profile.restore()
+        }
+        SettingsStore.shared.fluidMeetEnabled = true
+        captions.deactivate()
+        let coordinator = try await self.startRecording()
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        func open() { captions.show(coordinator: coordinator, anchor: .init(centerX: 600, bottomY: 60), screenVisible: screen, from: nil) }
+        open()
+        let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame == captions.visibleFrame })
+        func textLists() -> Int {
+            func count(_ view: NSView) -> Int { (view is NSScrollView ? 1 : 0) + view.subviews.reduce(0) { $0 + count($1) } }
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window.contentView.map(count) ?? 0
+        }
+        func expect(_ lists: Int, _ why: String) async throws {
+            for _ in 0..<80 where textLists() != lists { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(textLists(), lists, why)
+        }
+        try await self.processing.show("Добрый день")
+        try await expect(1, "The open window shows the words")
+        captions.hide()
+        try await expect(0, "The closed window lays out nothing")
+        try await self.processing.show("Добрый день всем")
+        try await expect(0, "A new word changes nothing there")
+        open()
+        XCTAssertEqual(window.frame, captions.visibleFrame, "It is the same window")
+        try await expect(1, "Opened again, it shows the words")
+    }
+
     /// The page already said why no words come; the floating window kept saying "Listening…".
     func testTheFloatingCaptionsSayWhyTranscriptionWaits() async throws {
         PichiHostedAccessibility.turnOn(for: self)
