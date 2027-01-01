@@ -330,6 +330,8 @@ struct MobileMeetingRoot: View {
         ), titleVisibility: .visible, presenting: deletion) { item in
             Button(AppLocalization.text(item.action), role: .destructive) {
                 deletion = nil
+                // The sound being prepared may be what goes now.
+                privatePresentation.audioExport.cancel()
                 if case let .transcript(session, restarts) = item { return transcribeAgain(session, restarts: restarts) }
                 run {
                     playback.stop()
@@ -972,6 +974,7 @@ struct MobileMeetingRoot: View {
 
     private func transcribeAgain(_ session: MeetingSession, restarts: Bool) {
         playback.stop()
+        privatePresentation.audioExport.cancel()
         run(.recognition, session: session) {
             if restarts {
                 _ = try await coordinator.restartProcessing(sessionID: session.id)
@@ -1233,7 +1236,10 @@ struct MobileMeetingRoot: View {
                 .sheet(item: Binding(get: {
                     privatePresentation.pichiShare?.id == session.id ? privatePresentation.pichiShare : nil
                 }, set: { privatePresentation.pichiShare = $0 })) { RecordingShareSheet(presentation: $0) }
-                .onChange(of: session.retention.audioDeletedAt) { _, _ in privatePresentation.pichiShare = nil }
+                .onChange(of: session.retention.audioDeletedAt) { _, _ in
+                    privatePresentation.pichiShare = nil
+                    privatePresentation.audioExport.cancel()
+                }
                 .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
                         export.wrappedValue = .init(id: request.id, choice: $0)
@@ -1821,6 +1827,7 @@ struct MobileMeetingRoot: View {
             else { throw CocoaError(.fileNoSuchFile) }
             guard privatePresentation.publications.canPublish(admission) else { return }
             let payload = try await MeetingSharePayload.audio(session: fresh, directory: source.directory)
+            await MobileAudioExport.turn { privatePresentation.isOccupied }
             guard privatePresentation.publications.canPublish(admission) else { payload.cleanup(); return }
             share?.cleanup(); share = payload
         }
@@ -1905,6 +1912,12 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         for change in [publications.objectWillChange, audioExport.objectWillChange] {
             change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &observers)
         }
+    }
+
+    /// Something on the page is open or typed, and a share sheet would come over it.
+    var isOccupied: Bool {
+        edit != nil || participantEdit != nil || speakerAssignment != nil || deletion != nil || exportRequest != nil
+            || pichiShare != nil || share != nil || showError
     }
 
     func invalidate() {

@@ -232,7 +232,25 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertFalse(export.showsSign)
     }
 
+    func testReadySoundWaitsForItsTurnAndAStoppedExportDoesNotWait() async throws {
+        var occupied = true, turns = 0
+        let waiting = Task { await MobileAudioExport.turn { occupied }; turns += 1 }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(turns, 0, "Another sheet is open")
+        occupied = false
+        await waiting.value
+        XCTAssertEqual(turns, 1)
+
+        occupied = true
+        let stopped = Task { await MobileAudioExport.turn { occupied }; turns += 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        stopped.cancel()
+        await stopped.value
+        XCTAssertEqual(turns, 2, "A stopped export ends although the other sheet is still open")
+    }
+
     /// The production page with half an hour of real sound: the sign, its cancel button, then the system share sheet.
+    /// Sound that is deleted meanwhile is not offered.
     func testALongAudioExportSaysSoOnItsPage() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
@@ -272,7 +290,14 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertNotNil(host.window.rootViewController?.presentedViewController, "The share sheet opens when the sound is ready")
         XCTAssertNil(element("transcript.exporting"))
         host.window.rootViewController?.dismiss(animated: false)
-        try await self.pause()
+        // The sheet tells the page that it has gone; until then the next one would wait.
+        try await Task.sleep(for: .seconds(1))
+
+        try await exportAudio()
+        _ = try await fixture.coordinator.deleteAudio(sessionID: session.id)
+        try await self.waitUntil { element("transcript.exporting") == nil }
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertNil(host.window.rootViewController?.presentedViewController, "Deleted sound is not shared")
         #endif
     }
 
