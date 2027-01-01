@@ -378,8 +378,9 @@ struct MobileMeetingRoot: View {
         // A word was recognized by its sound after the text had been shown.
         .onReceive(MobileWordSounds.corrected) { acceptCommittedSession($0) }
         .onReceive(coordinator.audioDeletionSaved) { session in
-            guard canPresent(session), historySnapshot.applyAudioDeletion(session) else { return }
-            privatePresentation.audioExport.cancel(ifExporting: session.id)
+            guard canPresent(session) else { return }
+            privatePresentation.audioExport.cancel(ifExporting: session.id, owner: session.profileOwnership ?? .guest)
+            historySnapshot.applyAudioDeletion(session)
         }
         .onChange(of: coordinator.liveTranscript.revision) { _, _ in
             guard case let .stopping(id) = coordinator.state else { return }
@@ -1240,9 +1241,10 @@ struct MobileMeetingRoot: View {
                 .sheet(item: Binding(get: {
                     privatePresentation.pichiShare?.id == session.id ? privatePresentation.pichiShare : nil
                 }, set: { privatePresentation.pichiShare = $0 })) { RecordingShareSheet(presentation: $0) }
-                .onChange(of: session.retention.audioDeletedAt) { _, _ in
+                .onChange(of: session.retention.audioDeletedAt) { _, deleted in
+                    guard deleted != nil else { return }
                     if privatePresentation.pichiShare?.id == session.id { privatePresentation.pichiShare = nil }
-                    privatePresentation.audioExport.cancel(ifExporting: session.id)
+                    privatePresentation.audioExport.cancel(ifExporting: session.id, owner: session.profileOwnership ?? .guest)
                 }
                 .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
@@ -1821,7 +1823,12 @@ struct MobileMeetingRoot: View {
 
     private func exportAudio(_ session: MeetingSession) {
         guard canPresent(session), !isBusy else { return }
-        privatePresentation.audioExport.start(session.id, in: privatePresentation.publications, report: report) { admission in
+        privatePresentation.audioExport.start(
+            session.id,
+            owner: session.profileOwnership ?? .guest,
+            in: privatePresentation.publications,
+            report: report
+        ) { admission in
             let reading = MeetingAudioReading(session.id)
             defer { withExtendedLifetime(reading) {} }
             guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }

@@ -56,6 +56,58 @@ final class MobileRecordingDeletionTests: XCTestCase {
         XCTAssertTrue(unloaded.sessions.isEmpty)
     }
 
+    func testCommittedDeletionStopsOnlyItsExportBeforeTheFirstHistoryReadReturns() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.close() }
+        let (recording, _) = try await fixture.storedAudio(daysAgo: 1)
+        let store = fixture.store
+        let reading = self.expectation(description: "The first catalog is blocked")
+        let release = AsyncStream.makeStream(of: Void.self)
+        defer { release.continuation.finish() }
+        let history = MeetingHistorySnapshot(load: {
+            let rows = try await store.loadHistoryList()
+            if rows.first?.retention.audioDeletedAt == nil {
+                reading.fulfill()
+                for await _ in release.stream { break }
+            }
+            return rows
+        })
+        let refresh = Task { await history.refresh() }
+        await self.fulfillment(of: [reading], timeout: 10)
+        let publications = fixture.publications()
+        let export = MobileAudioExport(signAfter: .zero)
+        let encoder = AsyncStream.makeStream(of: Void.self)
+        let started = self.expectation(description: "Encoding has started")
+        let ended = self.expectation(description: "Encoding has finished")
+        var published = false
+        export.start(recording.id, owner: .guest, in: publications, report: { _ in XCTFail("Cancelled") }) { admission in
+            started.fulfill()
+            for await _ in encoder.stream { break }
+            published = publications.canPublish(admission)
+            ended.fulfill()
+        }
+        defer { encoder.continuation.finish() }
+        await self.fulfillment(of: [started], timeout: 10)
+        export.cancel(ifExporting: recording.id, owner: foreignOwnership)
+        XCTAssertEqual(export.sessionID, recording.id, "A different owner has a recording with the same id")
+        let observation = fixture.coordinator.audioDeletionSaved.sink { saved in
+            export.cancel(ifExporting: saved.id, owner: saved.profileOwnership ?? .guest)
+            XCTAssertFalse(history.applyAudioDeletion(saved))
+            XCTAssertTrue(history.sessions.isEmpty)
+        }
+        defer { observation.cancel() }
+        try await fixture.coordinator.deleteAudio(sessionID: recording.id, expectedOwnership: .guest)
+        XCTAssertNil(export.sessionID)
+        XCTAssertFalse(export.showsSign)
+        release.continuation.finish()
+        encoder.continuation.finish()
+        await refresh.value
+        await self.fulfillment(of: [ended], timeout: 10)
+        await publications.cancelAndJoin()
+        XCTAssertFalse(published)
+        XCTAssertNotNil(history.sessions.first?.retention.audioDeletedAt)
+    }
+
     func testRetiredAdmissionLeavesRecordingAndHistoryUntouched() async throws {
         let fixture = try Fixture()
         addTeardownBlock { await fixture.close() }
