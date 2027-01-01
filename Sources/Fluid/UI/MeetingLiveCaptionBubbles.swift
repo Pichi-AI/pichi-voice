@@ -93,7 +93,7 @@ struct MeetingLiveBubbleScrollList: View {
         }
         .task(id: self.presentationKey) {
             do {
-                let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
+                let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows, after: self.paragraphs)
                 try Task.checkCancellation()
                 self.paragraphs = composed
                 self.renderedParagraphRevision &+= 1

@@ -1490,7 +1490,10 @@ final class MobileNavigationUITests: XCTestCase {
             add(description)
             XCTAssertTrue(presented || app.buttons["Save to Files"].exists || app.buttons["Сохранить в Файлы"].exists,
                           "The protected JSON must reach the native share sheet")
-            XCTAssertTrue(app.otherElements["LP.CaptionBar.TopCaption"].label.contains("Синтетическая проверка атрибуции"),
+            // The share sheet adds the caption a moment after the sheet itself.
+            let sharedTitle = app.otherElements["LP.CaptionBar.TopCaption"]
+            XCTAssertTrue(sharedTitle.waitForExistence(timeout: 10))
+            XCTAssertTrue(sharedTitle.label.contains("Синтетическая проверка атрибуции"),
                           "The exported filename must preserve the original Cyrillic meeting title")
             let closeShare = app.buttons["header.closeButton"]
             XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
@@ -1539,8 +1542,13 @@ final class MobileNavigationUITests: XCTestCase {
                 XCTAssertTrue(filename.waitForExistence(timeout: 5))
                 let suffix = "-" + UUID().uuidString.prefix(8)
                 filename.tap()
-                filename.typeText(String(suffix))
-                XCTAssertTrue((filename.value as? String)?.contains(suffix) == true,
+                // Keys typed while the system keyboard is still rising can be lost.
+                let accepted = NSPredicate { _, _ in (filename.value as? String)?.contains(suffix) == true }
+                for _ in 0..<3 where !accepted.evaluate(with: nil) {
+                    filename.typeText(String(suffix))
+                    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: accepted, object: nil)], timeout: 3)
+                }
+                XCTAssertTrue(accepted.evaluate(with: nil),
                               "Each synthetic export uses a fresh destination, never an existing user file")
                 XCTAssertTrue(save.isEnabled)
                 capture("protected-export-files-save-ready")

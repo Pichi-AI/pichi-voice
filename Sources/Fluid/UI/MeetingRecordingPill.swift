@@ -10,6 +10,8 @@ final class MeetingRecordingPillController: ObservableObject {
 
     @Published private(set) var presentation: MeetingOverlayPresentation = .pill
     @Published private(set) var isPillHovered = false
+    /// The pill's window is kept but ordered out. Its level meter must not go on drawing then.
+    @Published private(set) var isPillHidden = false
 
     // Shared only by cooperating types in this file.
 
@@ -37,6 +39,7 @@ final class MeetingRecordingPillController: ObservableObject {
         self.hideOverlay()
         self.panel?.contentView = nil
         self.panel = nil
+        self.isPillHidden = false
         self.visibleAnchor = nil
         if let windowMoveObserver = self.windowMoveObserver {
             NotificationCenter.default.removeObserver(windowMoveObserver)
@@ -68,6 +71,7 @@ final class MeetingRecordingPillController: ObservableObject {
         self.screenParametersObserver = nil
         self.windowMoveObserver = nil
         self.panel = nil
+        self.isPillHidden = false
         self.visibleAnchor = nil
         MeetingFloatingCaptionsController.shared.deactivate()
     }
@@ -189,7 +193,7 @@ final class MeetingRecordingPillController: ObservableObject {
             if self.reducer.isPillDismissed {
                 self.orderOutPill()
             } else {
-                panel.orderFrontRegardless()
+                self.orderFrontPill(panel)
             }
         case .captions:
             self.orderOutPill()
@@ -204,8 +208,15 @@ final class MeetingRecordingPillController: ObservableObject {
         MeetingFloatingCaptionsController.shared.hide()
     }
 
+    private func orderFrontPill(_ panel: NSPanel) {
+        if self.isPillHidden { self.isPillHidden = false }
+        panel.orderFrontRegardless()
+    }
+
     /// AppKit sends no mouse-exited event to a window ordered out under the pointer.
     private func orderOutPill() {
+        let keepsHiddenPanel = self.panel != nil
+        if self.isPillHidden != keepsHiddenPanel { self.isPillHidden = keepsHiddenPanel }
         self.pillDragStart = nil
         self.setPillHovered(false)
         self.panel?.orderOut(nil)
@@ -229,14 +240,14 @@ final class MeetingRecordingPillController: ObservableObject {
             if let anchor = captions.collapsedAnchor { self.visibleAnchor = anchor }
             guard let pillFrame = self.positionPill() else {
                 captions.hide()
-                panel.orderFrontRegardless()
+                self.orderFrontPill(panel)
                 return
             }
             captions.collapse(into: pillFrame) { [weak self] in
                 guard let self, self.panel === panel else { return }
                 // A display may have disappeared while the pill was hidden.
                 self.positionPill()
-                panel.orderFrontRegardless()
+                self.orderFrontPill(panel)
             }
         }
     }
@@ -486,7 +497,7 @@ struct MeetingRecordingPillContent: View {
             self.microphoneIndicator
                 .disabled(!self.coordinator.isRecording || self.coordinator.isMicrophoneControlPending)
         } else {
-            MeetingOverlayLevels(coordinator: self.coordinator)
+            MeetingOverlayLevels(coordinator: self.coordinator, isShown: !self.pill.isPillHidden)
         }
     }
 
@@ -533,18 +544,26 @@ struct MeetingOverlayControlBar<Center: View>: View {
 
 struct MeetingOverlayLevels: View {
     @ObservedObject var coordinator: MeetingSessionCoordinator
+    /// False while the window of this meter is ordered out: SwiftUI keeps a timeline running in a hidden window.
+    let isShown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static func isLive(isShown: Bool, state: MeetingCoordinatorState, isPaused: Bool) -> Bool {
+        isShown && !isPaused && MeetingOverlayVisibility.isVisible(for: state)
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            MeetingRecordingLevelBars(
-                level: self.coordinator.isPaused
-                    ? 0
-                    : MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now),
-                isPaused: self.coordinator.isPaused,
-                animated: !self.reduceMotion
-            )
+        if Self.isLive(isShown: self.isShown, state: self.coordinator.state, isPaused: self.coordinator.isPaused) {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                self.bars(level: MeetingOverlayAudioLevel.current(in: self.coordinator.trackHealth, at: .now))
+            }
+        } else {
+            self.bars(level: 0)
         }
+    }
+
+    private func bars(level: Float) -> some View {
+        MeetingRecordingLevelBars(level: level, isPaused: self.coordinator.isPaused, animated: !self.reduceMotion)
     }
 }
 
