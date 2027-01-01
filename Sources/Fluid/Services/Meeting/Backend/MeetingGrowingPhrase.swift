@@ -59,10 +59,9 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
         isRead: @autoclosure () -> Bool
     ) -> Bool {
         guard policy.hearsOnlyTheEnd else { return true }
-        // Stop can come just after a whole pass. Do not decode a shorter-than-usual
-        // screen update before the definitive pass over every sample. A reader may
-        // have arrived since the policy was chosen and still needs those words.
-        if endingRecording, policy == .screen, !self.isDrafted, !self.known.isEmpty,
+        // Even after a tail draft, a final pass from zero replaces every word.
+        // Keep the draft for a sentence join or a reader who just arrived.
+        if endingRecording, policy == .screen, !self.isDrafted || self.finished.isEmpty, !self.known.isEmpty,
            addedFrames > 0, addedFrames < Int(policy.wait.lowerBound * Self.sampleRate) {
             return isRead()
         }
