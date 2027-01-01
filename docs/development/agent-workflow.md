@@ -16,6 +16,14 @@ Physical devices, foreground UI, microphones and audio routing each require one 
 
 A physical test device carries one installed app per product. Update that app in place, with the same bundle identifier and a higher build number, normally through TestFlight, so its recordings and settings stay. Do not install a second bundle identifier for a test or API variant: recordings end up scattered between the variants, and two apps that declare the `pichivoice` scheme compete for one link. If another variant already holds recordings, move them into the main app and verify them there before removing it. The audio of a completed recording is deleted 7 days after it ends unless Keep recordings says otherwise, so change that setting before old recordings arrive.
 
+## Device data protection
+
+**Never enable `--remove-existing-content` (short form `-r`) for `devicectl device copy to` on a user device.** A nested destination, an empty source directory and a command failure do not protect the rest of the app container. CoreDevice has [cleared the entire container during a test](long-meeting-memory-2026-10-15.md#device-data-loss-incident-and-recovery).
+
+- Before staging test files, check the device, bundle identifier, active profile and recording state. Preserve and verify an independent backup of the user data at risk. Include audio, manifests, profiles, dictionaries and preferences. Record the original file list, permissions and backup exclusions.
+- Use an isolated simulator for destructive tests. On a user device, stage individual files only at fresh, unique paths in the test's own cache directory. Verify the transfer. Let the app remove only the files it created or explicitly accepted for that run. Verify that the original data is intact.
+- If cleanup fails, keep the isolated files until ownership and a safe cleanup path are clear. If any user data is missing, stop testing, notify the owner, preserve any active recording and compare the device inventory with the backup before recovery. Verify restored bytes by reading them back. Check permissions and backup exclusions separately because matching file hashes cannot establish either.
+
 ## Bounded implementation and review
 
 Before expensive validation, identify acceptance behavior, changed contracts, selected checks and the slowest dependency. Aim for a small usable increment; say early if compilation dominates. Reassess scope when progress exceeds the estimate instead of quietly adding a regression campaign.
