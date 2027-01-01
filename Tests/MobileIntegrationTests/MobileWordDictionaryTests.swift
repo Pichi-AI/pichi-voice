@@ -628,7 +628,7 @@ final class MobileWordDictionaryTests: XCTestCase {
     }
 
     func testAnOrdinaryWordIsNotRewrittenInOtherRecordings() async throws {
-        let dictionary = self.dictionary()
+        let dictionary = MobileWordDictionary(folder: self.root, settings: self.settings, checkSpelling: { _, _ in false })
         _ = await self.learn("печи", "Pichi", in: dictionary)
         XCTAssertEqual(dictionary.words.map(\.replacement), ["Pichi"])
         XCTAssertEqual(try self.corrected("Сижу у печи", by: dictionary), "Сижу у печи")
