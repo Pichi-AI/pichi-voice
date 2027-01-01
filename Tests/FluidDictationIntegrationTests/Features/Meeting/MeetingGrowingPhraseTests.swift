@@ -801,8 +801,14 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertTrue(phrase.isDrafted)
         let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: false)
         var drafts: [String] = []
-        let final = try await script.pass(over: 12.1, of: &phrase, policy: .screen, isFinal: true,
-                                          wantsDraft: allowed, endsRecording: true) { drafts.append($0) }
+        let final = try await script.pass(
+            over: 12.1,
+            of: &phrase,
+            policy: .screen,
+            isFinal: true,
+            wantsDraft: allowed,
+            endsRecording: true
+        ) { drafts.append($0) }
         XCTAssertEqual(drafts, [script.text(until: 12.1)])
         XCTAssertEqual(final, script.text(until: 12.1))
         XCTAssertGreaterThan(phrase.heardFrom, 0)
@@ -820,8 +826,14 @@ final class MeetingGrowingPhraseTests: XCTestCase {
             let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
             let stop = script.clock
             var firstSeen: Double?
-            let final = try await script.pass(over: 6.1, of: &phrase, policy: .screen, isFinal: true,
-                                              wantsDraft: allowed, endsRecording: true) { draft in
+            let final = try await script.pass(
+                over: 6.1,
+                of: &phrase,
+                policy: .screen,
+                isFinal: true,
+                wantsDraft: allowed,
+                endsRecording: true
+            ) { draft in
                 XCTAssertEqual(draft, text)
                 firstSeen = script.clock - stop
             }
@@ -845,8 +857,14 @@ final class MeetingGrowingPhraseTests: XCTestCase {
             }
             script.speech.part = .withoutTimes
             let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
-            let final = try await script.pass(over: 6.1, of: &phrase, policy: .screen, isFinal: true,
-                                              wantsDraft: allowed, endsRecording: true) { _ in
+            let final = try await script.pass(
+                over: 6.1,
+                of: &phrase,
+                policy: .screen,
+                isFinal: true,
+                wantsDraft: allowed,
+                endsRecording: true
+            ) { _ in
                 XCTFail("A tail without timings falls back to the definitive pass")
             }
             XCTAssertEqual(final, script.text(until: 6.1))
@@ -861,10 +879,18 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         let speech = Speech(text, secondsPerWord: 0.9, gap: 0.2)
         for (added, rejectsFinal) in [(1_600, false), (7_984, false), (1_600, true)] {
             let clock = Clock(secondsPerPass: 0.8)
-            let recognizer = SlowRecognizer(speech, policy: .screen,
-                longestPassWithSpeech: rejectsFinal ? 6 : .infinity, clock: clock)
-            let result = try await self.recognize(seconds: [4, 2, Double(added) / 16_000], with: recognizer,
-                timing: .init(now: { clock.now }), waitsForLast: false)
+            let recognizer = SlowRecognizer(
+                speech,
+                policy: .screen,
+                longestPassWithSpeech: rejectsFinal ? 6 : .infinity,
+                clock: clock
+            )
+            let result = try await self.recognize(
+                seconds: [4, 2, Double(added) / 16_000],
+                with: recognizer,
+                timing: .init(now: { clock.now }),
+                waitsForLast: false
+            )
             let heard = await recognizer.heardFrames
             XCTAssertEqual(heard.count, 3)
             XCTAssertEqual(heard.first, 64_000)
