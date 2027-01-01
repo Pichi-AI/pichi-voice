@@ -38,7 +38,7 @@ extension View {
 /// Auto-follows the newest row only while the user is pinned to the bottom; scrolling up suspends
 /// following and shows a jump-to-bottom button.
 struct MeetingLiveBubbleScrollList: View {
-    let rows: [MeetingLiveBubbleComposer.Row]
+    let source: MeetingLiveCaptionParagraphs.Source
     var pending: MeetingPendingSpeechSnapshot = .empty
     var hidesPartialFromAccessibility = true
     /// The Mac shows bubbles or a document. iPhone and iPad always show paragraphs.
@@ -52,8 +52,14 @@ struct MeetingLiveBubbleScrollList: View {
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var isPinnedToBottom = true
-    @State var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
-    @State var renderedParagraphRevision: UInt64 = 0
+    struct Page {
+        var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
+        var revision: UInt64 = 0
+    }
+
+    @State var page = Page()
+    var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] { self.page.paragraphs }
+    var renderedParagraphRevision: UInt64 { self.page.revision }
     let bottomAnchor = "meeting.liveTranscript.bottom"
 
     enum PresentationKey: Equatable {
@@ -62,23 +68,43 @@ struct MeetingLiveBubbleScrollList: View {
     }
 
     var presentationKey: PresentationKey {
-        if let presentationRevision { return .revision(presentationRevision) }
-        return .rows(self.rows)
+        switch self.source {
+        case .snapshot(let snapshot): return .revision(snapshot.revision)
+        case .rows(let rows):
+            if let presentationRevision { return .revision(presentationRevision) }
+            return .rows(rows)
+        }
     }
+
+    private var tailSpeaker: MeetingLiveSpeaker? { self.paragraphs.last?.rows.last?.speaker }
 
     var inlinePending: MeetingPendingSpeechSnapshot {
         var snapshot = self.pending
-        snapshot.tokens = snapshot.tokens.filter { $0.source == self.rows.last?.speaker }
+        snapshot.tokens = snapshot.tokens.filter { $0.source == self.tailSpeaker }
         return snapshot
     }
 
     var separatePending: MeetingPendingSpeechSnapshot {
         var snapshot = self.pending
-        snapshot.tokens = snapshot.tokens.filter { $0.source != self.rows.last?.speaker }
+        snapshot.tokens = snapshot.tokens.filter { $0.source != self.tailSpeaker }
         return snapshot
     }
 
     var body: some View {
+        self.viewport.task(id: self.presentationKey) {
+            do {
+                let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.source, after: self.paragraphs)
+                try Task.checkCancellation()
+                self.page = Page(paragraphs: composed, revision: self.page.revision &+ 1)
+            } catch is CancellationError {
+                // The next snapshot or a closed window superseded this work.
+            } catch {
+                assertionFailure("Caption presentation failed: \(error)")
+            }
+        }
+    }
+
+    @ViewBuilder private var viewport: some View {
         #if os(iOS)
         ZStack(alignment: .bottomTrailing) {
             MeetingNativeCaptionTable(paragraphs: self.paragraphs,
@@ -90,15 +116,6 @@ struct MeetingLiveBubbleScrollList: View {
             if !self.isPinnedToBottom {
                 self.latestButton { self.isPinnedToBottom = true }
             }
-        }
-        .task(id: self.presentationKey) {
-            do {
-                let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows, after: self.paragraphs)
-                try Task.checkCancellation()
-                self.paragraphs = composed
-                self.renderedParagraphRevision &+= 1
-            } catch is CancellationError { }
-            catch { assertionFailure("Caption presentation failed: \(error)") }
         }
         #else
         self.legacyViewport
@@ -119,6 +136,20 @@ struct MeetingLiveBubbleScrollList: View {
         .accessibilityLabel(AppLocalization.text("Jump to latest captions"))
         .accessibilityIdentifier("meeting.liveTranscript.latest")
         .padding(6)
+    }
+}
+
+extension MeetingLiveBubbleScrollList {
+    /// Precomposed rows from callers that do not own a transcript snapshot.
+    init(rows: [MeetingLiveBubbleComposer.Row], pending: MeetingPendingSpeechSnapshot = .empty,
+         hidesPartialFromAccessibility: Bool = true, documentStyle: Bool = false, presentationRevision: UInt64? = nil) {
+        self.init(
+            source: .rows(rows),
+            pending: pending,
+            hidesPartialFromAccessibility: hidesPartialFromAccessibility,
+            documentStyle: documentStyle,
+            presentationRevision: presentationRevision
+        )
     }
 }
 

@@ -195,20 +195,6 @@ nonisolated enum MeetingLiveBubbleComposer {
         }
     }
 
-    static func rowsForDisplay(_ snapshot: MeetingLiveTranscriptSnapshot) async throws -> [Row] {
-        let work = Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            let rows = Self.rows(for: snapshot)
-            try Task.checkCancellation()
-            return rows
-        }
-        return try await withTaskCancellationHandler {
-            let result = try await work.value
-            try Task.checkCancellation()
-            return result
-        } onCancel: { work.cancel() }
-    }
-
     static func rows(for snapshot: MeetingLiveTranscriptSnapshot) -> [Row] {
         var rows = snapshot.utterances.map {
             Row(id: $0.id, speaker: $0.speaker, text: $0.text, isPartial: false,

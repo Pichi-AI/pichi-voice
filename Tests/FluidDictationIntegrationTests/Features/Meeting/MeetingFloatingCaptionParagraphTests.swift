@@ -52,20 +52,20 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
             paragraph.rows.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
         }
         let history = Self.history(words: 3_000, partial: "следующее слово")
-        let shown = try await MeetingLiveCaptionParagraphs.composeForDisplay(MeetingLiveBubbleComposer.rows(for: history))
+        let shown = try await MeetingLiveCaptionParagraphs.composeForDisplay(.snapshot(history))
         var rows = MeetingLiveBubbleComposer.rows(for: history)
         rows[rows.count - 1].text = "следующее слово растёт"
         rows[20].text = "исправлено"
-        let next = try await MeetingLiveCaptionParagraphs.composeForDisplay(rows, after: shown)
+        let next = try await MeetingLiveCaptionParagraphs.composeForDisplay(.rows(rows), after: shown)
         XCTAssertEqual(next, MeetingLiveCaptionParagraphs.compose(rows), "What is on screen never changes the text")
         let changed = zip(shown, next).enumerated().filter { storage($0.element.0) != storage($0.element.1) }.map(\.offset)
         XCTAssertEqual(changed, [1, next.count - 1], "Only the corrected and the growing paragraph are new")
 
         // Words can also go away, and another meeting shares nothing with the shown one.
-        let shorter = try await MeetingLiveCaptionParagraphs.composeForDisplay(Array(rows.prefix(30)), after: next)
+        let shorter = try await MeetingLiveCaptionParagraphs.composeForDisplay(.rows(Array(rows.prefix(30))), after: next)
         XCTAssertEqual(shorter, MeetingLiveCaptionParagraphs.compose(Array(rows.prefix(30))))
         let other = MeetingLiveBubbleComposer.rows(for: Self.history(words: 40, partial: "другая встреча"))
-        let replaced = try await MeetingLiveCaptionParagraphs.composeForDisplay(other, after: shorter)
+        let replaced = try await MeetingLiveCaptionParagraphs.composeForDisplay(.rows(other), after: shorter)
         XCTAssertEqual(replaced, MeetingLiveCaptionParagraphs.compose(other))
     }
 

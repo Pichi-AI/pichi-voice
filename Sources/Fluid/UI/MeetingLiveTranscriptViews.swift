@@ -28,10 +28,21 @@ nonisolated enum MeetingLiveCaptionParagraphs {
         }
     }
 
-    /// A growing protected transcript is composed only when its rows change, not
-    /// every time the microphone meter or pending waveform invalidates the view.
-    static func composeForDisplay(_ rows: [MeetingLiveBubbleComposer.Row], after shown: [Paragraph] = []) async throws -> [Paragraph] {
+    enum Source: Sendable {
+        case snapshot(MeetingLiveTranscriptSnapshot)
+        case rows([MeetingLiveBubbleComposer.Row])
+    }
+
+    /// Prepare a whole revision in one background task. A second task triggered by
+    /// intermediate rows could miss its first update while the window was attaching.
+    static func composeForDisplay(_ source: Source, after shown: [Paragraph] = []) async throws -> [Paragraph] {
         let work = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let rows: [MeetingLiveBubbleComposer.Row]
+            switch source {
+            case .snapshot(let snapshot): rows = MeetingLiveBubbleComposer.rows(for: snapshot)
+            case .rows(let prepared): rows = prepared
+            }
             try Task.checkCancellation()
             let paragraphs = Self.compose(rows, keeping: shown)
             try Task.checkCancellation()
@@ -144,24 +155,13 @@ struct MeetingLiveTranscriptScrollList: View {
     var pending: MeetingPendingSpeechSnapshot = .empty
     var hidesPartialFromAccessibility = true
     var documentStyle = false
-    @State private var rows: [MeetingLiveBubbleComposer.Row] = []
-    @State private var rowsRevision: UInt64?
-
     var body: some View {
-        MeetingLiveBubbleScrollList(rows: self.rows, pending: self.pending,
-            hidesPartialFromAccessibility: self.hidesPartialFromAccessibility, documentStyle: self.documentStyle,
-            presentationRevision: self.rowsRevision)
-            // The publication owner advances this revision for text, partials and speaker
-            // refinements. Pending audio and health ticks must not compare the entire history.
-            .task(id: self.snapshot.revision) {
-                do {
-                    let prepared = try await MeetingLiveBubbleComposer.rowsForDisplay(self.snapshot)
-                    try Task.checkCancellation()
-                    self.rows = prepared
-                    self.rowsRevision = self.snapshot.revision
-                } catch is CancellationError { }
-                catch { assertionFailure("Caption row presentation failed: \(error)") }
-            }
+        MeetingLiveBubbleScrollList(
+            source: .snapshot(self.snapshot),
+            pending: self.pending,
+            hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
+            documentStyle: self.documentStyle
+        )
     }
 }
 
@@ -209,15 +209,6 @@ extension MeetingLiveBubbleScrollList {
                         }
                         Color.clear.frame(height: 1).id(self.bottomAnchor).accessibilityHidden(true)
                     }
-                }
-                .task(id: self.presentationKey) {
-                    do {
-                        let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows, after: self.paragraphs)
-                        try Task.checkCancellation()
-                        self.paragraphs = composed
-                        self.renderedParagraphRevision &+= 1
-                    } catch is CancellationError { }
-                    catch { assertionFailure("Caption presentation failed: \(error)") }
                 }
                 .accessibilityIdentifier("meeting.liveTranscript.viewport")
                 .animation(self.documentStyle || self.reduceMotion ? nil : .easeInOut(duration: 0.2), value: insertionKey)
