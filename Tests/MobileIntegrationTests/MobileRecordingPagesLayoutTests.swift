@@ -234,7 +234,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
 
     func testReadySoundWaitsForItsTurnAndAStoppedExportDoesNotWait() async throws {
         var occupied = true, turns = 0
-        let waiting = Task { await MobileAudioExport.turn { occupied }; turns += 1 }
+        let waiting = Task { await MobileAudioExport.turn(after: { occupied }, check: {}); turns += 1 }
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(turns, 0, "Another sheet is open")
         occupied = false
@@ -242,11 +242,25 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertEqual(turns, 1)
 
         occupied = true
-        let stopped = Task { await MobileAudioExport.turn { occupied }; turns += 1 }
+        let stopped = Task { await MobileAudioExport.turn(after: { occupied }, check: {}); turns += 1 }
         try await Task.sleep(for: .milliseconds(50))
         stopped.cancel()
         await stopped.value
         XCTAssertEqual(turns, 2, "A stopped export ends although the other sheet is still open")
+    }
+
+    /// Reading the saved recording before sharing takes a moment, and the page can be used meanwhile.
+    func testASheetOpenedDuringTheLastCheckIsWaitedForToo() async {
+        var occupied = false, checks = 0
+        let answer = await MobileAudioExport.turn(after: { occupied }) { () -> Int in
+            checks += 1
+            guard checks == 1 else { return checks }
+            occupied = true
+            Task { try? await Task.sleep(for: .milliseconds(150)); occupied = false }
+            return checks
+        }
+        XCTAssertFalse(occupied, "The other sheet is still open")
+        XCTAssertEqual(answer, 2, "What was checked before the other sheet closed is checked again")
     }
 
     /// The production page with half an hour of real sound: the sign, its cancel button, then the system share sheet.

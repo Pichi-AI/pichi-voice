@@ -160,7 +160,7 @@ import Foundation
         let active = self.dictionary.active, everything = self.dictionary.everything
         let paragraphs = self.paragraphs, languageCode = self.session.languageCode
         return await Task.detached(priority: .userInitiated) {
-            let dictionary = WordDictionaryCorrector(words: names, before: active.value)
+            let dictionary = WordDictionaryCorrector(words: names, before: await active.prepared())
             if let change = words.changes.first(where: { $0.range == range }) {
                 let others = dictionary.suggestions(for: change.heard, count: 4).filter {
                     let correction = WordDictionaryCorrector.Correction(range: range, text: $0, in: words.text[...])
@@ -174,7 +174,7 @@ import Foundation
             }
             // A dictionary that is off is worth a word only where it would write that word by itself.
             let isRussian = MobileWordDictionary.isRussian(paragraphs.map(\.text), languageCode: languageCode)
-            let known = everything.value.corrections(in: words.text, isRussian: isRussian).first { $0.range.overlaps(range) }
+            let known = await everything.prepared().corrections(in: words.text, isRussian: isRussian).first { $0.range.overlaps(range) }
             return Offer(place: known.map { NSRange($0.range, in: words.text) } ?? place, words: known.map { [$0.text] } ?? [], heard: nil)
         }.value
     }
@@ -220,9 +220,9 @@ import Foundation
         let saved = self.saved, languageCode = self.session.languageCode, everything = self.dictionary.everything
         // Cleanup of private words forgets what recognition wrote.
         let isHeardForgotten = self.session.piiRedactionEnabled == true
-        guard let target = await Task.detached(priority: .userInitiated, operation: { () -> Target? in
-            let paragraphs = saved.map(TranscriptWords.init)
-            return place(paragraphs).map { Target($0, in: paragraphs, written: written, by: everything.value, languageCode: languageCode) }
+        guard let target = await Task.detached(priority: .userInitiated, operation: { () async -> Target? in
+            let paragraphs = saved.map(TranscriptWords.init), dictionary = await everything.prepared()
+            return place(paragraphs).map { Target($0, in: paragraphs, written: written, by: dictionary, languageCode: languageCode) }
         }).value else { throw MeetingDomainError.staleTranscriptEdit }
         var step = Step()
         if !everywhere {
@@ -238,12 +238,12 @@ import Foundation
         do {
             let index = self.dictionary.active
             guard let fix = await Task.detached(priority: .userInitiated, operation: {
-                TranscriptWords.fix(
+                await TranscriptWords.fix(
                     target.range,
                     of: target.paragraph,
                     to: written,
                     in: target.paragraphs,
-                    by: index.value,
+                    by: index.prepared(),
                     isRussian: target.isRussian,
                     everywhere: everywhere
                 )
@@ -361,8 +361,8 @@ import Foundation
     private func correctAll(_ start: Step) async throws {
         var step = start
         let saved = self.saved, languageCode = self.session.languageCode, index = self.dictionary.active
-        let found = await Task.detached(priority: .userInitiated) { () -> (edits: [MeetingTranscriptWordEdit], places: Int)? in
-            let paragraphs = saved.map(TranscriptWords.init), dictionary = index.value
+        let found = await Task.detached(priority: .userInitiated) { () async -> (edits: [MeetingTranscriptWordEdit], places: Int)? in
+            let paragraphs = saved.map(TranscriptWords.init), dictionary = await index.prepared()
             let isRussian = MobileWordDictionary.isRussian(paragraphs.map(\.text), languageCode: languageCode)
             var edits: [MeetingTranscriptWordEdit] = [], places = 0
             for words in paragraphs {
