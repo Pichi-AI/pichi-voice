@@ -360,6 +360,37 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         XCTAssertEqual(events, ["0+16000", "16000+320", "finish 16320", "cleanup"])
     }
 
+    func testLatePrefixFailureDropsOnlyNativeBacklogUntilTheAffectedCheckpoint() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        let slice = self.audio(16_000)
+        _ = try await beside.appendStreaming(slice, sourceStartSample: 0)
+        await model.finishStep()
+        try await self.waitForIdle(beside)
+        let early = await beside.offerLivePrefix(slice, sourceStartSample: 16_000)
+        XCTAssertTrue(early)
+        await model.waitForSteps(2)
+        let accepted = try await beside.appendStreaming(slice, sourceStartSample: 16_000)
+        XCTAssertEqual(accepted.acceptedThroughSample, 32_000)
+        XCTAssertEqual(accepted.processedThroughSample, 16_000)
+        _ = try await beside.appendStreaming(slice, sourceStartSample: 32_000)
+        await model.finishStep(failing: true)
+        try await self.waitForIdle(beside)
+        try await beside.checkPrefixFailure(afterWindowStartingAt: 0)
+        let last = try await beside.appendStreaming(slice, sourceStartSample: 48_000)
+        XCTAssertEqual(last.acceptedThroughSample, 64_000)
+        XCTAssertEqual(last.processedThroughSample, 16_000)
+        try await beside.startFinishing(totalSamples: 64_000)
+        await self.expect(SlowSpeakerModel.Failure.step) {
+            try await beside.checkPrefixFailure(afterWindowStartingAt: 16_000)
+        }
+        await self.expect(SlowSpeakerModel.Failure.step) {
+            _ = try await beside.finishStreaming(totalSamples: 64_000)
+        }
+        await beside.cleanupStreaming()
+        let events = await model.events
+        XCTAssertEqual(events, ["0+16000", "16000+16000", "cleanup"])
+    }
+
     func testCancelPendingLivePrefixJoinsTheNativeStep() async throws {
         let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
         await model.obeyCancellation()
