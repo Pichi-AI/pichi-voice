@@ -17,12 +17,10 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-transfer-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let prior = PrivateProfileStorage.current, admitted = PrivateProfileStorage.acceptsNewWork
-        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(profile)
+        let guest = try TemporaryGuestProfile(root: root)
+        let profile = guest.profile
         defer {
-            PrivateProfileStorage.select(prior)
-            if !admitted { PrivateProfileStorage.closeAdmission() }
+            guest.restore()
         }
         let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("profiles.json"), profile: profile)
         try await body(store, root)

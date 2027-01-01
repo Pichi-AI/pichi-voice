@@ -65,6 +65,101 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(visible.map(\.profileOwnership), [.guest, second.profileOwnership])
     }
 
+    func testRecoveryReadsOnlyMetadataAroundTheCompleteTopLevelArray() throws {
+        let before = #"{"state":"interrupted","transcriptSegments":["#
+        let after = #"],"retention":{"audioDeletedAt":null},"requiresEncryptedPersistence":true}"#
+        let segment = #"{"text":"🎙️ Ёж \"]},\\ \u0410","nested":[1.3e-8,{"x":false},null]}"#
+        let words = Array(repeating: segment, count: 1_500).joined(separator: ",")
+        let input = Data(("pad" + before + words + after).utf8).dropFirst(3)
+        let result = try XCTUnwrap(MeetingRecoveryManifest.removingScannedSegments(input))
+        XCTAssertEqual(result, Data((before + after).utf8))
+        XCTAssertEqual(input, Data((before + words + after).utf8))
+
+        let lastKey = Data((before + words + "]}").utf8)
+        XCTAssertEqual(try MeetingRecoveryManifest.removingScannedSegments(lastKey), Data((before + "]}").utf8))
+    }
+
+    func testRecoveryUsesOriginalDataForUnusualOrDamagedSegments() throws {
+        let before = #"{"transcriptSegments":["#
+        let words = String(repeating: #"{"text":"synthetic"},"#, count: 4_000)
+        let tail = #"{"text":"last"}]}"#
+        for value in [
+            before + tail, before + words, before + words + "]}",
+            before + words + "{}" + tail, before + words + "null]}",
+            before + words + #"{"text":"unfinished}]}"#, before + words + #"{"v":1e}]}"#,
+            #"{"nested":"# + before + words + tail + "}",
+            #"{"transcriptSegments": ["# + words + tail,
+            #"{"transcriptSegments":[],"text":""# + String(repeating: "x", count: 70_000) + #""}"#
+        ] {
+            XCTAssertNil(try MeetingRecoveryManifest.removingScannedSegments(Data(value.utf8)))
+        }
+    }
+
+    func testRecoveryKeepsAnUnusualTailForTheDecoderWithoutRescanningEarlierSegments() throws {
+        struct Metadata: Decodable { let number: Int }
+        let before = #"{"transcriptSegments":["#
+        let words = String(repeating: #"{"text":"synthetic"},"#, count: 4_000)
+        let after = #",{"text":"last"}],"number":42}"#
+        let nested = String(repeating: "[", count: 400) + "1" + String(repeating: "]", count: 400)
+        let oversized = String(repeating: "x", count: 70_000)
+        let decoder = JSONDecoder()
+        for unusual in [#"{"v":\#(nested)}"#, #"{"v":"\#(oversized)"}"#] {
+            let full = Data((before + words + unusual + after).utf8)
+            let reduced = try XCTUnwrap(MeetingRecoveryManifest.removingScannedSegments(full))
+            XCTAssertEqual(reduced, Data((before + unusual + after).utf8))
+            XCTAssertEqual(try decoder.decode(Metadata.self, from: reduced).number, 42)
+            XCTAssertEqual(try decoder.decode(Metadata.self, from: full).number, 42)
+            XCTAssertNil(try MeetingRecoveryManifest.removingScannedSegments(Data((before + unusual + after).utf8)))
+        }
+        let damaged = #"{"v":"\#(oversized)", "other":}"#
+        let corrupt = Data((before + words + damaged + after).utf8)
+        let reduced = try XCTUnwrap(MeetingRecoveryManifest.removingScannedSegments(corrupt))
+        XCTAssertThrowsError(try decoder.decode(Metadata.self, from: corrupt))
+        XCTAssertThrowsError(try decoder.decode(Metadata.self, from: reduced))
+        let huge = #"{"v":"\#(oversized)\#(oversized)"}"#
+        XCTAssertNil(try MeetingRecoveryManifest.removingScannedSegments(Data((before + words + huge + after).utf8)))
+    }
+
+    func testLongRecordingRecoveryOrderingAndOpeningPreserveOriginalWords() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var interrupted = self.meeting("Interrupted", hoursLater: 1)
+        let track = interrupted.audioTracks[0].id
+        interrupted.state = .interrupted
+        for index in 0..<320 {
+            let start = Int64(index) * 100
+            interrupted.transcriptSegments.append(MeetingTranscriptSegment(
+                id: UUID(),
+                start: .init(value: start, timescale: 1_000),
+                end: .init(value: start + 90, timescale: 1_000),
+                sourceTrackID: track,
+                speakerID: nil,
+                text: "Synthetic Ёж \(index)",
+                revision: 0,
+                status: .final,
+                overlap: .none,
+                completeness: .complete
+            ))
+        }
+        let completed = self.meeting("Completed")
+        for value in [completed, interrupted] { try await writer.create(value) }
+        let url = self.directory.appendingPathComponent(interrupted.id.uuidString).appendingPathComponent("session.json")
+        let original = try Data(contentsOf: url)
+        XCTAssertNotNil(try MeetingRecoveryManifest.removingScannedSegments(original))
+
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        let recovered = try await store.loadRecoverable()
+        XCTAssertEqual(recovered.map(\.id), [interrupted.id])
+        XCTAssertEqual(recovered.first?.transcriptSegments, interrupted.transcriptSegments)
+        let recent = try await store.loadRecentHistory(limit: 1)
+        XCTAssertEqual(recent.map(\.id), [interrupted.id])
+        let all = try await store.loadHistoryList()
+        XCTAssertEqual(all.map(\.id), [interrupted.id, completed.id])
+        XCTAssertTrue(all.allSatisfy { $0.transcriptSegments.isEmpty })
+        let opened = try await store.loadTranscript(id: interrupted.id)
+        XCTAssertEqual(opened?.transcriptSegments, interrupted.transcriptSegments)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testRecentRowsReadOnlyTheFirstScreenAndReuseRecoveryOrder() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let values = (0..<40).map { self.meeting("Date \($0)", hoursLater: Double($0 / 2)) }

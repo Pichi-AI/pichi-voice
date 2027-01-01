@@ -232,6 +232,21 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         self.saved.remove(at: index)
     }
 
+    /// Only update a recording this window already knows. A guest recording and an account
+    /// recording can have the same id. Never insert or unhide one from another window.
+    @discardableResult
+    func applyAudioDeletion(_ session: MeetingSession) -> Bool {
+        guard session.retention.audioDeletedAt != nil, PrivateProfileStorage.isReadable(self.profile),
+              !session.isLocalContentConcealed else { return false }
+        // An older first read may still contain the audio. The catalog decides which rows exist.
+        if self.refreshTask != nil { self.refreshRequested = true }
+        guard let row = self.saved.first(where: { $0.id == session.id }),
+              !row.isLocalContentConcealed, (session.profileOwnership ?? .guest).matchesPersistedOwner(row.profileOwnership)
+        else { return false }
+        self.applyCommitted(session)
+        return true
+    }
+
     /// The coordinator returns this value only after its store commit succeeds.
     /// Corrections do not require decoding every other meeting before updating UI.
     func applyCommitted(_ session: MeetingSession) {

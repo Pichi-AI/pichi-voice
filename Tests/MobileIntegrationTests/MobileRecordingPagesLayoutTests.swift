@@ -192,7 +192,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         var reports = 0, published: [MeetingSessionID] = []
         var gates: [MeetingSessionID: CheckedContinuation<Void, Never>] = [:]
         func start(_ id: MeetingSessionID, waits: Bool = true, fails: Bool = false) {
-            export.start(id, in: publications, report: { _ in reports += 1 }) { admission in
+            export.start(id, owner: .guest, in: publications, report: { _ in reports += 1 }) { admission in
                 if waits { await withCheckedContinuation { gates[id] = $0 } }
                 if fails { throw CocoaError(.fileNoSuchFile) }
                 if publications.canPublish(admission) { published.append(id) }
@@ -211,7 +211,10 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertEqual(publications.busyCount, 0, "A recording can start during an export")
         start(second)
         XCTAssertEqual(export.sessionID, first, "One export at a time")
-        export.cancel()
+        export.cancel(ifExporting: second, owner: .guest)
+        XCTAssertEqual(export.sessionID, first, "Deleting another recording leaves this export alone")
+        XCTAssertTrue(export.showsSign)
+        export.cancel(ifExporting: first, owner: .guest)
         XCTAssertNil(export.sessionID)
         XCTAssertFalse(export.showsSign, "The sign leaves at once, also when the work needs a moment to end")
 
@@ -320,8 +323,10 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
 
         try await exportAudio()
-        _ = try await fixture.coordinator.deleteAudio(sessionID: session.id)
-        try await self.waitUntil(within: .seconds(120)) { element("transcript.exporting") == nil }
+        let deleted = try await fixture.coordinator.deleteAudio(sessionID: session.id)
+        let reason = AppLocalization.text(try XCTUnwrap(deleted.missingTranscriptReason))
+        try await self.waitUntil { element("transcript.exporting") == nil && AccessiblePage.shows(reason, in: host.window) }
+        self.keepPicture("audio-deleted", of: host.window)
         try await Task.sleep(for: .seconds(3))
         XCTAssertNil(host.window.rootViewController?.presentedViewController, "Deleted sound is not shared")
         #endif

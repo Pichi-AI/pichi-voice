@@ -8,11 +8,10 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
     private func withProfile(_ body: (URL, PrivateProfileSnapshot) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-cache-key-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let prior = PrivateProfileStorage.current
-        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(profile)
+        let guest = try TemporaryGuestProfile(root: root)
+        let profile = guest.profile
         defer {
-            PrivateProfileStorage.select(prior)
+            guest.restore()
             try? FileManager.default.removeItem(at: root)
         }
         try body(root, profile)
