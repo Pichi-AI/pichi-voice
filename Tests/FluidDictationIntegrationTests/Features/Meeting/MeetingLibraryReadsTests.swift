@@ -447,6 +447,30 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(kept, 9)
     }
 
+    func testCancelledCatalogDoesNotReadTheNextManifestOrReplaceTheOpenMeeting() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let open = self.meeting("Open")
+        let other = self.meeting("Other", hoursLater: 1)
+        for item in [open, other] { try await writer.create(item) }
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        _ = try await store.loadTranscript(id: open.id)
+        let abandoned = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await store.loadHistoryList()
+        }
+        do {
+            _ = try await abandoned.value
+            XCTFail("The list was no longer wanted")
+        } catch is CancellationError {}
+        let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(reads, [open.id.uuidString])
+        let rows = try await store.loadHistoryList()
+        XCTAssertEqual(rows.map(\.id), [other.id, open.id])
+        _ = try await store.loadTranscript(id: open.id)
+        let after = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(after, [open.id.uuidString, other.id.uuidString])
+    }
+
     func testAChangedFileIsParsedAgainAndADeletedMeetingIsGone() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         var changed = self.meeting("Before")
