@@ -480,6 +480,37 @@ extension GigaAMParakeetTransferTests {
         }
     }
 
+    func testFailedLastReserveCannotOutliveCancellationOrAClosedLease() async throws {
+        try await self.withStore { store, _ in
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            try await self.saveOriginal(store, recording: UUID(), level: 0.5)
+            let lease = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: lease)
+            defer { input.pronunciation?.close(leaseID: lease) }
+            // The encoder can report its own failure even when a task or profile was closed.
+            let cancelled = Task {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.5 { return [] }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw PronunciationDictionaryStoreError.inconsistentEnrollment
+                }
+            }
+            do {
+                try await cancelled.value
+                XCTFail("Cancellation must win over a failed reserve")
+            } catch is CancellationError {}
+            do {
+                _ = try await Storage.preparedWords(input) { samples in
+                    if samples.first == 0.5 { return [] }
+                    input.pronunciation?.close(leaseID: lease)
+                    throw PronunciationDictionaryStoreError.inconsistentEnrollment
+                }
+                XCTFail("A failed reserve must not hide a revoked lease")
+            } catch PronunciationDictionaryStoreError.staleEvidence {}
+        }
+    }
+
     func testTwoIncompleteTransfersCanFinishOneWordInFourReferenceSlots() async throws {
         try await self.withStore { store, _ in
             let other = Entry(triggers: [], replacement: "Beta")
