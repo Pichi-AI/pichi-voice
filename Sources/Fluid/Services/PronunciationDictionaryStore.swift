@@ -656,7 +656,7 @@ actor PronunciationDictionaryStore {
             label: label,
             modelKey: modelKey,
             hiddenSize: first.values.count,
-            enrollments: Self.retainedEnrollments(combinedEnrollments),
+            enrollments: Self.retainedEnrollments(combinedEnrollments, protectingPriorRecordings: learningEvidenceID != nil),
             automaticMatchingEnabled: automaticMatchingEnabled || existingIndex.map { profiles[$0].automaticMatchingEnabled == true } == true,
             matchThreshold: existingIndex.flatMap { profiles[$0].matchThreshold }
         )
@@ -729,7 +729,10 @@ actor PronunciationDictionaryStore {
         return "\(id):\(range.lowerBound):\(range.upperBound)"
     }
 
-    static func retainedEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
+    static func retainedEnrollments(
+        _ captures: [PronunciationEnrollmentCapture],
+        protectingPriorRecordings: Bool = false
+    ) -> [PronunciationEnrollmentCapture] {
         var selected = Set(captures.indices.filter { captures[$0].isManualReference }.suffix(3))
         var seen = Set<String>(), distinct: [Int] = [], repeated: [Int] = []
         for index in captures.indices.reversed() where !selected.contains(index) {
@@ -748,9 +751,10 @@ actor PronunciationDictionaryStore {
         let ranked = distinct + repeated
         let newest = captures.indices.last
         if let newest { selected.insert(newest) }
-        // Rank recordings by spelling diversity, but keep the most recent eligible
-        // occurrence within each recording, just as transfer and GigaAM do. Otherwise
-        // another spelling from that recording can replace its voice after undo.
+        // A single correction can repeat the spelling of a recent recording and
+        // demote it to the end of ranked. Preserve the previous votes in recency
+        // order for undo. Bulk training still prioritizes spelling diversity.
+        let priority = protectingPriorRecordings ? Array(captures.indices.reversed()) : ranked
         var latest: [UUID: Int] = [:]
         for index in captures.indices.dropLast() {
             let capture = captures[index]
@@ -758,11 +762,11 @@ actor PronunciationDictionaryStore {
                 latest[id] = index
             }
         }
-        let contextual = ranked.compactMap { index -> Int? in
+        let contextual = priority.compactMap { index -> Int? in
             guard index != newest, let id = captures[index].sourceRecordingID else { return nil }
             return latest.removeValue(forKey: id)
         }
-        let legacy = ranked.filter { index in
+        let legacy = priority.filter { index in
             index != newest && captures[index].sourceRecordingID == nil && captures[index].originalAudioID != nil
         }
         selected.formUnion((contextual + legacy).prefix(3))

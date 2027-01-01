@@ -42,7 +42,7 @@ final class PronunciationRetentionTests: XCTestCase {
         let repeats = (0..<10).map { self.correction("same", recording: recording, position: $0) }
         var retained = earlier
         for sample in repeats {
-            retained = PronunciationDictionaryStore.retainedEnrollments(retained + [sample])
+            retained = PronunciationDictionaryStore.retainedEnrollments(retained + [sample], protectingPriorRecordings: true)
             XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(retained), [sample] + earlier.reversed())
         }
         XCTAssertEqual(retained, earlier + repeats.suffix(8))
@@ -67,7 +67,7 @@ final class PronunciationRetentionTests: XCTestCase {
             var retained = manual + earlier
             for position in 0..<7 {
                 let sample = self.correction("variant\(position)", recording: recording, position: position)
-                retained = PronunciationDictionaryStore.retainedEnrollments(retained + [sample])
+                retained = PronunciationDictionaryStore.retainedEnrollments(retained + [sample], protectingPriorRecordings: true)
                 XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(retained), manual + [sample] + earlier.reversed())
                 let context = earlier + [sample]
                 XCTAssertEqual(PronunciationDictionaryStore.matchingEnrollments(retained), manual + context.suffix(3 - count))
@@ -75,7 +75,7 @@ final class PronunciationRetentionTests: XCTestCase {
             let priorVotes = GigaAMEncoderDictionaryStorage.retainedCaptures(retained)
             for spelling in ["same", "VARIANT6!", String(repeating: "a", count: 81)] {
                 let added = self.correction(spelling)
-                let saved = PronunciationDictionaryStore.retainedEnrollments(retained + [added])
+                let saved = PronunciationDictionaryStore.retainedEnrollments(retained + [added], protectingPriorRecordings: true)
                 XCTAssertEqual(saved.count, 10)
                 XCTAssertEqual(saved.last?.originalAudioID, added.originalAudioID)
                 let undone = saved.filter { $0.originalAudioID != added.originalAudioID }
@@ -95,7 +95,7 @@ final class PronunciationRetentionTests: XCTestCase {
             XCTAssertEqual(previous, manual + repeats.suffix(1) + earlier.reversed())
             for source in [id, UUID()] {
                 let added = self.correction("WORD\(repeats.count - 1)!", recording: source, position: repeats.count)
-                let saved = PronunciationDictionaryStore.retainedEnrollments(before + [added])
+                let saved = PronunciationDictionaryStore.retainedEnrollments(before + [added], protectingPriorRecordings: true)
                 XCTAssertEqual(saved.count, 10)
                 XCTAssertEqual(saved.last, added)
                 let undone = Array(saved.dropLast())

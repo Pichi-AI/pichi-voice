@@ -71,9 +71,17 @@ final class PronunciationRollbackTests: XCTestCase {
     }
 
     func testUndoAfterReopeningKeepsIndependentRecordingsAndManualAudioAtCapacity() async throws {
+        try await self.verifyUndoAfterReopening(recordingCount: 3, lastVariant: 6)
+    }
+
+    func testUndoPreservesRecentVotesWhenSevenRecordingsCompeteForSpace() async throws {
+        try await self.verifyUndoAfterReopening(recordingCount: 7, lastVariant: 0)
+    }
+
+    private func verifyUndoAfterReopening(recordingCount: Int, lastVariant: Int) async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = PronunciationDictionaryStore(fileURL: self.fileURL)
-        let recordings = [UUID(), UUID(), UUID()]
+        let recordings = (0..<recordingCount).map { _ in UUID() }
         try await store.upsert(
             dictionaryEntryID: self.entry,
             label: "Probe",
@@ -81,26 +89,28 @@ final class PronunciationRollbackTests: XCTestCase {
             enrollments: (0..<3).map { _ in self.capture() },
             automaticMatchingEnabled: true
         )
-        for (index, id) in recordings.prefix(2).enumerated() {
+        for (index, id) in recordings.dropLast().enumerated() {
             try await self.learn(store, evidenceID: UUID(), recordingID: id, heard: "earlier\(index)")
         }
-        for index in 0..<7 {
+        let lastID = try XCTUnwrap(recordings.last)
+        for index in 0...lastVariant {
             try await self.learn(
                 store,
                 evidenceID: UUID(),
-                recordingID: recordings[2],
+                recordingID: lastID,
                 heard: "variant\(index)",
                 offset: index * 4
             )
         }
         let before = await self.reloaded()
-        let prior = PronunciationDictionaryStore.transferCaptures(try XCTUnwrap(before.first))
-        XCTAssertEqual(prior.count, 6)
-        XCTAssertEqual(prior.compactMap(\.sourceRecordingID), Array(recordings.reversed()))
+        let original = PronunciationDictionaryStore.transferCaptures(try XCTUnwrap(before.first))
+        XCTAssertEqual(original.count, recordingCount + 3)
+        let prior = Array(original.prefix(6))
+        XCTAssertEqual(prior.compactMap(\.sourceRecordingID), Array(recordings.reversed().prefix(3)))
         let extra = UUID()
         // The new confirmation and the last occurrence of the previous recording
         // share a spelling. Undo must restore the exact same audio, even after restart.
-        try await self.learn(store, evidenceID: extra, heard: "VARIANT6!")
+        try await self.learn(store, evidenceID: extra, heard: "VARIANT\(lastVariant)!")
         let reopened = PronunciationDictionaryStore(fileURL: self.fileURL)
         let saved = await reopened.allProfiles()
         let captures = try XCTUnwrap(saved.first?.enrollments)
@@ -113,8 +123,10 @@ final class PronunciationRollbackTests: XCTestCase {
         let profiles = await finalStore.allProfiles()
         let profile = try XCTUnwrap(profiles.first)
         XCTAssertEqual(profile.enrollments, Array(captures.dropLast()))
-        XCTAssertEqual(PronunciationDictionaryStore.transferCaptures(profile), prior)
-        XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(profile.enrollments), prior)
+        let transferred = PronunciationDictionaryStore.transferCaptures(profile)
+        XCTAssertEqual(transferred.count, min(recordingCount, 6) + 3)
+        XCTAssertEqual(Array(transferred.prefix(6)), prior)
+        XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(profile.enrollments), transferred)
         for sample in profile.enrollments {
             let samples = try await finalStore.savedAudioSamples(for: sample, dictionaryEntryID: self.entry, expectedProfileLabel: "Probe")
             XCTAssertEqual(samples, sample.isManualReference ? [Float](repeating: 0.25, count: 1280) : [0.2, -0.5])
