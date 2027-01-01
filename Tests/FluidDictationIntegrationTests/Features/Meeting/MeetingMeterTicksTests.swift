@@ -234,6 +234,8 @@ final class MeetingMeterTicksTests: XCTestCase {
         let scroll = try XCTUnwrap(list(window.contentView))
 
         captions.hide()
+        // Words that come together with the closing are still laid out once.
+        try await Task.sleep(for: .milliseconds(300))
         try await self.processing.show(long + " " + long)
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(textHeight(), first, accuracy: 1, "The closed window lays out nothing new")
