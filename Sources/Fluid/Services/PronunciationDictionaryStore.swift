@@ -749,7 +749,12 @@ actor PronunciationDictionaryStore {
         // the new sample and the last three independent votes so undo preserves
         // calibration. Bulk training instead picks representatives by spelling.
         let ranked = distinct + repeated
-        if protectingPriorRecordings, let newest = captures.indices.last { selected.insert(newest) }
+        if protectingPriorRecordings, let newest = captures.indices.last {
+            selected.insert(newest)
+            // The active matcher can still rely on older clips without recording
+            // metadata. Keep its previous votes as well as the contextual ones.
+            selected.formUnion(self.matchingIndices(captures, in: captures.startIndex..<newest))
+        }
         let priority = protectingPriorRecordings ? Array(captures.indices.dropLast().reversed()) : ranked
         var recordings = Set<UUID>()
         let contextual = priority.filter { index in
@@ -773,18 +778,22 @@ actor PronunciationDictionaryStore {
         }.map { captures[$0] }
     }
 
-    static func matchingEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
-        let manual = Array(captures.filter(\.isManualReference).suffix(3))
+    private static func matchingIndices(_ captures: [PronunciationEnrollmentCapture], in indices: Range<Int>) -> [Int] {
+        let manual = Array(indices.filter { captures[$0].isManualReference }.suffix(3))
         guard manual.count < 3 else { return manual }
         var recordings = Set<UUID>()
-        var selected: [PronunciationEnrollmentCapture] = []
+        var selected: [Int] = []
         // Keep every occurrence on disk, but count one vote per dictation.
-        for item in captures.reversed() where !item.isManualReference {
-            if let id = item.sourceRecordingID, !recordings.insert(id).inserted { continue }
-            selected.append(item)
+        for index in indices.reversed() where !captures[index].isManualReference {
+            if let id = captures[index].sourceRecordingID, !recordings.insert(id).inserted { continue }
+            selected.append(index)
             if selected.count + manual.count == 3 { break }
         }
         return manual + selected.reversed()
+    }
+
+    static func matchingEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
+        self.matchingIndices(captures, in: captures.indices).map { captures[$0] }
     }
 
     /// Validated focal audio for legacy and new automatically learned references.

@@ -30,7 +30,9 @@ projection += "\nnonisolated enum DictionaryNegativeEvidenceResolver {\n" + meth
 projection += "\nnonisolated enum DictionaryPronunciationExperiment {\n" + method(experiment, "    static func trimmedRange(")
 projection += "\n" + method(experiment, "    static func wordRange(") + "\n}\n"
 test = (root / "Tests/Standalone/GigaAMEncoderDictionaryStorageTests.swift").read_text()
-test = test.replace("// ACTUAL_MATCHING_ENROLLMENTS", method(store, "    static func matchingEnrollments("))
+matching = method(store, "    private static func matchingIndices(")
+matching += "\n" + method(store, "    static func matchingEnrollments(")
+test = test.replace("// ACTUAL_MATCHING_ENROLLMENTS", matching)
 (root / ".build").mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="encoder-storage-", dir=root / ".build") as temporary:
     temporary = Path(temporary)

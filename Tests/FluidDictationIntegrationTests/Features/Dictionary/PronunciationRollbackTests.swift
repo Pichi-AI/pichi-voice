@@ -133,6 +133,52 @@ final class PronunciationRollbackTests: XCTestCase {
         }
     }
 
+    func testUndoRestoresAnOlderClipWithoutRecordingMetadataAndItsAudio() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        for index in 0..<9 {
+            try await self.learn(store, evidenceID: UUID(), heard: "context\(index)")
+        }
+        let previousID = UUID()
+        try await self.learn(store, evidenceID: previousID, heard: "word")
+
+        // Older profiles have a playable clip but no recording identity or time range.
+        struct Saved: Codable {
+            let version: Int
+            var profiles: [PronunciationDictionaryProfile]
+        }
+        var saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: self.fileURL))
+        let original = try XCTUnwrap(saved.profiles.first)
+        let index = try XCTUnwrap(original.enrollments.firstIndex { $0.originalAudioID == previousID })
+        saved.profiles[0].enrollments[index].sourceRecordingID = nil
+        saved.profiles[0].enrollments[index].sourceFocalRange = nil
+        try JSONEncoder().encode(saved).write(to: self.fileURL, options: .atomic)
+
+        let reopened = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let profiles = await reopened.allProfiles()
+        let before = try XCTUnwrap(profiles.first)
+        let clip = try XCTUnwrap(before.matchingEnrollments.last)
+        XCTAssertEqual(clip.originalAudioID, previousID)
+        let prior = Array(GigaAMEncoderDictionaryStorage.retainedCaptures(before.enrollments).prefix(3))
+        let added = UUID()
+        try await self.learn(reopened, evidenceID: added, heard: "WORD!")
+        let undo = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let updated = await undo.allProfiles()
+        let samples = try XCTUnwrap(updated.first?.enrollments)
+        XCTAssertEqual(samples.count, 10)
+        let newest = try XCTUnwrap(samples.last)
+        XCTAssertEqual(newest.originalAudioID, added)
+        try await undo.removeSavedSample(newest, dictionaryEntryID: self.entry, expectedProfileLabel: "Probe")
+
+        let finalStore = PronunciationDictionaryStore(fileURL: self.fileURL)
+        let result = await finalStore.allProfiles()
+        let after = try XCTUnwrap(result.first)
+        XCTAssertEqual(after.matchingEnrollments, before.matchingEnrollments)
+        XCTAssertEqual(Array(GigaAMEncoderDictionaryStorage.retainedCaptures(after.enrollments).prefix(3)), prior)
+        let audio = try await finalStore.savedAudioSamples(for: clip, dictionaryEntryID: self.entry, expectedProfileLabel: "Probe")
+        XCTAssertEqual(audio, [0.2, -0.5])
+    }
+
     func testFailedProfileWriteAtCapacityKeepsAllFilesAndReleasesNewEvidence() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()
