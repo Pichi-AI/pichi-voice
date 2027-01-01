@@ -55,16 +55,23 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     /// another pass immediately. Let the screen wait for this window's definitive text.
     /// Compare with the audio actually heard, which may be just the end of the phrase.
     func allowsDraft(
-        _ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, addedFrames: Int = 0,
+        _ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, samples: [Float] = [],
         isRead: @autoclosure () -> Bool
     ) -> Bool {
         guard policy.hearsOnlyTheEnd else { return true }
-        // Stop can come just after a whole pass. Do not decode a shorter-than-usual
-        // screen update before the definitive pass over every sample. A reader may
-        // have arrived since the policy was chosen and still needs those words.
-        if endingRecording, policy == .screen, !self.isDrafted, !self.known.isEmpty,
-           addedFrames > 0, addedFrames < Int(policy.wait.lowerBound * Self.sampleRate) {
-            return isRead()
+        // A short update just after a whole pass can go straight to the definitive text.
+        // After a tail draft, keep the early last word unless an entire screen interval
+        // was quiet. A sentence join needs its boundaries even when the room is quiet.
+        if endingRecording, policy == .screen, !self.known.isEmpty {
+            let interval = Int(policy.wait.lowerBound * Self.sampleRate)
+            let added = samples.count - self.heard
+            if added > 0, added < interval {
+                if !self.isDrafted { return isRead() }
+                if self.finished.isEmpty, samples.count >= interval,
+                   ShortAudioSilenceAssessment.assess(samples.suffix(interval)).shouldSkipTranscription {
+                    return isRead()
+                }
+            }
         }
         let heardSeconds = Double(self.heard - self.heardFrom) / Self.sampleRate
         // After Stop a quick device first shows the last words, a slow one only the definitive text.

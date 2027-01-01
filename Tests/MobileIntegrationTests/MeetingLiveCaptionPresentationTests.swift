@@ -514,6 +514,36 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         capture(host, step: "dynamic-type-following", scheme: .light)
     }
 
+    func testFirstProtectedWordsArriveAfterAnEmptyRevisionWithoutAnotherMeterTick() async throws {
+        let host = try CaptionNativeHost(rows: [], scheme: .light)
+        defer { host.close() }
+        var snapshot = MeetingLiveTranscriptSnapshot.empty
+        snapshot.revision = 1
+        host.model.snapshot = snapshot
+        host.window.layoutIfNeeded()
+        await Task.yield()
+        snapshot.utterances = (0..<147).map { index in
+            let start = Double(index) / 4
+            return .init(id: UUID(), speaker: .you, text: "слово", start: start, end: start + 0.2)
+        }
+        snapshot.revision = 2
+        host.model.snapshot = snapshot
+        snapshot = snapshot.settingPartial(.init(id: UUID(), text: "последнее", start: 37, end: 38), for: .you)
+        snapshot.revision = 3
+        host.model.snapshot = snapshot
+        try await settle(host, "A single burst reaches the table without a follow-up update") {
+            guard let table = self.scrollViews(in: host.controller.view)
+                .compactMap({ $0 as? UITableView })
+                .first(where: { $0.accessibilityIdentifier == "meeting.liveTranscript.viewport" }),
+                table.window === host.window, self.nearBottom(table) else { return false }
+            let text = table.visibleCells.flatMap { self.descendants(in: $0) }
+                .compactMap { ($0 as? UITextView)?.attributedText.string }
+                .joined(separator: " ")
+            return text.contains("слово") && text.contains("последнее")
+        }
+        capture(host, step: "first-protected-caption", scheme: .light)
+    }
+
     func testVersionedSnapshotRendersSameIDCorrectionsAcrossPendingActivity() async throws {
         let host = try CaptionNativeHost(rows: [], scheme: .light)
         defer { host.close() }
@@ -1289,7 +1319,7 @@ final class MeetingSavedTranscriptPresentationTests: XCTestCase {
         XCTAssertEqual(result.utterances.first?.text, "Самое начало встречи.")
         XCTAssertEqual(Set(result.utterances.compactMap { $0.participant?.participantID }), Set(voices))
         let rows = MeetingLiveBubbleComposer.rows(for: result)
-        let paragraphs = try await MeetingLiveCaptionParagraphs.composeForDisplay(rows)
+        let paragraphs = try await MeetingLiveCaptionParagraphs.composeForDisplay(.rows(rows))
         XCTAssertEqual(paragraphs.flatMap(\.rows).map(\.id), rows.map(\.id))
         XCTAssertEqual(paragraphs.first?.id, source.transcriptSegments.first?.id)
         XCTAssertEqual(result.partials[.you]?.id, preview.id)

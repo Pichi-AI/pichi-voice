@@ -138,6 +138,33 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         XCTAssertNotEqual(Policy.days7.changeConfirmationMessage, Policy.afterTranscription.changeConfirmationMessage)
     }
 
+    func testSweepVerifiesSavedAudioAndManifestBeforeAndAfterReopening() async throws {
+        let cases: [(MeetingAudioRetentionPolicy, TimeInterval, Bool)] = [
+            (.never, 365 * 24 * 60 * 60 + 60, false),
+            (.afterTranscription, 60, true)
+        ]
+        for (policy, startedAgo, shouldDelete) in cases {
+            let library = try await self.library(meetings: 1, startedAgo: startedAgo)
+            let session = try XCTUnwrap(library.meetings.first)
+            let audio = library.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent(Self.audioPath)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path), policy.rawValue)
+            library.settings.meetingAudioRetentionPolicy = policy
+            await library.coordinator.sweepExpiredAudio()
+
+            XCTAssertEqual(library.settings.meetingAudioRetentionPolicy, policy)
+            XCTAssertEqual(library.coordinator.retentionSweepRevision, shouldDelete ? 1 : 0, policy.rawValue)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: audio.path), !shouldDelete, policy.rawValue)
+            // Check the saved decision before a full restore can reconcile missing audio.
+            let manifest = try await library.store.loadTranscript(id: session.id)
+            let saved = try XCTUnwrap(manifest)
+            XCTAssertEqual(saved.retention.audioDeletedAt != nil, shouldDelete, policy.rawValue)
+            let reloaded = try await library.store.load(id: session.id)
+            let restored = try XCTUnwrap(reloaded)
+            XCTAssertEqual(restored.retention.audioDeletedAt, saved.retention.audioDeletedAt, policy.rawValue)
+            await library.coordinator.shutdownForTermination()
+        }
+    }
+
     func testNeverKeepsAndAfterTranscriptionExpiresLegacyAndRetriedAudio() async throws {
         let library = try await self.library(meetings: 2, startedAgo: 90 * 86_400)
         let end = Date(timeIntervalSince1970: 1_700_000_000)
