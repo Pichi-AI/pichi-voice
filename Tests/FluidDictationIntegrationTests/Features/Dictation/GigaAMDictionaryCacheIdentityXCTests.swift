@@ -319,6 +319,66 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         XCTAssertEqual(single.text, "NovaAI next")
     }
 
+    func testTwoWordsDoNotProveWhichCompoundEndingWasSpoken() async throws {
+        let model = "synthetic-checkpoint"
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let other = try self.features([20, 21, 22, 23, 24, 25])
+        func term(_ label: String, _ audio: GigaAMEncoderFeatures, variants: [String] = []) -> GigaAMEncoderDictionary.Term {
+            .init(entryID: UUID(), label: label, modelKey: model, references: [audio, audio, audio], observedVariants: variants)
+        }
+        let voice = term("Nova Voice", reference)
+        let rival = term("Nova Studio", other)
+        func replay(
+            _ terms: [GigaAMEncoderDictionary.Term], _ ending: String, beginning: String = "Nava", windowed: Bool = false
+        ) async throws -> GigaAMEncoderDictionary.Output {
+            let prepared = try GigaAMEncoderDictionary.prepare(terms: terms, modelKey: model)
+            XCTAssertEqual(prepared.words.count, terms.count)
+            let words = [beginning] + ending.split(separator: " ").map(String.init)
+            let step = 0.24 / Double(words.count)
+            let input = self.transcript(words.joined(separator: " "), words.enumerated().map { index, word in
+                (word, Double(index) * step, Double(index + 1) * step)
+            })
+            if windowed {
+                let window = try GigaAMEncoderWindow(offset: 0, ownership: 0..<0.24, features: reference)
+                return try await GigaAMEncoderDictionary.correct(
+                    transcript: input, windows: [window], modelKey: model, words: prepared.words, entries: [])
+            }
+            return try await GigaAMEncoderDictionary.correct(
+                transcript: input, features: reference, modelKey: model, words: prepared.words, entries: [])
+        }
+        let longer = term("Nova Voice Pro", reference)
+        let recorded = term("Nova Voice", reference, variants: ["Nava here"])
+        XCTAssertTrue(!GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: "Nero Voice", canonical: voice.label))
+        for windowed in [false, true] {
+            let blocked = try await replay(windowed ? [rival, voice] : [voice, rival], "here", windowed: windowed)
+            XCTAssertEqual(blocked.text, "Nava here")
+            XCTAssertTrue(blocked.accepted.isEmpty)
+            XCTAssertTrue(blocked.diagnostics.contains { $0.entryID == voice.entryID && $0.reason == .unconfirmedCompound })
+            let exact = try await replay([recorded, rival], "here", windowed: windowed)
+            XCTAssertEqual(exact.text, "Nova Voice")
+            XCTAssertEqual(exact.accepted.map(\.entryID), [recorded.entryID])
+            let split = try await replay([rival, voice], "Voice", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(split.text, "Nova Voice")
+            XCTAssertEqual(split.accepted.map(\.entryID), [voice.entryID])
+            let joined = try await replay([longer, rival], "VoicePro", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(joined.text, longer.label)
+            let divided = try await replay([voice, rival], "Vo ice", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(divided.text, voice.label)
+            let adjacent = try await replay([voice, rival], "Voice go", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(adjacent.text, "Nero Voice go")
+            let missing = try await replay([longer, rival], "Voice", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(missing.text, "Nero Voice")
+            let wrong = try await replay([rival, voice], "Studio", beginning: "Nero", windowed: windowed)
+            XCTAssertEqual(wrong.text, "Nero Studio")
+            XCTAssertTrue(wrong.accepted.isEmpty)
+            let complete = try await replay([voice, rival], "Voice", windowed: windowed)
+            XCTAssertEqual(complete.text, "Nova Voice")
+            XCTAssertEqual(complete.accepted.map(\.entryID), [voice.entryID])
+        }
+        let alone = try await replay([voice], "here")
+        XCTAssertEqual(alone.text, "Nova Voice")
+    }
+
     func testRecordedSuffixCannotEraseAnAdjacentWordInsideOneToken() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let model = "synthetic-checkpoint"
