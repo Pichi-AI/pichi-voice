@@ -167,6 +167,17 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         var terms: [GigaAMEncoderDictionary.Term] = [], diagnostics: [GigaAMEncoderDictionary.Diagnostic] = []
         var feedback: [UUID: String] = [:], bytes = 0
         var reserves: [UUID: PronunciationEnrollmentCapture] = [:]
+        // A failed optional encoding leaves two references. Keep them in spare space
+        // only. Complete words and their calibration retries have first claim on it.
+        var pending: [(term: GigaAMEncoderDictionary.Term, bytes: Int, key: String, reserve: PronunciationEnrollmentCapture)] = []
+        var pendingBytes = 0
+        func charge(_ size: Int) {
+            bytes += size
+            while pendingBytes > GigaAMEncoderDictionary.maximumReferenceBytes - bytes, let removed = pending.popLast() {
+                pendingBytes -= removed.bytes
+                diagnostics.append(.init(.capacityExceeded, removed.term.entryID))
+            }
+        }
         for id in complete + remaining {
             try Task.checkCancellation()
             guard let entry = entries[id], terms.count < GigaAMEncoderDictionary.maximumTerms else {
@@ -215,10 +226,20 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         diagnostics.append(.init(.invalidReferences, id))
                     }
                 }
+                var missingClip = false
+                var hasManualReference = captures.contains(where: \.isManualReference)
                 if let supplement, let reencode {
                     for capture in supplement.captures {
                         try Task.checkCancellation()
-                        references.append(try await self.transferredReference(capture, entryID: id, read: read, snapshot: snapshot, reencode: reencode))
+                        do {
+                            references.append(try await self.transferredReference(capture, entryID: id, read: read, snapshot: snapshot, reencode: reencode))
+                            if capture.isManualReference { hasManualReference = true }
+                        } catch is CancellationError { throw CancellationError() }
+                        catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
+                        catch {
+                            guard !missingClip, supplement.reserve != nil else { throw error }
+                            missingClip = true
+                        }
                     }
                 }
                 // Only the verified GigaAM pair may reuse earlier GigaAM veto frames. A Parakeet
@@ -250,10 +271,9 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     if supplement != nil { diagnostics.append(.init(.capacityExceeded, id)); continue }
                     return .init(words: [], diagnostics: diagnostics + [.init(.capacityExceeded)])
                 }
-                bytes += size
                 // A spelling heard by a different recognizer cannot relax GigaAM's confidence gate.
                 let variants = (profile?.enrollments ?? []).compactMap(\.observedText).filter { !$0.isEmpty }
-                terms.append(.init(
+                let term = GigaAMEncoderDictionary.Term(
                     entryID: id,
                     label: entry.replacement,
                     modelKey: snapshot.modelKey,
@@ -262,9 +282,19 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     negatives: negatives,
                     confirmedSpellings: self.confirmedSpellings(corrected, label: entry.replacement),
                     supplemented: supplement != nil,
-                    needsSpellingSupport: !captures.contains(where: \.isManualReference) &&
-                        !(supplement?.captures.contains(where: \.isManualReference) ?? false)
-                ))
+                    needsSpellingSupport: !hasManualReference
+                )
+                if missingClip, let reserve = supplement?.reserve {
+                    diagnostics.append(.init(.invalidReferences, id))
+                    guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes else {
+                        diagnostics.append(.init(.capacityExceeded, id)); continue
+                    }
+                    pending.append((term, size, feedbackKey, reserve))
+                    pendingBytes += size
+                    continue
+                }
+                charge(size)
+                terms.append(term)
                 feedback[id] = feedbackKey
                 reserves[id] = supplement?.reserve
             } catch is CancellationError { throw CancellationError() }
@@ -288,7 +318,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 guard size <= remaining else {
                     diagnostics.append(.init(.capacityExceeded, id)); continue
                 }
-                bytes += size
+                charge(size)
                 extras[id] = extra
             } catch is CancellationError {
                 throw CancellationError()
@@ -298,7 +328,35 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 diagnostics.append(.init(.invalidReferences, id))
             }
         }
-        let prepared = try GigaAMEncoderDictionary.finish(baseline, extras: extras)
+        // Use the same admitted donor and vetoes. A failed clip cannot count as
+        // a manual reference or be cached as evidence on the next dictation.
+        var repairs: [GigaAMEncoderDictionary.Term] = []
+        if let reencode {
+            for item in pending {
+                try Task.checkCancellation()
+                let id = item.term.entryID
+                guard terms.count + repairs.count < GigaAMEncoderDictionary.maximumTerms,
+                      GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes >= GigaAMEncoderFeatures.dimension * MemoryLayout<Float>.size else {
+                    diagnostics.append(.init(.capacityExceeded, id)); continue
+                }
+                do {
+                    let extra = try await self.transferredReference(item.reserve, entryID: id, read: read, snapshot: snapshot, reencode: reencode)
+                    let size = extra.values.count * MemoryLayout<Float>.size
+                    guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes - pendingBytes else {
+                        diagnostics.append(.init(.capacityExceeded, id)); continue
+                    }
+                    bytes += size
+                    var term = item.term
+                    term.references.append(extra)
+                    if item.reserve.isManualReference { term.needsSpellingSupport = false }
+                    repairs.append(term)
+                    feedback[id] = item.key
+                } catch is CancellationError { throw CancellationError() }
+                catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
+                catch { /* Already marked invalid so a later dictation can retry. */ }
+            }
+        }
+        let prepared = try GigaAMEncoderDictionary.finish(baseline, extras: extras, repairs: repairs)
         return .init(words: prepared.words, diagnostics: diagnostics + prepared.diagnostics, feedbackProfileKeys: feedback)
     }
 
