@@ -59,6 +59,44 @@ final class PronunciationRetentionTests: XCTestCase {
         XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(retained), [manual, repeats[9], legacy])
     }
 
+    func testDifferentSpellingsFromOneRecordingPreserveContextEvenAfterUndo() {
+        for count in 0...3 {
+            let manual = (0..<count).map { _ in self.manual() }
+            let earlier = [self.correction("same"), self.correction("same")]
+            let recording = UUID()
+            var retained = manual + earlier
+            for position in 0..<7 {
+                let sample = self.correction("variant\(position)", recording: recording, position: position)
+                retained = PronunciationDictionaryStore.retainedEnrollments(retained + [sample])
+                XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(retained), manual + [sample] + earlier.reversed())
+                let context = earlier + [sample]
+                XCTAssertEqual(PronunciationDictionaryStore.matchingEnrollments(retained), manual + context.suffix(3 - count))
+            }
+            let priorVotes = GigaAMEncoderDictionaryStorage.retainedCaptures(retained)
+            for spelling in ["same", String(repeating: "a", count: 81)] {
+                let added = self.correction(spelling)
+                let saved = PronunciationDictionaryStore.retainedEnrollments(retained + [added])
+                XCTAssertEqual(saved.count, 10)
+                XCTAssertEqual(saved.last?.originalAudioID, added.originalAudioID)
+                let undone = saved.filter { $0.originalAudioID != added.originalAudioID }
+                XCTAssertEqual(GigaAMEncoderDictionaryStorage.retainedCaptures(undone), priorVotes)
+            }
+        }
+    }
+
+    func testLegacyClipsDoNotCrowdOutThreeKnownRecordings() {
+        let manual = [self.manual(), self.manual(), self.manual()]
+        let earlier = [self.correction("same"), self.correction("same"), self.correction("same")]
+        let legacy = (0..<5).map { index in
+            var clip = self.correction("legacy\(index)")
+            clip.sourceRecordingID = nil
+            clip.sourceFocalRange = nil
+            return clip
+        }
+        let retained = PronunciationDictionaryStore.retainedEnrollments(manual + earlier + legacy)
+        XCTAssertEqual(retained, manual + earlier + legacy.suffix(4))
+    }
+
     func testDistinctSpellingsSurviveWhenOtherRecordingsAlreadyCoverTheMinimum() {
         let variants = (0..<9).map { self.correction("variant\($0)") }
         let repeats = (0..<3).map { _ in self.correction("repeat") }

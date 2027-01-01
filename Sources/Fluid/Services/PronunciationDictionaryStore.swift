@@ -742,12 +742,17 @@ actor PronunciationDictionaryStore {
                 distinct.append(index)
             } else { repeated.append(index) }
         }
-        // A recording can contribute many occurrences but only one reference
-        // to calibration. Older clips only have an audio ID.
+        // Learning appends one confirmation. Keep it even without a spelling key,
+        // and protect three prior recordings independently of manual training so
+        // undo can remove the confirmation without losing contextual calibration.
         let ranked = distinct + repeated
+        let newest = captures.indices.last
+        if let newest { selected.insert(newest) }
+        let contextual = ranked.filter { captures[$0].sourceRecordingID != nil }
+        let legacy = ranked.filter { captures[$0].sourceRecordingID == nil }
         var recordings = Set<UUID>()
-        for index in ranked {
-            if selected.count == 3 { break }
+        for index in contextual + legacy where index != newest {
+            if recordings.count == 3 { break }
             let capture = captures[index]
             guard let id = capture.sourceRecordingID ?? capture.originalAudioID,
                   capture.sourceRecordingID == nil || capture.observedText?.isEmpty == false,
