@@ -473,6 +473,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(after, [open.id.uuidString, other.id.uuidString])
     }
 
+    @MainActor
     func testCancellationWhileOpeningFirstManifestSkipsEveryRemainingRow() async throws {
         final class CancellingReader: FileManager, @unchecked Sendable {
             override func fileExists(atPath path: String) -> Bool {
@@ -484,7 +485,18 @@ final class MeetingLibraryReadsTests: XCTestCase {
             }
         }
         let writer = MeetingSessionStore(rootDirectory: self.directory)
-        for title in ["First", "Second", "Third"] { try await writer.create(self.meeting(title)) }
+        var originals: [URL: Data] = [:]
+        for title in ["First", "Second", "Third"] {
+            var meeting = self.meeting(title)
+            meeting.defaultTitleBase = title
+            meeting.endedAt = meeting.startedAt.addingTimeInterval(MeetingAutomaticNaming.minimumDuration)
+            let text = String(repeating: "We discussed the budget and next steps for the project. ", count: 40)
+            meeting = PichiMeetingUIFixtures.withTranscript(meeting, texts: [text])
+            XCTAssertNotNil(MeetingAutomaticNaming.applying(to: meeting).automaticTitle)
+            try await writer.create(meeting)
+            let url = try await writer.sessionDirectory(for: meeting.id).appendingPathComponent("session.json")
+            originals[url] = try Data(contentsOf: url)
+        }
         let store = MeetingSessionStore(rootDirectory: self.directory, fileManager: CancellingReader())
         let abandoned = Task { try await store.loadHistoryList() }
         do {
@@ -493,8 +505,12 @@ final class MeetingLibraryReadsTests: XCTestCase {
         } catch is CancellationError {}
         let reads = await store.parsedFilesForTesting.filter { $0 != "index" }
         XCTAssertEqual(reads.count, 1)
+        for (url, original) in originals {
+            XCTAssertEqual(try Data(contentsOf: url), original, "A cancelled read must not migrate the title")
+        }
         let fresh = try await writer.loadHistoryList()
         XCTAssertEqual(fresh.count, 3)
+        XCTAssertTrue(fresh.allSatisfy { $0.automaticTitle != nil })
     }
 
     func testCancelledRecoveryDoesNotInspectOrDismissInterruptedMeetings() async throws {

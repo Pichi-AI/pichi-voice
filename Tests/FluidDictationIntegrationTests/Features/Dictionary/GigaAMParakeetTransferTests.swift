@@ -492,7 +492,7 @@ extension GigaAMParakeetTransferTests {
             let input = try self.snapshot(store, key: self.gguf, lease: lease, others: [other])
             defer { input.pronunciation?.close(leaseID: lease) }
             let size = try Self.features().values.count * MemoryLayout<Float>.size
-            for slots in [2, 3, 4] {
+            for slots in [1, 2, 3, 4] {
                 let encoder = DonorEncoder()
                 let result = try await Storage.preparedWords(input, referenceByteLimit: slots * size) { samples in
                     let frames = try await encoder.encode(samples)
