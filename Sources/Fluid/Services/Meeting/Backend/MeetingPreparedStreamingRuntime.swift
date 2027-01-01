@@ -159,6 +159,22 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                     allowShortOwnerAtEOF: allowShortOwnerAtEOF && ownerVerificationPolicy == .streamingV4) : nil
     }
 
+    /// An idle worker restarts from capture, outside the controller's logging scope.
+    private func speakerOffer(_ event: String, reserve: @escaping @Sendable ([Float], Int) async -> Bool)
+        -> MeetingPCMProgressiveWindow.OfferHandler {
+        { [attemptID = self.attemptID.uuidString] samples, start in
+            #if os(iOS)
+            let reserved = await DebugLogger.$pipelineID.withValue(attemptID) { await reserve(samples, start) }
+            #else
+            let reserved = await reserve(samples, start)
+            #endif
+            if reserved {
+                MeetingTimelineTrace.shared?.record(event, fields: [
+                    "attemptID": attemptID, "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
+            }
+        }
+    }
+
     func recognize(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
                    preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingStreamingPCMObservation {
         try self.begin()
@@ -191,34 +207,13 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
            self.configuration.effectiveSpeakerProcessingMode == .streaming,
            let beside = self.diarizer as? MeetingDiarizerBesideRecognition {
             if self.useAdaptiveOwnerEvidence {
-                window.setSuccessorHandler { [attemptID = self.attemptID.uuidString] samples, start in
-                    #if os(iOS)
-                    let reserved = await DebugLogger.$pipelineID.withValue(attemptID) {
-                        await beside.offerLivePrefix(samples, sourceStartSample: start)
-                    }
-                    #else
-                    let reserved = await beside.offerLivePrefix(samples, sourceStartSample: start)
-                    #endif
-                    if reserved {
-                        MeetingTimelineTrace.shared?.record("diarizer_prefix_reserved", fields: [
-                            "attemptID": attemptID, "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
-                    }
-                }
+                window.setSuccessorHandler(self.speakerOffer("diarizer_prefix_reserved") { samples, start in
+                    await beside.offerLivePrefix(samples, sourceStartSample: start)
+                })
             }
-            window.setFinalTailHandler { [attemptID = self.attemptID.uuidString] samples, start in
-                // An idle worker restarts from the capture task, outside the controller's logging scope.
-                #if os(iOS)
-                let reserved = await DebugLogger.$pipelineID.withValue(attemptID) {
-                    await beside.offerFinalTail(samples, sourceStartSample: start)
-                }
-                #else
-                let reserved = await beside.offerFinalTail(samples, sourceStartSample: start)
-                #endif
-                if reserved {
-                    MeetingTimelineTrace.shared?.record("diarizer_tail_reserved", fields: [
-                        "attemptID": attemptID, "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
-                }
-            }
+            window.setFinalTailHandler(self.speakerOffer("diarizer_tail_reserved") { samples, start in
+                await beside.offerFinalTail(samples, sourceStartSample: start)
+            })
         }
         defer {
             window.setFinalTailHandler(nil)
@@ -309,6 +304,9 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
               feedback.chargedPendingFrames >= 0, feedback.maximumPendingFrames > 0,
               feedback.chargedPendingFrames <= feedback.maximumPendingFrames else {
             throw MeetingStreamingPCMControllerError.invalidScope
+        }
+        if let beside = self.diarizer as? MeetingDiarizerBesideRecognition {
+            try await beside.checkPrefixFailure(afterWindowStartingAt: pending.start)
         }
         let compute = pending.timing.computeSeconds
         self.pacing.record(computeSeconds: compute, audioSeconds: Double(pending.frames) / 16_000,

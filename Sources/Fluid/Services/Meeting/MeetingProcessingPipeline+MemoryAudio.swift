@@ -181,9 +181,12 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
                 && self.speechBoundarySample == nil ? self.successorHandler : nil
         }
         guard let handler else { return nil }
-        let prefix = successor.lock.withLock { Array(successor.pending.prefix(Self.successorFrames)) }
-        guard prefix.count == Self.successorFrames else { return nil }
-        return { await handler(prefix, start) }
+        let pending = successor.lock.withLock { successor.pending }
+        guard pending.count >= Self.successorFrames else { return nil }
+        return {
+            let prefix = pending.count == Self.successorFrames ? pending : Array(pending.prefix(Self.successorFrames))
+            await handler(prefix, start)
+        }
     }
 
     /// Called under the transport lock. If next() has already taken the EOF delta,
