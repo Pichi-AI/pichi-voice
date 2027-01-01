@@ -54,8 +54,18 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     /// While a pass slower than real time runs, enough new speech can arrive to trigger
     /// another pass immediately. Let the screen wait for this window's definitive text.
     /// Compare with the audio actually heard, which may be just the end of the phrase.
-    func allowsDraft(_ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, isRead: @autoclosure () -> Bool) -> Bool {
+    func allowsDraft(
+        _ policy: MeetingGrowingPhrasePolicy, endingRecording: Bool, addedFrames: Int = 0,
+        isRead: @autoclosure () -> Bool
+    ) -> Bool {
         guard policy.hearsOnlyTheEnd else { return true }
+        // Stop can come just after a whole pass. Do not decode a shorter-than-usual
+        // screen update before the definitive pass over every sample. A reader may
+        // have arrived since the policy was chosen and still needs those words.
+        if endingRecording, policy == .screen, !self.isDrafted, !self.known.isEmpty,
+           addedFrames > 0, addedFrames < Int(policy.wait.lowerBound * Self.sampleRate) {
+            return isRead()
+        }
         let heardSeconds = Double(self.heard - self.heardFrom) / Self.sampleRate
         // After Stop a quick device first shows the last words, a slow one only the definitive text.
         // A reader can join between any two updates, also at the calm pace of a hot device.

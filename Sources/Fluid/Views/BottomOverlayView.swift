@@ -2583,7 +2583,7 @@ struct BottomOverlayView: View {
     }
 
     private var sendIndicatorState: SpokenSendIndicatorState {
-        self.contentState.sendIndicatorState(spokenSendEnabled: self.settings.spokenSendEnabled)
+        self.contentState.bottomOverlaySendIndicatorState(spokenSendEnabled: self.settings.spokenSendEnabled)
     }
 
     private var showsSpokenSendIndicator: Bool {

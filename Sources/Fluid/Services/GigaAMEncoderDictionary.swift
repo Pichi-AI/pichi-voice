@@ -223,18 +223,21 @@ nonisolated enum GigaAMEncoderDictionary {
         let words: [PreparedTerm]
         let diagnostics: [Diagnostic]
         var retries: [(term: Term, contrasts: [GigaAMEncoderFeatures])] = []
+        var valid: [Term] = []
     }
 
-    static func calibrate(terms: [Term], modelKey: String) throws -> Calibration {
+    static func calibrate(terms: [Term], modelKey: String, prior: [Term] = []) throws -> Calibration {
         try Task.checkCancellation()
-        guard !modelKey.isEmpty, modelKey.utf8.count <= 1_024, terms.count <= self.maximumTerms else {
+        guard !modelKey.isEmpty, modelKey.utf8.count <= 1_024, terms.count <= self.maximumTerms,
+              prior.count <= self.maximumTerms - terms.count else {
             return Calibration(words: [], diagnostics: [.init(.capacityExceeded)])
         }
-        guard Set(terms.map(\.entryID)).count == terms.count else {
+        let all = prior.isEmpty ? terms : prior + terms
+        guard Set(all.map(\.entryID)).count == all.count else {
             return Calibration(words: [], diagnostics: [.init(.duplicateEntryID)])
         }
         var bytes = 0
-        for term in terms {
+        for term in all {
             for features in term.references + term.negatives {
                 let size = features.values.count * MemoryLayout<Float>.size
                 guard size <= self.maximumReferenceBytes - bytes else {
@@ -259,6 +262,7 @@ nonisolated enum GigaAMEncoderDictionary {
             }
             valid.append(term)
         }
+        let vocabulary = prior.isEmpty ? valid : prior + valid
         var result: [PreparedTerm] = []
         var retries: [(term: Term, contrasts: [GigaAMEncoderFeatures])] = []
         for term in valid {
@@ -270,7 +274,7 @@ nonisolated enum GigaAMEncoderDictionary {
             // still invalidate every native cohort if used as training data.
             // Preserve the existing native calibration, including all vetoes.
             // New terms still see every contrast and share final arbitration.
-            let others = valid.filter { $0.entryID != term.entryID && (term.supplemented || !$0.supplemented) }
+            let others = vocabulary.filter { $0.entryID != term.entryID && (term.supplemented || !$0.supplemented) }
             var contrasts = others.compactMap { $0.references.first }
             contrasts += term.negatives
             contrasts += others.flatMap { Array($0.references.dropFirst()) }
@@ -286,12 +290,14 @@ nonisolated enum GigaAMEncoderDictionary {
                 if term.supplemented && term.references.count == 3 { retries.append((term, selected)) }
             } else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
         }
-        return Calibration(words: result, diagnostics: diagnostics, retries: retries)
+        return Calibration(words: result, diagnostics: diagnostics, retries: retries, valid: valid)
     }
 
     /// Keep every baseline cohort intact. A retry sees its original ordered contrasts
     /// (including failed competitors and vetoes) before any other word's extra sample.
-    static func finish(_ baseline: Calibration, extras: [UUID: GigaAMEncoderFeatures] = [:]) throws -> Preparation {
+    static func finish(
+        _ baseline: Calibration, extras: [UUID: GigaAMEncoderFeatures] = [:], repairs: [Term] = []
+    ) throws -> Preparation {
         var result = baseline.words, diagnostics = baseline.diagnostics
         for retry in baseline.retries {
             try Task.checkCancellation()
@@ -312,6 +318,17 @@ nonisolated enum GigaAMEncoderDictionary {
             guard !cohorts.isEmpty else { continue }
             diagnostics.removeAll { $0.entryID == term.entryID && $0.reason == .uncalibrated }
             result.append(PreparedTerm(term: term, cohorts: cohorts))
+        }
+        if let first = repairs.first {
+            // Repairs see every valid competitor, including failed cohorts and
+            // earlier retries. They cannot recalibrate a working transfer.
+            var prior = baseline.valid
+            for index in prior.indices {
+                if let extra = extras[prior[index].entryID] { prior[index].references.append(extra) }
+            }
+            let added = try self.calibrate(terms: repairs, modelKey: prior.first?.modelKey ?? first.modelKey, prior: prior)
+            result += added.words
+            diagnostics += added.diagnostics
         }
         // A sibling name can be absent from the acoustic shortlist. Compare
         // the calibrated vocabulary once, outside the window search.

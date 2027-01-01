@@ -468,6 +468,36 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: recording.directory.path))
     }
 
+    func testLateEditReusesListedAudioButObservesExternalDeletion() async throws {
+        let recording = try await self.record(tones: [440])
+        var edit = try await self.stored(recording.id)
+        await self.compact(recording)
+        let writer = MeetingSessionStore(rootDirectory: self.root)
+        let rows = try await writer.loadHistoryList()
+        let copy = try XCTUnwrap(rows.first?.audioTracks.first?.chunks.first?.compactAudio)
+        #if DEBUG
+        let before = await writer.parsedFilesForTesting.count
+        #endif
+        edit.title = "New title"
+        try await writer.save(edit)
+        #if DEBUG
+        let reads = await writer.parsedFilesForTesting.dropFirst(before)
+        XCTAssertFalse(reads.contains(edit.id.uuidString), "A verified list row has the full compact audio metadata")
+        #endif
+        let written = try await writer.loadHistoryList()
+        XCTAssertEqual(written.first?.audioTracks.first?.chunks.first?.compactAudio, copy)
+        var removed = try await self.stored(recording.id)
+        removed.retention.audioDeletedAt = Date(timeIntervalSince1970: 1_780_000_000)
+        removed.audioTracks[0].chunks = []
+        try await recording.store.save(removed)
+        edit.title = "Later edit"
+        try await writer.save(edit)
+        let saved = try await self.stored(recording.id)
+        XCTAssertEqual(saved.title, edit.title)
+        XCTAssertEqual(saved.retention.audioDeletedAt, removed.retention.audioDeletedAt)
+        XCTAssertTrue(saved.audioTracks[0].chunks.isEmpty)
+    }
+
     func testCompactEditsStayWithTheirOwnerAndLiveCheckpointsSkipTheLookup() async throws {
         let recording = try await self.record(tones: [440])
         let before = try await self.stored(recording.id)

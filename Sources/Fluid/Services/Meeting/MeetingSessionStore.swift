@@ -187,15 +187,18 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     private struct FileSignature: Equatable {
         let inode: UInt64, size: Int64
-        let modified: [Int], changed: [Int]
+        let modifiedSeconds: Int, modifiedNanoseconds: Int
+        let changedSeconds: Int, changedNanoseconds: Int
 
         init?(of url: URL) {
             var status = stat()
             guard lstat(url.path, &status) == 0 else { return nil }
             self.inode = status.st_ino
             self.size = status.st_size
-            self.modified = [status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec]
-            self.changed = [status.st_ctimespec.tv_sec, status.st_ctimespec.tv_nsec]
+            self.modifiedSeconds = status.st_mtimespec.tv_sec
+            self.modifiedNanoseconds = status.st_mtimespec.tv_nsec
+            self.changedSeconds = status.st_ctimespec.tv_sec
+            self.changedNanoseconds = status.st_ctimespec.tv_nsec
         }
     }
 
@@ -517,7 +520,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let needsCopies = session.audioTracks.contains { track in
             track.chunks.contains { $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1 && $0.captureAnalysisAsset?.presence == .ready }
         }
-        let current = needsCopies ? try self.decodeSession(at: url) : nil
+        let current = needsCopies ? try self.cachedMetadata(id: session.id, at: url) ?? self.decodeSession(at: url) : nil
         guard let fields = try current.map(RecoveryFields.init) ?? self.readRecoveryFields(id: session.id),
               (session.profileOwnership ?? .guest).matchesPersistedOwner(fields.profileOwnership) else {
             throw CocoaError(.fileWriteNoPermission)
@@ -593,9 +596,22 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         let session = try self.decodeSession(at: url)
+        try Task.checkCancellation()
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(session)
-        if timeline != session { try self.writeSession(timeline) }
+        if timeline != session {
+            try Task.checkCancellation()
+            try self.writeSession(timeline)
+        }
         return self.migrateAutomaticTitle(in: timeline)
+    }
+
+    /// A list row retains the tracks and recovery fields. Never pass it off as a transcript or write it back.
+    private func cachedMetadata(id: MeetingSessionID, at url: URL) -> MeetingSession? {
+        guard !self.tombstonedIDs.contains(id), self.parsedSessions[id] != nil || self.listedSessions[id] != nil,
+              let file = FileSignature(of: url), !self.requiresEncryption(for: id) else { return nil }
+        if let parsed = self.parsedSessions[id], parsed.file == file { return parsed.session }
+        if let listed = self.listedSessions[id], listed.file == file { return listed.session }
+        return nil
     }
 
     /// The same read for a list or an owner check, which need no transcript. Whole where they are all kept.
@@ -609,6 +625,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return listed.session
         }
         self.listedSessions[id] = nil
+        // A different row must not evict the open transcript before its own
+        // turn in the catalog. Release this row's segments as soon as possible.
+        let open = self.parsedSessions
+        defer { self.parsedSessions = open }
         guard let session = try self.readTranscript(id: id)?.listed else { return nil }
         // A migration may have written the file just now; then it is parsed once more.
         if session.requiresEncryptedPersistence != true, let signature, signature == FileSignature(of: url) {
@@ -630,7 +650,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             // Existing frozen languages and future versions are no-ops in the helper.
         }
         let named = MeetingAutomaticNaming.applying(to: session)
-        guard named.automaticTitle != session.automaticTitle else { return session }
+        guard named.automaticTitle != session.automaticTitle, !Task.isCancelled else { return session }
         do {
             try MeetingSavedSummary.migrateLegacySummaries(in: self.sessionDirectoryURL(for: session.id), for: session)
             try self.writeSession(named)
@@ -688,8 +708,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
         // No suspension between checking order and reading the first screen. If a file
         // changed in another process, leave the result to the authoritative full read.
-        let previous = self.parsedSessions
-        defer { if !self.keepsTranscripts { self.parsedSessions = previous } }
         var rows: [MeetingSession] = []
         for item in order {
             try Task.checkCancellation()
@@ -728,12 +746,11 @@ actor MeetingSessionStore: MeetingSessionStoring {
             try Task.checkCancellation()
             await Task.yield()
             try Task.checkCancellation()
-            let before = self.parsedSessions
             for id in ids[offset..<min(offset + 4, ids.count)] where self.listedSessions[id] == nil {
+                try Task.checkCancellation()
                 guard !self.requiresEncryption(for: id) else { continue }
                 _ = try? autoreleasepool(invoking: { try self.readListed(id: id) })
             }
-            self.parsedSessions = before
         }
         self.filledList = true
         self.recoveredStarts.removeAll()
@@ -753,6 +770,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let readLast = self.parsedSessions
         defer { if !self.keepsTranscripts { self.parsedSessions = readLast } }
         for id in allIDs {
+            try Task.checkCancellation()
             do {
                 if let session = try autoreleasepool(invoking: { try read(id) }) { sessions.append(session) }
             } catch is CancellationError {
@@ -765,6 +783,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 )
             }
         }
+        try Task.checkCancellation()
         // Missing indexed files are ordinary stale membership, but unreadable manifests
         // must not replace the window's last snapshot with a successful empty history.
         guard !sessions.isEmpty || !hadReadFailure else {
@@ -774,6 +793,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     private func catalogIDs() throws -> [MeetingSessionID] {
+        try Task.checkCancellation()
         try self.prepareRootDirectory()
         let indexedIDs = (try? self.readIndex().sessionIDs) ?? []
         let discoveredIDs = try self.discoverSessionIDs()
@@ -785,6 +805,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         // transcripts. Only the recordings that may actually be resumed are loaded and reconciled.
         var recovered: [MeetingSession] = []
         for id in try self.recoveryCandidateIDs() {
+            try Task.checkCancellation()
             do {
                 // Recovery runs before anything records, so a file still open belongs to a process that was killed.
                 if let session = try self.load(id: id, takesOpenCaptures: true), Self.isRecoverable(session) {
@@ -799,6 +820,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 )
             }
         }
+        try Task.checkCancellation()
         return recovered.sorted { $0.startedAt > $1.startedAt }
     }
 
@@ -809,6 +831,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var hadReadFailure = false
         self.recoveredStarts.removeAll(keepingCapacity: true)
         for id in try self.catalogIDs() {
+            try Task.checkCancellation()
             do {
                 let file = FileSignature(of: self.sessionManifestURL(for: id))
                 guard let fields = try self.readRecoveryFields(id: id) else { continue }
@@ -817,6 +840,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 }
                 hadRecord = true
                 if Self.needsRecoveryInspection(fields) { candidates.append(id) }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
@@ -825,6 +850,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 )
             }
         }
+        try Task.checkCancellation()
         guard hadRecord || !hadReadFailure else { throw MeetingSessionStoreError.historyUnavailable }
         return candidates
     }
@@ -833,9 +859,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         guard !self.tombstonedIDs.contains(id) else { return nil }
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
-        if !self.requiresEncryption(for: id), let parsed = self.parsedSessions[id], parsed.file == FileSignature(of: url) {
-            return RecoveryFields(parsed.session)
-        }
+        if let cached = self.cachedMetadata(id: id, at: url) { return RecoveryFields(cached) }
         let manifest = try self.manifestData(at: url, id: id)
         let fields = try self.decoder.decode(RecoveryFields.self, from: manifest.data)
         guard fields.schemaVersion > 0, fields.schemaVersion <= MeetingSession.currentSchemaVersion else {
