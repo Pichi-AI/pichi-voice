@@ -769,6 +769,21 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         }
     }
 
+    func testShortStopTailKeepsReadersDraftsAndTheNormalScreenCadence() async throws {
+        var phrase = MeetingGrowingPhrase()
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
+        _ = try await script.pass(over: 4, of: &phrase, policy: .screen)
+        XCTAssertFalse(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
+        XCTAssertFalse(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 7_999, isRead: false))
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 8_000, isRead: false))
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: true))
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: false, addedFrames: 1, isRead: false))
+        _ = try await script.pass(over: 6, of: &phrase, policy: .screen)
+        XCTAssertTrue(phrase.isDrafted)
+        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
+    }
+
     func testStopOnTheVisibleScreenGoesStraightToTheFinalPass() async throws {
         let text = (1...22).map { "слово\($0)" }.joined(separator: " ")
         let speech = Speech(text, secondsPerWord: 0.5, gap: 0.1)
