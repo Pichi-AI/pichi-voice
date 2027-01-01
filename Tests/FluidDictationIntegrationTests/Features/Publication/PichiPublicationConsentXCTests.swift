@@ -58,9 +58,9 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         XCTAssertEqual(observed, [false, true], "A newer disclosure must be reviewed again")
 
         try await gated.setCloudSyncEnabled(false, for: context)
-        try await gated.setAutomaticPublicationEnabled(true, for: context)
-        observed = try await state(gated)
-        XCTAssertEqual(observed, [false, true], "Turning sending off withdraws the earlier agreement")
+        let record = try XCTUnwrap(manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
+        let stored = try String(contentsOf: record, encoding: .utf8)
+        XCTAssertFalse(stored.contains("sharingDisclosureVersion"), "Turning sending off withdraws the earlier agreement")
     }
 
     func testConsentStoreAndPublicationWire() async throws {
@@ -93,7 +93,7 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         let store = PichiPublicationConsentStore(directory: root, configuration: trustedConfiguration)
         check(try await !store.automaticPublicationEnabled(for: a), "A new account/workspace defaults off")
         check(try manager.contentsOfDirectory(atPath: root.path).isEmpty, "Reading absent consent never writes a setting")
-        try await store.setAutomaticPublicationEnabled(true, for: a)
+        try await store.setCloudSyncEnabled(true, for: a)
         check(try await store.automaticPublicationEnabled(for: a), "Explicit opt-in persists")
         let restarted = PichiPublicationConsentStore(directory: root, configuration: trustedConfiguration)
         check(try await restarted.automaticPublicationEnabled(for: context()),
@@ -117,13 +117,13 @@ final class PichiPublicationConsentXCTests: XCTestCase {
               "Process-local generation is not a durable consent identity")
         let permissions = try manager.attributesOfItem(atPath: recordURL.path)[.posixPermissions] as? NSNumber
         check(permissions?.intValue == 0o600, "Consent files are private from first creation")
-        check(try await !store.deliveryPaused(for: a), "Pause defaults false independently of future-capture consent")
+        check(try await !store.deliveryPaused(for: a), "Opting in leaves delivery unpaused")
         try await store.setDeliveryPaused(true, for: a)
         check(try await restarted.deliveryPaused(for: a), "Explicit pause is durable across a new actor")
         check(try await !store.deliveryPaused(for: context("subject")), "Pause cannot cross account ownership")
-        try await restarted.setAutomaticPublicationEnabled(false, for: a)
+        try await restarted.setCloudSyncEnabled(false, for: a)
         check(try await !store.automaticPublicationEnabled(for: a), "Opt-out is durable without stale in-memory caching")
-        check(try await store.deliveryPaused(for: a), "Changing future-capture consent preserves explicit pause")
+        check(try await store.deliveryPaused(for: a), "Opting out keeps delivery paused")
         try await store.setDeliveryPaused(false, for: a)
         check(try await !restarted.deliveryPaused(for: a), "Explicit resume clears only this account/workspace pause")
         try await store.setCloudSyncEnabled(false, for: a)
@@ -142,7 +142,7 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         check(try await store.deleteLocalAfterAcceptance(for: a), "Pause and sync changes preserve the separate retention choice")
         check(try await !store.deleteLocalAfterAcceptance(for: context("subject")), "Retention never crosses account ownership")
 
-        try await store.setAutomaticPublicationEnabled(true, for: a)
+        try await store.setCloudSyncEnabled(true, for: a)
         check(try manager.contentsOfDirectory(atPath: root.path).count == 1, "Atomic replacement leaves no task-owned temporary files")
 
         func rejects(_ expected: PichiPublicationConsentFailure, _ message: String,
@@ -154,13 +154,13 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         let unconfigured = PichiPublicationConsentStore(directory: absentRoot, configuration: nil)
         check(try await !unconfigured.automaticPublicationEnabled(for: a), "Missing configuration is inactive before filesystem access")
         try await rejects(.unconfigured, "An unconfigured store cannot enable cloud consent") {
-            try await unconfigured.setAutomaticPublicationEnabled(true, for: a)
+            try await unconfigured.setCloudSyncEnabled(true, for: a)
         }
         check(!manager.fileExists(atPath: absentRoot.path), "Unconfigured consent never creates a directory")
         let noWorkspace = AccountContext(identity: a.identity, organizationID: nil, workspaceID: nil, generation: UUID())
         check(try await !store.automaticPublicationEnabled(for: noWorkspace), "No workspace means publication consent is off")
         try await rejects(.workspaceUnavailable, "No default workspace is inferred") {
-            try await store.setAutomaticPublicationEnabled(true, for: noWorkspace)
+            try await store.setCloudSyncEnabled(true, for: noWorkspace)
         }
         try await rejects(.invalidScope, "A foreign issuer cannot reuse this trusted configuration") {
             _ = try await store.automaticPublicationEnabled(for: context(configuration: configuration("issuer")))
@@ -168,12 +168,12 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         let tooLong = AccountContext(identity: .init(issuer: a.identity.issuer, subject: String(repeating: "x", count: 513),
             internalUserID: a.identity.internalUserID), organizationID: a.organizationID, workspaceID: a.workspaceID, generation: UUID())
         try await rejects(.invalidScope, "Scope identifiers are bounded before encoding") {
-            try await store.setAutomaticPublicationEnabled(true, for: tooLong)
+            try await store.setCloudSyncEnabled(true, for: tooLong)
         }
         let missing = PichiPublicationConsentStore(directory: absentRoot, configuration: trustedConfiguration)
         check(try await !missing.automaticPublicationEnabled(for: a), "An absent private root defaults off")
         try await rejects(.unavailable, "N2 retains ownership of private root creation") {
-            try await missing.setAutomaticPublicationEnabled(true, for: a)
+            try await missing.setCloudSyncEnabled(true, for: a)
         }
 
         func replace(_ data: Data) throws {
@@ -199,7 +199,7 @@ final class PichiPublicationConsentXCTests: XCTestCase {
                 _ = try await store.automaticPublicationEnabled(for: a)
             }
             try await rejects(.corruptConsent, "A write preserves corruption evidence: " + mutation) {
-                try await store.setAutomaticPublicationEnabled(true, for: a)
+                try await store.setCloudSyncEnabled(true, for: a)
             }
             check(try Data(contentsOf: recordURL) == bytes, "Rejected consent remains byte-identical for recovery")
         }
@@ -217,7 +217,7 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         try manager.removeItem(at: recordURL)
         try manager.createSymbolicLink(at: recordURL, withDestinationURL: target)
         try await rejects(.invalidStorage, "A symlinked consent file is never followed") { _ = try await store.automaticPublicationEnabled(for: a) }
-        try await rejects(.invalidStorage, "A write cannot repair a symlink by following it") { try await store.setAutomaticPublicationEnabled(false, for: a) }
+        try await rejects(.invalidStorage, "A write cannot repair a symlink by following it") { try await store.setCloudSyncEnabled(false, for: a) }
         check(try Data(contentsOf: target) == initialBytes, "Symlink rejection preserves its target")
         try manager.removeItem(at: recordURL)
         check(mkfifo(recordURL.path, 0o600) == 0, "Synthetic FIFO fixture was created")
@@ -233,7 +233,7 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         try await rejects(.invalidStorage, "A symlinked supplied root is never trusted") { _ = try await symlinkedRoot.automaticPublicationEnabled(for: a) }
         let cancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await store.setAutomaticPublicationEnabled(false, for: a)
+            try await store.setCloudSyncEnabled(false, for: a)
         }
         do { try await cancelled.value; check(false, "A cancelled change must not commit") }
         catch is CancellationError { check(true, "Cancellation is joined and remains distinct from storage errors") }

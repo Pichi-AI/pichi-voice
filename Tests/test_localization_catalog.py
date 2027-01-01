@@ -256,6 +256,68 @@ Image(systemName: "xmark").help("Dismiss").accessibilityLabel("Close")
             translated.update({key: {} for key in missing})
             self.assertEqual(check.missing_literal_keys(translated, source_root=root), {})
 
+    def unused(self, files, keys, allowed=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            return check.unused_keys(dict.fromkeys(keys, {}), source_roots=[root], allowed=allowed or {})
+
+    def testAKeyThatNoLiteralNamesIsUnused(self):
+        files = {'View.swift': 'Text("Used") // Text("Only in a comment")\n/* "In a block" */\n'}
+        self.assertEqual(self.unused(files, ['Used', 'Only in a comment', 'In a block', 'Never']),
+                         ['Only in a comment', 'In a block', 'Never'])
+        self.assertEqual(self.unused(files, ['Used', 'Never'], allowed={'Never': 'assembled'}), [])
+
+    def testEscapedRawMultilineAndJoinedLiteralsUseTheirKeys(self):
+        files = {'View.swift': r'''
+let a = "Line\nof \"words\" \u{2014}"
+let b = #"Raw \n "quoted""#
+let c = """
+    First line
+    second \
+    and third
+    """
+let d = "Joined " +
+    // why
+    "over lines " + "of code"
+let e = flag ? "Yes" : "No"
+'''}
+        keys = ['Line\nof "words" \u2014', 'Raw \\n "quoted"', 'First line\nsecond and third', 'Joined over lines of code',
+                'Yes', 'No']
+        self.assertEqual(self.unused(files, keys), [])
+
+    def testInterpolationMatchesItsArgumentAndLiteralsInsideItCount(self):
+        files = {'View.swift': r'''
+Text("\(count) files in \(folder(named: "Inbox"))")
+Text("\(percent)% done")
+Text("\(first) · \(second)")
+'''}
+        keys = ['%lld files in %@', 'Inbox', '%lld%% done', '%1$@ · %2$@']
+        self.assertEqual(self.unused(files, keys), [])
+        # Interpolations with no words around them must not make every key used.
+        self.assertEqual(self.unused(files, ['Open · close', '%lld folders in %@']), ['Open · close', '%lld folders in %@'])
+
+    def testResourcesPrefixedHelpersAndListHeadersUseKeys(self):
+        files = {
+            'catalog.json': '{"items": [{"titleKey": "From JSON"}]}',
+            'InfoPlist.strings': '"Name" = "From strings";\n',
+            'Cloud.swift': 'Text(MobileCloudCopy.text("history"))\nFluidListHeader(itemName: "file", itemsName: "files")\n',
+            'Other.swift': 'let word = "consent"\n',
+        }
+        keys = ['From JSON', 'From strings', 'cloud.history', 'cloud.consent', 'Search files', 'Search %@ file']
+        self.assertEqual(self.unused(files, keys), ['cloud.consent'])
+
+    def testABuildFolderInsideAPackageIsNotRead(self):
+        files = {'View.swift': 'Text("Used")\n', 'Package/.build/checkouts/Other.swift': 'Text("Only there")\n',
+                 'Package/.build/config.json': '// not plain JSON\n'}
+        self.assertEqual(self.unused(files, ['Used', 'Only there']), ['Only there'])
+
+    def testTheCommittedCatalogHasNoUnusedKey(self):
+        strings, _ = check.validate_catalog(check.CATALOGS / 'Localizable.xcstrings')
+        self.assertEqual(check.unused_keys(strings), [])
+
     def testMissingCopyOfTheSharedControlsIsCaughtInAnyFile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

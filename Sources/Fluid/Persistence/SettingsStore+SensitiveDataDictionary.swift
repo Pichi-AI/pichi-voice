@@ -8,7 +8,8 @@ extension SettingsStore {
     private static let sensitiveBusinessGroupsKey = "SensitiveBusinessGroupIDs"
     private static let sensitiveBusinessGroupOverridesKey = "SensitiveBusinessGroupOverrides"
 
-    private func requireSensitivePolicyMutationAdmission() throws {
+    /// Rejects a change of dictionary settings when the private profile no longer accepts new work.
+    func requireDictionaryAdmission() throws {
         if let scoped = defaults as? PrivateProfileDefaults {
             guard PrivateProfileStorage.acceptsNewWork,
                   PrivateProfileStorage.isReadable(scoped.selectedProfile) else { throw CancellationError() }
@@ -39,7 +40,7 @@ extension SettingsStore {
     }
 
     func replaceSensitiveDataDictionaryEntries(_ entries: [SensitiveDataDictionaryEntry]) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         let snapshot = try TranscriptSensitiveDictionarySnapshot(entries: entries.map {
             .init(id: $0.id, phrase: $0.phrase, matchMode: .wordForms)
         })
@@ -49,14 +50,14 @@ extension SettingsStore {
 
     @discardableResult
     func addSensitiveDataDictionaryPhrase(_ phrase: String) throws -> SensitiveDataDictionaryEntry {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         let entry = SensitiveDataDictionaryEntry(phrase: phrase, matchMode: .wordForms)
         try replaceSensitiveDataDictionaryEntries(sensitiveDataDictionarySnapshot().entries + [entry])
         return entry
     }
 
     func updateSensitiveDataDictionaryPhrase(id: UUID, phrase: String) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         var entries = try sensitiveDataDictionarySnapshot().entries
         guard let index = entries.firstIndex(where: { $0.id == id }) else { throw SensitiveDataDictionaryError.entryNotFound }
         entries[index].phrase = phrase
@@ -65,7 +66,7 @@ extension SettingsStore {
     }
 
     func removeSensitiveDataDictionaryPhrase(id: UUID) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         let entries = try sensitiveDataDictionarySnapshot().entries
         guard entries.contains(where: { $0.id == id }) else { throw SensitiveDataDictionaryError.entryNotFound }
         try replaceSensitiveDataDictionaryEntries(entries.filter { $0.id != id })
@@ -84,7 +85,7 @@ extension SettingsStore {
     }
 
     func setSensitiveBusinessGroup(id: String, enabled: Bool) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         var ids = try admittedBusinessGroups()
         if enabled { ids.insert(id) } else { ids.remove(id) }
         let entries = try admittedSensitiveDictionary().entries
@@ -108,7 +109,7 @@ extension SettingsStore {
     }
 
     func replaceSensitiveBusinessGroupTerms(id: String, terms: [String]) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         guard SensitiveBusinessGroupCatalog.groups.contains(where: { $0.id == id }) else {
             throw SensitiveDataDictionaryError.invalidStoredData
         }
@@ -126,7 +127,7 @@ extension SettingsStore {
     }
 
     func resetSensitiveBusinessGroupTerms(id: String) throws {
-        try requireSensitivePolicyMutationAdmission()
+        try requireDictionaryAdmission()
         var overrides = try admittedGroupOverrides()
         overrides[id] = nil
         let entries = try admittedSensitiveDictionary().entries

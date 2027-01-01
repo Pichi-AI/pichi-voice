@@ -215,7 +215,7 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
             guard position < source.count else { return false }
             let remainder = String(source[position...])
             if index == components.count - 1 {
-                return self.editSimilarity(remainder, component) >= 2.0 / 3.0
+                return DictionaryAudioSpan.similarity(remainder, component) >= 2.0 / 3.0
             }
             guard let end = self.bestPrefixEnd(source, from: position, matching: component), end < source.count else { return false }
             position = end
@@ -227,7 +227,7 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
     private static func bestPrefixEnd(_ source: [Character], from position: Int, matching component: String) -> Int? {
         var bestEnd = position, bestScore = -Double.infinity
         for end in (position + 1)...source.count {
-            let score = self.editSimilarity(String(source[position..<end]), component)
+            let score = DictionaryAudioSpan.similarity(String(source[position..<end]), component)
             if score > bestScore + 1e-9 || (abs(score - bestScore) <= 1e-9 && end > bestEnd) {
                 bestEnd = end; bestScore = score
             }
@@ -293,23 +293,10 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
     private static func similarity(_ first: String, _ second: String) -> Double {
         let a = self.phoneticKey(first), b = self.phoneticKey(second)
         guard !a.isEmpty, !b.isEmpty else { return 0 }
-        let direct = self.editSimilarity(a, b)
+        let direct = DictionaryAudioSpan.similarity(a, b)
         let vowels = Set("aeiouy")
         let ac = a.filter { !vowels.contains($0) }, bc = b.filter { !vowels.contains($0) }
-        return max(direct, ac.isEmpty || bc.isEmpty ? 0 : self.editSimilarity(ac, bc))
-    }
-
-    private static func editSimilarity(_ first: String, _ second: String) -> Double {
-        let a = Array(first), b = Array(second)
-        var previous = Array(0...b.count)
-        for (i, character) in a.enumerated() {
-            var current = [i + 1]
-            for (j, other) in b.enumerated() {
-                current.append(min(current[j] + 1, previous[j + 1] + 1, previous[j] + (character == other ? 0 : 1)))
-            }
-            previous = current
-        }
-        return 1 - Double(previous[b.count]) / Double(max(1, max(a.count, b.count)))
+        return max(direct, ac.isEmpty || bc.isEmpty ? 0 : DictionaryAudioSpan.similarity(ac, bc))
     }
 
     private static func unchanged(_ source: [String], _ target: [String]) -> (source: Set<Int>, target: Set<Int>) {

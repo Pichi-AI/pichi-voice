@@ -11,11 +11,9 @@ extension EnvironmentValues {
 /// UIKit owns only the viewport. Composition, protected text and the shared row views
 /// remain unchanged; stable cells give native text a measured scrolling extent.
 struct MeetingNativeCaptionTable: UIViewRepresentable {
-    let rows: [MeetingLiveBubbleComposer.Row]
     let paragraphs: [MeetingLiveCaptionParagraphs.Paragraph]
-    let revision: UInt64?
+    let revision: UInt64
     let textSize: DynamicTypeSize
-    let documentStyle: Bool
     let pending: MeetingPendingSpeechSnapshot
     let separatePending: MeetingPendingSpeechSnapshot
     let hidesPartialFromAccessibility: Bool
@@ -30,12 +28,10 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
 
     private enum Item: Equatable {
         case paragraph(MeetingLiveCaptionParagraphs.Paragraph)
-        case bubble(MeetingLiveBubbleComposer.Row)
         case pending
         var id: ID {
             switch self {
             case .paragraph(let value): .text(value.id)
-            case .bubble(let value): .text(value.id)
             case .pending: .pending
             }
         }
@@ -162,12 +158,7 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
             let previous = input
             let widthChanged = measuredWidth != table.bounds.width
             measuredWidth = table.bounds.width
-            let sourceChanged: Bool
-            if let previous, previous.documentStyle == next.documentStyle {
-                sourceChanged = next.revision != nil && previous.revision != nil
-                    ? next.revision != previous.revision
-                    : (next.documentStyle ? next.paragraphs != previous.paragraphs : next.rows != previous.rows)
-            } else { sourceChanged = true }
+            let sourceChanged = previous?.revision != next.revision
             let appearanceChanged = previous?.appearance != next.appearance
                 || previous?.hidesPartialFromAccessibility != next.hidesPartialFromAccessibility
             let metricsChanged = widthChanged || previous?.appearance.fonts != next.appearance.fonts
@@ -195,7 +186,7 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
             }
             var removals: [IndexPath] = [], insertions: [IndexPath] = [], changed: [IndexPath] = []
             if sourceChanged {
-                items = next.documentStyle ? next.paragraphs.map(Item.paragraph) : next.rows.map(Item.bubble)
+                items = next.paragraphs.map(Item.paragraph)
                 if !next.separatePending.tokens.isEmpty { items.append(.pending) }
                 let oldIDs = oldItems.map(\.id), newIDs = items.map(\.id)
                 for change in newIDs.difference(from: oldIDs) {
@@ -360,10 +351,6 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
                         MeetingLiveParagraphRow(paragraph: paragraph,
                             hidesPartialFromAccessibility: input.hidesPartialFromAccessibility,
                             interfaceLanguageID: input.environment.locale.identifier, isTail: isTail, pending: pending)
-                    case .bubble(let row):
-                        MeetingLiveBubbleRow(row: row,
-                            hidesPartialFromAccessibility: input.hidesPartialFromAccessibility,
-                            interfaceLanguageID: input.environment.locale.identifier, isTail: isTail, pending: pending)
                     case .pending:
                         MeetingPendingSpeechView(pending: input.separatePending)
                             .padding(.top, input.environment.theme.metrics.spacing.xs)
@@ -414,7 +401,6 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
                   items.indices.contains(row) else { return tell(nil) }
             switch items[row] {
             case .paragraph(let paragraph): tell(paragraph.rows.first?.start)
-            case .bubble(let bubble): tell(bubble.start)
             case .pending: tell(nil)
             }
         }

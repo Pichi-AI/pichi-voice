@@ -91,18 +91,6 @@ nonisolated struct PichiAgentSearchText {
     }
 }
 
-private extension Array {
-    /// The first index whose element satisfies the predicate, for an array already divided by it.
-    nonisolated func partitioningIndex(_ predicate: (Element) -> Bool) -> Int {
-        var low = 0, high = self.count
-        while low < high {
-            let middle = (low + high) / 2
-            if predicate(self[middle]) { high = middle } else { low = middle + 1 }
-        }
-        return low
-    }
-}
-
 // MARK: - Meetings
 
 /// Reads many saved meetings quickly; see `PichiAgentManifestScan`.

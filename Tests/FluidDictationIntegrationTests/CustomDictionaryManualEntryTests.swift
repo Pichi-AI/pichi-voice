@@ -139,7 +139,7 @@ extension CustomDictionaryManualEntryTests {
         try data.write(to: url, options: .atomic)
     }
 
-    func testCompensatingAudioRemovalInvalidatesOnlyAffectedWordRevision() async throws {
+    func testSampleRemovalInvalidatesOnlyAffectedWordRevision() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
@@ -148,15 +148,10 @@ extension CustomDictionaryManualEntryTests {
         let evidence = self.sampleEvidence()
         try await self.saveSample(evidence, entry: entry, store: store)
         let profiles = await store.allProfiles()
-        let id = try XCTUnwrap(profiles.first?.enrollments.first?.originalAudioID)
+        let capture = try XCTUnwrap(profiles.first?.enrollments.first)
         let revision = await store.revision(for: entry.id)
         let otherRevision = await store.revision(for: otherID)
-        // Rollback must still work in a cancelled learning task.
-        let rollback = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            try await store.removeOriginalAudio(evidenceID: id)
-        }
-        try await rollback.value
+        try await store.removeSavedSample(capture, dictionaryEntryID: entry.id, expectedProfileLabel: entry.replacement)
         let current = await store.revision(for: entry.id)
         let otherCurrent = await store.revision(for: otherID)
         XCTAssertNotEqual(current, revision)

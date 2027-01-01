@@ -110,8 +110,6 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         owner.pendingDeleteEntry = .init()
         owner.showingClearConfirmation = true
         owner.rowMetadata = [UUID(): .init(preview: "Synthetic private text", fullDate: "Synthetic date")]
-        owner.filteredEntries = [.init()]
-        owner.pendingRevealID = UUID()
         let document = owner.exportDocument!
         let initialBytes = try document.fileWrapper().regularFileContents
         check(initialBytes == SyntheticResult().textExportData, "Authorized native wrapper preserves bytes")
@@ -147,7 +145,7 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         }
         while !uiCancelled { await Task.yield() }
         check(!transitionFinished, "Cleanup waits for the existing transcription owner")
-        check(owner.filteredEntries.isEmpty && owner.rowMetadata.isEmpty, "Rows and metadata cleared before join")
+        check(owner.rowMetadata.isEmpty, "Row metadata cleared before join")
         check(owner.exportDocument == nil && !owner.showingExportDialog && owner.exportError == nil, "Export payload cleared before join")
         await gate.release()
         try await transition.value
@@ -156,7 +154,7 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         check(owner.selectedFileURL == nil && !owner.showingFilePicker, "File URL and picker cleared")
         check(!owner.showingCopyConfirmation && !owner.isDropTargeted && owner.dropErrorMessage == nil, "Transient feedback cleared")
         check(owner.searchQuery.isEmpty && owner.pendingDeleteEntry == nil && !owner.showingClearConfirmation, "Search and destructive payloads cleared")
-        check(owner.pendingRevealID == nil && revealClears == 1 && pendingReveal == nil, "Held A reveal clears exactly once")
+        check(revealClears == 1 && pendingReveal == nil, "Held A reveal clears exactly once")
         owner.performUIWork { latePublication = true }
         owner.performTranscription { latePublication = true }
         await Task.yield()

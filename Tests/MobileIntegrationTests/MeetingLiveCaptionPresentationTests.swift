@@ -656,25 +656,6 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         }
     }
 
-    func testShortInlineBubbleKeepsItsIntrinsicWidth() async throws {
-        let host = try CaptionNativeHost(rows: [row("Привет.")], scheme: .light, documentStyle: false)
-        defer { host.close() }
-        try await settle(host, "A short active bubble keeps its word-sized width") {
-            self.descendants(in: host.controller.view).compactMap { $0 as? UITextView }.contains {
-                $0.accessibilityIdentifier == "meeting.inlineCaption.text"
-                    && $0.bounds.width > 20 && $0.bounds.width < host.model.width / 2
-            }
-        }
-        capture(host, step: "bubble-01-intrinsic-width", scheme: .light)
-        host.model.pending = pending(count: 2)
-        try await settle(host, "Inline pending words expand the bubble only as needed") {
-            self.descendants(in: host.controller.view).contains {
-                $0.accessibilityIdentifier == "meeting.inlineWave.2" && $0.bounds.width > 0
-            }
-        }
-        capture(host, step: "bubble-02-inline-words", scheme: .light)
-    }
-
     func testPendingWordsStartAfterTheLastWordAndWrapNatively() async throws {
         for scheme in [ColorScheme.light, .dark] {
             let text = "Ёжик идёт."
@@ -1163,7 +1144,6 @@ private final class CaptionNativeRows: ObservableObject {
 private struct CaptionNativeDocument: View {
     @ObservedObject var model: CaptionNativeRows
     let scheme: ColorScheme
-    let documentStyle: Bool
 
     var body: some View {
         let theme = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme)
@@ -1171,9 +1151,9 @@ private struct CaptionNativeDocument: View {
             theme.palette.windowBackground
             Group {
                 if let snapshot = model.snapshot {
-                    MeetingLiveTranscriptScrollList(snapshot: snapshot, pending: model.pending, documentStyle: documentStyle)
+                    MeetingLiveTranscriptScrollList(snapshot: snapshot, pending: model.pending, documentStyle: true)
                 } else {
-                    MeetingLiveBubbleScrollList(rows: model.rows, pending: model.pending, documentStyle: documentStyle)
+                    MeetingLiveBubbleScrollList(rows: model.rows, pending: model.pending, documentStyle: true)
                 }
             }
                 .frame(width: model.width, height: model.height)
@@ -1195,7 +1175,7 @@ private final class CaptionNativeHost {
     let controller: UIHostingController<CaptionNativeDocument>
     private weak var previousKeyWindow: UIWindow?
 
-    init(rows: [MeetingLiveBubbleComposer.Row], scheme: ColorScheme, documentStyle: Bool = true) throws {
+    init(rows: [MeetingLiveBubbleComposer.Row], scheme: ColorScheme) throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: {
             $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
         }) else { throw XCTSkip("Requires the hosted iOS test app's foreground UIWindowScene") }
@@ -1204,8 +1184,7 @@ private final class CaptionNativeHost {
         self.window.frame = scene.coordinateSpace.bounds
         self.model = CaptionNativeRows(rows: rows, width: min(520, scene.coordinateSpace.bounds.width - 48),
                                        height: max(160, min(320, scene.coordinateSpace.bounds.height - 96)))
-        self.controller = UIHostingController(rootView: CaptionNativeDocument(model: model, scheme: scheme,
-            documentStyle: documentStyle))
+        self.controller = UIHostingController(rootView: CaptionNativeDocument(model: model, scheme: scheme))
         self.controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         self.window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
         self.window.rootViewController = controller

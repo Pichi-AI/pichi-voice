@@ -41,6 +41,7 @@ struct MeetingLiveBubbleScrollList: View {
     let rows: [MeetingLiveBubbleComposer.Row]
     var pending: MeetingPendingSpeechSnapshot = .empty
     var hidesPartialFromAccessibility = true
+    /// The Mac shows bubbles or a document. iPhone and iPad always show paragraphs.
     var documentStyle = false
     /// Versioned production callers avoid full-history equality on every capture update.
     /// Unversioned preview/test callers retain value-based invalidation, including corrections.
@@ -80,10 +81,9 @@ struct MeetingLiveBubbleScrollList: View {
     var body: some View {
         #if os(iOS)
         ZStack(alignment: .bottomTrailing) {
-            MeetingNativeCaptionTable(rows: self.rows, paragraphs: self.paragraphs,
-                revision: self.documentStyle ? self.renderedParagraphRevision : self.presentationRevision,
-                textSize: self.dynamicTypeSize,
-                documentStyle: self.documentStyle, pending: self.inlinePending,
+            MeetingNativeCaptionTable(paragraphs: self.paragraphs,
+                revision: self.renderedParagraphRevision,
+                textSize: self.dynamicTypeSize, pending: self.inlinePending,
                 separatePending: self.separatePending,
                 hidesPartialFromAccessibility: self.hidesPartialFromAccessibility,
                 isPinned: self.$isPinnedToBottom)
@@ -91,8 +91,7 @@ struct MeetingLiveBubbleScrollList: View {
                 self.latestButton { self.isPinnedToBottom = true }
             }
         }
-        .task(id: self.documentStyle ? self.presentationKey : nil) {
-            guard self.documentStyle else { return }
+        .task(id: self.presentationKey) {
             do {
                 let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
                 try Task.checkCancellation()
@@ -195,27 +194,17 @@ struct MeetingLiveBubbleRow: View, Equatable {
         .frame(maxWidth: .infinity, alignment: self.isMicrophone && !self.documentStyle ? .trailing : .leading)
         .padding(self.isMicrophone ? .leading : .trailing, self.documentStyle ? 0 : 32)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([
-            self.row.showsLabel ? self.sourceLabel : nil,
-            self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
-            self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
-        ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(self.paragraph.spokenLabel(self.sourceLabel,
+            includingPartials: !self.hidesPartialFromAccessibility, pending: self.pending))
         .accessibilityHidden(self.hidesPartialFromAccessibility && self.isPartial && self.pending.tokens.isEmpty)
     }
 
     /// Words of one paragraph flow in the bubble; a partial word keeps the partial color.
     private var flowingText: Text {
-        // `rows` builds a new array on every read; bind it once so a long bubble stays linear.
-        let rows = self.rows
-        let allPartial = rows.allSatisfy(\.isPartial)
-        var text = AttributedString()
-        for (index, row) in rows.enumerated() {
-            var fragment = AttributedString(MeetingLiveCaptionParagraphs.Paragraph.separator(
-                after: index > 0 ? rows[index - 1].text : nil, before: row.text) + row.text)
-            if row.isPartial && !allPartial { fragment.foregroundColor = self.theme.palette.secondaryText }
-            text.append(fragment)
-        }
-        return Text(text)
+        // `paragraph` builds a new array on every read; bind it once so a long bubble stays linear.
+        let paragraph = self.paragraph
+        let allPartial = paragraph.isPartial
+        return paragraph.flowingText { $0.isPartial && !allPartial ? self.theme.palette.secondaryText : nil }
     }
 
     private var presentationStyle: MeetingBubbleStyle {

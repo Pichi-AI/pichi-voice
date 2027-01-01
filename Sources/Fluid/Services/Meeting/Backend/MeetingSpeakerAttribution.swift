@@ -624,11 +624,7 @@ nonisolated enum MeetingSpeakerAttribution {
         let intervals: [MeetingSpeakerAttributionInterval]
 
         func intersects(start: Double, end: Double) -> Bool {
-            var low = 0, high = self.intervals.count
-            while low < high {
-                let middle = low + (high - low) / 2
-                if self.intervals[middle].end <= start { low = middle + 1 } else { high = middle }
-            }
+            let low = self.intervals.partitioningIndex { $0.end > start }
             return low < self.intervals.count && self.intervals[low].start < end
         }
     }
@@ -718,11 +714,7 @@ nonisolated enum MeetingSpeakerAttribution {
         /// the configured duration fails, so an hours-long fragmented speaker cannot rescan it.
         func briefBout(token: Token, start: Double, end: Double, policy: MeetingSpeakerAttributionPolicy) throws -> Interval? {
             let values = self.byToken[token] ?? []
-            var low = 0, high = values.count
-            while low < high {
-                let middle = low + (high - low) / 2
-                if values[middle].end <= start { low = middle + 1 } else { high = middle }
-            }
+            let low = values.partitioningIndex { $0.end > start }
             guard low < values.count, values[low].start < end else { return nil }
             var iterations = 0
             var first = low, last = low
@@ -1306,5 +1298,18 @@ nonisolated enum MeetingSpeakerAttribution {
                 )
             }
         }
+    }
+}
+
+extension Array {
+    /// The first index whose element satisfies the predicate, for an array already divided by it.
+    @inline(__always)
+    nonisolated func partitioningIndex(_ predicate: (Element) -> Bool) -> Int {
+        var low = 0, high = self.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if predicate(self[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 }

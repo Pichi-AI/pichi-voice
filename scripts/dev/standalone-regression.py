@@ -270,7 +270,7 @@ SHELL_PROBES = (
     "credential_startup", "command_model_catalog", "command_session_boundary", "command_ui_localization",
     "dictionary_correction",
     "dictionary_inline_focus", "factory_brand_vocabulary", "file_error_localization", "file_export", "file_operation_isolation",
-    "file_history_publisher", "file_transcript_relative_date", "file_transcript_rename",
+    "file_history_publisher", "file_transcript_rename",
     "fluid_serve", "fluid_typography", "hotkey_initialization",
     "local_text_model_catalog", "meeting_capture_pcm", "meeting_capture_activity", "meeting_microphone_capture_contracts", "meeting_pending_speech", "native_window_appearance",
     "meeting_private_view", "n4_file_private_projection", "meeting_summary_evidence", "onboarding",

@@ -257,7 +257,8 @@ final class HistoryDictionaryAudioLearningService {
         self.stableID("history-sample:\(approval.uuidString):\(modelKey)")
     }
 
-    nonisolated private static func stableID(_ text: String) -> UUID {
+    /// The same text always gives the same ID, so stored records can be found again.
+    nonisolated static func stableID(_ text: String) -> UUID {
         var bytes = Array(SHA256.hash(data: Data(text.utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x80
         bytes[8] = (bytes[8] & 0x3f) | 0x80

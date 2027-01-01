@@ -24,9 +24,6 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     var leftSummarySessionID: MeetingSessionID?
     @Published var pendingDeleteSession: MeetingSession?
     @Published var pendingDeleteAudioSession: MeetingSession?
-    @Published var renameSessionID: MeetingSessionID?
-    @Published var renameSource: MeetingSession?
-    @Published var renameDraft = ""
     /// What the open meeting was found with in the list, which keeps its own search.
     @Published var searchText = ""
     /// The meeting list has been on screen, so it stays built behind an open meeting. Read by the next update, not a reason for one.
@@ -90,7 +87,7 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     func clearPayloads() {
         selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil; leftSummarySessionID = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
-        renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
+        searchText = ""; actionErrorMessage = nil
         pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
         draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
         // Clear private titles and unsaved settings without writing into any profile's defaults.

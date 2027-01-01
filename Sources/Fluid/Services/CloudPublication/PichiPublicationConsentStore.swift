@@ -68,12 +68,6 @@ actor PichiPublicationConsentStore {
         self.requiredDisclosureVersion.map { (version ?? 0) >= $0 } ?? true
     }
 
-    /// Changes future-capture consent only. This operation never enumerates history or
-    /// changes the policy/owner of an already admitted recording or queued source.
-    func setAutomaticPublicationEnabled(_ enabled: Bool, for context: AccountContext) throws {
-        try self.update(context) { $0.automaticPublicationEnabled = enabled }
-    }
-
     func deliveryPaused(for context: AccountContext) throws -> Bool {
         try Task.checkCancellation()
         guard self.configuration != nil, context.organizationID != nil, context.workspaceID != nil else { return false }
@@ -86,7 +80,8 @@ actor PichiPublicationConsentStore {
 
     /// The public Cloud sync toggle changes both delivery admission and future-capture
     /// consent in one atomic scoped preference record. Turning it on records the disclosure
-    /// that was agreed to; turning it off withdraws that agreement.
+    /// that was agreed to; turning it off withdraws that agreement. It never enumerates history
+    /// or changes the policy/owner of an already admitted recording or queued source.
     func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext, acceptedDisclosure: Int? = nil) throws {
         try Task.checkCancellation()
         guard !enabled || self.accepts(acceptedDisclosure) else { throw PichiPublicationConsentFailure.disclosureRequired }

@@ -90,14 +90,14 @@ final class DictionaryTransferLeaseTests: XCTestCase {
     }
 
     /// An observer can open a recording synchronously, while the writer is still in persist().
-    /// Keep both the old reader and the one opened at publication alive across a rollback.
+    /// Keep both the old reader and the one opened at publication alive across the write.
     func testReplacingOneApprovalPublishesItsNewAudioAndMetadataTogether() async throws {
         try await self.fixture { root, profile in
             let url = root.appendingPathComponent("profiles.json")
             let store = PronunciationDictionaryStore(fileURL: url, profile: profile)
             let oldEntry = UUID(), nextEntry = UUID(), evidenceID = UUID(), recording = UUID()
-            let first = UUID(), second = UUID(), lease = UUID()
-            func learn(_ entry: UUID, _ publication: UUID, _ sample: Float, replacing: UUID? = nil) async throws {
+            let lease = UUID()
+            func learn(_ entry: UUID, _ sample: Float, replacing: UUID? = nil) async throws {
                 let evidence = DictionaryLearningAudioEvidence(
                     recordingID: recording,
                     modelKey: "source",
@@ -113,12 +113,10 @@ final class DictionaryTransferLeaseTests: XCTestCase {
                     evidence: evidence,
                     capture: Capture(values: [1, 0], sourceFrameCount: 2, modelKey: "source"),
                     expectedRevision: store.revision(for: entry),
-                    publicationID: publication,
                     replacing: replacing.map { ($0, evidenceID) })
                 XCTAssertTrue(saved)
             }
-            try await learn(oldEntry, first, 0.25)
-            await store.commitOriginalAudio(evidenceID: evidenceID, publicationID: first)
+            try await learn(oldEntry, 0.25)
             let before = try store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [oldEntry])
             defer { before.close(leaseID: lease) }
             let original = try XCTUnwrap(before.profiles.first?.enrollments.first)
@@ -133,7 +131,7 @@ final class DictionaryTransferLeaseTests: XCTestCase {
                 if read.profiles.isEmpty { read.close(leaseID: lease) } else { admitted.set(read) }
             }
             defer { NotificationCenter.default.removeObserver(observer) }
-            try await learn(nextEntry, second, 0.75, replacing: oldEntry)
+            try await learn(nextEntry, 0.75, replacing: oldEntry)
             let atPublication = try XCTUnwrap(admitted.value)
             let next = try XCTUnwrap(atPublication.profiles.first?.enrollments.first)
             XCTAssertEqual(next.originalAudioID, evidenceID)
@@ -145,10 +143,6 @@ final class DictionaryTransferLeaseTests: XCTestCase {
             XCTAssertEqual(saved, next)
             let audio = try await fresh.originalAudioSamples(for: saved, entryID: nextEntry)
             XCTAssertEqual(audio, [0.75, -0.75])
-            try await store.removeOriginalAudio(evidenceID: evidenceID, publicationID: second)
-            let restored = try await store.savedAudioSamples(for: original, dictionaryEntryID: oldEntry, expectedProfileLabel: "First")
-            XCTAssertEqual(restored, [0.25, -0.25])
-            XCTAssertEqual(try atPublication.originalAudioSamples(for: next, entryID: nextEntry), [0.75, -0.75])
         }
     }
 

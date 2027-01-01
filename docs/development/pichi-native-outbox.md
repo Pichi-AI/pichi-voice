@@ -54,7 +54,7 @@ first admitted bytes rather than rerunning the exporter on retry.
 ## Implemented scoped consent store
 
 `PichiPublicationConsentStore` is an actor with `automaticPublicationEnabled(for:)` and
-`setAutomaticPublicationEnabled(_:for:)`. Both consume the existing N1 `AccountContext`.
+`setCloudSyncEnabled(_:for:acceptedDisclosure:)`. Both consume the existing N1 `AccountContext`.
 Its constructor requires an injected directory and optional trusted `AccountConfiguration`.
 N2 must supply a dedicated existing private directory; this actor never creates or selects a
 profile, installs a lifecycle participant, reads a default path or enumerates recordings.

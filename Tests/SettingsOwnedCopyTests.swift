@@ -74,7 +74,7 @@ nonisolated final class BrandPackageStore: @unchecked Sendable {
                 self.check(SettingsCopyFixture.outputDeviceDisplayName(device, isSystemDefault: true) == device + suffix,
                            "Only the app-owned default suffix may localize; device names stay verbatim")
             }
-            let keys = ["Output device", "Overlay size", "Overlay position"]
+            let keys = ["Output device", "Overlay size", "Overlay Position"]
             let expectedKeys = language == "ru" ? ["Устройство вывода", "Размер индикатора", "Положение индикатора"] : keys
             self.check(keys.map(AppLocalization.text) == expectedKeys, "Dropdown accessibility titles must have owned localized keys")
             self.check(AppLocalization.text(SettingsStore.OverlaySize.medium.displayName) == (language == "ru" ? "Средний" : "Medium"),
