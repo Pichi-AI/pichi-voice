@@ -213,7 +213,7 @@ nonisolated struct MobileWorkPortions: Sendable {
             let known = await Self.known(words, in: store)
             guard !known.isEmpty else { return [] }
             var work = portions()
-            guard let candidates = await Self.candidates(in: session, by: dictionary.value, portions: &work, while: mayGoOn) else { return nil }
+            guard let candidates = await Self.candidates(in: session, by: dictionary.prepared(), portions: &work, while: mayGoOn) else { return nil }
             let recording = MobileRecordedWords(of: session, in: directory)
             var edits: [MeetingTranscriptWordEdit] = []
             for (row, range, heard) in candidates {

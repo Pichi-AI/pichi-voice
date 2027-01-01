@@ -135,7 +135,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     private func live<Correction: Sendable>(_ correction: @escaping @Sendable (WordDictionaryCorrector) -> Correction) -> Task<Correction, Never>? {
         guard self.hasWords else { return nil }
         let index = self.active
-        return Task.detached(priority: .userInitiated) { correction(index.value) }
+        return Task.detached(priority: .userInitiated) { await correction(index.prepared()) }
     }
 
     private var hasWords: Bool { !self.words.isEmpty || self.lists.contains { self.enabled.contains($0.id) } }
@@ -687,6 +687,8 @@ private final nonisolated class WordListFile: @unchecked Sendable {
 /// A dictionary that is read and indexed when it is first needed, once.
 final nonisolated class WordIndex: @unchecked Sendable {
     private let lock = NSLock()
+    /// Whoever needs the words while they are read waits without holding one of the few threads that all tasks share.
+    private let reading = DispatchQueue(label: "ai.pichi.voice.word-index", qos: .userInitiated)
     private let words: @Sendable () -> [WordDictionaryFile.Word]
     private let other: WordIndex?
     private var built: WordDictionaryCorrector?
@@ -697,7 +699,7 @@ final nonisolated class WordIndex: @unchecked Sendable {
         self.words = words
     }
 
-    /// Takes a moment for a large dictionary, so never asked for on the main thread.
+    /// Takes a moment for a large dictionary, so a task asks for the prepared one and nobody asks on the main thread.
     var value: WordDictionaryCorrector {
         self.lock.withLock {
             let value = self.built ?? self.other.map { WordDictionaryCorrector(words: self.words(), before: $0.value) }
@@ -707,5 +709,7 @@ final nonisolated class WordIndex: @unchecked Sendable {
         }
     }
 
-    func prepared() async -> WordDictionaryCorrector { await Task.detached(priority: .userInitiated) { self.value }.value }
+    func prepared() async -> WordDictionaryCorrector {
+        await withCheckedContinuation { ready in self.reading.async { ready.resume(returning: self.value) } }
+    }
 }

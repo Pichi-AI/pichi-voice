@@ -9,7 +9,7 @@ enum CohereFastModeCopy {
 nonisolated struct ReleaseHighlightsContent {
     enum Destination { case history, meetings, meetingSettings, privacy, dictionary, agents, dictations }
     enum Preview { case updates, history, meeting, privacy, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
-                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess, newLook, compactRecordings, soundWave }
+                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess, newLook, compactRecordings, soundWave, callNames }
 
     struct Feature: Identifiable {
         let id: Int
@@ -134,6 +134,10 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.9.5", 0), ("v0.9.6", 0): (.meeting, "Recording", "Open meetings", .meetings)
         case ("v0.9.5", 1), ("v0.9.6", 1): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
         case ("v0.9.5", 2), ("v0.9.6", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
+        // 0.9.7 has one new feature, so main recent features fill the other two cards.
+        case ("v0.9.7", 0): (.callNames, "Meetings", "Open meeting settings", .meetingSettings)
+        case ("v0.9.7", 1): (.meeting, "Recording", "Open meetings", .meetings)
+        case ("v0.9.7", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
         default: nil
         }
     }

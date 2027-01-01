@@ -396,6 +396,13 @@ struct FluidServeGroundedSummaryTests {
         }
         let rows = [word(0, "Начало", a), word(1, "короткая", nil, mixed: true),
                     word(2, "вставка", b, mixed: true), word(3, "и", nil, mixed: true), word(4, "продолжение.", a)]
+        // Words that are in order stay as they are, also two of the same moment, and others are put in order.
+        var sameMoment = rows
+        sameMoment[3].start = rows[2].start; sameMoment[3].end = rows[2].end
+        for words in [rows, sameMoment, [], [rows[0]]] {
+            check(MeetingTranscriptExporter.chronological(words) == words, "Words in order keep their order")
+        }
+        check(MeetingTranscriptExporter.chronological([rows[1], rows[4], rows[0], rows[3], rows[2]]) == rows, "Words are put in order")
         session.transcriptSegments = rows
         let original = try MeetingTranscriptExporter.json(for: session)
         let paragraphs = MeetingTranscriptExporter.displayParagraphs(for: rows, in: session)

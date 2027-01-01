@@ -15,6 +15,7 @@ struct PichiReleaseFeaturePreview: View {
         case .meetingSearch: self.meetingSearch
         case .meetingNotes: self.meetingNotes
         case .calendarNames: self.calendarNames
+        case .callNames: self.callNames
         case .wordPlayback: self.wordPlayback
         case .savedCorrection: self.savedCorrection
         case .agentAccess: self.agentAccess
@@ -156,6 +157,22 @@ struct PichiReleaseFeaturePreview: View {
                 self.initial("M")
                 Text(self.text("Name from calendar invite")).font(.fluidSystem(size: 10))
             }
+        }
+    }
+
+    /// The tiles of a call, and the words below them under the same people.
+    private var callNames: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(["A", "M"], id: \.self) { letter in
+                    self.initial(letter)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            FluidHairline()
+            self.line("A", "Let’s go over the plan for the week.")
+            self.line("M", "I’ll share the numbers first.")
         }
     }
 

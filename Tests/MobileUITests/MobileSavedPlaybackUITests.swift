@@ -46,8 +46,13 @@ final class MobileSavedPlaybackUITests: XCTestCase {
             audio.tap()
             let activities = app.otherElements["ActivityListView"]
             XCTAssertTrue(activities.waitForExistence(timeout: 15), "Only an explicit choice opens the native share sheet")
-            app.buttons["header.closeButton"].tap()
-            XCTAssertTrue(activities.waitForNonExistence(timeout: 5))
+            // iOS lists the share sheet before its buttons and before it is on screen, and a tap made then is lost.
+            let close = app.buttons["header.closeButton"]
+            for _ in 0..<3 where activities.exists {
+                if close.waitForExistence(timeout: 10) { close.tap() }
+                _ = activities.waitForNonExistence(timeout: 5)
+            }
+            XCTAssertFalse(activities.exists)
             XCTAssertTrue(share.waitForExistence(timeout: 5))
             XCTAssertEqual(app.alerts.count, 0)
             app.terminate()

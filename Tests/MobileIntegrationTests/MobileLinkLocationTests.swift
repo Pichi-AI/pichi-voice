@@ -228,8 +228,8 @@ final class MobileLinkLocationTests: XCTestCase {
         func stop(_ id: UUID) async throws -> MeetingSession {
             try await open("stop", "session_id=\(id.uuidString)")
             var saved: MeetingSession?
-            // A busy build machine can need tens of seconds to close the sound file.
-            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+            // A build machine can stand still for more than a minute, also while the sound file is being closed.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(240))
             while saved?.state != .completed, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(20))
                 saved = try await fixture.store.load(id: id)

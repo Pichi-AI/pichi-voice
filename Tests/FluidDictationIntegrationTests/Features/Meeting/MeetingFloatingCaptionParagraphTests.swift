@@ -45,6 +45,30 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         XCTAssertEqual(paragraphs.last?.rows.last?.text, "следующее слово", "The growing partial stays in the tail paragraph")
     }
 
+    /// SwiftUI compares the text before and after every new word. Paragraphs that did not change must be the very
+    /// arrays that are on screen, or a two-hour meeting is compared word by word on the main thread.
+    func testANewWordKeepsTheArraysOfUnchangedParagraphs() async throws {
+        func storage(_ paragraph: MeetingLiveCaptionParagraphs.Paragraph) -> UnsafeRawPointer? {
+            paragraph.rows.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+        }
+        let history = Self.history(words: 3_000, partial: "следующее слово")
+        let shown = try await MeetingLiveCaptionParagraphs.composeForDisplay(MeetingLiveBubbleComposer.rows(for: history))
+        var rows = MeetingLiveBubbleComposer.rows(for: history)
+        rows[rows.count - 1].text = "следующее слово растёт"
+        rows[20].text = "исправлено"
+        let next = try await MeetingLiveCaptionParagraphs.composeForDisplay(rows, after: shown)
+        XCTAssertEqual(next, MeetingLiveCaptionParagraphs.compose(rows), "What is on screen never changes the text")
+        let changed = zip(shown, next).enumerated().filter { storage($0.element.0) != storage($0.element.1) }.map(\.offset)
+        XCTAssertEqual(changed, [1, next.count - 1], "Only the corrected and the growing paragraph are new")
+
+        // Words can also go away, and another meeting shares nothing with the shown one.
+        let shorter = try await MeetingLiveCaptionParagraphs.composeForDisplay(Array(rows.prefix(30)), after: next)
+        XCTAssertEqual(shorter, MeetingLiveCaptionParagraphs.compose(Array(rows.prefix(30))))
+        let other = MeetingLiveBubbleComposer.rows(for: Self.history(words: 40, partial: "другая встреча"))
+        let replaced = try await MeetingLiveCaptionParagraphs.composeForDisplay(other, after: shorter)
+        XCTAssertEqual(replaced, MeetingLiveCaptionParagraphs.compose(other))
+    }
+
     func testGrowthIsLayoutChangeRatherThanScrollIntent() {
         let originalViewport = MeetingCaptionScrollTracking.Geometry(contentBottom: 320, viewportHeight: 320,
             viewportWidth: 520, contentHeight: 1000, contentOffset: 680)

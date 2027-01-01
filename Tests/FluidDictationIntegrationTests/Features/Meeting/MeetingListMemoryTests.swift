@@ -161,7 +161,10 @@ final class MeetingListMemoryTests: XCTestCase {
         }
         XCTAssertEqual(try Data(contentsOf: file), before)
         for format in [MeetingTranscriptExportFormat.text, .markdown, .json] {
-            XCTAssertThrowsError(try MeetingTranscriptionView.transcriptFile(of: listed, format: format, includeEchoes: true))
+            do {
+                _ = try await MeetingTranscriptionView.transcriptFile(of: listed, format: format, includeEchoes: true)
+                XCTFail("There is no transcript to export")
+            } catch { XCTAssertEqual(error as? MeetingDomainError, .transcriptNotLoaded) }
         }
         // The whole one is written, and nothing about lists is in its file.
         XCTAssertFalse(String(decoding: before, as: UTF8.self).contains("transcriptDigest"))
@@ -206,8 +209,9 @@ final class MeetingListMemoryTests: XCTestCase {
         let kept = snapshot.edited(meeting)
         for format in [MeetingTranscriptExportFormat.text, .markdown, .json] {
             // The same file as from a meeting that never left the memory.
-            let file = try MeetingTranscriptionView.transcriptFile(of: whole, format: format, includeEchoes: false)
-            XCTAssertEqual(file, try MeetingTranscriptionView.transcriptFile(of: kept, format: format, includeEchoes: false), "\(format)")
+            let file = try await MeetingTranscriptionView.transcriptFile(of: whole, format: format, includeEchoes: false)
+            let same = try await MeetingTranscriptionView.transcriptFile(of: kept, format: format, includeEchoes: false)
+            XCTAssertEqual(file, same, "\(format)")
             XCTAssertTrue(String(decoding: file, as: UTF8.self).contains("Let us start"), "\(format)")
         }
         XCTAssertEqual(self.held(snapshot), [], "The export keeps nothing")

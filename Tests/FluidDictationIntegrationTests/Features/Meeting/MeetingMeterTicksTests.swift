@@ -167,6 +167,86 @@ final class MeetingMeterTicksTests: XCTestCase {
         XCTAssertNotEqual(try pill(), quiet)
     }
 
+    /// The windows of the pill and the captions are kept after a meeting. Their meter went on drawing four times a
+    /// second until the app was closed and kept about a tenth of a processor core busy.
+    func testTheMeterDrawsOnlyInAShownWindowWhileRecording() async throws {
+        let coordinator = try await self.startRecording()
+        func draws(isShown: Bool) async throws -> Int {
+            let host = LayoutCountingHost(rootView: MeetingOverlayLevels(coordinator: coordinator, isShown: isShown).frame(width: 88, height: 36))
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 88, height: 36), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.contentView = nil; window.close() }
+            try await Task.sleep(for: .milliseconds(400))
+            host.layouts = 0
+            try await Task.sleep(for: .milliseconds(1_500))
+            return host.layouts
+        }
+        let shown = try await draws(isShown: true)
+        XCTAssertGreaterThanOrEqual(shown, 3, "The meter follows the voice while its window is open")
+        let hidden = try await draws(isShown: false)
+        XCTAssertEqual(hidden, 0, "A hidden window does no work")
+
+        XCTAssertTrue(MeetingOverlayLevels.isLive(isShown: true, state: coordinator.state, isPaused: false))
+        XCTAssertFalse(MeetingOverlayLevels.isLive(isShown: true, state: coordinator.state, isPaused: true))
+        for state in [MeetingCoordinatorState.idle, .completed(UUID())] {
+            XCTAssertFalse(MeetingOverlayLevels.isLive(isShown: true, state: state, isPaused: false), "\(state)")
+        }
+    }
+
+    /// The closed captions stay in memory. They went on laying out the whole text for every new word.
+    func testTheClosedCaptionsWaitAndTheOpenOnesShowTheNewWords() async throws {
+        let profile = try PichiMeetingGuestProfile()
+        let meetingsEnabled = SettingsStore.shared.fluidMeetEnabled
+        let frame = PichiDefaultsSnapshot(.standard, keys: ["NSWindow Frame MeetingFloatingCaptions"])
+        let captions = MeetingFloatingCaptionsController.shared
+        self.addTeardownBlock { @MainActor in
+            captions.deactivate()
+            SettingsStore.shared.fluidMeetEnabled = meetingsEnabled
+            frame.restore()
+            profile.restore()
+        }
+        SettingsStore.shared.fluidMeetEnabled = true
+        captions.deactivate()
+        let coordinator = try await self.startRecording()
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        func open() { captions.show(coordinator: coordinator, anchor: .init(centerX: 600, bottomY: 60), screenVisible: screen, from: nil) }
+        open()
+        let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame == captions.visibleFrame })
+        func list(_ view: NSView?) -> NSScrollView? {
+            guard let view else { return nil }
+            return view as? NSScrollView ?? view.subviews.lazy.compactMap { list($0) }.first
+        }
+        func textHeight() -> CGFloat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return list(window.contentView)?.documentView?.frame.height ?? 0
+        }
+        func settledHeight(above height: CGFloat) async throws -> CGFloat {
+            for _ in 0..<80 where textHeight() <= height { try await Task.sleep(for: .milliseconds(25)) }
+            try await Task.sleep(for: .milliseconds(300))
+            return textHeight()
+        }
+        let long = Array(repeating: "Добрый день всем, начинаем.", count: 120).joined(separator: " ")
+        try await self.processing.show(long)
+        let first = try await settledHeight(above: window.frame.height)
+        XCTAssertGreaterThan(first, window.frame.height, "The open window shows the words")
+        let scroll = try XCTUnwrap(list(window.contentView))
+
+        captions.hide()
+        // Words that come together with the closing are still laid out once.
+        try await Task.sleep(for: .milliseconds(300))
+        try await self.processing.show(long + " " + long)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(textHeight(), first, accuracy: 1, "The closed window lays out nothing new")
+
+        open()
+        XCTAssertEqual(window.frame, captions.visibleFrame, "It is the same window")
+        let second = try await settledHeight(above: first + 1)
+        XCTAssertGreaterThan(second, first * 1.5, "Opened again, it shows every word")
+        XCTAssertTrue(list(window.contentView) === scroll, "The list stays, and with it the place the user was reading")
+    }
+
     /// The page already said why no words come; the floating window kept saying "Listening…".
     func testTheFloatingCaptionsSayWhyTranscriptionWaits() async throws {
         PichiHostedAccessibility.turnOn(for: self)
@@ -266,6 +346,16 @@ final class MeetingMeterTicksTests: XCTestCase {
     /// The level each bar tells assistive apps, which is also the part of the bar that is filled.
     private func levels(in view: NSView) -> [String] {
         AccessibilityTree.values(ofElementsWhoseNameEndsWith: " level", under: view)
+    }
+}
+
+/// Counts how often SwiftUI draws its page again.
+final class LayoutCountingHost<Content: View>: NSHostingView<Content> {
+    var layouts = 0
+
+    override func layout() {
+        self.layouts += 1
+        super.layout()
     }
 }
 

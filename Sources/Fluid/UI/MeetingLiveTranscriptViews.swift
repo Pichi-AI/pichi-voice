@@ -30,10 +30,10 @@ nonisolated enum MeetingLiveCaptionParagraphs {
 
     /// A growing protected transcript is composed only when its rows change, not
     /// every time the microphone meter or pending waveform invalidates the view.
-    static func composeForDisplay(_ rows: [MeetingLiveBubbleComposer.Row]) async throws -> [Paragraph] {
+    static func composeForDisplay(_ rows: [MeetingLiveBubbleComposer.Row], after shown: [Paragraph] = []) async throws -> [Paragraph] {
         let work = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            let paragraphs = Self.compose(rows)
+            let paragraphs = Self.compose(rows, keeping: shown)
             try Task.checkCancellation()
             return paragraphs
         }
@@ -42,6 +42,17 @@ nonisolated enum MeetingLiveCaptionParagraphs {
             try Task.checkCancellation()
             return result
         } onCancel: { work.cancel() }
+    }
+
+    /// The same paragraphs, where an unchanged one keeps the array that is on screen. SwiftUI compares the old
+    /// and the new text on the main thread: arrays that are one and the same are equal at once, and copies are
+    /// compared word by word, in a long meeting for every new word.
+    static func compose(_ rows: [MeetingLiveBubbleComposer.Row], keeping shown: [Paragraph]) -> [Paragraph] {
+        let shownByID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Self.compose(rows).map { paragraph in
+            guard let old = shownByID[paragraph.id], old == paragraph else { return paragraph }
+            return old
+        }
     }
 
     static func compose(_ rows: [MeetingLiveBubbleComposer.Row]) -> [Paragraph] {
@@ -201,7 +212,7 @@ extension MeetingLiveBubbleScrollList {
                 }
                 .task(id: self.presentationKey) {
                     do {
-                        let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows)
+                        let composed = try await MeetingLiveCaptionParagraphs.composeForDisplay(self.rows, after: self.paragraphs)
                         try Task.checkCancellation()
                         self.paragraphs = composed
                         self.renderedParagraphRevision &+= 1
