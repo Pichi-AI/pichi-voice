@@ -783,7 +783,97 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: false, addedFrames: 1, isRead: false))
         _ = try await script.pass(over: 6, of: &phrase, policy: .screen)
         XCTAssertTrue(phrase.isDrafted)
-        XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1, isRead: false))
+        for added in [0, 1, 7_999, 8_000] {
+            XCTAssertEqual(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: added, isRead: false),
+                           added == 0 || added >= 8_000)
+            XCTAssertTrue(phrase.allowsDraft(.screen, endingRecording: true, addedFrames: added, isRead: true))
+            XCTAssertTrue(phrase.allowsDraft(.reader, endingRecording: true, addedFrames: added, isRead: false))
+            XCTAssertFalse(phrase.allowsDraft(.calm, endingRecording: true, addedFrames: added, isRead: false))
+        }
+    }
+
+    func testShortStopStillDraftsAcrossAFinishedSentence() async throws {
+        var phrase = MeetingGrowingPhrase()
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        for seconds in stride(from: 4.0, through: 12, by: 1) {
+            _ = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+        }
+        XCTAssertTrue(phrase.isDrafted)
+        let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: false)
+        var drafts: [String] = []
+        let final = try await script.pass(over: 12.1, of: &phrase, policy: .screen, isFinal: true,
+                                          wantsDraft: allowed, endsRecording: true) { drafts.append($0) }
+        XCTAssertEqual(drafts, [script.text(until: 12.1)])
+        XCTAssertEqual(final, script.text(until: 12.1))
+        XCTAssertGreaterThan(phrase.heardFrom, 0)
+    }
+
+    func testShortStopAfterADraftTradesAnEarlierLastWordForOneLessPass() async throws {
+        let text = "one two three four five six seven"
+        for reader in [false, true] {
+            var phrase = MeetingGrowingPhrase()
+            let script = Script(text, secondsPerWord: 0.9)
+            for seconds in [4.0, 6] {
+                _ = try await script.pass(over: seconds, of: &phrase, policy: .screen)
+            }
+            XCTAssertTrue(phrase.isDrafted)
+            let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
+            let stop = script.clock
+            var firstSeen: Double?
+            let final = try await script.pass(over: 6.1, of: &phrase, policy: .screen, isFinal: true,
+                                              wantsDraft: allowed, endsRecording: true) { draft in
+                XCTAssertEqual(draft, text)
+                firstSeen = script.clock - stop
+            }
+            XCTAssertEqual(final, text)
+            XCTAssertEqual(script.heardSeconds.count, reader ? 4 : 3)
+            XCTAssertEqual(firstSeen != nil, reader)
+            let delay = firstSeen ?? (script.clock - stop)
+            let firstPass = try XCTUnwrap(script.heardSeconds.dropFirst(2).first)
+            XCTAssertEqual(delay, firstPass * script.secondsPerSpokenSecond, accuracy: 0.001)
+            if reader { XCTAssertLessThan(delay, 6.1 * script.secondsPerSpokenSecond) }
+            XCTAssertEqual(phrase.heardFrom, 0)
+        }
+    }
+
+    func testShortStopWithoutTailTimingsRunsTheWholePassOnlyOnce() async throws {
+        for reader in [false, true] {
+            var phrase = MeetingGrowingPhrase()
+            let script = Script(Self.twoSentences, secondsPerWord: 1)
+            for seconds in [4.0, 6] {
+                _ = try await script.pass(over: seconds, of: &phrase, policy: .screen)
+            }
+            script.speech.part = .withoutTimes
+            let allowed = phrase.allowsDraft(.screen, endingRecording: true, addedFrames: 1_600, isRead: reader)
+            let final = try await script.pass(over: 6.1, of: &phrase, policy: .screen, isFinal: true,
+                                              wantsDraft: allowed, endsRecording: true) { _ in
+                XCTFail("A tail without timings falls back to the definitive pass")
+            }
+            XCTAssertEqual(final, script.text(until: 6.1))
+            XCTAssertEqual(script.heardSeconds.count, reader ? 4 : 3)
+            XCTAssertEqual(script.heardSeconds.filter { $0 == 6.1 }.count, 1)
+        }
+    }
+
+    func testShortStopAfterADraftHearsTheLastSyllableAndKeepsOnlyAcceptedSpeechOnRejection() async throws {
+        // The last word starts at 5.4 s and ends at 6.1 s.
+        let text = "one two three four five six seven"
+        let speech = Speech(text, secondsPerWord: 0.9, gap: 0.2)
+        for (added, rejectsFinal) in [(1_600, false), (7_984, false), (1_600, true)] {
+            let clock = Clock(secondsPerPass: 0.8)
+            let recognizer = SlowRecognizer(speech, policy: .screen,
+                longestPassWithSpeech: rejectsFinal ? 6 : .infinity, clock: clock)
+            let result = try await self.recognize(seconds: [4, 2, Double(added) / 16_000], with: recognizer,
+                timing: .init(now: { clock.now }), waitsForLast: false)
+            let heard = await recognizer.heardFrames
+            XCTAssertEqual(heard.count, 3)
+            XCTAssertEqual(heard.first, 64_000)
+            XCTAssertLessThan(try XCTUnwrap(heard.dropFirst().first), 96_000)
+            XCTAssertEqual(heard.last, 96_000 + added)
+            XCTAssertTrue(result.previews.contains("one two three four five six"))
+            XCTAssertEqual(result.saved, [rejectsFinal ? "one two three four" : text])
+            XCTAssertEqual(result.coveredFrames, [rejectsFinal ? 64_000 : 96_000 + added])
+        }
     }
 
     func testStopOnTheVisibleScreenGoesStraightToTheFinalPass() async throws {
@@ -1208,7 +1298,7 @@ private final class Script {
     var speech: Speech
     var secondsPerSpokenSecond = 0.2
     private(set) var heardSeconds: [Double] = []
-    private var clock = 0.0
+    private(set) var clock = 0.0
 
     init(_ text: String, secondsPerWord: Double, gap: Double = 0.2) {
         self.speech = Speech(text, secondsPerWord: secondsPerWord, gap: gap)
