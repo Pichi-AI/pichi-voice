@@ -13,7 +13,7 @@ nonisolated enum MeetingRecoveryManifest {
     private static let marker = Data(#""transcriptSegments":["#.utf8)
     private struct Root: Decodable { let transcriptSegments: [Int] }
 
-    static func removingScannedSegments(_ data: Data) throws -> Data? {
+    static func prefixThroughArray(in data: Data) -> Data? {
         let prefixLimit = 64 * 1024
         guard data.count >= prefixLimit, data.count <= 16 * 1024 * 1024, data.first == UInt8(ascii: "{"),
               let match = data.range(of: self.marker, in: data.startIndex..<(data.startIndex + prefixLimit)) else { return nil }
@@ -28,15 +28,23 @@ nonisolated enum MeetingRecoveryManifest {
         compact.append(contentsOf: "]}".utf8)
         guard (try? JSONDecoder().decode(Root.self, from: compact)) != nil else { return nil }
         compact.removeLast(2)
+        return compact
+    }
 
-        let start = begin - data.startIndex
+    static func removingScannedSegments(_ data: Data) throws -> Data? {
+        guard var compact = self.prefixThroughArray(in: data) else { return nil }
+        let start = compact.count
         let end = try data.withUnsafeBytes { try self.endOfScannedPrefix(in: $0, from: start) }
         guard let end, end - start >= 32 * 1024, data.count - end <= 128 * 1024 else { return nil }
         compact.append(contentsOf: data[(data.startIndex + end)...])
         return compact
     }
 
-    private static func endOfScannedPrefix(in bytes: UnsafeRawBufferPointer, from start: Int) throws -> Int? {
+    /// A visitor only borrows the current object. Offsets are relative to the supplied bytes.
+    static func endOfScannedPrefix(
+        in bytes: UnsafeRawBufferPointer, from start: Int,
+        visit: ((UnsafeMutablePointer<yyjson_val>, Range<Int>) throws -> Void)? = nil
+    ) throws -> Int? {
         guard let base = bytes.bindMemory(to: CChar.self).baseAddress else { return nil }
         var index = start
         var nextCheck = index
@@ -54,11 +62,11 @@ nonisolated enum MeetingRecoveryManifest {
             guard let doc = yyjson_read(base.advanced(by: index), min(4096, remaining), flags) else {
                 return remaining > 4096 ? index : nil
             }
+            defer { yyjson_doc_free(doc) }
             let length = yyjson_doc_get_read_size(doc)
-            let values = yyjson_doc_get_val_count(doc)
-            yyjson_doc_free(doc)
-            guard length > 0, length < remaining else { return nil }
-            guard values < 384 else { return index }
+            guard length > 0, length < remaining, let root = yyjson_doc_get_root(doc) else { return nil }
+            guard yyjson_doc_get_val_count(doc) < 384 else { return index }
+            try visit?(root, index..<(index + length))
             index += length
             if bytes[index] == UInt8(ascii: "]") { return index }
             guard bytes[index] == UInt8(ascii: ",") else { return nil }
@@ -658,12 +666,13 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return true
     }
 
-    private func readTranscript(id: MeetingSessionID) throws -> MeetingSession? {
+    private func readTranscript(id: MeetingSessionID, forListing: Bool = false) throws -> MeetingSession? {
         guard !self.tombstonedIDs.contains(id) else { return nil }
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
-        let session = try self.decodeSession(at: url)
+        let session = try self.decodeSession(at: url, forListing: forListing)
         try Task.checkCancellation()
+        if session.needsTranscript { return session }
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(session)
         if timeline != session {
             try Task.checkCancellation()
@@ -696,7 +705,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         // turn in the catalog. Release this row's segments as soon as possible.
         let open = self.parsedSessions
         defer { self.parsedSessions = open }
-        guard let session = try self.readTranscript(id: id)?.listed else { return nil }
+        guard let session = try self.readTranscript(id: id, forListing: true)?.listed else { return nil }
         // A migration may have written the file just now; then it is parsed once more.
         if session.requiresEncryptedPersistence != true, let signature, signature == FileSignature(of: url) {
             self.listedSessions[id] = (signature, session)
@@ -1112,7 +1121,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         if encrypted { self.encryptedSessionIDs.insert(session.id) }
     }
 
-    private func decodeSession(at url: URL) throws -> MeetingSession {
+    private func decodeSession(at url: URL, forListing: Bool = false) throws -> MeetingSession {
         guard let id = UUID(uuidString: url.deletingLastPathComponent().lastPathComponent) else {
             throw MeetingRecordingCipher.Failure.invalidConfiguration
         }
@@ -1127,9 +1136,22 @@ actor MeetingSessionStore: MeetingSessionStoring {
         self.parsedFilesForTesting.append(id.uuidString)
         #endif
         let (data, isEnvelope) = try self.manifestData(at: url, id: id)
-        let session = try self.decoder.decode(MeetingSession.self, from: data)
+        var listing: MeetingSession?
+        #if canImport(yyjson)
+        if forListing, !isEnvelope, !knownEncrypted {
+            listing = try MeetingHistoryManifest.decode(data, with: self.decoder)
+        }
+        #endif
+        let session = try listing ?? self.decoder.decode(MeetingSession.self, from: data)
         try session.validateForPersistence()
         try self.checkRecord(RecoveryFields(session), at: id, isEnvelope: isEnvelope)
+        // Only a fully validated digest leaves this path. Neither cache a second
+        // open transcript nor let a listing feed a migration or manifest write.
+        if listing != nil {
+            try Task.checkCancellation()
+            guard self.automaticTitleOwnership.matchesPersistedOwner(session.profileOwnership) else { return session.listed }
+            return MeetingAutomaticNaming.validatingMetadata(in: session).listed
+        }
         if !self.keepsTranscripts { self.parsedSessions = [:] }
         if !isEnvelope, let signature { self.parsedSessions[id] = (signature, session) }
         return session

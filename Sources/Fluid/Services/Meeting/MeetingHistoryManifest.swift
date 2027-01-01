@@ -1,0 +1,176 @@
+#if canImport(yyjson)
+import Darwin
+import Foundation
+import yyjson
+
+/// Decode long, compact transcripts one object at a time for the history list.
+/// The session and each segment still own their Codable schema. In particular,
+/// ReadableText can distinguish a correction from a recognizer's unknown mark.
+/// No borrowed value is returned to the store.
+nonisolated enum MeetingHistoryManifest {
+    private static let key = Data(#""transcriptSegments""#.utf8)
+    private static let escaped = Data(#"\u"#.utf8)
+
+    static func decode(_ data: Data, with decoder: JSONDecoder) throws -> MeetingSession? {
+        guard data.count >= 128 * 1024, let prefix = MeetingRecoveryManifest.prefixThroughArray(in: data) else { return nil }
+        do {
+            return try self.read(data, prefix: prefix, decoder: decoder)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Preserve the original decoder's handling and error path for the complete file.
+            return nil
+        }
+    }
+
+    private static func read(_ data: Data, prefix: Data, decoder: JSONDecoder) throws -> MeetingSession? {
+        var compact = prefix
+        let start = compact.count
+        var segments: [MeetingTranscriptSegment] = []
+        let end = try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int? in
+            var pending: Range<Int>?
+            // Uncommon shapes (such as attribution candidate arrays) stay with
+            // JSONDecoder. Group adjacent objects without copying the whole array.
+            func flush() throws {
+                guard let range = pending else { return }
+                var block = Data([UInt8(ascii: "[")])
+                block.append(contentsOf: bytes[range])
+                block.append(UInt8(ascii: "]"))
+                segments += try decoder.decode([MeetingTranscriptSegment].self, from: block)
+                pending = nil
+            }
+            let offset = try MeetingRecoveryManifest.endOfScannedPrefix(in: bytes, from: start) { root, range in
+                if let segment = try? MeetingTranscriptSegment(from: Value(node: root)) {
+                    try flush()
+                    segments.append(segment)
+                } else {
+                    let first = pending?.lowerBound ?? range.lowerBound
+                    pending = first..<range.upperBound
+                    if range.upperBound - first >= 64 * 1024 { try flush() }
+                }
+            }
+            // Recovery may stop at an unusual object. The list needs every word.
+            guard let offset, bytes[offset] == UInt8(ascii: "]"), bytes.count - offset <= 128 * 1024 else { return nil }
+            try flush()
+            return offset
+        }
+        guard let end else { return nil }
+        try Task.checkCancellation()
+        compact.append(contentsOf: data[(data.startIndex + end)...])
+        // Never substitute an array when there could be two spellings of its key.
+        let before = start - self.key.count - 2
+        guard compact.range(of: self.escaped) == nil,
+              compact.range(of: self.key, in: 0..<before) == nil,
+              compact.range(of: self.key, in: start..<compact.endIndex) == nil else { return nil }
+        var session = try decoder.decode(MeetingSession.self, from: compact)
+        guard session.transcriptSegments.isEmpty, session.requiresEncryptedPersistence != true,
+              session.transcriptTimeDomain != nil || session.resultSidecarReference == nil else { return nil }
+        session.transcriptSegments = segments
+        guard !MeetingAutomaticNaming.mayApply(to: session) else { return nil }
+        return session
+    }
+
+    /// The decoder is private to synchronous MeetingTranscriptSegment decoding.
+    /// Its document belongs to the scanner, only until the current visit returns.
+    private typealias Node = UnsafeMutablePointer<yyjson_val>
+    private enum Fallback: Error { case useFoundation }
+
+    private struct Value: Decoder, SingleValueDecodingContainer {
+        let node: Node
+        var codingPath: [any CodingKey] { [] }
+        var userInfo: [CodingUserInfoKey: Any] { [:] }
+
+        func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
+            guard yyjson_is_obj(node), yyjson_obj_size(node) <= 48 else { throw Fallback.useFoundation }
+            // Bounded objects only. Leave duplicate keys to the platform decoder.
+            var iterator = yyjson_obj_iter_with(node)
+            while let key = yyjson_obj_iter_next(&iterator) {
+                guard let name = yyjson_get_str(key), yyjson_get_len(key) == strlen(name),
+                      yyjson_obj_getn(node, name, yyjson_get_len(key)) == yyjson_obj_iter_get_val(key)
+                else { throw Fallback.useFoundation }
+            }
+            return KeyedDecodingContainer(Object<Key>(node: node))
+        }
+
+        func unkeyedContainer() throws -> any UnkeyedDecodingContainer { throw Fallback.useFoundation }
+        func singleValueContainer() throws -> any SingleValueDecodingContainer { self }
+        func decodeNil() -> Bool { yyjson_is_null(node) }
+
+        func decode(_ type: String.Type) throws -> String {
+            guard let raw = yyjson_get_str(node) else { throw Fallback.useFoundation }
+            return try self.string(at: raw)
+        }
+
+        private func string(at raw: UnsafePointer<CChar>) throws -> String {
+            let bytes = UnsafeRawBufferPointer(start: raw, count: yyjson_get_len(node))
+            guard let string = String(bytes: bytes, encoding: .utf8) else { throw Fallback.useFoundation }
+            return string
+        }
+
+        func decode(_ type: Bool.Type) throws -> Bool {
+            guard yyjson_is_bool(node) else { throw Fallback.useFoundation }
+            return yyjson_get_bool(node)
+        }
+
+        // Read the spelling, never a floating-point approximation of an Int64.
+        private func number() throws -> String {
+            guard let raw = yyjson_get_raw(node), yyjson_get_len(node) < 32 else { throw Fallback.useFoundation }
+            return try self.string(at: raw)
+        }
+
+        func decode(_ type: Double.Type) throws -> Double {
+            let raw = try self.number()
+            guard let value = Double(raw), value.isFinite, value != 0 || raw == "0" || raw == "-0" || raw == "0.0"
+            else { throw Fallback.useFoundation }
+            return value
+        }
+
+        func decode<T: Decodable & FixedWidthInteger>(_ type: T.Type) throws -> T {
+            guard let value = T(try self.number()) else { throw Fallback.useFoundation }
+            return value
+        }
+
+        func decode(_ type: Float.Type) throws -> Float { throw Fallback.useFoundation }
+        func decode<T: Decodable>(_ type: T.Type) throws -> T { throw Fallback.useFoundation }
+    }
+
+    private struct Object<Key: CodingKey>: KeyedDecodingContainerProtocol {
+        let node: Node
+        var codingPath: [any CodingKey] { [] }
+
+        var allKeys: [Key] {
+            var iterator = yyjson_obj_iter_with(node)
+            var keys: [Key] = []
+            while let field = yyjson_obj_iter_next(&iterator) {
+                if let name = yyjson_get_str(field), let key = Key(stringValue: String(cString: name)) { keys.append(key) }
+            }
+            return keys
+        }
+
+        private func lookup(_ key: Key) -> Node? {
+            let name = key.stringValue
+            return name.withCString { yyjson_obj_getn(node, $0, name.utf8.count) }
+        }
+
+        private func child(_ key: Key) throws -> Value {
+            guard let node = self.lookup(key) else { throw Fallback.useFoundation }
+            return Value(node: node)
+        }
+
+        func contains(_ key: Key) -> Bool { self.lookup(key) != nil }
+        func decodeNil(forKey key: Key) throws -> Bool { try self.child(key).decodeNil() }
+        func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { try T(from: self.child(key)) }
+        func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
+            guard let node = self.lookup(key), !yyjson_is_null(node) else { return nil }
+            return try T(from: Value(node: node))
+        }
+
+        func nestedContainer<K: CodingKey>(keyedBy type: K.Type, forKey key: Key) throws -> KeyedDecodingContainer<K> {
+            throw Fallback.useFoundation
+        }
+        func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer { throw Fallback.useFoundation }
+        func superDecoder() throws -> any Decoder { throw Fallback.useFoundation }
+        func superDecoder(forKey key: Key) throws -> any Decoder { throw Fallback.useFoundation }
+    }
+}
+#endif

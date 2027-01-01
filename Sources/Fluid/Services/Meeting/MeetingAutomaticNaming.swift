@@ -40,21 +40,26 @@ nonisolated enum MeetingAutomaticNaming {
         return source
     }
 
-    static func applying(to source: MeetingSession) -> MeetingSession {
-        let existing = source.automaticTitle
-        if let existing {
+    static func mayApply(to source: MeetingSession) -> Bool {
+        if let existing = source.automaticTitle {
             guard existing.algorithmVersion == MeetingUniversalTitleEngine.algorithmVersion,
                   existing.languageCode == nil,
                   MeetingUniversalTitleEngine.catalog.contains(where: {
                       $0.candidateID == existing.candidateID && $0.localizationKey == existing.localizationKey
-                  }) else { return source }
+                  }) else { return false }
         }
         guard source.defaultTitleBase != nil,
               source.state == .completed,
               !source.isLocalContentConcealed,
               let endedAt = source.endedAt,
               endedAt.timeIntervalSince(source.startedAt) >= self.minimumDuration,
-              source.transcriptSegments.count <= self.maximumSegments else { return source }
+              source.transcriptSegments.count <= self.maximumSegments else { return false }
+        return true
+    }
+
+    static func applying(to source: MeetingSession) -> MeetingSession {
+        guard self.mayApply(to: source) else { return source }
+        let existing = source.automaticTitle
 
         // Bound additional title work before building a reading projection or joined copy.
         var bytes = 0

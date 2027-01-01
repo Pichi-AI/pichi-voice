@@ -160,6 +160,166 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), original)
     }
 
+    private func longRecording() -> MeetingSession {
+        var session = self.meeting("Long")
+        let track = session.audioTracks[0].id
+        let speaker = UUID()
+        session.speakers = [MeetingSessionSpeaker(
+            id: speaker,
+            displayName: "Synthetic",
+            diarizationClusterID: nil,
+            trackKind: .microphone,
+            isLocalUser: false,
+            identityCandidates: []
+        )]
+        let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: 0)
+        let first = MeetingBackendSpeakerToken(analysisEpochID: epoch, label: "a")
+        let second = MeetingBackendSpeakerToken(analysisEpochID: epoch, label: "b")
+        for index in 0..<560 {
+            let tick = Int64(index) * 100
+            var row = MeetingTranscriptSegment(
+                id: UUID(),
+                start: .init(value: tick, timescale: 1_000),
+                end: .init(value: tick + 90, timescale: 1_000),
+                sourceTrackID: track,
+                speakerID: speaker,
+                text: "Съешь ещё 🎙️ e\u{301} ]}, \"строка\" \u{0} \(index)",
+                revision: index,
+                status: .final,
+                overlap: .none,
+                completeness: .complete
+            )
+            row.nativeSpeakerAssignment = .assigned(first)
+            row.nativePrecision = .word
+            row.nativeTiming = .init(start: row.start.seconds, end: row.end.seconds)
+            row.nativeWordTimingProvenance = .init(basis: .tokenEmission, sourceWindowID: "source", sourceWordIndex: index)
+            // Arrays use the ordinary decoder, including a run longer than the batch size.
+            if index == 0 || (180..<300).contains(index) || index == 559 {
+                row.nativeSpeakerAssignment = .ambiguous([first, second])
+            }
+            session.transcriptSegments.append(row)
+        }
+        session.transcriptSegments[1].text = "ещ<unk>"
+        session.transcriptSegments[2].text = "ещ<unk>"
+        session.transcriptSegments[2].heardText = "ещё"
+        session.transcriptSegments[3].isUserTextEdited = true
+        session.transcriptSegments[3].originalText = "old"
+        session.transcriptSegments[4].isLikelyEcho = true
+        session.transcriptSegments[4].text = "excluded echo"
+        session.transcriptSegments[5].nativeSpeakerAssignment = .unassigned
+        session.transcriptSegments[6].nativeSpeakerAssignment = nil
+        session.transcriptSegments[7].revision = 9_007_199_254_740_993
+        return session
+    }
+
+    func testHistoryDecodesLongMixedSegmentsExactlyAndKeepsOnlyTheDigest() async throws {
+        let session = self.longRecording()
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        try await writer.create(session)
+        let file = self.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent("session.json")
+        let original = try Data(contentsOf: file)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
+        let expected = try decoder.decode(MeetingSession.self, from: original)
+        let slice = (Data([0, 0]) + original).dropFirst(2)
+        let decoded = try XCTUnwrap(MeetingHistoryManifest.decode(slice, with: decoder))
+        XCTAssertEqual(decoded, expected)
+        XCTAssertEqual(decoded.asSaved, expected.asSaved)
+        XCTAssertEqual(decoded.transcriptSegments[1].text, "ещё")
+        XCTAssertEqual(decoded.transcriptSegments[2].text, "ещ<unk>")
+        XCTAssertEqual(decoded.transcriptSegments[7].revision, 9_007_199_254_740_993)
+        XCTAssertEqual(slice, original)
+
+        let reader = MeetingSessionStore(rootDirectory: self.directory)
+        let row = try await reader.loadListed(id: session.id)
+        XCTAssertEqual(row, expected.listed)
+        XCTAssertEqual(row?.transcriptDigest?.heardSpeakerIDs, Set(session.speakers.map(\.id)))
+        XCTAssertFalse(try XCTUnwrap(row?.transcriptDigest).text.contains("excluded echo"))
+        let held = await reader.keptSegmentsForTesting
+        XCTAssertEqual(held, 0)
+        let opened = try await reader.loadTranscript(id: session.id)
+        XCTAssertEqual(opened, expected)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testHistoryOnlySubstitutesACompleteUnambiguousArrayAndPreservesFallbacks() throws {
+        let session = self.longRecording()
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        let original = try encoder.encode(session)
+        let marker = #""transcriptSegments":["#
+        let text = try XCTUnwrap(String(data: original, encoding: .utf8))
+        let start = try XCTUnwrap(text.range(of: marker)).upperBound
+        let prefix = String(text[..<start]), remainder = String(text[start...])
+        XCTAssertNotNil(try MeetingHistoryManifest.decode(original, with: decoder))
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(self.meeting("Short")), with: decoder))
+        for extra in ["0,", "{}", "{},", #"{"id":1},"#, String(repeating: "[", count: 400) + String(repeating: "]", count: 400) + ","] {
+            XCTAssertNil(try MeetingHistoryManifest.decode(Data((prefix + extra + remainder).utf8), with: decoder))
+        }
+        for extra in [#","transcriptSegments":[]}"#, #","transcript\u0053egments":[]}"#, #","other":1"#] {
+            XCTAssertNil(try MeetingHistoryManifest.decode(Data((text.dropLast() + extra).utf8), with: decoder))
+        }
+        let duplicate = text.replacingOccurrences(of: marker, with: #""transcriptSegments":[],"transcriptSegments":["#)
+        XCTAssertNil(try MeetingHistoryManifest.decode(Data(duplicate.utf8), with: decoder))
+
+        var changed = session
+        changed.transcriptSegments[500].text = String(repeating: "x", count: 5_000)
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
+        changed = session
+        changed.requiresEncryptedPersistence = true
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
+        changed = session
+        changed.defaultTitleBase = "Meeting"
+        changed.endedAt = changed.startedAt.addingTimeInterval(3_600)
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
+        changed = session
+        changed.transcriptTimeDomain = nil
+        changed.resultSidecarReference = .init(formatVersion: 1, fileName: "result", sha256: "fixture", byteCount: 1)
+        XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
+    }
+
+    func testHistoryFallbackKeepsFoundationNumberAndDuplicateKeySemantics() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(self.longRecording())
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let decoder = JSONDecoder()
+        let marker = #""revision":17,"#
+        XCTAssertTrue(text.contains(marker))
+        for replacement in [#""revision":17.0,"#, #""revision":17,"revision":18,"#, #""revision":17,"unknown\u0000":null,"#] {
+            let variant = Data(text.replacingOccurrences(of: marker, with: replacement).utf8)
+            let expected = try decoder.decode(MeetingSession.self, from: variant)
+            XCTAssertEqual(try MeetingHistoryManifest.decode(variant, with: decoder), expected)
+        }
+    }
+
+    func testHistoryKeepsStructuralValidationAndCancellationOnTheLongPath() async throws {
+        var session = self.longRecording()
+        let original = try JSONEncoder().encode(session)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try MeetingHistoryManifest.decode(original, with: JSONDecoder())
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("A cancelled list cannot publish")
+        } catch is CancellationError {}
+
+        try FileManager.default.createDirectory(at: self.directory.appendingPathComponent(session.id.uuidString),
+                                                withIntermediateDirectories: true)
+        let file = self.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent("session.json")
+        session.transcriptSegments[1].id = session.transcriptSegments[0].id
+        try JSONEncoder().encode(session).write(to: file)
+        let reader = MeetingSessionStore(rootDirectory: self.directory)
+        do {
+            _ = try await reader.loadListed(id: session.id)
+            XCTFail("The list must check every segment ID")
+        } catch MeetingModelValidationError.duplicateSegmentID {}
+        try original.write(to: file, options: .atomic)
+        let corrected = try await reader.loadListed(id: session.id)
+        XCTAssertEqual(corrected?.segmentCount, session.transcriptSegments.count)
+    }
+
     func testRecentRowsReadOnlyTheFirstScreenAndReuseRecoveryOrder() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let values = (0..<40).map { self.meeting("Date \($0)", hoursLater: Double($0 / 2)) }
