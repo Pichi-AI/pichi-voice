@@ -240,7 +240,14 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         let source = try await fixture.createSource()
         try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
         await fixture.transport.setHolding(true)
-        let reading = Task { try? await fixture.service.reconcile(source.id) }
+        // The receipt is on disk a moment before the delivery lets go of the recording. Until then the answer is "busy".
+        let reading = Task {
+            for _ in 0..<500 {
+                do { return try await fixture.service.reconcile(source.id) } catch AccountError.busy {
+                    try? await Task.sleep(for: .milliseconds(20))
+                } catch { return }
+            }
+        }
         try await fixture.eventually { await fixture.transport.isHoldingRequest }
         try await fixture.meetings.delete(id: source.id)
         XCTAssertNotNil(try fixture.record(source.id)?.transcriptBytes, "The text goes only after the request")
