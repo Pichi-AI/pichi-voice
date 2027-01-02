@@ -77,6 +77,9 @@ final class MeetingTranscriptListening: ObservableObject {
     func add(_ light: SpokenLightView) {
         self.lights.add(light)
         self.light(light, at: self.moment)
+        // Reusing a row of the same size need not cause another layout. A paused
+        // seek has no next playback tick to reveal the new line after the turn.
+        if self.isWaiting, light.spoken != nil { light.needsLayout = true }
     }
 
     func remove(_ light: SpokenLightView) { self.lights.remove(light) }
@@ -339,6 +342,20 @@ final class SpokenLightView: NSView {
     }
 
     func set(_ paragraph: MeetingTranscriptExporter.DisplayParagraph, from start: @escaping () -> Int) {
+        // Only a light that has shown a word needs the offset of a long, split turn.
+        if let previous = self.paragraph, previous.id != paragraph.id || self.knownStart.map({ $0 != start() }) == true {
+            self.spoken = nil
+            self.place = nil
+            Self.withoutMotion {
+                for layer in self.veil.sublayers ?? [] {
+                    layer.removeAllAnimations()
+                    if self.parts.contains(layer) { layer.opacity = 0 } else { layer.removeFromSuperlayer() }
+                }
+                self.lines.removeAllAnimations()
+                self.lines.path = nil
+                self.lines.opacity = 0
+            }
+        }
         self.start = start
         self.knownStart = nil
         self.paragraph = paragraph

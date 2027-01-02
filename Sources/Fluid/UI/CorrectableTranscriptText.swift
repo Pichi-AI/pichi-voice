@@ -34,6 +34,8 @@ struct CorrectableTranscriptText: View {
     var showsOffer = true
     var onBegin: () -> Bool = { true }
     var onEnd: () -> Void = {}
+    /// Only a refusal that actually reopened the original field can claim the page again.
+    var onReopen: () -> Void = {}
     /// Tells of refused words whose field is gone: the reader has turned the page or corrects the next words already.
     /// Without it they are told below the text.
     var onLoseDraft: ((String) -> Void)?
@@ -84,7 +86,10 @@ struct CorrectableTranscriptText: View {
             self.onEnd()
         }
         words.onSave = { edit, replacement in await self.store(edit, replacement: replacement) }
-        words.onRefuse = { reason, lostWords in self.tell(reason, lostWords: lostWords) }
+        words.onRefuse = { reason, lostWords in
+            if lostWords == nil { self.onReopen() }
+            self.tell(reason, lostWords: lostWords)
+        }
         return words
     }
 

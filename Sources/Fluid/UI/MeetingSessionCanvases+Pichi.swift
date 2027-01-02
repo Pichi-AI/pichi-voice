@@ -107,6 +107,11 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
             let rowIndex: Int
             let id: MeetingTranscriptSegmentID
             let text: String
+
+            @MainActor
+            func textIdentity(in session: MeetingSession, page: Int) -> String {
+                "\(session.editableTitleID):\(self.id):\(page)"
+            }
         }
 
         // Bound both the number of controls installed in the native hierarchy and the

@@ -284,11 +284,14 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         try self.press("Forward 5 seconds", on: host)
         await self.wait(host, "The page of the chosen moment") { (28...45).contains { self.isLit($0, on: host) && self.inSight($0, on: host) } }
 
-        // Returning to a released page rebuilds its word ranges, even with the player paused.
+        // A reused row must reveal the selected line even if no later playback tick arrives.
+        let beforeSeek = Set(host.descendants(SpokenLightView.self).map(ObjectIdentifier.init))
         try self.press("Pause playback", on: host)
         await self.wait(host, "Paused") { host.playerSays("Play recording") }
         for _ in 0..<6 { try self.press("Back 5 seconds", on: host) }
         await self.wait(host, "A word on the first page is lit again") { (0...16).contains { self.isLit($0, on: host) && self.inSight($0, on: host) } }
+        let afterSeek = Set(host.descendants(SpokenLightView.self).map(ObjectIdentifier.init))
+        XCTAssertFalse(afterSeek.isDisjoint(with: beforeSeek))
         XCTAssertTrue(host.playerSays("Play recording"))
     }
 
@@ -360,6 +363,33 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         XCTAssertNil(view.place)
         XCTAssertNil(view.spoken)
         XCTAssertTrue(self.layers(of: view).allSatisfy { $0.opacity == 0 })
+    }
+
+    func testAReusedLightDropsThePreviousParagraphAndSliceImmediately() async throws {
+        let light = try await self.light(), view = light.view
+        defer { light.host.close() }
+        let paragraph = try XCTUnwrap(view.paragraph)
+        let lines = try XCTUnwrap(view.layer?.sublayers?.first as? CAShapeLayer)
+        view.show(light.words.range(of: "Let"), animated: true)
+        view.set(paragraph, from: { 0 })
+        XCTAssertNotNil(view.place, "Repainting the same text keeps its light")
+        view.show(light.words.range(of: "please"), animated: true)
+        XCTAssertGreaterThan(self.layers(of: view).count, 3)
+        view.set(paragraph, from: { 4 })
+        XCTAssertNil(view.spoken)
+        XCTAssertNil(view.place)
+        XCTAssertEqual(self.layers(of: view).count, 3)
+        XCTAssertTrue(self.layers(of: view).allSatisfy { $0.opacity == 0 && $0.animationKeys()?.isEmpty != false })
+
+        view.show(NSRange(location: 4, length: light.words.length), animated: true)
+        XCTAssertNotNil(lines.path)
+        var next = paragraph.firstSegment
+        next.id = UUID()
+        view.set(.init(segments: [next]), from: { 4 })
+        XCTAssertNil(view.spoken)
+        XCTAssertNil(lines.path)
+        XCTAssertEqual(lines.opacity, 0)
+        XCTAssertTrue(lines.animationKeys()?.isEmpty != false)
     }
 
     func testReducedMotionShowsTheLightWithoutMovement() async throws {

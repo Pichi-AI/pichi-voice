@@ -240,7 +240,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     /// The character it was made at.
     private var clickedPlace: Int?
     private var inlineEditingEnabled = false
-    private var interactionIdentity = ""
+    private(set) var interactionIdentity = ""
     private var accentColor = NSColor.controlAccentColor
     private var editorBackgroundColor = NSColor.textBackgroundColor
     private var editorTextColor = NSColor.textColor
@@ -272,7 +272,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         }
         self.inlineEditingEnabled = enabled
         self.isSelectable = !enabled
-        if enabled { self.setSelectedRange(NSRange(location: 0, length: 0)) }
+        if enabled || identity != self.interactionIdentity { self.setSelectedRange(NSRange(location: 0, length: 0)) }
         self.interactionIdentity = identity
         self.accentColor = accentColor
         self.editorBackgroundColor = backgroundColor
