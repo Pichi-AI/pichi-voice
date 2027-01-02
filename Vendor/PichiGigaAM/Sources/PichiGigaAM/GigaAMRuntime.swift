@@ -408,6 +408,35 @@ public actor GigaAMRuntime {
         }
     }
 
+    #if os(macOS)
+    /// Uses the same native prediction as finalization. Only the full input
+    /// range including both margins is eligible. Stop rechecks the PCM digest.
+    public func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                         session: GigaAMWindowReuseSession) throws -> [GigaAMWordTiming] {
+        try Task.checkCancellation()
+        guard session.isOpen else { throw CancellationError() }
+        guard self.isReady else { throw GigaAMError.notPrepared }
+        guard let range = GigaAMWindowReuse.completedRange(endingAt: end), range.count == samples.count else {
+            throw GigaAMError.invalidAudio
+        }
+        try GigaAMNeuralPreviewEngine.validate(samples, longContext: true)
+        let coreStart = end - GigaAMWindowReuse.overlap - GigaAMWindowReuse.core
+        let digest = GigaAMWindowReuse.digest(samples[...])
+        self.windowReuse.prepare(session: session, sampleCount: end)
+        if let hit = self.windowReuse.output(coreStart: coreStart, sampleRange: range, digest: digest,
+                                             captureFeatures: captureEncoderFeatures) {
+            return hit.words
+        }
+        let output = try self.infer(samples, cancellation: TranscribeCpp.CancellationToken(),
+                                    captureEncoderFeatures: captureEncoderFeatures)
+        try Task.checkCancellation()
+        guard session.isOpen else { throw CancellationError() }
+        self.windowReuse.store(output, coreStart: coreStart, sampleRange: range, digest: digest,
+                               capturedFeatures: captureEncoderFeatures && !output.encoderWindows.isEmpty)
+        return output.words
+    }
+    #endif
+
     public func discardWindowReuse(for sessionID: UUID) {
         self.windowReuse.discard(for: sessionID)
     }
@@ -557,8 +586,8 @@ public actor GigaAMRuntime {
         guard self.isReady else { throw GigaAMError.notPrepared }
         let start = ProcessInfo.processInfo.systemUptime
         guard !samples.isEmpty else { return GigaAMTranscript(text: "", confidence: 0, words: [], endOfUtteranceProbability: nil, processingDuration: 0) }
-        let coreSamples = 20 * GigaAMFrontend.sampleRate
-        let overlapSamples = GigaAMFrontend.sampleRate
+        let coreSamples = GigaAMWindowReuse.core
+        let overlapSamples = GigaAMWindowReuse.overlap
         var words: [GigaAMWordTiming] = []
         var encoderWindows: [GigaAMEncoderWindow] = []
         var featureBytes = 0

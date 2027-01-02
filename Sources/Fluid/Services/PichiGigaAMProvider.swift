@@ -483,6 +483,10 @@ nonisolated protocol PichiGigaAMInferenceRuntime: AnyObject, Sendable {
     func load(descriptor: GigaAMModelDescriptor, directory: URL, executionProvider: GigaAMExecutionProvider) async throws
     func beginAttempt() async throws
     func transcribe(_ samples: [Float], captureEncoderFeatures: Bool, reusingWindowsFor session: GigaAMWindowReuseSession?) async throws -> GigaAMTranscript
+    #if os(macOS)
+    func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                  session: GigaAMWindowReuseSession) async throws -> [GigaAMWordTiming]
+    #endif
     func discardWindowReuse(for sessionID: UUID) async
     func unload() async
 }
@@ -656,8 +660,8 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.dictionarySnapshot = .init(modelKey: modelKey, generation: DictionaryMatcherExperiment.generation,
             enabled: dictionaryEnabled, entries: entries, pronunciation: pronunciation, negatives: negatives)
         self.admittedSource = (leaseID, selection)
-        self.admitNeuralPreview()
         self.previewReuseSession = nil
+        self.admitNeuralPreview()
         self.executionAttemptPending = true
         self.warmReferences()
     }
@@ -688,7 +692,19 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private func admitNeuralPreview() {
         guard let decoder = self.neuralDecoder, self.admittedSource?.selection?.descriptor == GigaAMModelCatalog.coreMLModel,
               self.loadedModelFingerprint == GigaAMModelCatalog.coreMLModel.fingerprint else { return }
-        self.adaptivePreview = GigaAMAdaptivePreview(decode: decoder)
+        var completed: GigaAMAdaptivePreview.CompletedWindow?
+        #if os(macOS)
+        if let lease = self.admittedSource?.leaseID, let runtime = self.runtime, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            let session = GigaAMWindowReuseSession(id: lease)
+            self.previewReuseSession = session
+            let capture = self.dictionaryUsesEncoderFeatures && self.dictionarySnapshot?.enabled == true
+            completed = { samples, end in
+                try await runtime.recognizeCompletedWindow(samples, endingAt: end,
+                    captureEncoderFeatures: capture && DictionaryMatcherExperiment.sharedFeaturesEnabled, session: session)
+            }
+        }
+        #endif
+        self.adaptivePreview = GigaAMAdaptivePreview(completedWindow: completed, decode: decoder)
         self.previewSampleCount = 0
         self.usesFixedPreviewCadence = true
     }

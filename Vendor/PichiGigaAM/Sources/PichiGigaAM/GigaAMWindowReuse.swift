@@ -26,6 +26,15 @@ public final class GigaAMWindowReuseSession: @unchecked Sendable {
 /// Only native outputs are retained. Exact PCM hashes permit reuse even when
 /// callers replace a same-length prefix or retract a provisional tail.
 struct GigaAMWindowReuse {
+    static let core = 20 * GigaAMFrontend.sampleRate
+    static let overlap = GigaAMFrontend.sampleRate
+
+    /// The last second is right context, not part of the owned 20 seconds.
+    static func completedRange(endingAt end: Int) -> Range<Int>? {
+        guard end >= self.core + self.overlap, (end - self.overlap).isMultiple(of: self.core) else { return nil }
+        return max(0, end - self.core - 2 * self.overlap)..<end
+    }
+
     struct Entry {
         let sampleRange: Range<Int>
         let digest: SHA256.Digest
