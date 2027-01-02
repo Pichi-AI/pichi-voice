@@ -171,6 +171,25 @@ actor PichiPublicationOutboxStore {
         }
     }
 
+    /// The recording was deleted on this device, so its frozen text must not be sent any more.
+    /// A delivery the server has confirmed keeps its receipt and loses only the text.
+    /// Returns what is left of the delivery.
+    func withdrawDeletedSource(id: MeetingSessionID) throws -> PichiPublicationOutboxRecord? {
+        let record = try self.withDirectories { directories -> PichiPublicationOutboxRecord? in
+            guard let record = try self.lookup(id, directories) else { return nil }
+            // A refused or switched-off capture holds no text. Its marker still prevents a later capture.
+            guard record.receipt == nil, record.state != .withheld else { return record }
+            for directory in [directories.pending, directories.settled] {
+                guard unlinkat(directory, self.name(id), 0) == 0 || errno == ENOENT,
+                      fsync(directory) == 0 else { throw PichiPublicationOutboxFailure.unavailable }
+            }
+            return nil
+        }
+        guard let record, record.receipt != nil, record.sourcePurged != true,
+              Self.validDigest(record.localSourceSHA256) else { return record }
+        return try self.completeLocalRemoval(id: id, currentPolicyAllowsRemoval: true)
+    }
+
     func record(id: MeetingSessionID) throws -> PichiPublicationOutboxRecord? {
         try self.withDirectories { try self.lookup(id, $0) }
     }

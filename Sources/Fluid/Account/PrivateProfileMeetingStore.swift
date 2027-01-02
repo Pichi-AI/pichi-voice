@@ -31,6 +31,8 @@ nonisolated protocol PrivateProfileRecordingObserver: AnyObject, Sendable {
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy
     func sourceDidPersist(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
     func captureAdmissionCancelled(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
+    /// The recording is gone from this device. Nothing of it that still waits to be sent may leave.
+    func sourceWasDeleted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
 }
 
 extension PrivateProfileRecordingObserver {
@@ -43,6 +45,7 @@ extension PrivateProfileRecordingObserver {
         throw CocoaError(.featureUnsupported)
     }
     nonisolated func captureAdmissionCancelled(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
+    nonisolated func sourceWasDeleted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
 }
 
 /// Guest recordings belong to the device and remain visible alongside the selected account.
@@ -381,8 +384,18 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             guard self.permits(session, in: profile) else { throw AccountError.staleOperation }
             try validating(session)
         })
+        // The files are gone, whatever happens to the reader meanwhile.
+        if !profile.isGuest { await recordingObserver?.sourceWasDeleted(id: id, admission: .init(profile: profile)) }
         try checkReadable(reader)
         admissions.removeValue(forKey: id)
+    }
+
+    /// Only asks whether the folder of the recording is there, also while its text cannot be read.
+    func hasSource(id: MeetingSessionID, in profile: PrivateProfileSnapshot) async throws -> Bool {
+        try checkReadable(profile)
+        let directory = try await store(for: profile).existingSessionDirectory(for: id)
+        try checkReadable(profile)
+        return directory != nil
     }
 
     func deleteAudioFiles(for id: MeetingSessionID) async throws {
