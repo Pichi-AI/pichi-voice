@@ -46,7 +46,7 @@ xcrun swiftc -O -wmo -parse-as-library -emit-object -module-name HistoryDateOper
     Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
     Sources/Fluid/Persistence/TranscriptionHistoryDatabase.swift \
-    Sources/Fluid/Persistence/TranscriptionHistoryStore.swift \
+    Sources/Fluid/Persistence/TranscriptionHistoryStore.swift Sources/Fluid/Persistence/TranscriptionHistoryStore+Pichi.swift \
     Sources/Fluid/Persistence/SourceTranscriptCorrection.swift \
     -o "$task_test_dir/history.o"
 missing='\$s10Foundation4DateV2(ge|le)oiy'

@@ -15,7 +15,7 @@ xcrun swiftc -target x86_64-apple-macosx15.0 -parse-as-library -swift-version 5 
     Sources/Fluid/Account/PrivateProfileDefaults.swift \
     Sources/Fluid/Persistence/DictationAudioHistoryStore.swift \
     Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
-    Sources/Fluid/Persistence/TranscriptionHistoryDatabase.swift Sources/Fluid/Persistence/TranscriptionHistoryStore.swift \
+    Sources/Fluid/Persistence/TranscriptionHistoryDatabase.swift Sources/Fluid/Persistence/TranscriptionHistoryStore.swift Sources/Fluid/Persistence/TranscriptionHistoryStore+Pichi.swift \
     Sources/Fluid/Persistence/SourceTranscriptCorrection.swift \
     Sources/Fluid/Persistence/ChatHistoryStore.swift Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift \
     Sources/Fluid/Persistence/Search/HistorySearchRevision.swift Sources/Fluid/Services/FileTranscriptModels.swift Sources/Fluid/Services/TranscriptWordTimes.swift \
