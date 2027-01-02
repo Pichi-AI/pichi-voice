@@ -498,7 +498,6 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         }
         var wait: @MainActor (Int) async throws -> Void = { try await Task.sleep(for: .milliseconds($0)) }
 
-        @MainActor
         func retire(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress, _ token: @escaping AudioObjectPropertyListenerBlock) async {
             let status = await self.remove(id, address, token)
             if !AudioTopologyListenerExecution.isBenignRemovalStatus(status) {
@@ -510,6 +509,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
     private let hardware: Hardware
     private var retry: Task<Void, Never>?
     private var retryAttempt = 0
+    private var pendingReads: [AudioObjectID: Task<Void, Never>] = [:]
 
     convenience init() { self.init(hardware: Hardware()) }
 
@@ -613,6 +613,8 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
     }
 
     private func cancelRetry() {
+        for read in self.pendingReads.values { read.cancel() }
+        self.pendingReads = [:]
         self.retry?.cancel()
         self.retry = nil
         self.retryAttempt = 0
@@ -722,20 +724,31 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
 
     private func resyncMonitoredDevices(generation: UInt64, replaceAll: Bool = false) async {
         guard self.isCurrent(generation) else { return }
-        if replaceAll { self.cancelRetry() }
         self.reconciliationEpoch &+= 1
         let reconciliation = self.reconciliationEpoch
+        if replaceAll {
+            // A topology event invalidates the old identities *before* enumeration
+            // can suspend. Both ID and UID can already belong to the next device.
+            guard self.deviceListToken != nil else { return }
+            self.cancelRetry()
+            let obsolete = self.perDeviceTokens.values
+            self.perDeviceTokens = [:]
+            self.lastKnownRunning = [:]
+            for registration in obsolete {
+                await self.hardware.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
+            }
+            guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
+        }
         let devices = await self.hardware.devices()
         guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
 
         let desired = Dictionary(devices.map { ($0.id, $0.uid) }, uniquingKeysWith: { first, _ in first })
         self.desiredUIDs = desired
-        // A topology event is an incarnation boundary. HAL may have discarded a listener during
-        // a disconnect/reconnect even when AudioObjectID and UID are both reused.
         let obsolete = self.perDeviceTokens.values.filter {
-            replaceAll || desired[$0.identity.deviceID] != $0.identity.uid
+            desired[$0.identity.deviceID] != $0.identity.uid
         }
         for registration in obsolete {
+            self.pendingReads.removeValue(forKey: registration.identity.deviceID)?.cancel()
             self.perDeviceTokens[registration.identity.deviceID] = nil
             self.lastKnownRunning[registration.identity.deviceID] = nil
         }
@@ -835,7 +848,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         }
     }
 
-    private func handleRunningSomewhereChanged(identity: ListenerIdentity) async {
+    private func handleRunningSomewhereChanged(identity: ListenerIdentity, attempt: Int = 0) async {
         guard self.isCurrent(identity.lifecycleGeneration),
               self.perDeviceTokens[identity.deviceID]?.identity == identity
         else { return }
@@ -843,7 +856,20 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         guard self.isCurrent(identity.lifecycleGeneration),
               self.perDeviceTokens[identity.deviceID]?.identity == identity
         else { return }
-        guard let isRunning else { return }
+        guard let isRunning else {
+            // HAL can send just one notification. Retry a transient failure without
+            // changing the last known state or reinstalling any device listener.
+            let id = identity.deviceID
+            guard self.pendingReads[id] == nil, attempt < 3 else { return }
+            self.pendingReads[id] = Task { @MainActor [weak self, wait = self.hardware.wait] in
+                do { try await wait(80 * (attempt + 1)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.pendingReads[id] = nil
+                await self.handleRunningSomewhereChanged(identity: identity, attempt: attempt + 1)
+            }
+            return
+        }
+        self.pendingReads.removeValue(forKey: identity.deviceID)?.cancel()
         let wasRunning = self.lastKnownRunning[identity.deviceID]
         self.lastKnownRunning[identity.deviceID] = isRunning
         guard let wasRunning, isRunning != wasRunning else { return }

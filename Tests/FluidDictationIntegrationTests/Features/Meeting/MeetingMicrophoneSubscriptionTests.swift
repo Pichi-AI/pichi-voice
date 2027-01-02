@@ -200,7 +200,7 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         XCTAssertEqual(hal.adds[.input(10)], 1)
         hal.unreadable.insert(10)
         try hal.fire(.input(10))
-        try await self.until { hal.reads[10] == 3 }
+        try await self.until { hal.reads[10, default: 0] >= 3 }
         XCTAssertEqual(edges, [true])
         hal.unreadable = []
         hal.active = []
@@ -271,9 +271,8 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         var work = hal.work
         let enumerate = work.devices
         var resume: CheckedContinuation<Void, Never>?
-        var reading = false
         work.devices = {
-            if reading { await withCheckedContinuation { resume = $0 } }
+            if hal.reads[11] != nil { await withCheckedContinuation { resume = $0 } }
             return await enumerate()
         }
         let signal = CoreAudioMicActivitySignal(hardware: work)
@@ -283,7 +282,6 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         defer { signal.stop(); resume?.resume() }
         try await self.until { hal.reads[11] == 2 }
         let late = try XCTUnwrap(hal.listeners[.input(10)])
-        reading = true
         try hal.fire(.devices)
         try await self.until { resume != nil }
         hal.active.insert(10)
@@ -302,6 +300,25 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         try await self.until { hal.reads[11] == 4 }
         XCTAssertEqual(hal.adds[.input(10)], 2)
         XCTAssertTrue(edges.isEmpty)
+    }
+    func testUnavailableHardwareDoesNotWakeForeverOrReadTheOtherDevice() async throws {
+        let hal = Hardware()
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.reads[11] == 2 }
+        hal.unreadable.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { hal.reads[10, default: 0] >= 6 }
+        XCTAssertEqual(hal.waits, [80, 160, 240])
+        XCTAssertEqual(hal.reads[11], 2)
+        XCTAssertTrue(edges.isEmpty)
+        hal.unreadable = []
+        hal.active.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { edges == [true] }
     }
 }
 #endif
