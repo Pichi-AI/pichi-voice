@@ -33,8 +33,17 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         isEdit: Bool
     ) throws -> MeetingExportReceipt {
         let folder = URL(fileURLWithPath: target, isDirectory: true)
+        // Never recreate a missing folder: a vault on a disconnected drive would gain a stray copy.
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw WriteError.folderMissing(folder)
+        }
+        guard FileManager.default.isReadableFile(atPath: folder.path) else { throw WriteError.folderMissing(folder) }
         guard let previous else { return try self.create(document, in: folder) }
-        guard let url = Self.locate(previous.location), Self.contains(url, in: folder) else { return previous }
+        guard let url = try Self.locate(previous.location), Self.contains(url, in: folder) else {
+            guard FileManager.default.isReadableFile(atPath: folder.path) else { throw WriteError.folderMissing(folder) }
+            return previous
+        }
         var result: Result<MeetingExportReceipt, Error>?
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { coordinated in
@@ -56,14 +65,9 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
     }
 
     private func create(_ document: MeetingExportDocument, in folder: URL) throws -> MeetingExportReceipt {
-        // Never recreate a missing folder: a vault on a disconnected drive would gain a stray copy.
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw WriteError.folderMissing(folder)
-        }
         let date = Self.format(document.startedAt, "yyyy-MM-dd'T'HH:mm:ss")
         let sections = document.sections.sorted { $0.order < $1.order }
-        let text = (["---\ndate: \(date)\n---"] + sections.map(\.markdown)).joined(separator: "\n\n") + "\n"
+        let text = Self.render(date: date, sections: sections)
         for _ in 0..<8 {
             let url = Self.availableURL(for: document, in: folder, current: nil)
             try self.prepareCommit(url)
@@ -80,8 +84,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         _ original: URL,
         with document: MeetingExportDocument,
         previous: MeetingExportReceipt,
-        in folder: URL,
-        retries: Int = 2
+        in folder: URL
     ) throws -> MeetingExportReceipt {
         var url = original
         let bytes = try Data(contentsOf: url)
@@ -89,10 +92,16 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         var text = stored
         var sections = previous.sections
         for key in document.removedSectionKeys {
-            guard let index = sections.firstIndex(where: { $0.key == key }),
-                  let range = Self.range(of: sections[index].markdown, in: text) else { continue }
-            text.removeSubrange(range)
+            guard let index = sections.firstIndex(where: { $0.key == key }) else { continue }
+            // A copied block, a changed heading or an extra line must never become a deletion target.
+            // Derive the exact slot from our receipt, not from the first match in a person's Markdown.
+            let ordered = sections.sorted { $0.order < $1.order }
+            let date = Self.format(document.startedAt, "yyyy-MM-dd'T'HH:mm:ss")
+            let expected = Self.render(date: date, sections: ordered)
+            guard text.utf8.elementsEqual(expected.utf8),
+                  text.components(separatedBy: "\n## Notes\n").count == 2 else { return previous }
             sections.remove(at: index)
+            text = Self.render(date: date, sections: ordered.filter { $0.key != key })
         }
         for section in document.sections.sorted(by: { $0.order < $1.order }) {
             let index = sections.firstIndex { $0.key == section.key }
@@ -107,8 +116,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
             // Otherwise the user changed or removed this section in Obsidian, so it stays as they left it.
         }
         if text != stored, try !self.replaceContents(of: url, with: text, matching: bytes, in: folder, document: document) {
-            guard retries > 0 else { throw CocoaError(.fileWriteUnknown) }
-            return try self.update(url, with: document, previous: previous, in: folder, retries: retries - 1)
+            throw CocoaError(.fileWriteUnknown)
         }
 
         // Only a new title renames the file, so a name the user chose in Obsidian stays.
@@ -121,6 +129,10 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
             }
         }
         return try .init(location: Self.location(of: url), title: document.title, sections: sections)
+    }
+
+    private static func render(date: String, sections: [MeetingExportSection]) -> String {
+        (["---\ndate: \(date)\n---"] + sections.map(\.markdown)).joined(separator: "\n\n") + "\n"
     }
 
     // MARK: - Sections
@@ -154,12 +166,16 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         try url.bookmarkData().base64EncodedString()
     }
 
-    private static func locate(_ location: String) -> URL? {
+    private static func locate(_ location: String) throws -> URL? {
+        guard let bookmark = Data(base64Encoded: location) else { throw CocoaError(.fileReadCorruptFile) }
         var isStale = false
-        guard let bookmark = Data(base64Encoded: location),
-              let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
-              FileManager.default.fileExists(atPath: url.path)
-        else { return nil }
+        let url: URL
+        do {
+            url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale)
+            guard try url.checkResourceIsReachable() else { return nil }
+        } catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
+            return nil
+        }
         // Deleting a note moves it to the Mac's trash or the vault's own.
         return url.pathComponents.contains { $0 == ".Trash" || $0 == ".trash" || $0 == ".Trashes" } ? nil : url
     }

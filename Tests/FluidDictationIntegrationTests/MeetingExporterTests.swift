@@ -285,6 +285,10 @@ final class MeetingExporterTests: XCTestCase {
         meeting.notes = "Second"
         try await self.edit(meeting)
         XCTAssertTrue(try self.text().hasPrefix("External"))
+        XCTAssertTrue(try self.text().contains("First"))
+        let interrupted = try await self.record(meeting)
+        XCTAssertEqual(interrupted.upToDate, false)
+        try await self.edit(meeting)
         XCTAssertTrue(try self.text().contains("Second"))
     }
 
@@ -302,6 +306,48 @@ final class MeetingExporterTests: XCTestCase {
         try await self.edit(meeting)
         XCTAssertTrue(try self.text().contains("Mine"))
         XCTAssertTrue(try self.text().contains("Ship Friday"))
+    }
+
+    func testClearingPreservesCopiesAmendmentsAndAmbiguousHeadings() async throws {
+        var meeting = try await self.saveMeeting(notes: "Original")
+        await self.finish(meeting)
+        let generated = try self.text()
+        let block = "## Notes\n\nOriginal"
+        let note = try self.note()
+        meeting.notes = nil
+        for personal in [generated + "Another line\n", generated + "\n" + block + "\n",
+                         generated.replacingOccurrences(of: "Original", with: "Edited") + "\n" + block + "\n",
+                         generated.replacingOccurrences(of: "## Notes", with: "## My heading") + "\n" + block + "\n"] {
+            try personal.write(to: note, atomically: false, encoding: .utf8)
+            try await self.edit(meeting)
+            XCTAssertEqual(try self.text(), personal)
+        }
+    }
+
+    func testDisconnectedVaultLeavesItsReceiptDirtyUntilANewEvent() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        let original = try await self.record(meeting)
+        let unplugged = self.root.appendingPathComponent("Offline")
+        try FileManager.default.moveItem(at: self.vault, to: unplugged)
+        try await self.summarize("Offline summary", meeting)
+        let failed = try await self.record(meeting)
+        XCTAssertEqual(failed.upToDate, false)
+        XCTAssertEqual(failed.receipt, original.receipt)
+        XCTAssertNotNil(self.exporter.failures["obsidian"])
+        try FileManager.default.moveItem(at: unplugged, to: self.vault)
+        meeting.title = "Later"
+        try await self.edit(meeting)
+        let recovered = try await self.record(meeting)
+        XCTAssertEqual(recovered.upToDate, true)
+        XCTAssertEqual(try self.noteNames(), ["[FluidMeet] Later.md"])
+        XCTAssertTrue(try self.text().contains("Offline summary"))
+        XCTAssertNil(self.exporter.failures["obsidian"])
+        try FileManager.default.removeItem(at: self.note())
+        try await self.edit(meeting)
+        let deleted = try await self.record(meeting)
+        XCTAssertEqual(deleted.upToDate, true)
+        XCTAssertTrue(try self.noteNames().isEmpty)
     }
 
     func testChangingSettingsDuringSuspendedStoreReadPreventsWrite() async throws {
