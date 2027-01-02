@@ -9,8 +9,8 @@ public struct GigaAMResourcePolicy: Sendable, Equatable {
     public let physicalMemory: UInt64
     public let availableProcessMemory: UInt64?
     public let requiresBackgroundExecution: Bool
-    /// A14, M1 and newer multiply small matrices on the GPU. An A10X without that needs three times
-    /// as long as its processor, and an iPhone 18 Pro a quarter of it (measured on 1 January 2027).
+    /// A14, M1 and newer multiply small matrices on the GPU. An A10X without that needs two to four
+    /// times as long as its processor, and an iPhone 18 Pro a quarter of it (measured on 1 January 2027).
     public let hasFastGPU: Bool
 
     public init(hasGPU: Bool, physicalMemory: UInt64, availableProcessMemory: UInt64? = nil,
