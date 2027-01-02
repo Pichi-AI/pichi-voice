@@ -414,6 +414,25 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 32_001], chunk: 320_000, active: true)
     }
 
+    func testShortRecordingFinishesItsSpeakersWhileTheFirstPreviewIsStillRunning() async throws {
+        // The first preview has 3 s. Stop freezes 6.3 s more while that pass is blocked.
+        try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000,
+                                          expectEarly: true, active: true, unscored: 163_680)
+        try await self.stopDuringFirstPass(windows: [48_000, 112_000], chunk: 320_000,
+                                          expectEarly: true, active: true, unscored: 160_000)
+        try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000,
+                                          expectEarly: true, failFlush: true, active: true, unscored: 163_680)
+    }
+
+    func testLongOfferRespectsTheWholeRecordingClockAndTheSessionGuarantee() async throws {
+        for (frames, unscored) in [(160_001, Int.max), (148_800, 148_799), (148_800, 0)] {
+            try await self.stopDuringFirstPass(windows: [48_000, frames - 48_000], chunk: 320_000,
+                                              active: true, unscored: unscored)
+        }
+        try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000,
+                                          shared: true, active: true, unscored: 160_000)
+    }
+
     func testFailedOfferedFlushPreservesBothASRCheckpointsAndFailsStop() async throws {
         try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, failFlush: true)
     }
@@ -437,7 +456,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
 
     private func stopDuringFirstPass(
         windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false,
-        protect: Bool = false, active: Bool = false, expectPrefix: Bool = false
+        protect: Bool = false, active: Bool = false, expectPrefix: Bool = false, unscored: Int = 0
     ) async throws {
         let expectsFailure = failAppend || failFlush
         let first = windows[0], total = windows.reduce(0, +)
@@ -466,7 +485,8 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             failFlush: failFlush,
             failAt: failAppend ? first : nil,
             active: active,
-            livePrefixAt: expectPrefix ? first : nil
+            livePrefixAt: expectPrefix ? first : nil,
+            unscored: unscored
         )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -566,9 +586,10 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             try session.requireFinished()
             if expectEarly || expectPrefix {
                 let clips = try XCTUnwrap(session.ownerEvidence()?.samples.first?.clips)
-                XCTAssertEqual(clips.map(\.count), [80_000, 80_000])
-                XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<82_560]) == true)
-                XCTAssertTrue(clips.last?.elementsEqual(speech[(total - 82_560)..<(total - 2_560)]) == true)
+                let frames = min(80_000, (total - 2 * 2_560) / 2)
+                XCTAssertEqual(clips.map(\.count), [frames, frames])
+                XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<(2_560 + frames)]) == true)
+                XCTAssertTrue(clips.last?.elementsEqual(speech[(total - 2_560 - frames)..<(total - 2_560)]) == true)
             }
         } catch is PauseStopProbe.FlushFailure where expectsFailure {
             XCTAssertThrowsError(try session.requireFinished())
@@ -760,6 +781,7 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private let failAt: Int?
     private let active: Bool
     private let livePrefixAt: Int?
+    nonisolated let initialUnscoredSamples: Int
     private let entered: XCTestExpectation
     private let release: AsyncStream<Void>
     private let flushed: XCTestExpectation
@@ -771,7 +793,8 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private var blocked = true
 
     init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool,
-         failAt: Int?, active: Bool, livePrefixAt: Int?) {
+         failAt: Int?, active: Bool, livePrefixAt: Int?, unscored: Int) {
+        self.initialUnscoredSamples = unscored
         self.active = active
         self.livePrefixAt = livePrefixAt
         self.failAt = failAt
@@ -815,10 +838,11 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     }
 
     private func update(final: Bool) -> MeetingIncrementalDiarizationUpdate {
-        .init(
-            activity: [.init(slotIndex: 0, start: 0, end: Double(self.scored.count) / 16_000)],
+        let scoredNow = final || self.scored.count > self.initialUnscoredSamples
+        return .init(
+            activity: scoredNow ? [.init(slotIndex: 0, start: 0, end: Double(self.scored.count) / 16_000)] : [],
             acceptedThroughSample: self.scored.count,
-            processedThroughSample: self.scored.count,
+            processedThroughSample: scoredNow ? self.scored.count : 0,
             retainedFromSample: 0,
             isFinal: final
         )
@@ -829,6 +853,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     func diarize(samples: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { XCTFail("Unexpected replay"); return [] }
 
     func progress(_ value: MeetingStreamingPCMObservation) {
+        if value.acceptedThroughSample <= self.initialUnscoredSamples {
+            XCTAssertEqual(value.processedThroughSample, 0)
+            XCTAssertTrue(value.activity.isEmpty)
+        }
         XCTAssertFalse(value.isFinal)
         XCTAssertTrue(value.batch.segments.isEmpty)
         self.accepted.append(value.acceptedThroughSample)
