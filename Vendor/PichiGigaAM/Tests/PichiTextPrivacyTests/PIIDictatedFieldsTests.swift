@@ -25,6 +25,10 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "my number is «five five five one two three four five six seven», one two three four five six",
             "reach me at «415 555 0123» please",
             "her cell is «plus one four one five five five five zero one nine nine» today",
+            "my number is «four four two zero seven nine four six zero nine five eight» thanks",
+            "наберите «девять один шесть один два три четыре пять шесть семь» двадцать пять минут",
+            "мой телефон «9161234567» 25 числа",
+            "мой телефон «восемь девятьсот двенадцать триста сорок пять шестьдесят семь восемьдесят девять» рублей там нет",
         ]),
         (.card, [
             "номер карты «четыре тысячи сто одиннадцать тысяча сто одиннадцать тысяча сто одиннадцать тысяча сто одиннадцать» спасибо",
@@ -37,6 +41,10 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "номер карты «сорок один одиннадцать тире одиннадцать одиннадцать тире одиннадцать одиннадцать тире одиннадцать одиннадцать» спасибо",
             "номер карты «четыре два семь шесть один два три четыре пять шесть семь восемь один два семь восемь» рублей там нет",
             "my card is «5555 5555 5555 4440» okay",
+            "my card is «four zero zero zero zero zero zero zero zero zero zero zero zero zero zero zero zero zero six» okay",
+            "номер карты «4000 0000 0000 0000 006» спасибо",
+            "my card is «four zero zero zero zero zero zero zero zero zero zero zero zero zero zero two one one nine» okay",
+            "my card is «four zero zero zero, zero zero zero zero, zero zero zero zero, zero zero zero zero, zero zero six» okay",
         ]),
         (.passport, [
             "паспорт серия «сорок пять ноль восемь номер сто двадцать три четыреста пятьдесят шесть» выдан давно",

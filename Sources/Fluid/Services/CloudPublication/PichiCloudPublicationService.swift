@@ -1077,7 +1077,14 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     private func finishReceiptRequest(_ id: MeetingSessionID, store: PichiPublicationOutboxStore) {
         self.delivering.remove(id)
         guard self.withdrawn.remove(id) != nil else { return }
-        Task { await self.localOperation(allowClosing: true) { try? await self.withdraw(id, from: store) } }
+        // Shutdown may have begun. It waits for this task and closes the queue only then.
+        let operation = UUID()
+        self.cleanupLocals.insert(operation)
+        self.locals[operation] = Task {
+            try? await self.withdraw(id, from: store)
+            self.locals.removeValue(forKey: operation)
+            self.cleanupLocals.remove(operation)
+        }
     }
 
     private func withdraw(_ id: MeetingSessionID, from store: PichiPublicationOutboxStore) async throws {

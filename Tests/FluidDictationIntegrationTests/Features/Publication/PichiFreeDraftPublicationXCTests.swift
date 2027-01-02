@@ -210,6 +210,27 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         await fixture.shutdown()
     }
 
+    /// The deletion waits for the request that reads the receipt, and the app closes before that request ends.
+    func testShutdownFinishesTheDeletionThatWaitsForAReceiptRequest() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: false)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
+        await fixture.transport.setHolding(true)
+        let reading = Task { try? await fixture.service.reconcile(source.id) }
+        try await fixture.eventually { await fixture.transport.isHoldingRequest }
+        try await fixture.meetings.delete(id: source.id)
+        XCTAssertNotNil(try fixture.record(source.id)?.transcriptBytes, "The text goes only after the request")
+
+        await fixture.service.shutdown()
+        _ = await reading.value
+        let left = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertNil(left.transcriptBytes)
+        XCTAssertNotNil(left.receipt)
+        await fixture.account.shutdown()
+    }
+
     /// Paid deliveries that were waiting when the drafts-only build started keep their source
     /// and operation, but they are retired: they never reach the server and leave the queue.
     func testUpgradeToDraftsRetiresWaitingPaidDeliveryWithoutReplay() async throws {
