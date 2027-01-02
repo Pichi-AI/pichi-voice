@@ -481,6 +481,27 @@ final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
 /// (deadlock-avoidance precedent) rather than acting synchronously inside the HAL callback.
 @MainActor
 final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
+    /// The same off-main HAL operations as the hardware observer. Keep the scheduling
+    /// boundary injectable so a failed or late registration needs no real microphone.
+    struct Hardware {
+        typealias Listener = @MainActor (AudioObjectID, AudioObjectPropertyAddress, @escaping AudioObjectPropertyListenerBlock) async -> OSStatus
+        var add: Listener = AudioTopologyListenerExecution.add
+        var remove: Listener = AudioTopologyListenerExecution.remove
+        var devices: @MainActor () async -> [AudioDevice.Device] = {
+            await AudioTopologyListenerExecution.perform { AudioDevice.listInputDevices() }
+        }
+        var running: @MainActor (AudioObjectID) async -> Bool = { id in
+            await AudioTopologyListenerExecution.perform { CoreAudioMicActivitySignal.queryIsRunningSomewhere(id) }
+        }
+        var wait: @MainActor (Int) async throws -> Void = { try await Task.sleep(for: .milliseconds($0)) }
+    }
+
+    private let hardware: Hardware
+
+    init(hardware: Hardware = Hardware()) {
+        self.hardware = hardware
+    }
+
     private struct ListenerIdentity: Equatable {
         let deviceID: AudioObjectID
         let uid: String
@@ -529,8 +550,9 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         self.perDeviceTokens = [:]
         self.lastKnownRunning = [:]
         self.desiredUIDs = [:]
-        Task {
+        Task { [hardware] in
             await Self.remove(
+                hardware: hardware,
                 deviceListToken: deviceListToken,
                 serviceRestartedToken: serviceRestartedToken,
                 registrations: registrations
@@ -568,7 +590,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
                 await self.resyncMonitoredDevices(generation: generation)
                 return
             }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await self.hardware.wait(250)
         }
     }
 
@@ -611,20 +633,12 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             }
         }
         // Restart protection must exist before any other token can be invalidated by coreaudiod.
-        let restartedStatus = await AudioTopologyListenerExecution.add(
-            objectID: AudioObjectID(kAudioObjectSystemObject),
-            address: Self.serviceRestartedAddress,
-            token: restartedToken
-        )
+        let restartedStatus = await self.hardware.add(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken)
         if restartedStatus == noErr, self.isCurrent(generation) {
             self.serviceRestartedToken = restartedToken
         } else {
             if restartedStatus == noErr {
-                _ = await AudioTopologyListenerExecution.remove(
-                    objectID: AudioObjectID(kAudioObjectSystemObject),
-                    address: Self.serviceRestartedAddress,
-                    token: restartedToken
-                )
+                _ = await self.hardware.remove(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken)
             }
             return false
         }
@@ -641,9 +655,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             phase: .listener
         )
         #endif
-        let status = await AudioTopologyListenerExecution.add(
-            objectID: AudioObjectID(kAudioObjectSystemObject), address: address, token: token
-        )
+        let status = await self.hardware.add(AudioObjectID(kAudioObjectSystemObject), address, token)
         #if DEBUG
         AudioTopologyDiagnostics.record(
             .listenerAddEnd,
@@ -662,17 +674,11 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             return true
         }
         if status == noErr {
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: AudioObjectID(kAudioObjectSystemObject), address: address, token: token
-            )
+            _ = await self.hardware.remove(AudioObjectID(kAudioObjectSystemObject), address, token)
         }
         if self.isCurrent(generation), let restartToken = self.serviceRestartedToken {
             self.serviceRestartedToken = nil
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: AudioObjectID(kAudioObjectSystemObject),
-                address: Self.serviceRestartedAddress,
-                token: restartToken
-            )
+            _ = await self.hardware.remove(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartToken)
         }
         return false
     }
@@ -681,7 +687,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         guard self.isCurrent(generation) else { return }
         self.reconciliationEpoch &+= 1
         let reconciliation = self.reconciliationEpoch
-        let devices = await AudioTopologyListenerExecution.perform { AudioDevice.listInputDevices() }
+        let devices = await self.hardware.devices()
         guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
 
         let desired = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.uid) })
@@ -696,18 +702,12 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             self.lastKnownRunning[registration.identity.deviceID] = nil
         }
         for registration in obsolete {
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: registration.identity.deviceID,
-                address: Self.runningSomewhereAddress,
-                token: registration.token
-            )
+            _ = await self.hardware.remove(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
         }
         guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
 
         for device in devices where self.perDeviceTokens[device.id] == nil {
-            let initialRunning = await AudioTopologyListenerExecution.perform {
-                Self.queryIsRunningSomewhere(device.id)
-            }
+            let initialRunning = await self.hardware.running(device.id)
             guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation,
                   self.desiredUIDs[device.id] == device.uid, self.perDeviceTokens[device.id] == nil
             else { return }
@@ -758,9 +758,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
                 phase: .listener
             )
             #endif
-            let status = await AudioTopologyListenerExecution.add(
-                objectID: device.id, address: Self.runningSomewhereAddress, token: token
-            )
+            let status = await self.hardware.add(device.id, Self.runningSomewhereAddress, token)
             #if DEBUG
             AudioTopologyDiagnostics.record(
                 .listenerAddEnd,
@@ -778,9 +776,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation,
                   self.desiredUIDs[device.id] == device.uid, self.perDeviceTokens[device.id] == nil
             else {
-                _ = await AudioTopologyListenerExecution.remove(
-                    objectID: device.id, address: Self.runningSomewhereAddress, token: token
-                )
+                _ = await self.hardware.remove(device.id, Self.runningSomewhereAddress, token)
                 return
             }
             self.perDeviceTokens[device.id] = Registration(identity: identity, token: token)
@@ -795,9 +791,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         guard self.isCurrent(identity.lifecycleGeneration),
               self.perDeviceTokens[identity.deviceID]?.identity == identity
         else { return }
-        let isRunning = await AudioTopologyListenerExecution.perform {
-            Self.queryIsRunningSomewhere(identity.deviceID)
-        }
+        let isRunning = await self.hardware.running(identity.deviceID)
         guard self.isCurrent(identity.lifecycleGeneration),
               self.perDeviceTokens[identity.deviceID]?.identity == identity
         else { return }
@@ -859,31 +853,20 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         await self.bootstrap(generation: replacementGeneration)
     }
 
-    private nonisolated static func remove(
+    private static func remove(
+        hardware: Hardware,
         deviceListToken: AudioObjectPropertyListenerBlock?,
         serviceRestartedToken: AudioObjectPropertyListenerBlock?,
         registrations: [Registration]
     ) async {
         if let deviceListToken {
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: AudioObjectID(kAudioObjectSystemObject),
-                address: self.devicesAddress,
-                token: deviceListToken
-            )
+            _ = await hardware.remove(AudioObjectID(kAudioObjectSystemObject), self.devicesAddress, deviceListToken)
         }
         if let serviceRestartedToken {
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: AudioObjectID(kAudioObjectSystemObject),
-                address: Self.serviceRestartedAddress,
-                token: serviceRestartedToken
-            )
+            _ = await hardware.remove(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, serviceRestartedToken)
         }
         for registration in registrations {
-            _ = await AudioTopologyListenerExecution.remove(
-                objectID: registration.identity.deviceID,
-                address: Self.runningSomewhereAddress,
-                token: registration.token
-            )
+            _ = await hardware.remove(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
         }
     }
 }
