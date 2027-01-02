@@ -61,20 +61,26 @@ nonisolated final class MobileRecordedWords {
 nonisolated struct MobileWorkPortions: Sendable {
     private let length: Duration
     private let rest: @Sendable (Duration) async -> Void
-    private var start = ContinuousClock.now
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var start: ContinuousClock.Instant
 
-    init(length: Duration = .milliseconds(200), rest: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+    init(
+        length: Duration = .milliseconds(200), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        rest: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
         self.length = length
         self.rest = rest
+        self.now = now
+        self.start = now()
     }
 
     /// Asked before every small piece of the work. False when the work has to stop.
     mutating func next(while mayGoOn: @MainActor @Sendable () -> Bool) async -> Bool {
-        let worked = self.start.duration(to: .now)
+        let worked = self.start.duration(to: self.now())
         guard worked >= self.length else { return !Task.isCancelled }
         await self.rest(worked * 2)
         guard !Task.isCancelled, await mayGoOn() else { return false }
-        self.start = .now
+        self.start = self.now()
         return true
     }
 }
