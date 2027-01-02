@@ -477,6 +477,21 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(output.contains("You: wait"), output)
     }
 
+    func testRevisedFinalsPrintOnlyTheUnseenSuffix() {
+        var printer = FluidServeLivePrinter()
+        func final(_ text: String, id: String = "t") -> String {
+            printer.update(id: id, speaker: "Them", start: 0, text: text, isFinal: true, now: 0)
+        }
+        XCTAssertTrue(final("we should ship").contains("we should ship"))
+        XCTAssertEqual(final("we should ship"), "")
+        XCTAssertEqual(final("we might"), "")
+        XCTAssertTrue(final("other", id: "u").contains("other"))
+        let revision = final("we might ship today")
+        XCTAssertTrue(revision.hasSuffix(" today\n"))
+        XCTAssertFalse(revision.contains("ship"))
+        XCTAssertEqual(final("we might ship today"), "")
+    }
+
     func testLivePrinterContinuesAfterARevisedWord() {
         var printer = FluidServeLivePrinter()
         _ = printer.update(id: "t", speaker: "Them", start: 0, text: "their going", isFinal: false, now: 0)

@@ -26,12 +26,20 @@ nonisolated struct FluidServeLivePrinter {
     }
 
     private var turns: [Turn] = []
+    private var finalized: [(id: String, printed: String)] = []
+
+    private mutating func remember(_ turn: Turn) {
+        self.finalized.removeAll { $0.id == turn.id }
+        self.finalized.append((turn.id, turn.printed))
+        if self.finalized.count > 256 { self.finalized.removeFirst() }
+    }
     private var currentID: String?
     private var lastPrint: TimeInterval = 0
 
     mutating func update(id: String, speaker: String, start: TimeInterval, text: String, isFinal: Bool, now: TimeInterval) -> String {
         let index = self.turns.firstIndex { $0.id == id } ?? {
-            self.turns.append(Turn(id: id, speaker: speaker, start: start))
+            let printed = self.finalized.last { $0.id == id }?.printed ?? ""
+            self.turns.append(Turn(id: id, speaker: speaker, start: start, printed: printed))
             return self.turns.count - 1
         }()
         self.turns[index].text = text
@@ -61,13 +69,15 @@ nonisolated struct FluidServeLivePrinter {
                 }
                 self.turns[index].waitingSince = nil
                 if self.turns[index].isFinal {
-                    self.turns.remove(at: index)
+                    let completed = self.turns.remove(at: index)
+                    self.remember(completed)
                 } else {
                     let longestWait = self.turns.compactMap(\.waitingSince).map { now - $0 }.max()
                     guard let longestWait, now - self.lastPrint >= Self.pause || longestWait >= Self.longestWait else { return output }
                 }
                 output += self.closeLine()
             }
+            for turn in self.turns where turn.isFinal && turn.unprinted.isEmpty { self.remember(turn) }
             self.turns.removeAll { $0.isFinal && $0.unprinted.isEmpty }
             guard let next = self.turns.first(where: { $0.waitingSince != nil }) else { return output }
             self.currentID = next.id
