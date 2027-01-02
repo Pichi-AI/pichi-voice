@@ -7,9 +7,9 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
-    static let shared = MeetingExporter(destinations: [ObsidianMeetingExportDestination()])
+    static let shared = MeetingExporter(destinations: [ObsidianMeetingExportDestination()], retryDefaults: { SettingsStore.shared.defaults })
 
-    nonisolated enum Trigger {
+    nonisolated enum Trigger: Codable, Equatable {
         case meetingFinished
         case meetingEdited
         case summarySaved(MeetingSummaryKind)
@@ -19,18 +19,23 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     @Published private(set) var failures: [String: String] = [:]
 
     private let store: any MeetingSessionStoring
-    private let destinations: [any MeetingExportDestination]
+    let retryDefaults: (() -> UserDefaults)?
+    var resumedGeneration: UUID?
+    let destinations: [any MeetingExportDestination]
     private var tails: [String: Task<Void, Never>] = [:]
     /// Finished meetings whose export waits for a title generated from the transcript.
     private struct PendingExport {
         let token = UUID()
+        let generation = MeetingExporter.preferenceGeneration.withLock { $0 }
         let profile: PrivateProfileSnapshot
         let preferences: [String: MeetingExportPreferences]
     }
 
     private var awaitingTitle: [MeetingSessionID: PendingExport] = [:]
 
-    init(store: any MeetingSessionStoring = MeetingSessionStore.shared, destinations: [any MeetingExportDestination]) {
+    init(store: any MeetingSessionStoring = MeetingSessionStore.shared, destinations: [any MeetingExportDestination],
+         retryDefaults: (() -> UserDefaults)? = nil) {
+        self.retryDefaults = retryDefaults
         self.store = store
         self.destinations = destinations
     }
@@ -52,7 +57,7 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     }
 
     private func finish(_ id: MeetingSessionID, pending: PendingExport) {
-        guard PrivateProfileStorage.isReadable(pending.profile) else { return }
+        guard PrivateProfileStorage.isReadable(pending.profile), Self.preferenceGeneration.withLock({ $0 }) == pending.generation else { return }
         self.export(id, .meetingFinished, original: pending.preferences)
     }
 
@@ -65,12 +70,14 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
         self.export(id, .summarySaved(kind))
     }
 
-    private func export(
+    func export(
         _ id: MeetingSessionID, _ trigger: Trigger, original: [String: MeetingExportPreferences]? = nil
     ) {
         let profile = PrivateProfileStorage.current
+        let generation = Self.preferenceGeneration.withLock { $0 }
         let admitted: @Sendable () -> Bool = {
-            PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
+            Self.preferenceGeneration.withLock { $0 } == generation
+                && PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
         }
         guard admitted() else { return }
         let store = self.store
@@ -82,6 +89,13 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
             // One at a time per destination, so an older snapshot never lands on top of a newer one
             // and a slow app does not hold up the others.
             self.tails[destination.id] = Task {
+                let retry = Retry(id: id, destination: destination.id, preferences: preferences, trigger: trigger)
+                // Journal only eligible local records, before waiting behind a stalled vault.
+                if self.retryDefaults != nil, admitted(), let session = try? await store.load(id: id),
+                   MeetingExportRun.canExport(session, profileID: profile.id), admitted(),
+                   destination.preferences() == preferences, !self.retries.contains(retry) {
+                    self.retries.append(retry)
+                }
                 await previous?.value
                 guard admitted(), destination.preferences() == preferences else { return }
                 do {
@@ -90,7 +104,9 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
                             sessionID: id, trigger: trigger, items: preferences.enabledItems, target: target, destination: destination, store: store, profileID: profile.id, admitted: admitted
                         )
                     }.value
-                    if admitted(), exported { self.failures[destination.id] = nil }
+                    guard admitted() else { return }
+                    if self.retryDefaults != nil { self.retries.removeAll { $0 == retry } }
+                    if exported { self.failures[destination.id] = nil }
                 } catch {
                     guard admitted() else { return }
                     self.failures[destination.id] = error.localizedDescription
@@ -102,7 +118,8 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
 
     func retireProfile() async {
         self.awaitingTitle.removeAll()
-        for tail in self.tails.values { await tail.value }
+        self.resumedGeneration = nil
+        // Admission has closed. A detached vault operation must not block switching profiles.
         self.tails.removeAll()
         self.failures.removeAll()
     }
@@ -149,6 +166,8 @@ nonisolated enum MeetingExportRun {
               self.canExport(session, profileID: profileID), admitted(),
               let directory = try await store.existingSessionDirectory(for: sessionID), admitted()
         else { return false }
+        let preferences = MeetingExportPreferences(enabledItems: items, target: target)
+        guard await destination.preferences() == preferences, admitted() else { return false }
         let recordURL = directory.appendingPathComponent("\(destination.id)-export.json")
         var record = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: recordURL))) ?? Record()
 
@@ -186,8 +205,9 @@ nonisolated enum MeetingExportRun {
             document.removedSectionKeys = Set(managed).subtracting(sections.map(\.key))
         }
         document.mayWrite = admitted
-        guard admitted() else { return false }
+        guard await destination.preferences() == preferences, admitted() else { return false }
         record.receipt = try await destination.write(document, to: target, previous: record.receipt, isEdit: isEdit)
+        guard admitted() else { return false }
         try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
         return true
     }

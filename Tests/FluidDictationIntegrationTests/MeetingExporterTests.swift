@@ -314,6 +314,71 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertTrue(try self.text().contains("Ship Friday"))
     }
 
+    func testChangingSettingsDuringSuspendedStoreReadPreventsWrite() async throws {
+        let meeting = try await self.saveMeeting(notes: "Private")
+        for changed in [MeetingExportPreferences(), .init(enabledItems: [.notes], target: self.root.path)] {
+            self.preferences = .init(enabledItems: [.notes], target: self.vault.path)
+            let (started, entered) = AsyncStream.makeStream(of: Void.self)
+            let (gate, resume) = AsyncStream.makeStream(of: Void.self)
+            let store = HeldExportStore(inner: self.store) {
+                entered.finish()
+                for await _ in gate {}
+            }
+            self.exporter = MeetingExporter(store: store, destinations: [self.obsidian])
+            self.exporter.meetingFinished(meeting.id) {}
+            for await _ in started {}
+            self.preferences = changed
+            resume.finish()
+            await self.exporter.finishPending()
+            XCTAssertTrue(try self.noteNames().isEmpty)
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: self.root.path).contains { $0.hasSuffix(".md") })
+        }
+    }
+
+    func testRevocationAtCommitPreventsPublication() async throws {
+        let suite = "test.export." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+        settings.meetingExportPreferences["obsidian"] = self.preferences
+        let (started, entered) = AsyncStream.makeStream(of: Void.self)
+        let gate = DispatchSemaphore(value: 0)
+        var destination = ObsidianMeetingExportDestination { settings.meetingExportPreferences["obsidian"] ?? .init() }
+        destination.prepareCommit = { _ in
+            entered.finish()
+            if gate.wait(timeout: .now() + 5) == .timedOut { throw CancellationError() }
+        }
+        self.exporter = MeetingExporter(store: self.store, destinations: [destination], retryDefaults: { defaults })
+        let meeting = try await self.saveMeeting(notes: "Private")
+        self.exporter.meetingFinished(meeting.id) {}
+        for await _ in started {}
+        let finished = await self.exporter.finishForQuit(limit: .milliseconds(20))
+        XCTAssertFalse(finished)
+        XCTAssertEqual(self.exporter.retries.count, 1)
+        settings.meetingExportPreferences = [:]
+        gate.signal()
+        await self.exporter.finishPending()
+        XCTAssertTrue(try self.noteNames().isEmpty)
+        XCTAssertTrue(self.exporter.retries.isEmpty)
+    }
+
+    func testFailedExportRetriesOnNextLaunchOnlyWithOriginalConsent() async throws {
+        let suite = "test.export." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try FileManager.default.removeItem(at: self.vault)
+        self.exporter = MeetingExporter(store: self.store, destinations: [self.obsidian], retryDefaults: { defaults })
+        let meeting = try await self.saveMeeting(notes: "Retry this")
+        await self.finish(meeting)
+        XCTAssertEqual(self.exporter.retries.count, 1)
+        try FileManager.default.createDirectory(at: self.vault, withIntermediateDirectories: true)
+        self.exporter = MeetingExporter(store: self.store, destinations: [self.obsidian], retryDefaults: { defaults })
+        self.exporter.retryPending()
+        await self.exporter.finishPending()
+        XCTAssertTrue(try self.text().contains("Retry this"))
+        XCTAssertTrue(self.exporter.retries.isEmpty)
+    }
+
     // MARK: - Fixtures
 
     func testNoFileProtectedUnfinishedAndForeignSessionsCannotExport() async throws {
@@ -525,4 +590,30 @@ final class RecordingMeetingHook: MeetingLifecycleHook {
     func meetingSummarized(_: MeetingSessionID, kind: MeetingSummaryKind) {
         self.summarized.append(kind)
     }
+}
+
+private struct HeldExportStore: MeetingSessionStoring {
+    let inner: any MeetingSessionStoring
+    let hold: @Sendable () async -> Void
+
+    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
+        await self.hold()
+        return try await self.inner.loadTranscript(id: id)
+    }
+
+    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
+    func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
+        try await inner.loadExistingSource(id: id, expectedOwnership: expectedOwnership)
+    }
+    func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
+        try await inner.deleteAudioFiles(for: id, expectedOwnership: expectedOwnership)
+    }
+    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
+    func save(_ session: MeetingSession) async throws { try await self.inner.save(session) }
+    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
+    func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? { try await self.inner.existingSessionDirectory(for: id) }
+    func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
 }
