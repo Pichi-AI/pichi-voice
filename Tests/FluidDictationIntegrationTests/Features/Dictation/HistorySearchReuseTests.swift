@@ -37,6 +37,28 @@ final class HistorySearchReuseTests: XCTestCase {
         XCTAssertEqual(store.search(query: tag).map(\.id), [second], "A deleted record is gone at once")
     }
 
+    func testLiteralSearchMatchesUnicodeLowercasingForEveryLetterAndFallback() {
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+        let fields = letters.map(String.init) + ["Ёлка", "е\u{308}лка", "МАЙ", "маи\u{306}", "A\r\nB", "👩‍💻",
+                                                "ΑΒΣ", "Ǎ", "a\u{30c}", "", String(repeating: "К", count: 4097) + "Ё"]
+        for key in letters.map(String.init) + ["ЁЛ", "Ел", "АЙ", "аИ", "a\u{30c}", "👩", "βς", "\n", "кё"] {
+            let lower = key.lowercased()
+            var search = TranscriptionHistoryStore.HistoryLiteralSearch(lowercased: lower)
+            for field in fields {
+                XCTAssertEqual(search.contains(field), field.lowercased().contains(lower), key)
+            }
+        }
+    }
+
+    func testFinalAndSourceFieldsRemainIndependentWhenTheirByteCountsMatch() {
+        var search = TranscriptionHistoryStore.HistoryLiteralSearch(lowercased: "ёж")
+        for (raw, final, expected) in [("еж", "ёж", true), ("ёж", "еж", true), ("еж", "еж", false), ("", "", false)] {
+            let entry = TranscriptionHistoryEntry(timestamp: Date(), rawText: raw, processedText: final, appName: "",
+                                                  windowTitle: "", wasAIProcessed: false)
+            XCTAssertEqual(search.matches(entry), expected)
+        }
+    }
+
     func testExtendingAndReplacingAQueryPreservesEveryFieldAndPinOrder() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -1133,13 +1133,8 @@ final class TranscriptionHistoryStore: ObservableObject {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             matches = entries
         } else {
-            matches = entries.filter { entry in
-                entry.sourceTranscriptText.lowercased().contains(lowercased) ||
-                    (!entry.processedText.utf8.elementsEqual(entry.sourceTranscriptText.utf8) &&
-                        entry.processedText.lowercased().contains(lowercased)) ||
-                    entry.appName.lowercased().contains(lowercased) ||
-                    entry.windowTitle.lowercased().contains(lowercased)
-            }
+            var search = HistoryLiteralSearch(lowercased: lowercased)
+            matches = entries.filter { search.matches($0) }
         }
         guard pinnedFirst, !starredOnly, !alreadyOrdered, matches.contains(where: \.isStarred) else { return matches }
         // Stable, linear partition for History's display; stored chronology and other readers stay unchanged.
