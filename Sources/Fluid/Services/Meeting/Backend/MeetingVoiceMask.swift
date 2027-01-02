@@ -1,4 +1,5 @@
 import Accelerate
+import CoreMedia
 import Foundation
 
 /// Changes the voice of a single, serially owned 16 kHz mono recording stream and keeps the words clear.
@@ -365,5 +366,99 @@ nonisolated final class MeetingVoiceMask {
                 vDSP_vsmul(output, 1, &scale, output, 1, vDSP_Length(2 * self.half))
             }
         }
+    }
+}
+
+/// Changes the voice in captured packets and gives every packet back with the time it came with.
+///
+/// The mask answers `MeetingVoiceMask.delay` samples late, so a packet waits here until all of its own
+/// sound has come out. Across a pause, lost input or another producer nothing is carried over: what is
+/// left before the cut comes out first and the mask starts anew.
+nonisolated final class MeetingMaskedPackets {
+    struct Packet {
+        let sample: CMSampleBuffer
+        let producerEpoch: UInt64
+        let isPaused: Bool
+    }
+
+    private let mask: MeetingVoiceMask
+    private var waiting: [Packet] = []
+    private var ready: [Float] = []
+    /// What the mask still gives back from before the first sample.
+    private var early = MeetingVoiceMask.delay
+
+    init(mask: MeetingVoiceMask) { self.mask = mask }
+
+    /// Packets that are complete now. A packet that cannot be changed is refused and never returned as it was.
+    func push(_ packet: Packet) -> (finished: [Packet], failure: Error?) {
+        var finished = self.waiting.last.map { Self.follows(packet, $0) } == false ? self.finish() : []
+        do {
+            self.change(try Self.samples(of: packet.sample))
+            self.waiting.append(packet)
+            try finished.append(contentsOf: self.takeFinished())
+            return (finished, nil)
+        } catch { return (finished + self.finish(), error) }
+    }
+
+    /// The end of the sound, or a cut in it: whatever still waits comes out.
+    func finish() -> [Packet] {
+        defer {
+            self.mask.reset()
+            self.waiting = []; self.ready = []; self.early = MeetingVoiceMask.delay
+        }
+        guard !self.waiting.isEmpty else { return [] }
+        self.change([Float](repeating: 0, count: MeetingVoiceMask.delay))
+        return (try? self.takeFinished()) ?? []
+    }
+
+    private func change(_ input: [Float]) {
+        var samples = input
+        samples.withUnsafeMutableBufferPointer { self.mask.process($0) }
+        let skipped = min(self.early, samples.count)
+        self.early -= skipped
+        self.ready.append(contentsOf: samples[skipped...])
+    }
+
+    private func takeFinished() throws -> [Packet] {
+        var finished: [Packet] = []
+        while let packet = self.waiting.first, case let count = CMSampleBufferGetNumSamples(packet.sample), self.ready.count >= count {
+            self.waiting.removeFirst()
+            defer { self.ready.removeFirst(count) }
+            // The same format, time and clock, with other samples.
+            guard let copy = MeetingCapturePauseGate.silentCopy(of: packet.sample), let block = CMSampleBufferGetDataBuffer(copy),
+                  self.ready.withUnsafeBytes({ bytes in
+                      bytes.baseAddress.map {
+                          CMBlockBufferReplaceDataBytes(with: $0, blockBuffer: block, offsetIntoDestination: 0,
+                                                        dataLength: count * MemoryLayout<Float>.size)
+                      }
+                  }) == noErr
+            else { throw MeetingPCMSinkError.invalidSampleBuffer("The changed voice could not be stored.") }
+            finished.append(.init(sample: copy, producerEpoch: packet.producerEpoch, isPaused: packet.isPaused))
+        }
+        return finished
+    }
+
+    private static func samples(of sample: CMSampleBuffer) throws -> [Float] {
+        guard let description = CMSampleBufferGetFormatDescription(sample),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+              asbd.mFormatID == kAudioFormatLinearPCM, asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0, asbd.mBitsPerChannel == 32,
+              asbd.mSampleRate == 16_000, asbd.mChannelsPerFrame == 1
+        else { throw MeetingPCMSinkError.unsupportedClientFormat("Voice masking requires 16 kHz mono PCM.") }
+        let packed = try MeetingAudioFilePCMChunkSink.AudioList(sampleBuffer: sample)
+            .interleavedFloat32(frames: CMSampleBufferGetNumSamples(sample), channels: 1, inputASBD: asbd)
+        return packed.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+    }
+
+    /// Whether the sound goes on from one packet to the next without a cut.
+    private static func follows(_ next: Packet, _ previous: Packet) -> Bool {
+        guard next.producerEpoch == previous.producerEpoch, next.isPaused == previous.isPaused else { return false }
+        let before = MeetingCaptureClockMetadata.read(from: previous.sample), after = MeetingCaptureClockMetadata.read(from: next.sample)
+        guard before?.clockID == after?.clockID, before?.sourceID == after?.sourceID, before?.producerEpoch == after?.producerEpoch,
+              after?.mapping.spans.first?.discontinuityBefore != true else { return false }
+        let start = CMSampleBufferGetPresentationTimeStamp(previous.sample)
+        let end = before?.mapping.spans.last.map { CMTime(value: $0.hostEnd.value, timescale: $0.hostEnd.timescale) }
+            ?? start + CMTime(value: CMTimeValue(CMSampleBufferGetNumSamples(previous.sample)), timescale: 16_000)
+        let gap = CMSampleBufferGetPresentationTimeStamp(next.sample) - end
+        return gap.isNumeric && CMTimeAbsoluteValue(gap) <= CMTime(value: 1, timescale: 1_000_000)
     }
 }

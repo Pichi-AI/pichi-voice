@@ -52,8 +52,8 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
         try await self.assertSavedAndLoaded(recording, stopped, framesPerTrack: 2 * self.frames)
     }
 
-    /// A file that cannot even be created: a writer that masks voices refuses to open one for another format.
-    func testAFileThatCannotBeCreatedTakesNoNumber() async throws {
+    /// A writer that masks voices refuses sound of another format before it opens a file for it.
+    func testSoundThatCannotBeMaskedTakesNoNumber() async throws {
         let recording = try await self.start(.inRoom)
         let writer = try recording.writer(.microphone, maskSavedVoices: true)
         try await self.feed(writer, at: 0, rate: 16_000)
