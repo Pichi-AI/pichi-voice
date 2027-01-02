@@ -4933,11 +4933,12 @@ final class MeetingRecoveryTests: XCTestCase {
         try await store.create(session)
         try await self.writeFinalizedChunkFiles(of: session, in: store)
 
+        let hook = RecordingMeetingHook()
         let coordinator = MeetingSessionCoordinator(
             store: store,
             capture: StubCaptureController(),
             processing: StubProcessingController(),
-            audioArbiter: StubArbiter()
+            audioArbiter: StubArbiter(), hooks: [hook]
         )
         await coordinator.ensureRestored()
         XCTAssertEqual(coordinator.activeSession?.id, session.id)
@@ -4960,6 +4961,8 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         let result = try XCTUnwrap(retried, "The retention sweep never released the mutation gate")
         XCTAssertEqual(result.state, .completed)
+        XCTAssertEqual(hook.edited, [session.id])
+        XCTAssertTrue(hook.finished.isEmpty)
         XCTAssertEqual(coordinator.latestCompletedSession?.id, session.id)
         XCTAssertEqual(coordinator.state, .completed(session.id))
         XCTAssertNil(coordinator.activeSession)

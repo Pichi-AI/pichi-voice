@@ -61,6 +61,7 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     }
 
     func meetingSummarized(_ id: MeetingSessionID, kind: MeetingSummaryKind) {
+        if let pending = self.awaitingTitle.removeValue(forKey: id) { self.finish(id, pending: pending) }
         self.export(id, .summarySaved(kind))
     }
 
@@ -123,7 +124,8 @@ nonisolated enum MeetingExportRun {
     /// Kept in the meeting's own directory, one per destination.
     private struct Record: Codable {
         /// Set when the meeting ended with export on. Editing an older meeting does not export it.
-        var includesMeeting = false
+        var authorizedItems: Set<MeetingExportItem>?
+        var target: String?
         var receipt: MeetingExportReceipt?
     }
 
@@ -150,18 +152,24 @@ nonisolated enum MeetingExportRun {
         let recordURL = directory.appendingPathComponent("\(destination.id)-export.json")
         var record = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: recordURL))) ?? Record()
 
-        var isEdit = false
+        if case .meetingFinished = trigger, !FileManager.default.fileExists(atPath: recordURL.path) {
+            record.authorizedItems = items
+            record.target = target
+            try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
+        }
+        // Missing or legacy authorization never grants permission to backfill history.
+        guard let original = record.authorizedItems, record.target == target else { return false }
+        let items = original.intersection(items)
+        guard !items.isEmpty else { return false }
+        var isEdit = record.receipt != nil
         var sections: [MeetingExportSection] = []
         var newSectionKeys: Set<String> = []
         switch trigger {
         case .meetingFinished:
-            record.includesMeeting = true
-            // Saved first, so an edit retries an export that fails below.
-            try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
             sections = self.meetingSections(for: session, items: items)
         case .meetingEdited:
             isEdit = true
-            if record.includesMeeting { sections = self.meetingSections(for: session, items: items) }
+            sections = self.meetingSections(for: session, items: items)
         case let .summarySaved(kind):
             guard items.contains(.summary) else { return false }
             sections = try self.summarySections(kind, directory: directory)

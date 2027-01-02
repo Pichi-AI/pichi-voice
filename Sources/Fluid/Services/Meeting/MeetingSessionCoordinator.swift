@@ -2094,6 +2094,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             generation: generation,
             retainedLanguage: retainedLanguage,
             hadVisibleTranscript: hadVisibleTranscript,
+            isRetry: true,
             requestedLanguageCode: requestedLanguageCode
         )
     }
@@ -4155,6 +4156,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         generation: UUID,
         retainedLanguage: String,
         hadVisibleTranscript: Bool,
+        isRetry: Bool = false,
         requestedLanguageCode: String? = nil,
         liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false,
@@ -4427,7 +4429,11 @@ final class MeetingSessionCoordinator: ObservableObject {
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
             let naming = self.generateTitleIfNeeded(for: session)
             for hook in self.hooks {
-                hook.meetingFinished(session.id) { _ = await naming?.value }
+                if isRetry {
+                    hook.meetingEdited(session.id)
+                } else {
+                    hook.meetingFinished(session.id) { _ = await naming?.value }
+                }
             }
             #if DEBUG && os(macOS)
             diagnosticsProcessingSucceeded = true

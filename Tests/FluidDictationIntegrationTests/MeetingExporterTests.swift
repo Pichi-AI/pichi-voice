@@ -27,8 +27,8 @@ final class MeetingExporterTests: XCTestCase {
     func testAMeetingIsOneNoteNamedAfterItWithOrderedSections() async throws {
         let meeting = try await self.saveMeeting(title: "Roadmap review", notes: "- [ ] send deck")
         // A summary that lands first must still end up below the transcript and notes.
+        self.exporter.meetingFinished(meeting.id) {}
         try await self.summarize("Agreed to ship", meeting)
-        await self.finish(meeting)
         XCTAssertEqual(try self.noteNames(), ["[FluidMeet] Roadmap review.md"])
         let text = try self.text()
         let positions = try ["## Transcript", "Ship Friday", "## Notes", "- [ ] send deck", "## Summary", "Agreed to ship"].map {
@@ -70,6 +70,7 @@ final class MeetingExporterTests: XCTestCase {
     func testRenamingReachesANoteThatHoldsOnlyASummary() async throws {
         self.preferences.enabledItems = [.summary]
         var meeting = try await self.saveMeeting(notes: "Notes")
+        await self.finish(meeting)
         try await self.summarize("Summary", meeting)
         meeting.title = "Launch plan"
         try await self.edit(meeting)
@@ -102,6 +103,7 @@ final class MeetingExporterTests: XCTestCase {
 
     func testANewSummaryIsAddedBesideOneChangedInObsidian() async throws {
         let meeting = try await self.saveMeeting(notes: nil)
+        await self.finish(meeting)
         try await self.summarize("One", meeting)
         try self.text().replacingOccurrences(of: "One", with: "One, edited").write(to: self.note(), atomically: true, encoding: .utf8)
         try await self.summarize("Two", meeting)
@@ -124,6 +126,7 @@ final class MeetingExporterTests: XCTestCase {
 
     func testSummariesCannotLoadRemoteContent() async throws {
         let meeting = try await self.saveMeeting(notes: nil)
+        await self.finish(meeting)
         try await self.summarize(
             "### Plan\n\n- **Ship** [notes](https://example.com)\n- a < b\n\n![](https://example.com/a) ![\u{301}](https://example.com/c) \\![](https://example.com/b) <img src=x> \\<iframe src=x>",
             meeting
@@ -215,6 +218,42 @@ final class MeetingExporterTests: XCTestCase {
         try await self.edit(meeting)
         let previous = await working.previousLocations
         XCTAssertEqual(previous, [nil, "page-1"], "Each destination gets back its own receipt")
+    }
+
+    func testFirstCompletionLimitsLaterEditsAndSummaries() async throws {
+        self.preferences.enabledItems = [.notes]
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        self.preferences.enabledItems = Set(MeetingExportItem.allCases)
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        try await self.summarize("Private summary", meeting)
+        let text = try self.text()
+        XCTAssertTrue(text.contains("Second"))
+        XCTAssertFalse(text.contains("Ship Friday"))
+        XCTAssertFalse(text.contains("Private summary"))
+    }
+
+    func testLateSummaryAndRetranscriptionNeverBackfillDisabledMeeting() async throws {
+        self.preferences.enabledItems = []
+        let meeting = try await self.saveMeeting(notes: "Private")
+        await self.finish(meeting)
+        self.preferences.enabledItems = Set(MeetingExportItem.allCases)
+        try await self.edit(meeting)
+        try await self.summarize("Private summary", meeting)
+        XCTAssertTrue(try self.noteNames().isEmpty)
+    }
+
+    func testSwitchingVaultDoesNotRedirectOrUpdateOldReceipt() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        let original = try self.text()
+        self.preferences.target = self.root.path
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        try await self.summarize("Private summary", meeting)
+        XCTAssertEqual(try self.text(), original)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: self.root.path).contains { $0.hasSuffix(".md") })
     }
 
     // MARK: - Fixtures
