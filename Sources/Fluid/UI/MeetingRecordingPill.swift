@@ -36,7 +36,7 @@ final class MeetingRecordingPillController: ObservableObject {
 
     @Published private(set) var presentation: MeetingOverlayPresentation = .pill
     @Published private(set) var isPillHovered = false
-    /// The pill's window is kept but ordered out. Its level meter must not go on drawing then.
+    /// Stop the kept window's meter as soon as minimization starts.
     @Published private(set) var isPillHidden = false
     @Published private(set) var pillVisibility: PillVisibility = .shown
 
@@ -152,7 +152,9 @@ final class MeetingRecordingPillController: ObservableObject {
     /// Restores a pill that was hidden during the current meeting.
     func restorePill() {
         guard SettingsStore.shared.fluidMeetEnabled else { return }
-        guard let coordinator, self.reducer.isPillDismissed else { return }
+        guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
+        guard let coordinator, coordinator.activeSession?.isLocalContentConcealed != true,
+              self.reducer.isPillDismissed else { return }
         self.reducer.apply(.pillRestored)
         guard !self.reducer.isPillDismissed else { return }
         self.presentation = self.reducer.presentation ?? .pill
@@ -370,6 +372,7 @@ final class MeetingRecordingPillController: ObservableObject {
         let generation = self.visibilityAnimationGeneration
         let showDismissButton = self.isPillHovered
         self.pillDragStart = nil
+        self.isPillHidden = true
         self.pillVisibility = .minimizing
         self.setPillHovered(false)
         panel.ignoresMouseEvents = true

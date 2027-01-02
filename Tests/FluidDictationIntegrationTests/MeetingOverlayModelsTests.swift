@@ -159,6 +159,12 @@ final class MeetingOverlayGeometryTests: XCTestCase {
         XCTAssertTrue(pill.isPillHidden, "A dismissed pill must not go on drawing its meter")
         let dismissed = try await redraws()
         XCTAssertEqual(dismissed, [0, 0], "Nothing draws while both windows are hidden")
+        pill.restorePill()
+        try await waitForOverlay { pill.currentOverlayFrame != nil }
+        XCTAssertFalse(pill.isPillHidden)
+        XCTAssertTrue(coordinator.isRecording)
+        pill.dismissPill()
+        XCTAssertTrue(pill.isPillHidden)
         pill.deactivate()
         XCTAssertFalse(pill.isPillHidden, "Without a kept window nothing is hidden")
         XCTAssertFalse(captions.isWindowHidden)
