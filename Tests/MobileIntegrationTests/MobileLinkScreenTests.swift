@@ -9,6 +9,24 @@ import XCTest
 /// that is not read behind it. Synthetic recordings only.
 @MainActor
 final class MobileLinkScreenTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    /// The hosted app can be waiting for account restoration. These windows own a synthetic
+    /// guest and must not depend on a preceding test having opened the shared profile.
+    private func prepareWindowProfile() throws {
+        _ = AppServices.shared
+        let previous = PrivateProfileStorage.current
+        let admitted = PrivateProfileStorage.acceptsNewWork
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("LinkProfile-\(UUID())")
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(guest)
+        addTeardownBlock {
+            PrivateProfileStorage.select(previous)
+            if !admitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+    #endif
+
     func testTheLinkScreenSaysWhatIsDoneInBothLanguagesAndAppearances() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
@@ -43,6 +61,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         let suite = root.lastPathComponent
         let settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
@@ -76,6 +95,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
         // The guest store offers a preview only when there are more rows than fit on it.
@@ -143,6 +163,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
         let deleted: MeetingSessionID
@@ -211,6 +232,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture(streams: true)
         addTeardownBlock { await fixture.cleanup() }
         let recording = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
@@ -256,6 +278,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         let suite = root.lastPathComponent
         let settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
