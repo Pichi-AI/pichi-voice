@@ -1100,6 +1100,8 @@ final class PichiMeetingPageUITests: XCTestCase {
             await host.settle(timeout: 3) { host.transcript(showing: lines[near]) != nil }
             let text = try XCTUnwrap(host.transcript(showing: lines[near]), host.dump())
             let scroll = try XCTUnwrap(text.enclosingScrollView), document = try XCTUnwrap(scroll.documentView)
+            // The page draws its first lines before it adds the others.
+            await host.settle(timeout: 3) { document.frame.height > scroll.documentVisibleRect.height * 1.5 }
             XCTAssertGreaterThan(document.frame.height, scroll.documentVisibleRect.height * 1.5, "The page is longer than its window")
             func isThere() -> Bool {
                 guard let end = host.transcript(showing: lines[far]) else { return false }
