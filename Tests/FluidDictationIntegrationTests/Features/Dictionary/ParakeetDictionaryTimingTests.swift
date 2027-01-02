@@ -82,6 +82,52 @@ final class ParakeetDictionaryTimingTests: XCTestCase {
         }
     }
 
+    private func chunkEvidence(entryID: UUID, range: Range<Int>?) -> DictionaryAcousticEvidence {
+        DictionaryAcousticEvidence(
+            id: UUID(), entryID: entryID, label: "Target", profileKey: "reference", modelKey: "parakeet-v2",
+            sourceWordRange: 0..<1, frames: .init(hiddenSize: 1, values: [0.4, 0.6]), matchFrameRange: range
+        )
+    }
+
+    func testProvisionalAudioIsReplacedBoundedAndClearedBetweenRecordings() {
+        let id = UUID()
+        var cache = FluidAudioProvider.IncrementalPronunciationEvidence()
+        let item = self.chunkEvidence(entryID: id, range: 2..<4)
+        let stride = ASRConstants.samplesPerEncoderFrame * 10
+        for index in 0..<9 {
+            cache.replace(sampleOffset: index * stride, frameCount: 10, evidence: [item])
+        }
+        XCTAssertEqual(cache.candidates.map(\.matchFrameRange), (1...8).map { (10 * $0 + 2)..<(10 * $0 + 4) })
+        XCTAssertEqual(item.matchFrameRange, 2..<4)
+        let replacement = self.chunkEvidence(entryID: id, range: 4..<6)
+        cache.replace(sampleOffset: 8 * stride, frameCount: 10, evidence: [replacement])
+        XCTAssertEqual(cache.candidates.count, 8)
+        XCTAssertEqual(cache.candidates.last?.id, replacement.id)
+        XCTAssertEqual(cache.candidates.last?.matchFrameRange, 84..<86)
+        cache.replace(sampleOffset: 8 * stride, frameCount: 10, evidence: [])
+        XCTAssertEqual(cache.candidates.count, 7)
+        XCTAssertFalse(cache.candidates.contains { $0.id == replacement.id })
+        cache.removeAll()
+        XCTAssertTrue(cache.candidates.isEmpty)
+    }
+
+    func testInvalidWindowsNeverAttachAudioOrKeepTheOldTail() {
+        var cache = FluidAudioProvider.IncrementalPronunciationEvidence()
+        let id = UUID()
+        let valid = self.chunkEvidence(entryID: id, range: 1..<3)
+        cache.replace(sampleOffset: -1, frameCount: 4, evidence: [valid])
+        XCTAssertTrue(cache.candidates.isEmpty)
+        let invalid: [Range<Int>?] = [nil, 2..<2, -1..<1, 3..<5, 1..<4, (Int.max - 2)..<Int.max]
+        for range in invalid {
+            let sampleOffset = ASRConstants.samplesPerEncoderFrame
+            cache.replace(sampleOffset: sampleOffset, frameCount: 4, evidence: [valid])
+            XCTAssertEqual(cache.candidates.first?.id, valid.id)
+            let count = range?.upperBound == Int.max ? Int.max : 4
+            cache.replace(sampleOffset: sampleOffset, frameCount: count, evidence: [self.chunkEvidence(entryID: id, range: range)])
+            XCTAssertTrue(cache.candidates.isEmpty)
+        }
+    }
+
     @MainActor
     func testRecognitionAttachesOnlyAcceptedVoiceCorrectionsToOriginalWords() async throws {
         let guest = try PichiMeetingGuestProfile()
@@ -146,12 +192,49 @@ final class ParakeetDictionaryTimingTests: XCTestCase {
             XCTAssertTrue(alignment.acousticEvidence.isEmpty)
             XCTAssertTrue(alignment.voiceSpellings.isEmpty)
         }
+        try self.verifyStreamingCorrection(provider: provider, entry: entry, profile: profile)
         defaults.set(false, forKey: key)
         XCTAssertNil(provider.finalizingPronunciation(for: input, matches: [], profiles: []).dictionaryLearningAlignment)
         defaults.set(true, forKey: key)
         provider.setWordBoostingActiveForTesting(true)
         XCTAssertNil(provider.finalizingPronunciation(for: input, matches: [], profiles: []).dictionaryLearningAlignment)
         await provider.releaseResidency()
+    }
+
+    /// The hit covers only the middle of the second word. A second hit for
+    /// the very same dictionary entry must not inherit the accepted audio.
+    @MainActor
+    private func verifyStreamingCorrection(
+        provider: FluidAudioProvider, entry: SettingsStore.CustomDictionaryEntry, profile: PronunciationDictionaryProfile
+    ) throws {
+        let input = ASRResult(
+            text: "say Targit", confidence: 0.8, duration: 1.28, processingTime: 0.1, tokenTimings: [
+                TokenTiming(token: "▁say", tokenId: 1, startTime: 0, endTime: 0.56, confidence: 0.8),
+                TokenTiming(token: "▁Targit", tokenId: 2, startTime: 0.8, endTime: 1.28, confidence: 0.8),
+            ]
+        )
+        var cache = FluidAudioProvider.IncrementalPronunciationEvidence()
+        let accepted = self.chunkEvidence(entryID: entry.id, range: 2..<4)
+        let other = self.chunkEvidence(entryID: entry.id, range: 4..<6)
+        cache.replace(sampleOffset: 12_800, frameCount: 6, evidence: [other, accepted])
+        let hit = PronunciationWindowMatch(prototypeIndex: 0, score: 0.99, frameRange: 12..<14)
+        let output = provider.finalizingPronunciation(
+            for: input, matches: [hit], profiles: [profile], eligibleIDs: [entry.id],
+            temporalMatches: [.init(prototypeIndex: 0, frameRange: hit.frameRange)], acousticEvidence: cache.candidates
+        )
+        let alignment = try XCTUnwrap(output.dictionaryLearningAlignment)
+        XCTAssertEqual(output.text, "say Target")
+        XCTAssertEqual(alignment.words.map(\.text), ["say", "Targit"])
+        XCTAssertEqual(alignment.acousticEvidence.map(\.id), [accepted.id])
+        XCTAssertEqual(alignment.acousticEvidence.first?.matchFrameRange, 12..<14)
+        XCTAssertEqual(alignment.acousticEvidence.first?.sourceWordRange, 1..<2)
+        let trace = DictionaryReplacementTrace.acoustic(output: output.text, alignment: alignment)
+        let rejected = DictionaryReplacementTrace.rejection(
+            in: trace.replacements, originalRange: NSRange(location: 4, length: 6), replacement: "Targit"
+        )
+        XCTAssertEqual(rejected?.heard, "Targit")
+        XCTAssertEqual(rejected?.evidenceID, accepted.id)
+        XCTAssertEqual(rejected?.evidence?.frames, accepted.frames)
     }
 }
 #endif

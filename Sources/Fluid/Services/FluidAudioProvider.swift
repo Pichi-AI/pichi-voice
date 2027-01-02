@@ -393,7 +393,41 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     #endif
     private var edgeReferenceCache: [UUID: PronunciationEmbedding] = [:]
     private var incrementalSharedFeatures = false
-    private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
+    /// Chunk-relative word times change as the recognizer revises the tail. Keep the
+    /// encoder interval used by the matcher until it accepts a final span of words.
+    struct IncrementalPronunciationEvidence {
+        private var chunks: [Int: [DictionaryAcousticEvidence]] = [:]
+
+        mutating func replace(sampleOffset: Int, frameCount: Int, evidence: [DictionaryAcousticEvidence]) {
+            guard sampleOffset >= 0 else { return }
+            let offset = sampleOffset / ASRConstants.samplesPerEncoderFrame
+            // ParakeetChunkLayout applies the same offset to PronunciationWindowMatch.
+            // Rounding out to the start and end of whole words can lose the correct
+            // match or attach its audio to a different occurrence of the same entry.
+            self.chunks[sampleOffset] = evidence.compactMap { item in
+                guard let local = item.matchFrameRange, !local.isEmpty,
+                      local.lowerBound >= 0, local.upperBound <= frameCount,
+                      local.upperBound <= Int.max - offset, item.frames.count == local.count
+                else { return nil }
+                var global = item
+                global.matchFrameRange = (local.lowerBound + offset)..<(local.upperBound + offset)
+                return global
+            }
+            if self.chunks.count > 8, let first = self.chunks.keys.min() {
+                self.chunks.removeValue(forKey: first)
+            }
+        }
+
+        var candidates: [DictionaryAcousticEvidence] {
+            self.chunks.keys.sorted().flatMap { self.chunks[$0] ?? [] }
+        }
+
+        mutating func removeAll() {
+            self.chunks.removeAll()
+        }
+    }
+
+    private var incrementalSharedEvidence = IncrementalPronunciationEvidence()
     private var temporalModels: AsrModels?
     private final class TemporalReferenceCaches {
         var values: [String: TemporalReferenceCache] = [:]
@@ -1378,30 +1412,12 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         var temporalMatches: Set<TemporalMatchKey> = []
         if self.incrementalSharedFeatures {
             if !self.sharedFeaturesEnabled { matches.removeAll() }
-            let words = WordAudioChunkExtractor.words(from: result.tokenTimings ?? [])
-            let wordIndex = WordAudioOverlapIndex(words: words)
             matches = matches.filter { match in
                 guard profiles.indices.contains(match.prototypeIndex) else { return false }
-                guard self.sharedFeaturesEnabled else { return false }
                 temporalMatches.insert(TemporalMatchKey(prototypeIndex: match.prototypeIndex, frameRange: match.frameRange))
                 return true
             }
-            for (_, items) in self.incrementalSharedEvidence {
-                for (frames, item) in items {
-                    let indices = wordIndex.substantiallyOverlappingWordIndices(startTime: Double(frames.lowerBound) * 0.08, endTime: Double(frames.upperBound) * 0.08, minimumOverlapRatio: 0)
-                    guard let first = indices.first, let last = indices.last else { continue }
-                    acousticEvidence.append(DictionaryAcousticEvidence(
-                        id: item.id,
-                        entryID: item.entryID,
-                        label: item.label,
-                        profileKey: item.profileKey,
-                        modelKey: item.modelKey,
-                        sourceWordRange: first..<(last + 1),
-                        frames: item.frames,
-                        matchFrameRange: frames
-                    ))
-                }
-            }
+            if !matches.isEmpty { acousticEvidence = self.incrementalSharedEvidence.candidates }
         } else if let manager = self.finalAsrManager ?? self.streamingAsrManager, originalText == result.text {
             matches = try await self.refineEdgeMatches(matches, profiles: profiles, samples: samples, manager: manager, transcript: result.text, timings: result.tokenTimings ?? [], evidence: &acousticEvidence, temporalMatches: &temporalMatches)
         }
@@ -1533,17 +1549,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             sharedChunk: true
         )
         try self.requireCurrentRecording(generation)
-        // Replacing a provisional tail must replace, not accumulate, its learning evidence.
-        let offset = chunk.sampleOffset / 1280
-        let words = WordAudioChunkExtractor.words(from: result.tokenTimings ?? [])
-        self.incrementalSharedEvidence[chunk.sampleOffset] = evidence.compactMap { item in
-            guard let first = item.sourceWordRange.first, let last = item.sourceWordRange.last, words.indices.contains(first), words.indices.contains(last) else { return nil }
-            let start = Int(floor(words[first].startTime / 0.08)) + offset
-            let end = Int(ceil(words[last].endTime / 0.08)) + offset
-            return (start..<end, item)
-        }
-        // Evidence is optional; bound it independently of recording length.
-        if self.incrementalSharedEvidence.count > 8, let first = self.incrementalSharedEvidence.keys.min() { self.incrementalSharedEvidence.removeValue(forKey: first) }
+        self.incrementalSharedEvidence.replace(sampleOffset: chunk.sampleOffset, frameCount: chunk.features.frameCount, evidence: evidence)
         return refined
     }
 
@@ -1709,8 +1715,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.sharedFeaturesEnabled && !self.isWordBoostingActive ? self.pronunciationModelKey : nil
     }
 
-    /// Group tokens once. Audio lookup and dictionary learning both refer to
-    /// what was heard, even when pronunciation matching changes the output.
     /// Shared by single-pass and incremental recognition. Only replacements that survive
     /// the dictionary checks can attach a spelling or its exact audio window to the result.
     func finalizingPronunciation(
@@ -1748,6 +1752,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
+    /// Group tokens once. Audio lookup and dictionary learning both refer to
+    /// what was heard, even when pronunciation matching changes the output.
     static func finalResult(
         for result: ASRResult, learningModelKey: String?, acousticOutput: String? = nil,
         acousticEvidence: [DictionaryAcousticEvidence] = [], voiceSpellings: [DictionaryVoiceSpelling] = []
