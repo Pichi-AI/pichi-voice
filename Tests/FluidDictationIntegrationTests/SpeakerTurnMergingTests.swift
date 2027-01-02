@@ -536,7 +536,7 @@ final class SpeakerLabeledTranscriptionPolicyTests: XCTestCase {
     }
 }
 
-/// Word-timing mapping is meeting-only: `transcribeFinal` never reaches it.
+/// Original word times are shared by dictation, dictionary learning and meeting alignment.
 final class FluidAudioProviderWordTimingTests: XCTestCase {
     func testMakeWordTimingsReconstructsWordsFromTokenTimings() {
         let tokenTimings: [TokenTiming] = [
@@ -570,6 +570,82 @@ final class FluidAudioProviderWordTimingTests: XCTestCase {
 
     func testMakeWordTimingsEmptyInputProducesNoWords() {
         XCTAssertTrue(FluidAudioProvider.makeWordTimings(from: []).isEmpty)
+    }
+
+    private func finalInput() -> ASRResult {
+        let pieces = ["▁Це", "на", "▁", "−", "10", "!", "<blank>"]
+        return ASRResult(
+            text: "Цена −10!", confidence: 0.82, duration: 1, processingTime: 0.1256,
+            tokenTimings: pieces.enumerated().map { index, piece in
+                TokenTiming(token: piece, tokenId: index, startTime: Double(index) / 8,
+                            endTime: Double(index + 1) / 8, confidence: 0.9)
+            }
+        )
+    }
+
+    func testFinalPreservesOriginalTimingsForLearningAndMeeting() throws {
+        let result = FluidAudioProvider.finalResult(for: self.finalInput(), learningModelKey: "fixture")
+        let alignment = try XCTUnwrap(result.dictionaryLearningAlignment)
+        XCTAssertEqual(result.text, "Цена −10!")
+        XCTAssertEqual(result.parakeetProcessingDurationMilliseconds, 126)
+        XCTAssertEqual(result.confidence, 0.82)
+        XCTAssertEqual(alignment.modelKey, "fixture")
+        XCTAssertEqual(alignment.originalText, result.text)
+        XCTAssertNil(alignment.acousticOutput)
+        XCTAssertEqual(result.wordTimings.map(\.text), ["Цена", "−10!"])
+        XCTAssertEqual(alignment.words.map(\.start), [0, 0.375])
+        XCTAssertEqual(alignment.words.map(\.end), [0.25, 0.625])
+        let words = FluidAudioProvider.meetingWords(for: result, textMayBeCorrected: false, sampleCount: 10_000)
+        XCTAssertEqual(words.map(\.text), alignment.words.map(\.text))
+        XCTAssertEqual(words.map(\.start), result.wordTimings.map(\.start))
+        XCTAssertEqual(words.map(\.end), result.wordTimings.map(\.end))
+    }
+
+    func testCorrectionRetainsSpellingAndEvidenceWithoutRevertingMeetingText() throws {
+        let spelling = DictionaryVoiceSpelling(entryID: UUID(), label: "Стена", spelling: "Цена")
+        let evidence = DictionaryAcousticEvidence(
+            id: UUID(), entryID: spelling.entryID, label: spelling.label, profileKey: "reference",
+            modelKey: "fixture", sourceWordRange: 0..<1, frames: .init(hiddenSize: 2, values: [1, 0]), matchFrameRange: 0..<1
+        )
+        let result = FluidAudioProvider.finalResult(
+            for: self.finalInput(), learningModelKey: "fixture", acousticOutput: "Стена −10!",
+            acousticEvidence: [evidence], voiceSpellings: [spelling]
+        )
+        let alignment = try XCTUnwrap(result.dictionaryLearningAlignment)
+        XCTAssertEqual(result.text, "Стена −10!")
+        XCTAssertEqual(alignment.originalText, "Цена −10!")
+        XCTAssertEqual(alignment.acousticOutput, result.text)
+        XCTAssertEqual(alignment.voiceSpellings, [spelling])
+        XCTAssertEqual(alignment.acousticEvidence, [evidence])
+        XCTAssertEqual(result.wordTimings.first?.text, "Цена")
+        XCTAssertEqual(alignment.words.first?.text, "Цена")
+        XCTAssertTrue(FluidAudioProvider.meetingWords(for: result, textMayBeCorrected: true, sampleCount: 16_000).isEmpty)
+    }
+
+    func testMissingTimingsAndDisabledLearningStaySeparate() {
+        let result = FluidAudioProvider.finalResult(for: self.finalInput(), learningModelKey: nil)
+        XCTAssertNil(result.dictionaryLearningAlignment)
+        XCTAssertEqual(result.wordTimings.count, 2)
+        XCTAssertTrue(FluidAudioProvider.meetingWords(for: result, textMayBeCorrected: true, sampleCount: 16_000).isEmpty)
+        for times: [TokenTiming]? in [nil, []] {
+            let input = ASRResult(text: "Слово", confidence: 1, duration: 1, processingTime: 0, tokenTimings: times)
+            let untimed = FluidAudioProvider.finalResult(for: input, learningModelKey: "fixture")
+            XCTAssertNil(untimed.dictionaryLearningAlignment)
+            XCTAssertTrue(untimed.wordTimings.isEmpty)
+            XCTAssertEqual(untimed.text, "Слово")
+        }
+    }
+
+    func testOneInvalidTimeDiscardsAllMeetingTimesAndKeepsTranscript() {
+        let result = FluidAudioProvider.finalResult(for: self.finalInput(), learningModelKey: nil)
+        XCTAssertTrue(FluidAudioProvider.meetingWords(for: result, textMayBeCorrected: false, sampleCount: 9_999).isEmpty)
+        for (start, end) in [(Double.nan, 0.7), (0.5, Double.infinity), (-0.1, 0.7), (0.5, 0.5)] {
+            var words = result.wordTimings
+            words[1] = ASRWordTiming(text: words[1].text, start: start, end: end)
+            let invalid = ASRTranscriptionResult(text: result.text, wordTimings: words)
+            XCTAssertTrue(FluidAudioProvider.meetingWords(for: invalid, textMayBeCorrected: false, sampleCount: 16_000).isEmpty)
+            XCTAssertEqual(invalid.text, "Цена −10!")
+        }
     }
 
     /// With boosting active, alignment must be off so no second full ASR pass ever runs.

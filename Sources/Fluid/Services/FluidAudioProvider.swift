@@ -1429,16 +1429,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 "finishMs=\(Self.milliseconds(from: appendFinishedAt, to: finishFinishedAt))",
             source: "ASRBenchmark"
         )
-        var alignment = self.learningAlignment(for: result)
-        alignment?.acousticOutput = text
-        alignment?.acousticEvidence = acceptedEvidence
-        alignment?.voiceSpellings = voiceSpellings
-        return ASRTranscriptionResult(
-            text: text,
-            confidence: result.confidence,
-            parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-            dictionaryLearningAlignment: alignment,
-            wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
+        return Self.finalResult(
+            for: result, learningModelKey: self.learningModelKey, acousticOutput: text,
+            acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
         )
     }
 
@@ -1578,7 +1571,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             )
         }
 
-        let outcome: (result: ASRTranscriptionResult, tokenTimings: [TokenTiming]?, textMayBeCorrected: Bool) // swiftlint:disable:this discouraged_optional_collection
+        let outcome: (result: ASRTranscriptionResult, textMayBeCorrected: Bool)
         do {
             let startedAt = Date().timeIntervalSince1970
             outcome = try await self.transcribeFinalResult(samples, manager: manager)
@@ -1592,16 +1585,19 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: true, source: "meeting")
         }
 
-        guard !outcome.textMayBeCorrected, let tokenTimings = outcome.tokenTimings else {
-            return (outcome.result, [])
-        }
-        let words = Self.makeWordTimings(from: tokenTimings)
-        let duration = Double(samples.count) / 16_000
-        guard words.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6 }) else {
-            // Incomplete timing evidence never truncates otherwise valid wording.
-            return (outcome.result, [])
-        }
+        let words = Self.meetingWords(for: outcome.result, textMayBeCorrected: outcome.textMayBeCorrected, sampleCount: samples.count)
         return (outcome.result, words)
+    }
+
+    /// The provider always keeps the original times for audio lookup. A meeting
+    /// may use them as its transcript only when the words are still the same.
+    static func meetingWords(for result: ASRTranscriptionResult, textMayBeCorrected: Bool, sampleCount: Int) -> [ASRWordTiming] {
+        guard !textMayBeCorrected else { return [] }
+        let duration = Double(sampleCount) / 16_000
+        guard result.wordTimings.allSatisfy({
+            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6
+        }) else { return [] }
+        return result.wordTimings
     }
 
     static func makeWordTimings(from tokenTimings: [TokenTiming]) -> [ASRWordTiming] {
@@ -1722,16 +1718,39 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
-    private func learningAlignment(for result: ASRResult) -> DictionaryLearningAlignment? {
-        guard self.sharedFeaturesEnabled, !self.isWordBoostingActive,
-              let timings = result.tokenTimings, !timings.isEmpty
-        else { return nil }
-        return DictionaryLearningAlignment(modelKey: self.pronunciationModelKey, words: Self.makeWordTimings(from: timings), originalText: result.text)
+    private var learningModelKey: String? {
+        self.sharedFeaturesEnabled && !self.isWordBoostingActive ? self.pronunciationModelKey : nil
+    }
+
+    /// Group tokens once. Audio lookup and dictionary learning both refer to
+    /// what was heard, even when pronunciation matching changes the output.
+    static func finalResult(
+        for result: ASRResult, learningModelKey: String?, acousticOutput: String? = nil,
+        acousticEvidence: [DictionaryAcousticEvidence] = [], voiceSpellings: [DictionaryVoiceSpelling] = []
+    ) -> ASRTranscriptionResult {
+        let timings = result.tokenTimings ?? []
+        let words = Self.makeWordTimings(from: timings)
+        let alignment: DictionaryLearningAlignment?
+        if let learningModelKey, !timings.isEmpty {
+            alignment = DictionaryLearningAlignment(
+                modelKey: learningModelKey, words: words, originalText: result.text,
+                acousticOutput: acousticOutput, acousticEvidence: acousticEvidence, voiceSpellings: voiceSpellings
+            )
+        } else {
+            alignment = nil
+        }
+        return ASRTranscriptionResult(
+            text: acousticOutput ?? result.text,
+            confidence: result.confidence,
+            parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
+            dictionaryLearningAlignment: alignment,
+            wordTimings: words
+        )
     }
 
     private func transcribeFinalResult(
         _ samples: [Float], manager: AsrManager, leadIn: Bool = false
-    ) async throws -> (result: ASRTranscriptionResult, tokenTimings: [TokenTiming]?, textMayBeCorrected: Bool) { // swiftlint:disable:this discouraged_optional_collection
+    ) async throws -> (result: ASRTranscriptionResult, textMayBeCorrected: Bool) {
         let generation = self.recordingGeneration
         let profiles = self.effectivePronunciationMatchingEnabled ? Self.preparedEdgeProfiles(await self.pronunciationProfiles(), cache: self.edgeReferenceCache, enabled: self.sharedFeaturesEnabled) : []
         try self.requireCurrentRecording(generation)
@@ -1739,7 +1758,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         if hasProfiles, samples.count > Self.incrementalChunkingThresholdSamples {
             self.resetIncrementalSession()
             try await self.startIncrementalSession(manager: manager)
-            return try (await self.transcribeIncrementalFinal(samples), nil, true)
+            return try (await self.transcribeIncrementalFinal(samples), true)
         }
         // Rewritten text leaves timings on the old tokens; realigning would revert corrections.
         let textMayBeCorrected = self.isWordBoostingActive || hasProfiles
@@ -1754,17 +1773,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
             guard self.sharedFeaturesEnabled, let features, hasProfiles else {
-                return (
-                    ASRTranscriptionResult(
-                        text: result.text,
-                        confidence: result.confidence,
-                        parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                        dictionaryLearningAlignment: self.learningAlignment(for: result),
-                        wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
-                    ),
-                    result.tokenTimings,
-                    textMayBeCorrected
-                )
+                return (Self.finalResult(for: result, learningModelKey: self.learningModelKey), textMayBeCorrected)
             }
             let references = try await self.matchingReferences(profiles, hiddenSize: features.hiddenSize)
             try self.requireCurrentRecording(generation)
@@ -1808,21 +1817,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 },
                 onReplaced: { voiceSpellings.append($0) }
             )
-            var alignment = self.learningAlignment(for: result)
-            alignment?.acousticOutput = corrected
-            alignment?.acousticEvidence = acceptedEvidence
-            alignment?.voiceSpellings = voiceSpellings
-            return (
-                ASRTranscriptionResult(
-                    text: corrected,
-                    confidence: result.confidence,
-                    parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                    dictionaryLearningAlignment: alignment,
-                    wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
-                ),
-                result.tokenTimings,
-                textMayBeCorrected
+            let final = Self.finalResult(
+                for: result, learningModelKey: self.learningModelKey, acousticOutput: corrected,
+                acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
             )
+            return (final, textMayBeCorrected)
         } catch {
             _ = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
