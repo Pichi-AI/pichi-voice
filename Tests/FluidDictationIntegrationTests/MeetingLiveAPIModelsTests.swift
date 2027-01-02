@@ -202,18 +202,18 @@ final class MeetingLiveAPIModelsTests: XCTestCase {
     }
 
     func testRevocationWhileReadingWithholdsTheEntireBatch() async throws {
-        final class Permission: @unchecked Sendable {
+        nonisolated final class RevokingProvider: MeetingLiveTranscriptProviding, @unchecked Sendable {
             private let lock = NSLock()
-            private var checks = 0
-            func allowed() -> Bool {
-                self.lock.withLock {
-                    self.checks += 1
-                    return self.checks == 1
-                }
+            private var enabled = true
+            func allowed() -> Bool { self.lock.withLock { self.enabled } }
+
+            func currentLiveTranscript() async -> MeetingLiveTranscriptReading {
+                self.lock.withLock { self.enabled = false }
+                return MeetingLiveTranscriptReading(sessionID: UUID(), snapshot: .empty)
             }
         }
-        let permission = Permission()
-        let stream = MeetingLiveEventStream(provider: ScriptedLiveTranscript(), isAllowed: { permission.allowed() })
+        let provider = RevokingProvider()
+        let stream = MeetingLiveEventStream(provider: provider, isAllowed: { provider.allowed() })
         let result = try await stream.run { _ in XCTFail("Revoked before delivery") }
         XCTAssertEqual(result, .notAllowed)
     }

@@ -70,8 +70,19 @@ final class MeetingLiveSocketServer {
     nonisolated static func bindPrivateSocket(at path: String) throws -> Int32 {
         let files = FileManager.default
         let existing = try? files.attributesOfItem(atPath: path)
-        if existing?[.type] as? FileAttributeType == .typeSocket {
-            try files.removeItem(atPath: path)
+        if let existing {
+            guard existing[.type] as? FileAttributeType == .typeSocket,
+                  (existing[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid()
+            else { throw POSIXError(.EADDRINUSE) }
+            switch FluidServeLive.openSocket(at: path, Darwin.connect) {
+            case let .success(active):
+                close(active)
+                throw POSIXError(.EADDRINUSE)
+            case let .failure(error):
+                guard error.code == .ECONNREFUSED else { throw error }
+                // Only remove a stale socket. Never recursively remove a directory at this path.
+                guard Darwin.unlink(path) == 0 else { throw POSIXError(.EADDRINUSE) }
+            }
         }
         let descriptor = try FluidServeLive.openSocket(at: path, Darwin.bind).get()
         do {

@@ -38,7 +38,6 @@ nonisolated enum FluidServeLive {
         func output(_ text: String) {
             if !text.isEmpty { write(text) }
         }
-        defer { output(printer.finish(now: self.uptime())) }
 
         var pending = Data()
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
@@ -51,7 +50,7 @@ nonisolated enum FluidServeLive {
             let count = read(descriptor, &chunk, chunk.count)
             if count < 0, errno == EINTR { continue }
             guard count > 0 else {
-                return .failure("FluidVoice closed the live transcript before the meeting ended.")
+                return .failure("The app closed the live transcript before the meeting ended.")
             }
             pending.append(contentsOf: chunk[..<count])
             while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
@@ -59,7 +58,7 @@ nonisolated enum FluidServeLive {
                 pending = Data(pending[(newline + 1)...])
                 guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       let type = event["type"] as? String
-                else { return .failure("FluidVoice sent something this command does not understand. Update FluidVoice.") }
+                else { return .failure("The app sent something this command does not understand. Update the app.") }
 
                 if type == "refused" { return self.refusal(event["code"] as? String) }
                 if json {
@@ -70,7 +69,10 @@ nonisolated enum FluidServeLive {
                 } else {
                     output(self.text(for: event, type: type, printer: &printer))
                 }
-                if type == "ended" { return FluidServeCommand.Result(output: "", exitCode: 0) }
+                if type == "ended" {
+                    output(printer.finish(now: self.uptime()))
+                    return FluidServeCommand.Result(output: "", exitCode: 0)
+                }
             }
         }
     }
@@ -96,7 +98,7 @@ nonisolated enum FluidServeLive {
         switch code.flatMap(Refusal.init(rawValue:)) {
         case .noMeeting: .failure("No meeting is being recorded.")
         case .notShared: .failure(FluidServeMeetings.ReadError.accessOff.localizedDescription, code: 2)
-        case nil: .failure("FluidVoice refused to share the live transcript.")
+        case nil: .failure("The app refused to share the live transcript.")
         }
     }
 
@@ -137,11 +139,11 @@ nonisolated enum FluidServeLive {
     private static func explanation(for code: POSIXErrorCode) -> String {
         switch code {
         case .ENOENT, .ECONNREFUSED:
-            "FluidVoice is not running, or this version does not share live transcripts. Open FluidVoice and start a meeting."
+            "The app is not running, or this version does not share live transcripts. Open the app and start a meeting."
         case .EPERM, .EACCES:
-            "Could not connect to FluidVoice. If a sandbox is running this command, allow it to connect to the app."
+            "Could not connect to the app. If a sandbox is running this command, allow it to connect to the app."
         default:
-            "Could not connect to FluidVoice: \(String(cString: strerror(code.rawValue)))."
+            "Could not connect to the app: \(String(cString: strerror(code.rawValue)))."
         }
     }
 }

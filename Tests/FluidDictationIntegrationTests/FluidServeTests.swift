@@ -510,6 +510,21 @@ final class FluidServeTests: XCTestCase {
         }
     }
 
+    func testLiveSocketPreservesActiveListenerAndUnrelatedFiles() throws {
+        let path = "/tmp/fv-\(UUID().uuidString.prefix(8)).sock"
+        defer { _ = Darwin.unlink(path) }
+        try Data("unrelated".utf8).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+        XCTAssertThrowsError(try MeetingLiveSocketServer.bindPrivateSocket(at: path))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), Data("unrelated".utf8))
+        XCTAssertEqual(Darwin.unlink(path), 0)
+        let listener = try MeetingLiveSocketServer.bindPrivateSocket(at: path)
+        defer { close(listener) }
+        XCTAssertEqual(Darwin.listen(listener, 4), 0)
+        XCTAssertThrowsError(try MeetingLiveSocketServer.bindPrivateSocket(at: path))
+        let client = try FluidServeLive.openSocket(at: path, Darwin.connect).get()
+        close(client)
+    }
+
     func testLiveSocketIsPrivateBeforeItAcceptsConnections() throws {
         let path = "/tmp/fv-\(UUID().uuidString.prefix(8)).sock"
         defer { try? FileManager.default.removeItem(atPath: path) }
