@@ -234,6 +234,46 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         }
     }
 
+    func testReenabledLearningCannotRecoverFeaturesFromThePreviousGeneration() async throws {
+        let output = try self.transcript()
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in
+            provider.setNeuralDecoderForTesting { _, _ in [] }
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let pcm = [Float](repeating: 0.1, count: 21 * 16_000)
+            _ = try await provider.transcribeStreaming(pcm)
+            DictionaryMatcherExperiment.setEnabled(false)
+            DictionaryMatcherExperiment.setEnabled(true)
+            let delta = Array(pcm.prefix(20 * 16_000))
+            _ = try await provider.transcribeStreamingDelta(delta, totalSampleCount: pcm.count + delta.count)
+            let final = try await provider.transcribeFinal(pcm + delta)
+            let calls = await native.calls
+            XCTAssertEqual(calls.map(\.features), [true, false, false])
+            XCTAssertEqual(final.text, output.text)
+            let alignment = try XCTUnwrap(final.dictionaryLearningAlignment)
+            XCTAssertTrue(alignment.featureFrames.isEmpty)
+            XCTAssertNil(alignment.acousticOutput)
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testConsentChangeDuringFinalPreparationSuppressesFeaturePublication() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript(), liveDictation: true) { provider, _, _ in
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            provider.beforeReferencePreparationForTesting = {
+                DictionaryMatcherExperiment.setEnabled(false)
+                DictionaryMatcherExperiment.setEnabled(true)
+            }
+            let final = try await provider.transcribeFinal([Float](repeating: 0.1, count: 16_000))
+            let alignment = try XCTUnwrap(final.dictionaryLearningAlignment)
+            XCTAssertTrue(alignment.featureFrames.isEmpty)
+            XCTAssertNil(alignment.acousticOutput)
+            XCTAssertFalse(alignment.words.isEmpty)
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
     func testContinuousAdaptivePreviewSuppliesCompleteWindowsToTheSameFinalLease() async throws {
         let output = try self.transcript()
         try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in

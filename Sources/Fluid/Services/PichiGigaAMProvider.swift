@@ -580,7 +580,30 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private(set) var loadedModelFingerprint: String?
     private(set) var executionStatus: TranscriptionExecutionStatus?
     private var runtime: (any PichiGigaAMInferenceRuntime)?
-    private var previewReuseSession: GigaAMWindowReuseSession?
+    private var consentObserver: NSObjectProtocol?
+    private var previewReuseSession: GigaAMWindowReuseSession? {
+        didSet {
+            guard oldValue !== self.previewReuseSession else { return }
+            if let observer = self.consentObserver { NotificationCenter.default.removeObserver(observer) }
+            self.consentObserver = nil
+            guard let session = self.previewReuseSession else { return }
+            self.consentObserver = NotificationCenter.default.addObserver(
+                forName: DictionaryMatcherExperiment.didChangeNotification, object: nil, queue: nil
+            ) { [weak session] _ in session?.revokeFeatures() }
+            if !self.admittedFeaturesEnabled { session.revokeFeatures() }
+        }
+    }
+
+    private var admittedFeaturesEnabled: Bool {
+        guard self.dictionaryUsesEncoderFeatures, let snapshot = self.dictionarySnapshot, snapshot.enabled else { return false }
+        return DictionaryMatcherExperiment.sharedFeaturesEnabled && DictionaryMatcherExperiment.generation == snapshot.generation
+    }
+
+    private func captureFeatures(for count: Int) -> Bool {
+        if count > GigaAMWindowReuseSession.featureSampleLimit { self.previewReuseSession?.revokeFeatures() }
+        return count <= GigaAMWindowReuseSession.featureSampleLimit && self.admittedFeaturesEnabled
+            && self.previewReuseSession?.permitsFeatures != false
+    }
     private var neuralDecoder: GigaAMAdaptivePreview.Decoder?
     private var adaptivePreview: GigaAMAdaptivePreview?
     private var previewSampleCount = 0
@@ -698,10 +721,12 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         if let lease = self.admittedSource?.leaseID, let runtime = self.runtime, !ProcessInfo.processInfo.isLowPowerModeEnabled {
             let session = GigaAMWindowReuseSession(id: lease)
             self.previewReuseSession = session
-            let capture = self.dictionaryUsesEncoderFeatures && self.dictionarySnapshot?.enabled == true
+            let generation = self.dictionarySnapshot?.generation
             completed = { samples, end in
-                try await runtime.recognizeCompletedWindow(samples, endingAt: end,
-                    captureEncoderFeatures: capture && DictionaryMatcherExperiment.sharedFeaturesEnabled, session: session)
+                let capture = session.permitsFeatures && DictionaryMatcherExperiment.sharedFeaturesEnabled
+                    && generation == DictionaryMatcherExperiment.generation
+                return try await runtime.recognizeCompletedWindow(samples, endingAt: end,
+                    captureEncoderFeatures: capture, session: session)
             }
         }
         #endif
@@ -948,8 +973,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             session = self.previewReuseSession ?? GigaAMWindowReuseSession(id: leaseID)
         } else { session = nil }
         self.previewReuseSession = session
-        let captureFeatures = session != nil && self.dictionaryUsesEncoderFeatures
-            && DictionaryMatcherExperiment.sharedFeaturesEnabled
+        let captureFeatures = session != nil && self.captureFeatures(for: samples.count)
         let result = try await self.transcribeDetailed(samples, captureEncoderFeatures: captureFeatures,
                                                        reusingWindowsFor: session)
         return ASRTranscriptionResult(text: result.text, confidence: result.confidence,
@@ -979,6 +1003,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                               delta: Bool) async throws -> ASRTranscriptionResult {
         guard let lease = self.admittedSource?.leaseID, let runtime = self.runtime else { throw CancellationError() }
         try await self.beginExecutionIfNeeded(runtime)
+        if total > GigaAMWindowReuseSession.featureSampleLimit { self.previewReuseSession?.revokeFeatures() }
         let result = if delta {
             try await preview.preview(appendingSamples: samples, totalSampleCount: total)
         } else {
@@ -995,7 +1020,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             let session = self.previewReuseSession ?? GigaAMWindowReuseSession(id: lease)
             self.previewReuseSession = session
             let canonical = try await self.transcribeDetailed(samples,
-                captureEncoderFeatures: self.dictionaryUsesEncoderFeatures && DictionaryMatcherExperiment.sharedFeaturesEnabled,
+                captureEncoderFeatures: self.captureFeatures(for: total),
                 reusingWindowsFor: session)
             try await preview.acceptCanonicalCheckpoint(canonical.words, sampleCount: total)
             guard self.admittedSource?.leaseID == lease, self.adaptivePreview === preview else { throw CancellationError() }
@@ -1071,7 +1096,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             ? self.previewReuseSession : nil
         let nativeStartedAt = ProcessInfo.processInfo.systemUptime
         let result = try await self.transcribeDetailed(samples,
-            captureEncoderFeatures: usesEncoder && DictionaryMatcherExperiment.sharedFeaturesEnabled,
+            captureEncoderFeatures: self.captureFeatures(for: samples.count),
             reusingWindowsFor: reuseSession)
         nativeMilliseconds = elapsed(nativeStartedAt)
         nativeWork = result.inferenceWork
@@ -1080,9 +1105,8 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             : GigaAMDictionaryAcoustics.modelKey(fingerprint: fingerprint)
         var alignment = DictionaryLearningAlignment(modelKey: key,
             words: Self.wordTimings(result.words), originalText: result.text)
-        if usesEncoder { alignment.featureFrames = Self.learningFrames(result.encoderWindows) }
         var text = result.text
-        if usesEncoder, let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
+        if self.admittedFeaturesEnabled, let snapshot = self.dictionarySnapshot, snapshot.modelKey == key {
             let preparationStartedAt = ProcessInfo.processInfo.systemUptime
             // Warmup and finalization share this immutable lease, even on a cache hit.
             let cacheKey = self.admittedEncoderReferenceKey ?? Self.encoderReferenceKey(snapshot)
@@ -1124,7 +1148,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                     feedbackProfileKeys: preparation.feedbackProfileKeys
                 )
             }
-        } else if let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
+        } else if !usesEncoder, let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
             let preparationStartedAt = ProcessInfo.processInfo.systemUptime
             let cacheKey = GigaAMDictionaryAcoustics.referenceCacheKey(snapshot)
             let references: [GigaAMDictionaryAcoustics.Word]
@@ -1155,6 +1179,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                 alignment.acousticEvidence = corrected.evidence
             }
         }
+        // The native call and reference preparation both suspend. Authorize
+        // the final handoff only after all of them have returned.
+        if self.captureFeatures(for: samples.count) { alignment.featureFrames = Self.learningFrames(result.encoderWindows) }
         succeeded = true
         return ASRTranscriptionResult(text: text, confidence: result.confidence,
             endOfUtteranceProbability: result.endOfUtteranceProbability, dictionaryLearningAlignment: alignment,
