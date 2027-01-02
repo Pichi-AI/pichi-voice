@@ -2430,7 +2430,7 @@ final class SettingsStore: ObservableObject {
         set {
             guard let data = try? JSONEncoder().encode(newValue) else { return }
             objectWillChange.send()
-            if newValue != self.meetingExportPreferences { MeetingExporter.preferencesChanged(in: self.defaults) }
+            if newValue != self.meetingExportPreferences { MeetingExporter.preferencesChanged() }
             self.defaults.set(data, forKey: Keys.meetingExportPreferences)
         }
     }

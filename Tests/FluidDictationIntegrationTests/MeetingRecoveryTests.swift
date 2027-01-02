@@ -4961,8 +4961,8 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         let result = try XCTUnwrap(retried, "The retention sweep never released the mutation gate")
         XCTAssertEqual(result.state, .completed)
-        XCTAssertEqual(hook.edited, [session.id])
-        XCTAssertTrue(hook.finished.isEmpty)
+        XCTAssertTrue(hook.edited.isEmpty)
+        XCTAssertEqual(hook.finished, [session.id], "An interrupted first pass still completes for the first time")
         XCTAssertEqual(coordinator.latestCompletedSession?.id, session.id)
         XCTAssertEqual(coordinator.state, .completed(session.id))
         XCTAssertNil(coordinator.activeSession)

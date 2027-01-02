@@ -640,9 +640,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let processing = GatedProcessingController()
         processing.stageBeforeGate = .transcribing
         processing.segments = self.transcript(of:)
+        let hook = RecordingMeetingHook()
         var reported: [MeetingFailureOperation] = []
         let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing,
-                                               reporter: { operation, _ in reported.append(operation) })
+                                               reporter: { operation, _ in reported.append(operation) }, hooks: [hook])
         let retry = Task { try await coordinator.retryProcessing(sessionID: first.id) }
         try await self.waitForProcessing(coordinator)
         XCTAssertFalse(coordinator.isQuiescent)
@@ -664,6 +665,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         let secondResult = try await coordinator.stopAndTranscribe()
         XCTAssertEqual(secondResult.id, second.id)
         XCTAssertEqual(secondResult.state, .completed)
+        try await self.waitUntil("Both first completions reach export") { hook.finished.count == 2 }
+        XCTAssertEqual(hook.finished, [second.id, first.id])
         try await self.waitUntil("The first transcription must continue without anybody asking") {
             (try? await store.load(id: first.id))?.state == .completed
         }
@@ -1351,7 +1354,12 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         processing.stageBeforeGate = .transcribing
         processing.segments = self.transcript(of:)
         let arbiter = GatedReleaseArbiter()
-        let coordinator = self.makeCoordinator(store: store, processing: processing, arbiter: arbiter)
+        let destination = ObsidianMeetingExportDestination(readPreferences: { [settings] in
+            settings?.meetingExportPreferences["obsidian"] ?? .init()
+        })
+        self.settings.meetingExportPreferences["obsidian"] = .init(enabledItems: [.notes], target: dir.path)
+        let exporter = MeetingExporter(store: store, destinations: [destination])
+        let coordinator = self.makeCoordinator(store: store, processing: processing, arbiter: arbiter, hooks: [exporter])
         let retry = Task { try await coordinator.retryProcessing(sessionID: session.id) }
         try await self.waitForProcessing(coordinator)
         XCTAssertFalse(coordinator.queueProcessing(sessionID: session.id), "It is being transcribed right now")
@@ -1360,9 +1368,15 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         try await self.waitUntil("The finished meeting must wait for audio handback") { arbiter.isReleasing }
         try await self.waitUntil("The result must be shown") { coordinator.state == .completed(session.id) }
 
+        self.settings.meetingExportPreferences["obsidian"]?.enabledItems.insert(.transcript)
         XCTAssertTrue(coordinator.queueProcessing(sessionID: session.id))
         arbiter.open()
         _ = try await retry.value
+        await exporter.finishPending()
+        let directory = try await store.sessionDirectory(for: session.id)
+        let data = try Data(contentsOf: directory.appendingPathComponent("obsidian-export.json"))
+        let record = try JSONDecoder().decode(MeetingExportRun.Record.self, from: data)
+        XCTAssertEqual(record.authorizedItems, [.notes])
         try await self.waitUntil("The meeting must be transcribed again") { processing.processedIDs == [session.id, session.id] }
         try await self.waitUntil("The meeting must be free again") {
             coordinator.isQuiescent && !coordinator.waitingProcessing.contains(session.id)
@@ -1435,7 +1449,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         arbiter: GatedReleaseArbiter? = nil,
         redactorProvider: @escaping @MainActor () throws -> (any TranscriptTextRedacting)? = { nil },
         logger: @escaping @MainActor (String) -> Void = { _ in },
-        reporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in }
+        reporter: @escaping @MainActor (MeetingFailureOperation, Error) -> Void = { _, _ in },
+        hooks: [any MeetingLifecycleHook] = []
     ) -> MeetingSessionCoordinator {
         MeetingSessionCoordinator(
             store: store,
@@ -1447,7 +1462,8 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             validateRecordingModels: { throw NSError(domain: "MeetingProbe", code: 9) },
             registeredModelsExistOnDisk: { _ in false },
             processingLogger: logger,
-            failureReporter: reporter
+            failureReporter: reporter,
+            hooks: hooks
         )
     }
 

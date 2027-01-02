@@ -86,15 +86,15 @@ extension MeetingCoordinatorState {
 /// Reacts to meetings without the coordinator knowing who listens. Add one to `AppServices.meetingHooks`.
 @MainActor
 protocol MeetingLifecycleHook: AnyObject {
-    /// The transcript is saved. `afterTitle` returns once the title generated from it is saved too, or skipped.
-    func meetingFinished(_ id: MeetingSessionID, afterTitle: @escaping @MainActor () async -> Void)
+    /// The first transcript is saved. Generated titles arrive through the ordinary edit hook.
+    func meetingFinished(_ session: MeetingSession, in directory: URL)
     /// A saved meeting's transcript, speakers, title or notes changed.
     func meetingEdited(_ id: MeetingSessionID)
     func meetingSummarized(_ id: MeetingSessionID, kind: MeetingSummaryKind)
 }
 
 extension MeetingLifecycleHook {
-    func meetingFinished(_: MeetingSessionID, afterTitle _: @escaping @MainActor () async -> Void) {}
+    func meetingFinished(_: MeetingSession, in _: URL) {}
     func meetingEdited(_: MeetingSessionID) {}
     func meetingSummarized(_: MeetingSessionID, kind _: MeetingSummaryKind) {}
 }

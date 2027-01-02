@@ -27,7 +27,7 @@ final class MeetingExporterTests: XCTestCase {
     func testAMeetingIsOneNoteNamedAfterItWithOrderedSections() async throws {
         let meeting = try await self.saveMeeting(title: "Roadmap review", notes: "- [ ] send deck")
         // A summary that lands first must still end up below the transcript and notes.
-        self.exporter.meetingFinished(meeting.id) {}
+        try await self.complete(meeting)
         try await self.summarize("Agreed to ship", meeting)
         XCTAssertEqual(try self.noteNames(), ["[FluidMeet] Roadmap review.md"])
         let text = try self.text()
@@ -194,16 +194,6 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertEqual(try self.noteNames().count, 1)
     }
 
-    func testQuittingExportsAMeetingStillWaitingForItsTitle() async throws {
-        let meeting = try await self.saveMeeting(notes: "Notes")
-        let title = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
-        defer { title.cancel() }
-        self.exporter.meetingFinished(meeting.id) { await title.value }
-        XCTAssertTrue(try self.noteNames().isEmpty)
-        await self.exporter.finishPending()
-        XCTAssertEqual(try self.noteNames().count, 1)
-    }
-
     func testDestinationsExportIndependently() async throws {
         let broken = StubDestination(id: "broken", fails: true)
         let working = StubDestination(id: "working")
@@ -325,7 +315,7 @@ final class MeetingExporterTests: XCTestCase {
                 for await _ in gate {}
             }
             self.exporter = MeetingExporter(store: store, destinations: [self.obsidian])
-            self.exporter.meetingFinished(meeting.id) {}
+            try await self.complete(meeting)
             for await _ in started {}
             self.preferences = changed
             resume.finish()
@@ -348,35 +338,61 @@ final class MeetingExporterTests: XCTestCase {
             entered.finish()
             if gate.wait(timeout: .now() + 5) == .timedOut { throw CancellationError() }
         }
-        self.exporter = MeetingExporter(store: self.store, destinations: [destination], retryDefaults: { defaults })
+        self.exporter = MeetingExporter(store: self.store, destinations: [destination])
         let meeting = try await self.saveMeeting(notes: "Private")
-        self.exporter.meetingFinished(meeting.id) {}
+        try await self.complete(meeting)
         for await _ in started {}
         let finished = await self.exporter.finishForQuit(limit: .milliseconds(20))
         XCTAssertFalse(finished)
-        XCTAssertEqual(self.exporter.retries.count, 1)
+        let unfinished = try await self.record(meeting)
+        XCTAssertEqual(unfinished.upToDate, false)
         settings.meetingExportPreferences = [:]
         gate.signal()
         await self.exporter.finishPending()
         XCTAssertTrue(try self.noteNames().isEmpty)
-        XCTAssertTrue(self.exporter.retries.isEmpty)
     }
 
-    func testFailedExportRetriesOnNextLaunchOnlyWithOriginalConsent() async throws {
-        let suite = "test.export." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testOnlyANewEventRepairsAnUnfinishedExport() async throws {
         try FileManager.default.removeItem(at: self.vault)
-        self.exporter = MeetingExporter(store: self.store, destinations: [self.obsidian], retryDefaults: { defaults })
-        let meeting = try await self.saveMeeting(notes: "Retry this")
+        var meeting = try await self.saveMeeting(notes: "Before")
         await self.finish(meeting)
-        XCTAssertEqual(self.exporter.retries.count, 1)
+        try await self.summarize("Saved while offline", meeting)
+        let failed = try await self.record(meeting)
+        XCTAssertEqual(failed.upToDate, false)
         try FileManager.default.createDirectory(at: self.vault, withIntermediateDirectories: true)
-        self.exporter = MeetingExporter(store: self.store, destinations: [self.obsidian], retryDefaults: { defaults })
-        self.exporter.retryPending()
+        self.exporter = MeetingExporter(store: self.store, destinations: [self.obsidian])
         await self.exporter.finishPending()
-        XCTAssertTrue(try self.text().contains("Retry this"))
-        XCTAssertTrue(self.exporter.retries.isEmpty)
+        XCTAssertTrue(try self.noteNames().isEmpty)
+        meeting.notes = "After"
+        try await self.edit(meeting)
+        let text = try self.text()
+        for section in ["After", "Ship Friday", "Saved while offline"] { XCTAssertTrue(text.contains(section)) }
+        let repaired = try await self.record(meeting)
+        XCTAssertEqual(repaired.upToDate, true)
+    }
+
+    func testOneWaitingUpdateUsesTheNewestStateAndNeverLoadsAudio() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        let destination = StubDestination(id: "count")
+        let (started, entered) = AsyncStream.makeStream(of: Void.self)
+        let (gate, resume) = AsyncStream.makeStream(of: Void.self)
+        let held = HeldExportStore(inner: self.store) {
+            entered.finish()
+            for await _ in gate {}
+        }
+        self.exporter = MeetingExporter(store: held, destinations: [destination])
+        try await self.complete(meeting)
+        for await _ in started {}
+        for _ in 1...40 { self.exporter.meetingEdited(meeting.id) }
+        meeting.notes = "Newest"
+        try await self.store.save(meeting)
+        self.exporter.meetingEdited(meeting.id)
+        resume.finish()
+        await self.exporter.finishPending()
+        let writes = await destination.previousLocations
+        let last = await destination.lastSections
+        XCTAssertEqual(writes, [nil, "page-1"])
+        XCTAssertEqual(last.first?.markdown, "## Notes\n\nNewest")
     }
 
     func testGroundedSummaryExportsValidatedSourcesOnlyWithOriginalConsent() async throws {
@@ -427,26 +443,34 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertFalse(MeetingExportRun.canExport(session, profileID: "guest"))
     }
 
-    func testEnablingExportWhileWaitingForTitleDoesNotPublishAnOlderMeeting() async throws {
+    func testEnablingExportAfterCompletionDoesNotPublishAnOlderMeeting() async throws {
         let meeting = try await self.saveMeeting(notes: "Private")
         self.preferences.enabledItems = []
-        self.exporter.meetingFinished(meeting.id) {}
+        try await self.complete(meeting)
         self.preferences.enabledItems = [.notes]
         await self.exporter.finishPending()
         XCTAssertEqual(try self.noteNames(), [])
     }
 
-    func testDisabledOrRetiredDestinationDoesNotWriteWhileWaitingForTitle() async throws {
+    func testRetiredProfileKeepsItsOriginalGrantWithoutPublishing() async throws {
         let meeting = try await self.saveMeeting(notes: "Private")
-        self.exporter.meetingFinished(meeting.id) {}
+        try await self.complete(meeting)
         self.preferences.enabledItems = []
         await self.exporter.finishPending()
         XCTAssertEqual(try self.noteNames(), [])
         self.preferences.enabledItems = [.notes]
-        self.exporter.meetingFinished(meeting.id) {}
+        let next = try await self.saveMeeting(notes: "Next")
+        try await self.complete(next)
         await self.exporter.retireProfile()
         await self.exporter.finishPending()
         XCTAssertEqual(try self.noteNames(), [])
+        let stored = try await self.record(next)
+        XCTAssertEqual(stored.authorizedItems, [.notes])
+        XCTAssertEqual(stored.upToDate, false)
+        self.preferences.enabledItems = [.notes, .transcript]
+        try await self.edit(next)
+        XCTAssertTrue(try self.text().contains("Next"))
+        XCTAssertFalse(try self.text().contains("Ship Friday"))
     }
 
     func testSettingsAreOffByDefaultAndEachProfileExportsOnlyItsOwnSelection() async throws {
@@ -465,12 +489,13 @@ final class MeetingExporterTests: XCTestCase {
         let exporter = MeetingExporter(store: self.store, destinations: [destination])
         let session = try await self.saveMeeting(notes: "Only notes")
         XCTAssertTrue(destination.preferences().enabledItems.isEmpty)
-        exporter.meetingFinished(session.id) {}
+        try await self.complete(session, exporter: exporter)
         await exporter.finishPending()
         XCTAssertEqual(try self.noteNames(), [])
         settings.meetingExportPreferences[key] = .init(enabledItems: [.notes], target: self.vault.path)
         XCTAssertTrue(other.meetingExportPreferences.isEmpty)
-        exporter.meetingFinished(session.id) {}
+        let fresh = try await self.saveMeeting(notes: "Only notes")
+        try await self.complete(fresh, exporter: exporter)
         await exporter.finishPending()
         XCTAssertTrue(try self.text().contains("Only notes"))
         XCTAssertFalse(try self.text().contains("Ship Friday"))
@@ -481,8 +506,19 @@ final class MeetingExporterTests: XCTestCase {
     }
 
     private func finish(_ meeting: MeetingSession) async {
-        self.exporter.meetingFinished(meeting.id) {}
+        do { try await self.complete(meeting) } catch { XCTFail("\(error)") }
         await self.exporter.finishPending()
+    }
+
+    private func complete(_ meeting: MeetingSession, exporter: MeetingExporter? = nil) async throws {
+        let directory = try await self.store.sessionDirectory(for: meeting.id)
+        (exporter ?? self.exporter).meetingFinished(meeting, in: directory)
+    }
+
+    private func record(_ meeting: MeetingSession) async throws -> MeetingExportRun.Record {
+        let directory = try await self.store.sessionDirectory(for: meeting.id)
+        let data = try Data(contentsOf: directory.appendingPathComponent("obsidian-export.json"))
+        return try JSONDecoder().decode(MeetingExportRun.Record.self, from: data)
     }
 
     private func edit(_ meeting: MeetingSession) async throws {
@@ -583,6 +619,7 @@ private actor StubDestination: MeetingExportDestination {
     nonisolated let name = "Stub"
     private let fails: Bool
     private(set) var previousLocations: [String?] = []
+    private(set) var lastSections: [MeetingExportSection] = []
 
     init(id: String, fails: Bool = false) {
         self.id = id
@@ -600,6 +637,7 @@ private actor StubDestination: MeetingExportDestination {
         isEdit _: Bool
     ) async throws -> MeetingExportReceipt {
         if self.fails { throw URLError(.notConnectedToInternet) }
+        self.lastSections = document.sections
         self.previousLocations.append(previous?.location)
         return .init(location: "page-\(self.previousLocations.count)", title: document.title, sections: document.sections)
     }
@@ -611,8 +649,8 @@ final class RecordingMeetingHook: MeetingLifecycleHook {
     private(set) var edited: [MeetingSessionID] = []
     private(set) var summarized: [MeetingSummaryKind] = []
 
-    func meetingFinished(_ id: MeetingSessionID, afterTitle _: @escaping @MainActor () async -> Void) {
-        self.finished.append(id)
+    func meetingFinished(_ session: MeetingSession, in _: URL) {
+        self.finished.append(session.id)
     }
 
     func meetingEdited(_ id: MeetingSessionID) {
@@ -642,7 +680,7 @@ private struct HeldExportStore: MeetingSessionStoring {
     }
     func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
     func save(_ session: MeetingSession) async throws { try await self.inner.save(session) }
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
+    func load(id _: MeetingSessionID) async throws -> MeetingSession? { XCTFail("Export must not reconcile audio"); return nil }
     func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
     func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? { try await self.inner.existingSessionDirectory(for: id) }

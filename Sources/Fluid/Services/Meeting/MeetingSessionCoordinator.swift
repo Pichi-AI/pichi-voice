@@ -2097,7 +2097,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             generation: generation,
             retainedLanguage: retainedLanguage,
             hadVisibleTranscript: hadVisibleTranscript,
-            isRetry: true,
+            replacingResult: inputSession.state == .completed || hadVisibleTranscript || inputSession.processingAttempts.contains {
+                $0.stage == .completed && $0.completedAt != nil && $0.errorCode == nil
+            },
             requestedLanguageCode: requestedLanguageCode
         )
     }
@@ -4159,7 +4161,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         generation: UUID,
         retainedLanguage: String,
         hadVisibleTranscript: Bool,
-        isRetry: Bool = false,
+        replacingResult: Bool = false,
         requestedLanguageCode: String? = nil,
         liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false,
@@ -4411,6 +4413,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             guard self.operationGeneration == generation,
                   !Task.isCancelled || result.postProcessing != nil else { throw CancellationError() }
+            // Capture first-completion consent before publishing the result or releasing the audio lease.
+            // A processing pass put aside for a recording has no prior result to replace.
+            for hook in self.hooks {
+                if replacingResult { hook.meetingEdited(session.id) }
+                else { hook.meetingFinished(session, in: sessionDirectory) }
+            }
             let publishBegan = MeetingPCMRuntimeDiagnostics.beginDetailed(.resultPublish)
             self.removeCheckpoint(sessionDirectory: sessionDirectory, removeRetainedState: result.isComplete)
             self.activeSession = nil
@@ -4430,14 +4438,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             diagnosticStage = .completed
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
-            let naming = self.generateTitleIfNeeded(for: session)
-            for hook in self.hooks {
-                if isRetry {
-                    hook.meetingEdited(session.id)
-                } else {
-                    hook.meetingFinished(session.id) { _ = await naming?.value }
-                }
-            }
+            _ = self.generateTitleIfNeeded(for: session)
             #if DEBUG && os(macOS)
             diagnosticsProcessingSucceeded = true
             #endif

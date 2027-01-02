@@ -76,7 +76,6 @@ final class AppServices: ObservableObject {
                 // prepare retired the previous profile's residency with its settings observation.
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
-                MeetingExporter.shared.retryPending()
                 self?.refreshLocalAIResidency()
                 SettingsStore.placeDefaultCleanupTargets(in: profile)
                 YearReviewInvitation.shared.prepare(fresh: false)
@@ -233,7 +232,6 @@ final class AppServices: ObservableObject {
             Task { @MainActor in
                 await self.restoreAccountBeforePrivateUI()
                 guard !self.isTerminating, PrivateProfileStorage.acceptsNewWork else { return }
-                MeetingExporter.shared.retryPending()
                 self.refreshFluidMeetAvailability()
                 self.refreshLocalAIResidency()
                 self.prewarmLocalPrivateAIForStartup()
