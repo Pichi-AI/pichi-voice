@@ -83,6 +83,19 @@ final class GigaAMWindowReuseTests: XCTestCase {
         await preview.close()
     }
 
+    func testReferenceInferenceDoesNotReplaceTheAdmittedRecording() async throws {
+        let runtime = try self.runtime(), session = GigaAMWindowReuseSession()
+        let pcm = Self.pcm(21)
+        _ = try await runtime.recognizeCompletedWindow(pcm, endingAt: pcm.count, captureEncoderFeatures: true, session: session)
+        let reference = try await runtime.transcribe(Self.pcm(1), captureEncoderFeatures: true)
+        XCTAssertEqual(reference.inferenceWork?.reusedWindows, 0)
+        XCTAssertFalse(reference.encoderWindows.isEmpty)
+        let final = try await runtime.transcribe(pcm, captureEncoderFeatures: true, reusingWindowsFor: session)
+        XCTAssertEqual(final.inferenceWork?.reusedWindows, 1)
+        let baseline = try await self.runtime().transcribe(pcm, captureEncoderFeatures: true)
+        self.assertEquivalent(final, baseline)
+    }
+
     func testPartialRightContextCannotBeRetainedAsACompletedWindow() async throws {
         let runtime = try self.runtime(), session = GigaAMWindowReuseSession()
         for end in [320_000, 336_000, 336_001] {

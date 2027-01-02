@@ -404,19 +404,29 @@ public actor GigaAMRuntime {
                            reusingWindowsFor session: GigaAMWindowReuseSession? = nil) async throws -> GigaAMTranscript {
         self.lastTranscriptionWork = GigaAMTranscriptionWork()
         let cancellation = TranscribeCpp.CancellationToken()
-        do {
-            try Task.checkCancellation()
-            self.windowReuse.prepare(session: session, sampleCount: samples.count)
-            return try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
+            // Independent requests (including saved pronunciations) must neither
+            // read nor evict dictation windows. No suspension inside this scope.
+            let saved = session == nil ? self.windowReuse : nil
+            let backend = self.executionStatus?.backend
+            if saved != nil { self.windowReuse = GigaAMWindowReuse() }
+            defer {
+                if let saved, saved.session?.isOpen == true, self.executionStatus?.backend == backend {
+                    self.windowReuse = saved
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                self.windowReuse.prepare(session: session, sampleCount: samples.count)
                 let result = try self.transcribeWithFallback(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
                 return GigaAMTranscript(text: result.text, confidence: result.confidence, words: result.words,
                     endOfUtteranceProbability: result.endOfUtteranceProbability, processingDuration: result.processingDuration,
                     encoderWindows: result.encoderWindows, inferenceWork: self.lastTranscriptionWork)
-            } onCancel: { cancellation.cancel() }
-        } catch {
-            self.windowReuse.removeAll()
-            throw error
-        }
+            } catch {
+                self.windowReuse.removeAll()
+                throw error
+            }
+        } onCancel: { cancellation.cancel() }
     }
 
     #if os(macOS)
