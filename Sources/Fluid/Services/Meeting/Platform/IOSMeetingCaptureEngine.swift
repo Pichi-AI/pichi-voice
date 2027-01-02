@@ -61,7 +61,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         let microphone: MeetingMicrophoneIdentity
         let input: any IOSMeetingAudioInput
         let ready: Task<Void, Never>
-        let freeBytes: Task<Int64?, Never>
+        let freeSpace: Task<MeetingPCMStoragePolicy.FreeSpace?, Never>
         let resets: ResetWatch
     }
 
@@ -69,6 +69,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
     /// Preparing and giving back stay in order, away from the actor: both block on the audio session.
     private let preparationQueue = DispatchQueue(label: "pichi.meeting.input-preparation", qos: .userInitiated)
     private let memoryConsumerFactory: MemoryConsumerFactory?
+    private let freeSpace: @Sendable (URL) throws -> MeetingPCMStoragePolicy.FreeSpace
 #if DEBUG
     // The source selection is frozen when the real application composes its capture owner.
     private let debugFileInput: Result<IOSMeetingDebugFileInput?, Error>
@@ -83,6 +84,7 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
 
     init(memoryConsumerFactory: MemoryConsumerFactory? = nil) {
         self.memoryConsumerFactory = memoryConsumerFactory
+        self.freeSpace = { try .init(at: $0) }
 #if DEBUG
         self.debugFileInput = Result { try IOSMeetingDebugFileInput.requested() }
 #endif
@@ -91,11 +93,14 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
 #if DEBUG
     init(debugFileInput: IOSMeetingDebugFileInput, memoryConsumerFactory: MemoryConsumerFactory? = nil) {
         self.debugFileInput = .success(debugFileInput)
+        self.freeSpace = { try .init(at: $0) }
         self.memoryConsumerFactory = memoryConsumerFactory
     }
 
     init(audioInput: any IOSMeetingAudioInput, notifications: NotificationCenter,
+         freeSpace: @escaping @Sendable (URL) throws -> MeetingPCMStoragePolicy.FreeSpace = { try .init(at: $0) },
          memoryConsumerFactory: MemoryConsumerFactory? = nil) {
+        self.freeSpace = freeSpace
         self.debugFileInput = .success(nil)
         self.substituteInput = (audioInput, notifications)
         self.memoryConsumerFactory = memoryConsumerFactory
@@ -137,11 +142,12 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             }
         }
         let storesFiles = (configuration.audioStorageMode ?? .retainedFiles) == .retainedFiles
-        let freeBytes = Task.detached(priority: .userInitiated) {
-            storesFiles ? (try? Self.availableBytes(at: URL(fileURLWithPath: NSHomeDirectory()))) ?? nil : nil
+        let ask = self.freeSpace
+        let freeSpace = Task.detached(priority: .userInitiated) {
+            storesFiles ? try? ask(URL(fileURLWithPath: NSHomeDirectory())) : nil
         }
         self.preparation = Preparation(sessionID: sessionID, microphone: configuration.microphone,
-                                       input: input, ready: ready, freeBytes: freeBytes, resets: resets)
+                                       input: input, ready: ready, freeSpace: freeSpace, resets: resets)
     }
 
     func discardPreparedInput(sessionID: MeetingSessionID) async {
@@ -168,11 +174,6 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async { body(); continuation.resume() }
         }
-    }
-
-    private nonisolated static func availableBytes(at url: URL) throws -> Int64? {
-        try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage
     }
 
     func start(
@@ -249,13 +250,16 @@ actor IOSMeetingCaptureEngine: MeetingCaptureControlling {
             // This branch is the only place that constructs any audio-file owner.
             try Self.protectSessionDirectory(sessionDirectory)
             let required = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture()
-            var available: Int64?
+            var space: MeetingPCMStoragePolicy.FreeSpace?
             if let preparation = self.preparation, preparation.sessionID == session.id {
-                available = await preparation.freeBytes.value
+                space = await preparation.freeSpace.value
             }
             // Only a clear yes is taken from the earlier answer; anything else is asked again, here.
-            if available.map({ $0 < required }) ?? true { available = try Self.availableBytes(at: sessionDirectory) }
-            guard let available, available >= required else { throw MeetingCaptureError.insufficientDiskSpace }
+            if space?.holds(required) != true { space = try self.freeSpace(sessionDirectory) }
+            if let space, (space.reclaimable ?? -1) < required {
+                DebugLogger.shared.warning("free_space_answer reclaimable=\(space.reclaimable ?? -1) unused=\(space.unused ?? -1) required=\(required)", source: "IOSMeetingCaptureEngine")
+            }
+            guard space?.holds(required) == true else { throw MeetingCaptureError.insufficientDiskSpace }
             writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: sessionDirectory,
                                                 chunkDuration: configuration.chunkDuration, eventHandler: eventHandler,
                                                 maskSavedVoices: configuration.maskSavedVoices == true)
