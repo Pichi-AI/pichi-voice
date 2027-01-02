@@ -896,7 +896,14 @@ struct MeetingResultCanvas: View {
             },
             onEndEdit: { self.release(row.id) },
             refusedDrafts: self.$refusedDrafts[identity],
-            onReopen: { if self.editedParagraphID == nil { self.editedParagraphID = row.id } else if !isEditing { self.reopenedParagraphID = row.id } },
+            onReopen: {
+                // A save keeps the closures of its start, so what is corrected now is asked here.
+                if self.editedParagraphID == nil {
+                    self.editedParagraphID = row.id
+                } else if self.editedParagraphID != row.id {
+                    self.reopenedParagraphID = row.id
+                }
+            },
             onLoseDraft: { message in
                 if self.session.piiRedactionEnabled != true {
                     let previous = self.refusedDrafts[identity].map { $0 + "\n" } ?? ""
