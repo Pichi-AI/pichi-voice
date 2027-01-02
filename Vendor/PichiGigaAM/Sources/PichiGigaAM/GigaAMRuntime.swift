@@ -411,7 +411,8 @@ public actor GigaAMRuntime {
             let backend = self.executionStatus?.backend
             if saved != nil { self.windowReuse = GigaAMWindowReuse() }
             defer {
-                if let saved, saved.session?.isOpen == true, self.executionStatus?.backend == backend {
+                if var saved {
+                    if saved.session?.isOpen != true || self.executionStatus?.backend != backend { saved.removeAll() }
                     self.windowReuse = saved
                 }
             }
@@ -444,16 +445,17 @@ public actor GigaAMRuntime {
         let coreStart = end - GigaAMWindowReuse.overlap - GigaAMWindowReuse.core
         let digest = GigaAMWindowReuse.digest(samples[...])
         self.windowReuse.prepare(session: session, sampleCount: end)
+        let capture = captureEncoderFeatures && session.permitsFeatures
         if let hit = self.windowReuse.output(coreStart: coreStart, sampleRange: range, digest: digest,
-                                             captureFeatures: captureEncoderFeatures) {
+                                             captureFeatures: capture) {
             return hit.words
         }
         let output = try self.infer(samples, cancellation: TranscribeCpp.CancellationToken(),
-                                    captureEncoderFeatures: captureEncoderFeatures)
+                                    captureEncoderFeatures: capture)
         try Task.checkCancellation()
         guard session.isOpen else { throw CancellationError() }
         self.windowReuse.store(output, coreStart: coreStart, sampleRange: range, digest: digest,
-                               capturedFeatures: captureEncoderFeatures && !output.encoderWindows.isEmpty)
+                               capturedFeatures: capture && !output.encoderWindows.isEmpty)
         return output.words
     }
     #endif
@@ -613,10 +615,11 @@ public actor GigaAMRuntime {
         var encoderWindows: [GigaAMEncoderWindow] = []
         var featureBytes = 0
         // Optional correction/learning keeps the existing fifteen-minute bound.
-        var capture = captureEncoderFeatures && samples.count <= 900 * GigaAMFrontend.sampleRate
+        var capture = captureEncoderFeatures && samples.count <= GigaAMWindowReuseSession.featureSampleLimit
         var finalProbability: Float?
         for coreStart in stride(from: 0, to: samples.count, by: coreSamples) {
             try Task.checkCancellation()
+            if self.windowReuse.session?.permitsFeatures == false { capture = false }
             let coreEnd = min(samples.count, coreStart + coreSamples)
             let windowStart = max(0, coreStart - overlapSamples)
             let windowEnd = min(samples.count, coreEnd + overlapSamples)

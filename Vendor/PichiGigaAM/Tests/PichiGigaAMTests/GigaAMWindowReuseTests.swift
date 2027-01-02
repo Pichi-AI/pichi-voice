@@ -96,6 +96,60 @@ final class GigaAMWindowReuseTests: XCTestCase {
         self.assertEquivalent(final, baseline)
     }
 
+    func testOrdinaryLongWindowPastLimitDiscardsFeaturesButPreservesWords() async throws {
+        let runtime = try GigaAMRuntime(windowInferenceForTesting: { samples, capture in
+            XCTAssertEqual(capture, samples.count == 21 * 16_000)
+            return try Self.infer(samples, features: capture)
+        })
+        let session = GigaAMWindowReuseSession(), pcm = Self.pcm(21)
+        _ = try await runtime.recognizeCompletedWindow(pcm, endingAt: pcm.count, captureEncoderFeatures: true, session: session)
+        _ = try await runtime.recognizeCompletedWindow(Self.pcm(22), endingAt: 901 * 16_000, captureEncoderFeatures: true, session: session)
+        let final = try await runtime.transcribe(pcm, reusingWindowsFor: session)
+        XCTAssertEqual(final.inferenceWork?.reusedWindows, 1)
+        XCTAssertFalse(final.words.isEmpty)
+        XCTAssertTrue(final.encoderWindows.isEmpty)
+    }
+
+    func testRevokedBankDropsRetainedArraysAndRejectsLateEvidenceWithoutLosingWords() throws {
+        for revokeByLength in [false, true] {
+            let session = GigaAMWindowReuseSession(), pcm = Self.pcm(1)
+            var cache = GigaAMWindowReuse()
+            cache.prepare(session: session, sampleCount: GigaAMWindowReuseSession.featureSampleLimit)
+            let output = try Self.infer(pcm, features: true)
+            let digest = GigaAMWindowReuse.digest(pcm[...])
+            cache.store(output, coreStart: 0, sampleRange: pcm.indices, digest: digest, capturedFeatures: true)
+            let original = cache.retainedBytes
+            XCTAssertTrue(session.permitsFeatures)
+            XCTAssertNotNil(cache.output(coreStart: 0, sampleRange: pcm.indices, digest: digest, captureFeatures: true))
+            if revokeByLength {
+                cache.prepare(session: session, sampleCount: GigaAMWindowReuseSession.featureSampleLimit + 1)
+            } else {
+                session.revokeFeatures()
+            }
+            XCTAssertLessThan(cache.retainedBytes, original)
+            XCTAssertFalse(session.permitsFeatures)
+            cache.store(output, coreStart: 1, sampleRange: pcm.indices, digest: digest, capturedFeatures: true)
+            for start in [0, 1] {
+                XCTAssertNil(cache.output(coreStart: start, sampleRange: pcm.indices, digest: digest, captureFeatures: true))
+                let words = try XCTUnwrap(cache.output(coreStart: start, sampleRange: pcm.indices, digest: digest, captureFeatures: false))
+                XCTAssertEqual(words.words, output.words)
+                XCTAssertTrue(words.encoderWindows.isEmpty)
+            }
+        }
+    }
+
+    func testPowerPolicyIsResampledAtEachOptionalBoundary() async throws {
+        let first = FirstCall()
+        let preview = GigaAMAdaptivePreview(completedWindow: { _, end in
+            XCTAssertEqual(end, 21 * 16_000)
+            return []
+        }, allowsCompletedWindow: { first.take() }, decode: { _, _ in [] })
+        let firstResult = try await preview.preview(growingSamples: Self.pcm(21))
+        XCTAssertGreaterThan(firstResult.stats.longCalls, 0)
+        _ = try await preview.preview(growingSamples: Self.pcm(41))
+        await preview.close()
+    }
+
     func testPartialRightContextCannotBeRetainedAsACompletedWindow() async throws {
         let runtime = try self.runtime(), session = GigaAMWindowReuseSession()
         for end in [320_000, 336_000, 336_001] {
