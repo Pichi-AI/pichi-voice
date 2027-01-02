@@ -58,6 +58,10 @@ struct PromptRequest { let episodeID = UUID(); let cta = "record" }
 struct DebugLogger { static let shared = Self(); func log(_ value: String, source: String) {} }
 @MainActor final class PanelDouble {
     var contentView: String? = "private pixels"; var isVisible = true
+    var level = PillState.floating
+    var ignoresMouseEvents = true
+    var alphaValue = 0.0
+    func animator() -> PanelDouble { self }
     func orderOut(_ sender: Any?) { isVisible = false }
 }
 ''')
@@ -137,13 +141,22 @@ func rememberSizeIfChanged() {}
         if index in [1, 3]:
             output.append(declaration(source, "func hide()"))
         if index == 0:
-            hide = declaration(source, "private func hideOverlay()")
-            # The parent moved the panel's orderOut into orderOutPill(); accept either shape.
-            order_out = declaration(source, "private func orderOutPill()")
-            require(("self.panel?.orderOut(nil)" in hide or ("self.orderOutPill()" in hide and "self.panel?.orderOut(nil)" in order_out))
-                    and "MeetingFloatingCaptionsController.shared.hide()" in hide,
-                    "pill hides both live surfaces")
-            output.append("func hideOverlay() { panel?.orderOut(nil) }")
+            # Execute both paths with a visible panel. Animation deliberately does not finish.
+            output.append("""let reducer = PillReducerDouble()
+var presentation = PillState.pill
+var pillVisibility = PillState.shown
+var visibilityAnimationGeneration = 0
+let flightAnimator = FlightDouble()
+var pillDragStart: Int?
+var suppressesWindowMoveUpdates = false
+func setPillHovered(_ hovered: Bool) {}
+func resetLayerScale(of panel: PanelDouble) {}
+func restingLayout(for panel: PanelDouble) -> LayoutDouble? { nil }
+func setPanelFrameWithoutUpdatingAnchor(_ frame: CGRect, on panel: PanelDouble) {}
+func animateClosePill(_ panel: PanelDouble) {}
+""")
+            output.append(declaration(source, "private func hideOverlay()"))
+            output.append(declaration(source, "private func orderOutPill()"))
         output.append("func attemptReopen() {\n" + guard_body + "\nreopens += 1\n}\n}\n")
     prompt = classes[2]
     for marker in ["func startTapped()", "private func scheduleSuppressionRetry()", "private func finishSuppressionEvaluation(",
