@@ -414,6 +414,18 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 32_001], chunk: 320_000, active: true)
     }
 
+    func testAnImmediateClockRejectsTheLongOfferAndStillScoresTheOrdinaryAppend() async throws {
+        let beside = MeetingDiarizerBesideRecognition(MeetingSpeakerFreeDiarizerSession())
+        let tail = self.audio(32_001)
+        let offered = await beside.offerFinalTail(tail, sourceStartSample: 0)
+        XCTAssertFalse(offered)
+        _ = try await beside.appendStreaming(tail, sourceStartSample: 0)
+        let update = try await beside.finishStreaming(totalSamples: tail.count)
+        XCTAssertEqual(update.processedThroughSample, tail.count)
+        XCTAssertTrue(update.activity.isEmpty)
+        await beside.cleanupStreaming()
+    }
+
     func testGuaranteedPrefixPrecedesTheFirstLiveChunk() {
         for config in [Nemotron3Config.fast128, .fast32, .fast24, .fast] {
             let count = Nemotron3StreamingFrontend.initialUnscoredSamples(for: config)
