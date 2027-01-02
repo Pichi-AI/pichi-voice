@@ -77,6 +77,26 @@ nonisolated enum MeetingListSearch {
             || (session.speakers.contains(where: isNamed) && session.readableSpeakers.contains(where: isNamed))
     }
 
+    /// The Mac list already holds a compact search string per meeting. A full
+    /// transcript still needs a per-segment scan, so coalesce bursts in that case.
+    static func shouldDebounce(_ sessions: [MeetingSession]) -> Bool {
+        #if os(macOS)
+        sessions.contains { !$0.isLocalContentConcealed && !$0.transcriptSegments.isEmpty }
+        #else
+        true
+        #endif
+    }
+
+    typealias Scan = @MainActor (String, [MeetingSession]) async -> Set<UUID>
+
+    @MainActor
+    static func scan(_ query: String, in sessions: [MeetingSession]) async -> Set<UUID> {
+        let search = Task.detached(priority: .userInitiated) {
+            self.transcriptMatches(query, in: sessions)
+        }
+        return await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
+    }
+
     /// Only the notes and the transcript shown on screen are read: no echo, no text from before a redaction
     /// or correction, and nothing from an encrypted meeting whose content is concealed.
     static func transcriptMatches(_ query: String, in sessions: [MeetingSession]) -> Set<UUID> {
@@ -104,19 +124,19 @@ private struct MeetingTranscriptSearching: ViewModifier {
     let query: String
     let sessions: [MeetingSession]
     @Binding var found: MeetingListSearch.Found
+    let scan: MeetingListSearch.Scan
 
     func body(content: Content) -> some View {
         let query = MeetingListSearch.normalized(self.query)
         let revisions = query.isEmpty ? [] : self.sessions.map(MeetingListSearch.Revision.init)
         content.task(id: Key(query: query, revisions: revisions)) {
             guard !query.isEmpty else { self.found = .init(); return }
-            // Let a typing burst settle before reading every transcript.
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             let sessions = self.sessions
-            let search = Task.detached(priority: .userInitiated) {
-                MeetingListSearch.transcriptMatches(query, in: sessions)
+            if MeetingListSearch.shouldDebounce(sessions) {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
-            let matches = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
+            guard !Task.isCancelled else { return }
+            let matches = await self.scan(query, sessions)
             guard !Task.isCancelled else { return }
             self.found = .init(query: query, sessionIDs: matches, revisions: revisions)
         }
@@ -128,8 +148,9 @@ extension View {
     func meetingTranscriptSearch(
         _ query: String,
         in sessions: [MeetingSession],
-        found: Binding<MeetingListSearch.Found>
+        found: Binding<MeetingListSearch.Found>,
+        scan: @escaping MeetingListSearch.Scan = MeetingListSearch.scan
     ) -> some View {
-        self.modifier(MeetingTranscriptSearching(query: query, sessions: sessions, found: found))
+        self.modifier(MeetingTranscriptSearching(query: query, sessions: sessions, found: found, scan: scan))
     }
 }

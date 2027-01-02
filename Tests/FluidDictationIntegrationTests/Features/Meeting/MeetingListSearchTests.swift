@@ -126,6 +126,12 @@ final class MeetingListSearchTests: XCTestCase {
         XCTAssertTrue(MeetingListSearch.transcriptMatches("secret", in: [hidden, concealed]).isEmpty)
     }
 
+    func testOnlyAFullTranscriptDelaysTheMacListSearch() {
+        let meeting = self.session(said: ["A spoken word"])
+        XCTAssertFalse(MeetingListSearch.shouldDebounce([meeting.listed, self.session(said: [])]))
+        XCTAssertTrue(MeetingListSearch.shouldDebounce([meeting.listed, meeting]))
+    }
+
     /// The modifier both lists use: it fills the matches off the main actor and clears them.
     @MainActor
     func testTheListModifierPublishesMatchesForTheTypedWords() async throws {
@@ -153,6 +159,22 @@ final class MeetingListSearchTests: XCTestCase {
         XCTAssertTrue(model.found.isSearching(model.query, in: model.sessions))
         try await self.wait { model.found.sessionIDs.count == 3 && !model.found.isSearching(model.query, in: model.sessions) }
         XCTAssertFalse(model.found.isSearching("  ", in: model.sessions))
+        // Hold real matches before the modifier publishes them. Only replacing its input can cancel that task.
+        defer { model.release?.resume() }
+        model.query = "бю"
+        try await self.wait { model.release != nil }
+        XCTAssertEqual(model.heldMatches.count, 3)
+        model.sessions = model.sessions.map(\.listed)
+        model.query = "другое"
+        try await self.wait {
+            model.found.sessionIDs == [model.sessions[1].id] && !model.found.isSearching(model.query, in: model.sessions)
+        }
+        let current = model.found
+        model.release?.resume()
+        model.release = nil
+        try await self.wait { model.finishedCancelled != nil }
+        XCTAssertEqual(model.finishedCancelled, true)
+        XCTAssertEqual(model.found, current)
         model.query = ""
         try await self.wait { model.found == .init() }
     }
@@ -172,6 +194,20 @@ final class MeetingListSearchTests: XCTestCase {
     @Published var found = MeetingListSearch.Found()
     @Published var sessions: [MeetingSession]
 
+    var release: CheckedContinuation<Void, Never>?
+    var heldMatches = Set<UUID>()
+    var finishedCancelled: Bool?
+
+    func scan(_ query: String, in sessions: [MeetingSession]) async -> Set<UUID> {
+        let matches = await MeetingListSearch.scan(query, in: sessions)
+        if query == "бю" {
+            self.heldMatches = matches
+            await withCheckedContinuation { self.release = $0 }
+            self.finishedCancelled = Task.isCancelled
+        }
+        return matches
+    }
+
     init(sessions: [MeetingSession]) {
         self.sessions = sessions
     }
@@ -181,6 +217,6 @@ private struct SearchHost: View {
     @ObservedObject var model: SearchModel
 
     var body: some View {
-        Color.clear.meetingTranscriptSearch(self.model.query, in: self.model.sessions, found: self.$model.found)
+        Color.clear.meetingTranscriptSearch(self.model.query, in: self.model.sessions, found: self.$model.found, scan: self.model.scan)
     }
 }
