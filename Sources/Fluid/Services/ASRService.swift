@@ -5220,6 +5220,9 @@ final class ASRService: ObservableObject {
                 self.recordingBufferHandoffGate.complete(bufferHandoffToken)
             }
         }
+        if let admission = self.admittedTranscription, admission.lease == stoppingLease {
+            (admission.provider as? CancellableDictationPreview)?.cancelPendingPreview(leaseID: admission.lease.id)
+        }
         self.stopStreamingScheduler(sessionID: stoppingSessionID)
         defer {
             self.applyPendingParakeetVocabularyReloadIfNeeded()

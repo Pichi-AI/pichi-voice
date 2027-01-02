@@ -604,6 +604,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         return count <= GigaAMWindowReuseSession.featureSampleLimit && self.admittedFeaturesEnabled
             && self.previewReuseSession?.permitsFeatures != false
     }
+    var allowsCompletedWindow: @Sendable () -> Bool = { !ProcessInfo.processInfo.isLowPowerModeEnabled }
     private var neuralDecoder: GigaAMAdaptivePreview.Decoder?
     private var adaptivePreview: GigaAMAdaptivePreview?
     private var previewSampleCount = 0
@@ -718,11 +719,12 @@ final class PichiGigaAMProvider: TranscriptionProvider {
               self.loadedModelFingerprint == GigaAMModelCatalog.coreMLModel.fingerprint else { return }
         var completed: GigaAMAdaptivePreview.CompletedWindow?
         #if os(macOS)
-        if let lease = self.admittedSource?.leaseID, let runtime = self.runtime, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+        if let lease = self.admittedSource?.leaseID, let runtime = self.runtime {
             let session = GigaAMWindowReuseSession(id: lease)
             self.previewReuseSession = session
             let generation = self.dictionarySnapshot?.generation
             completed = { samples, end in
+                guard session.isOpen else { throw CancellationError() }
                 let capture = session.permitsFeatures && DictionaryMatcherExperiment.sharedFeaturesEnabled
                     && generation == DictionaryMatcherExperiment.generation
                 return try await runtime.recognizeCompletedWindow(samples, endingAt: end,
@@ -730,7 +732,14 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             }
         }
         #endif
-        self.adaptivePreview = GigaAMAdaptivePreview(completedWindow: completed, decode: decoder)
+        let session = self.previewReuseSession
+        self.adaptivePreview = GigaAMAdaptivePreview(completedWindow: completed,
+            allowsCompletedWindow: self.allowsCompletedWindow) { samples, long in
+                guard session?.isOpen != false else { throw CancellationError() }
+                let words = try await decoder(samples, long)
+                guard session?.isOpen != false else { throw CancellationError() }
+                return words
+            }
         self.previewSampleCount = 0
         self.usesFixedPreviewCadence = true
     }
@@ -1470,5 +1479,10 @@ final class PichiGigaAMProvider: TranscriptionProvider {
 }
 
 #if os(macOS) && arch(arm64)
-extension PichiGigaAMProvider: IncrementalStreamingPreviewProvider {}
+extension PichiGigaAMProvider: IncrementalStreamingPreviewProvider, CancellableDictationPreview {
+    func cancelPendingPreview(leaseID: UUID) {
+        guard self.admittedSource?.leaseID == leaseID else { return }
+        self.previewReuseSession?.invalidate()
+    }
+}
 #endif
