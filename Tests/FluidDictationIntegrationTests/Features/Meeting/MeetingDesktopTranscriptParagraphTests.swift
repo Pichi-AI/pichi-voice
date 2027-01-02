@@ -902,7 +902,10 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         try await submit(first, "Earlier")
         let second = try await editor(1)
         XCTAssertFalse(first === second)
-        try host.type("Later", into: try await host.openCorrection(of: "Remark", in: second))
+        // The first field is still there while its words are stored, so the second one is asked for by its paragraph.
+        host.doubleClick(try host.point(of: "Remark", in: second))
+        await host.settle { second.inlineEditor != nil }
+        try host.type("Later", into: try XCTUnwrap(second.inlineEditor))
         saves.removeFirst().resume(returning: "Refused first")
         await host.settle(timeout: 0.2)
         XCTAssertTrue(first.isFieldOpen)
@@ -913,6 +916,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         saves.removeFirst().resume(returning: nil)
         await host.settle(timeout: 0.2)
         XCTAssertTrue(first.isFieldOpen, "The refused words are still there to be sent again")
+        XCTAssertEqual(first.inlineEditor?.stringValue, "Earlier")
         XCTAssertFalse(canTurn(), "A page turn would drop them")
         first.cancelInlineEdit()
         let freed = await host.settle { canTurn() }
