@@ -295,19 +295,22 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
     private let activity: MeetingSummaryActivityCoordinator
     private let logger: @MainActor (String) -> Void
     private let errorReporter: @MainActor (Error) -> Void
+    private let hooks: [any MeetingLifecycleHook]
 
     init(
         store: any MeetingSessionStoring = MeetingSessionStore.shared,
         remoteService: MeetingSummaryRemoteService = .shared,
         activity: MeetingSummaryActivityCoordinator = .shared,
         logger: @escaping @MainActor (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingSummaryController") },
-        errorReporter: @escaping @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .summary) }
+        errorReporter: @escaping @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .summary) },
+        hooks: [any MeetingLifecycleHook] = []
     ) {
         self.store = store
         self.remoteService = remoteService
         self.activity = activity
         self.logger = logger
         self.errorReporter = errorReporter
+        self.hooks = hooks
         PrivateProfileService.shared.register(self)
     }
 
@@ -423,6 +426,10 @@ final class MeetingSummaryGeneration: ObservableObject, PrivateProfileTransition
             do {
                 try await work(instructions, promptHash)
                 self.savedRevision += 1
+                guard session.savesAudio, session.requiresEncryptedPersistence != true else { return }
+                for hook in self.hooks {
+                    hook.meetingSummarized(session.id, kind: kind)
+                }
             } catch is CancellationError {
                 self.error = nil
             } catch {

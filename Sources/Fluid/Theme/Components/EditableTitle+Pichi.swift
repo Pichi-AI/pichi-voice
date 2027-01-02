@@ -20,6 +20,11 @@ final class EditableTitleDraft {
         return current.isEditable && current !== self.editor
     }
 
+    static func changedTitle(_ draft: String, original: String) -> String? {
+        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || value == original ? nil : value
+    }
+
     static func singleLine(_ text: String) -> String {
         guard text.contains(where: { $0.isNewline || $0 == "\t" }) else { return text }
         return text.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline || $0 == "\t" }).joined(separator: " ")

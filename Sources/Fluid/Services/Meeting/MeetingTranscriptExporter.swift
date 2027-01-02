@@ -84,17 +84,22 @@ nonisolated enum MeetingTranscriptExporter {
 
     static func markdown(for session: MeetingSession, includeEchoes: Bool = false,
                          language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
+        var blocks = ["# \(Self.markdownHeading(session.title))"]
+        // The user's own markdown, so it is not escaped.
+        if let notes = session.notes { blocks += ["## \(AppLocalization.text("Notes", language: language, bundle: bundle))", notes] }
+        blocks.append(self.transcriptSection(for: session, includeEchoes: includeEchoes, language: language, bundle: bundle))
+        return blocks.joined(separator: "\n\n") + "\n"
+    }
+
+    static func transcriptSection(for session: MeetingSession, includeEchoes: Bool = false,
+                                  language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
-        let title = Self.markdownHeading(session.title)
         let segments = session.transcriptSegments
             .filter { includeEchoes || !$0.isEcho }
             .enumerated().sorted {
                 ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
             }.map(\.element)
-        var blocks = ["# \(title)"]
-        // The user's own markdown, so it is not escaped.
-        if let notes = session.notes { blocks += ["## \(AppLocalization.text("Notes", language: language, bundle: bundle))", notes] }
-        blocks.append("## \(AppLocalization.text("Transcript", language: language, bundle: bundle))")
+        var blocks = ["## \(AppLocalization.text("Transcript", language: language, bundle: bundle))"]
         for paragraph in self.displayParagraphs(for: segments, in: session) {
             let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames,
                                             language: language, bundle: bundle)
@@ -103,7 +108,7 @@ nonisolated enum MeetingTranscriptExporter {
             blocks.append("### [\(Self.timestampText(paragraph.firstSegment.start.seconds))]\(heading)")
             blocks.append(Self.escapeMarkdown(paragraph.text))
         }
-        return blocks.joined(separator: "\n\n") + "\n"
+        return blocks.joined(separator: "\n\n")
     }
 
     private static func markdownHeading(_ text: String) -> String {

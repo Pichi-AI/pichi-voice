@@ -56,6 +56,20 @@ struct YearReviewView: View {
     }
 }
 
+/// Holds the review's place while its stats load, so the page below doesn't jump.
+struct YearReviewPlaceholder: View {
+    let year: Int
+    @AppStorage("yearReview.collapsed", store: PrivateProfileDefaults.shared) private var collapsed = 0
+
+    var body: some View {
+        FluidSurfaceCard(padding: 0) {
+            // The heights of `ReviewBanner` and of the full introduction.
+            Color.clear.frame(height: self.collapsed == self.year ? 164 : 403)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private struct ReviewBanner: View {
     let review: YearReview
     let play: () -> Void
@@ -363,7 +377,7 @@ struct ReviewStage: View {
                     Button { self.navigate(1) } label: {
                         HStack(spacing: 10) {
                             Text("Next")
-                            Image(systemName: "chevron.right").font(.caption.bold())
+                            Image(systemName: "chevron.right").font(.fluidSystem(.caption).bold())
                         }.frame(minWidth: 78)
                     }
                     .fluidAction(self.clock.finished ? .primary : .secondary, size: .large)

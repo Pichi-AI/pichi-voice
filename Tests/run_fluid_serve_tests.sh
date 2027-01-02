@@ -42,6 +42,8 @@ set -- -D PICHI_MEETING_MODELS_STANDALONE \
     Sources/Fluid/Services/FluidServe/FluidServeFileBoundary.swift \
     Sources/Fluid/Services/FluidServe/FluidServeSkill.swift \
     Sources/Fluid/Services/FluidServe/FluidServeMeetings.swift \
+    Sources/Fluid/Services/FluidServe/FluidServeLive.swift \
+    Sources/Fluid/Services/FluidServe/FluidServeLivePrinter.swift \
     Sources/Fluid/Services/FluidServe/FluidServeCommand.swift \
     Sources/Fluid/Services/FluidServe/PichiAgentAccess.swift \
     Sources/Fluid/Services/FluidServe/PichiAgentAppBridge.swift \

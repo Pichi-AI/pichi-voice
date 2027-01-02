@@ -14,6 +14,18 @@ final class MeetingTypedTitleTests: XCTestCase {
         XCTAssertEqual(EditableTitleDraft.singleLine(""), "")
     }
 
+    func testClickAwayOnlySubmitsANonemptyChangeToHistory() async throws {
+        let meeting = self.session("Old")
+        let snapshot = await self.loaded([meeting])
+        XCTAssertNil(EditableTitleDraft.changedTitle("  ", original: meeting.title))
+        XCTAssertNil(EditableTitleDraft.changedTitle(" Old ", original: meeting.title))
+        let value = try XCTUnwrap(EditableTitleDraft.changedTitle("  Ёлка  ", original: meeting.title))
+        let change = try XCTUnwrap(snapshot.showTitle(value, for: meeting.id))
+        try await snapshot.saveTitle(change) { self.renamed(meeting, value) }
+        XCTAssertEqual(snapshot.sessions.first?.displayTitle, "Ёлка")
+        XCTAssertFalse(snapshot.isRenaming)
+    }
+
     private struct Refused: Error {}
 
     private func loaded(_ sessions: [MeetingSession]) async -> MeetingHistorySnapshot {

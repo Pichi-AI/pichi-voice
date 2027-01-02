@@ -389,6 +389,8 @@ struct MeetingTranscriptionView: View {
     @State private var cachedStorageStatus: MeetingStorageStatus = .checking
     @State private var cachedStorageReady = false
     @State private var storageReadinessRevision = 0
+    @Environment(\.fluidPagePrewarmState) private var prewarmState
+    @State private var isRecordingPillHidden = MeetingRecordingPillController.shared.pillVisibility.isDismissed
     @ObservedObject var historySnapshot: MeetingHistorySnapshot
     /// `route` keeps the open meeting in `privateState`, which clears it with the other private payloads.
     @State private var isNewRecordingRoute = false
@@ -565,6 +567,9 @@ struct MeetingTranscriptionView: View {
                     MeetingDiarizationModelStore.shared.prepareInBackground()
                 }
             }
+            .onReceive(MeetingRecordingPillController.shared.$pillVisibility.map(\.isDismissed).removeDuplicates()) {
+                self.isRecordingPillHidden = $0
+            }
             .task { await self.prepareMeetingPresentation() }
             .task(id: self.requestedRoute) {
                 guard let requestedRoute = self.requestedRoute else { return }
@@ -714,6 +719,13 @@ struct MeetingTranscriptionView: View {
     /// The private projection owns the page load, so a profile transition cancels and
     /// joins it; leaving the page still cancels it through the view's task.
     private func prepareMeetingPresentation() async {
+        guard !Task.isCancelled else { return }
+        guard self.settings.fluidMeetEnabled else {
+            if let prewarmState, prewarmState.isPrewarming {
+                prewarmState.whenPresented { Task { await self.prepareMeetingPresentation() } }
+            }
+            return
+        }
         _ = await self.privateState.result { _ -> Bool? in
             await self.refreshPageData()
             return nil
@@ -929,6 +941,8 @@ struct MeetingTranscriptionView: View {
                 guard self.coordinator.activeSession?.id == activeSessionID else { return }
                 self.coordinator.setPaused(!self.coordinator.isPaused)
             },
+            isPillHidden: self.isRecordingPillHidden,
+            onShowPill: { MeetingRecordingPillController.shared.restorePill() },
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: { if self.privateState.accepts(projection) { self.chooseCalendarEvent(source: $0, event: $1) } },
             onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
@@ -1182,6 +1196,7 @@ struct MeetingTranscriptionView: View {
             self.privateState.pendingSourceChoiceRefresh = true
             self.applyPendingSourceChoiceRefresh()
         }
+        guard !Task.isCancelled, self.settings.fluidMeetEnabled else { return }
         self.lastSourceRefresh = Date()
         async let sources: Void = self.refreshSources(requestPermissions: false)
         await self.loadMeetingHistory()
@@ -1929,6 +1944,7 @@ struct MeetingTranscriptionView: View {
 
     @MainActor
     private func loadMeetingHistory() async {
+        guard !Task.isCancelled, self.settings.fluidMeetEnabled else { return }
         guard let stamp = self.privateState.capture() else { return }
         await self.historySnapshot.refresh(afterRestoring: self.coordinator)
         guard self.privateState.accepts(stamp), self.historySnapshot.errorMessage == nil else { return }
@@ -2517,6 +2533,8 @@ struct MeetingTranscriptionCanvas: View {
     var onSetLocalUserSpeaker: ((MeetingSession, SessionSpeakerID?) -> Void)? = nil
     var isPaused = false
     var onTogglePause: (() -> Void)? = nil
+    var isPillHidden = false
+    var onShowPill: (() -> Void)? = nil
     var calendarChoices: [MeetingCalendarEvent] = []
     var onChooseCalendarEvent: (MeetingSession, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSession) -> Void = { _ in }
@@ -2601,6 +2619,8 @@ struct MeetingTranscriptionCanvas: View {
                         isStopping: isStopping,
                         isPaused: self.isPaused,
                         onTogglePause: self.onTogglePause,
+                        isPillHidden: self.isPillHidden,
+                        onShowPill: self.onShowPill,
                         notes: self.notes,
                         onStop: self.onStop,
                         // Stopping keeps the title editable; the coordinator carries the edit.

@@ -12,6 +12,8 @@ struct MeetingRecordingCanvas: View {
     let isStopping: Bool
     var isPaused = false
     var onTogglePause: (() -> Void)? = nil
+    var isPillHidden = false
+    var onShowPill: (() -> Void)? = nil
     let notes: MeetingNotesModel
     let onStop: () -> Void
     var onRename: ((String) -> Void)? = nil
@@ -127,7 +129,9 @@ struct MeetingRecordingCanvas: View {
                     )
                 }
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes])
+                    MeetingDocumentTabs(selection: self.$liveSection, sections: [.captions, .notes]) {
+                        if self.liveSection == .notes { MeetingNotesCopyButton(notes: self.notes) }
+                    }
                     if self.liveSection == .notes {
                         MeetingNotesPane(notes: self.notes, minHeight: 72, fillsHeight: true)
                             .accessibilityIdentifier("meeting-recording-notes")
@@ -190,6 +194,9 @@ struct MeetingRecordingCanvas: View {
 
     // The pill can be dismissed. The same pause button remains available on the recording page.
     @ViewBuilder private var recordingControls: some View {
+        if self.isPillHidden, !self.isStopping, let onShowPill {
+            Button("Show pill", action: onShowPill).fluidAction()
+        }
         if let onTogglePause, !self.isStopping {
             MeetingPauseButton(isPaused: self.isPaused, toggle: onTogglePause)
         }
@@ -291,145 +298,6 @@ private struct MeetingLiveTranscriptCard: View {
     }
 }
 
-struct MeetingProcessingCanvas: View {
-    let session: MeetingSession
-    let stage: MeetingProcessingStage
-    let notes: MeetingNotesModel
-    var onRename: ((String) -> Void)? = nil
-
-    @Environment(\.theme) private var theme
-
-    private let stages: [MeetingProcessingStage] = [
-        .saving,
-        .identifyingSpeakers,
-        .transcribing,
-        .finalizing,
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-                    .fixedSize()
-                Text("Preparing your transcript")
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                if !self.session.isLocalContentConcealed {
-                    MeetingDocumentTitle(title: self.session.displayTitle)
-                        .editableTitle(
-                            self.session.displayTitle,
-                            id: self.session.editableTitleID,
-                            enabled: self.onRename != nil,
-                            editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
-                            singleClickEnabled: true,
-                            onRename: { self.onRename?($0) }
-                        )
-                        .accessibilityIdentifier("meeting-processing-title")
-                    if let place = self.session.savedLocationLabel(language: AppLocalization.language) {
-                        Text(verbatim: place)
-                            .accessibilityLabel(place)
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .lineLimit(2)
-                            .help(place)
-                            .accessibilityIdentifier("meeting.processing.location")
-                    }
-                }
-                Text("You can close this window. Processing continues on this Mac.")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-
-            FluidHairline()
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                ForEach(Array(self.stages.enumerated()), id: \.element) { index, stage in
-                    HStack(spacing: self.theme.metrics.spacing.md) {
-                        Image(systemName: self.icon(for: stage, index: index))
-                            .foregroundStyle(self.color(for: stage, index: index))
-                            .font(self.theme.typography.sectionTitle)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                            Text(Self.title(for: stage))
-                                .font(self.theme.typography.bodyStrong)
-                                .foregroundStyle(
-                                    self.stage != .completed && index > self.activeIndex
-                                        ? self.theme.palette.secondaryText : self.theme.palette.primaryText
-                                )
-                            if stage == self.stage {
-                                Text(Self.detail(for: stage))
-                                    .font(self.theme.typography.caption)
-                                    .foregroundStyle(self.theme.palette.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(Self.title(for: stage)), \(self.accessibilityStatus(for: stage, index: index))")
-                }
-            }
-            .padding(.vertical, self.theme.metrics.spacing.sm)
-
-            // Pichi: a concealed meeting keeps its notes off screen, like its title and transcript.
-            if !self.session.isLocalContentConcealed {
-                MeetingNotesSection(notes: self.notes)
-                    .accessibilityIdentifier("meeting-processing-notes")
-            }
-            if let savedTranscript = MeetingRecoveryTranscript(session: self.session) {
-                savedTranscript
-            }
-        }
-    }
-
-    private var activeIndex: Int {
-        self.stages.firstIndex(of: self.stage) ?? 0
-    }
-
-    private func icon(for stage: MeetingProcessingStage, index: Int) -> String {
-        if self.stage == .completed || index < self.activeIndex { return "checkmark.circle.fill" }
-        if stage == self.stage { return "circle.dotted" }
-        return "circle"
-    }
-
-    private func color(for stage: MeetingProcessingStage, index: Int) -> Color {
-        if self.stage == .completed || index < self.activeIndex { return self.theme.palette.success }
-        if stage == self.stage { return self.theme.palette.accent }
-        return self.theme.palette.tertiaryText
-    }
-
-    private func accessibilityStatus(for stage: MeetingProcessingStage, index: Int) -> String {
-        if self.stage == .completed || index < self.activeIndex { return AppLocalization.text("complete") }
-        if stage == self.stage { return AppLocalization.text("in progress") }
-        return AppLocalization.text("waiting")
-    }
-
-    static func title(for stage: MeetingProcessingStage) -> String {
-        switch stage {
-        case .pending: return AppLocalization.text("Waiting")
-        case .saving: return AppLocalization.text("Saving")
-        case .identifyingSpeakers: return AppLocalization.text("Identifying speakers")
-        case .transcribing: return AppLocalization.text("Transcribing")
-        case .finalizing: return AppLocalization.text("Finalizing")
-        case .completed: return AppLocalization.text("Complete")
-        }
-    }
-
-    private static func detail(for stage: MeetingProcessingStage) -> String {
-        switch stage {
-        case .pending: AppLocalization.text("Your recording is waiting to be processed.")
-        case .saving: AppLocalization.text("Finishing and saving the captured audio.")
-        case .identifyingSpeakers: AppLocalization.text("Finding the different voices in your meeting.")
-        case .transcribing: AppLocalization.text("Turning your conversation into text.")
-        case .finalizing: AppLocalization.text("Putting the transcript and speaker labels together.")
-        case .completed: AppLocalization.text("Your transcript is ready.")
-        }
-    }
-}
-
 /// The notes editor and its save error. Without `fillsHeight` it has a fixed height, so inside a
 /// ScrollView it scrolls internally instead of growing the page.
 private struct MeetingNotesPane: View {
@@ -473,7 +341,7 @@ private struct MeetingNotesCopyButton: View {
     @ObservedObject var notes: MeetingNotesModel
 
     var body: some View {
-        FluidCopyButton(help: "Copy notes", title: "Copy") { ClipboardService.copyToClipboard(self.notes.text) }
+        FluidCopyButton(help: "Copy notes", quiet: true) { ClipboardService.copyToClipboard(self.notes.text) }
             .disabled(MeetingSession.normalizedNotes(self.notes.text) == nil)
     }
 }
@@ -616,6 +484,7 @@ struct MeetingResultCanvas: View {
         activeSummarySessionID == sessionID ? .summary : selected
     }
 
+    @State private var isTabsScrolledOff = false
     @State private var isTitleScrolledOff = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -669,11 +538,15 @@ struct MeetingResultCanvas: View {
         let _ = self.listening.show(reading, page: pageIndex, isEditing: self.editedParagraphID != nil, playing: self.playback)
         // One scroller preserves a readable document at short window heights.
         let scroller = TranscriptPage {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
+            VStack(alignment: .leading, spacing: self.documentSection == .notes ? self.theme.metrics.spacing.sm : self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
-                    MeetingDocumentTabs(selection: self.$documentSection)
+                    MeetingDocumentTabs(selection: self.$documentSection) {
+                        if self.documentSection == .notes { MeetingNotesCopyButton(notes: self.notes) }
+                        if self.documentSection == .transcript, pageCount > 0 { self.copyTranscriptButton }
+                    }
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTabsScrolledOff = $0 }
                     if [self.videoSessionID, self.videoDeletion.videoSessionID].contains(self.session.id) {
                         HStack(spacing: self.theme.metrics.spacing.md) {
                             if self.videoSessionID == self.session.id, self.canPlayAudio, self.playback.activeSegmentID == nil {
@@ -707,7 +580,6 @@ struct MeetingResultCanvas: View {
                         .id(self.session.id)
                 case .notes:
                     VStack(alignment: .trailing, spacing: self.theme.metrics.spacing.md) {
-                        MeetingNotesCopyButton(notes: self.notes)
                         MeetingNotesPane(notes: self.notes, minHeight: 320)
                             .accessibilityIdentifier("meeting-result-notes")
                     }
@@ -771,8 +643,9 @@ struct MeetingResultCanvas: View {
                             if pageCount > 0 {
                                 Group {
                                     if activeSpeakers.isEmpty {
-                                        self.copyTranscriptButton
-                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                        if self.isTabsScrolledOff {
+                                            self.copyTranscriptButton.frame(maxWidth: .infinity, alignment: .trailing)
+                                        }
                                     } else {
                                         self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
                                     }
@@ -1151,7 +1024,7 @@ struct MeetingResultCanvas: View {
                 }
                 .fluidAction()
                 .disabled(!self.isEditEnabled)
-                self.copyTranscriptButton
+                if self.isTabsScrolledOff { self.copyTranscriptButton }
             }
             FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -1182,7 +1055,7 @@ struct MeetingResultCanvas: View {
     }
 
     private var copyTranscriptButton: some View {
-        FluidCopyButton(help: "Copy transcript", title: "Copy") {
+        FluidCopyButton(help: "Copy transcript", quiet: true) {
             self.onCopyTranscript(self.session, self.showsProbableEchoes)
         }
     }

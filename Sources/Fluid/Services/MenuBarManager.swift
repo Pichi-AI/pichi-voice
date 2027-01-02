@@ -48,6 +48,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
     private(set) var meetingStartRequested = false
     private(set) var meetingStartError: String?
     private var stopMeetingRecordingMenuItem: NSMenuItem?
+    private var showMeetingPillMenuItem: NSMenuItem?
     private var meetingStatusMenuItem: NSMenuItem?
     private var openMeetingTranscriptionMenuItem: NSMenuItem?
     private var meetingMenuSeparator: NSMenuItem?
@@ -159,7 +160,18 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             .store(in: &self.cancellables)
         NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateMeetingMenuItemsText() }
+                MainActor.assumeIsolated {
+                    self?.updateMenuBarIcon()
+                    self?.updateMeetingMenuItemsText()
+                }
+            }
+            .store(in: &self.cancellables)
+        MeetingRecordingPillController.shared.$pillVisibility
+            .map(\.isDismissed)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.updateMeetingMenuItemsText()
             }
             .store(in: &self.cancellables)
         NotificationCenter.default.publisher(for: .openMicrophoneSettingsRequested)
@@ -1134,6 +1146,15 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         menu.addItem(stopMeetingItem)
         self.stopMeetingRecordingMenuItem = stopMeetingItem
 
+        let showMeetingPillItem = NSMenuItem(
+            title: AppLocalization.text("Show Recording Pill"),
+            action: #selector(showMeetingRecordingPill),
+            keyEquivalent: ""
+        )
+        showMeetingPillItem.target = self
+        menu.addItem(showMeetingPillItem)
+        self.showMeetingPillMenuItem = showMeetingPillItem
+
         let meetingStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         meetingStatusItem.isEnabled = false
         menu.addItem(meetingStatusItem)
@@ -1275,6 +1296,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             for item in [
                 self.startMeetingRecordingMenuItem,
                 self.stopMeetingRecordingMenuItem,
+                self.showMeetingPillMenuItem,
                 self.meetingStatusMenuItem,
                 self.openMeetingTranscriptionMenuItem,
                 self.meetingMenuSeparator,
@@ -1287,6 +1309,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let hasMeetingStatus = activity != .inactive || self.meetingStartError != nil
         let isRecording = activity == .recording
         let isStopping = activity == .stopping || self.meetingStopRequested
+        let canShowMeetingPill = isRecording && !isStopping && MeetingRecordingPillController.shared.pillVisibility.isDismissed
 
         self.startMeetingRecordingMenuItem?.isHidden = !self.canStartMeetingRecording && !self.meetingStartRequested
         self.startMeetingRecordingMenuItem?.isEnabled = self.canStartMeetingRecording &&
@@ -1300,6 +1323,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.stopMeetingRecordingMenuItem?.title = isStopping
             ? AppLocalization.text("Stopping Meeting Recording…")
             : AppLocalization.text("Stop Meeting Recording")
+        self.showMeetingPillMenuItem?.isHidden = !canShowMeetingPill
         self.meetingStatusMenuItem?.isHidden = !hasMeetingStatus || activity == .completed
         self.openMeetingTranscriptionMenuItem?.isHidden = !hasMeetingStatus
         self.meetingMenuSeparator?.isHidden = false
@@ -1730,6 +1754,16 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.meetingStopRequested = true
         self.updateMeetingMenuItemsText()
         self.stopMeetingRecordingHandler?()
+    }
+
+    @objc private func showMeetingRecordingPill() {
+        guard self.meetingMenuPresentation.activity == .recording,
+              !self.meetingStopRequested
+        else {
+            return
+        }
+        MeetingRecordingPillController.shared.restorePill()
+        self.updateMeetingMenuItemsText()
     }
 
     func openEditModeSettings() {

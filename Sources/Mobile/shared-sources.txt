@@ -164,6 +164,7 @@ Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
 Sources/Fluid/Services/Meeting/MeetingSoundStart.swift
 Sources/Fluid/Services/Meeting/MeetingSoundWave.swift
 Sources/Fluid/Services/Meeting/MeetingSpokenWords.swift
+Sources/Fluid/Services/Meeting/MeetingLifecycle.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift

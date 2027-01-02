@@ -49,6 +49,7 @@ final class AppServices: ObservableObject {
                 await self._localAIModelResidency?.shutdown(); self._localAIModelResidency = nil
                 MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector); self._meetingAutoDetector = nil
                 MeetingRecordingPillController.shared.deactivate()
+                await MeetingExporter.shared.retireProfile()
                 try await PrivateProfileSources.prepare(coordinator: self._meetingSessionCoordinator, asr: self._asr)
                 self._fileTranscriptionService = nil
                 self.summaryControllers.removeAll(); self.activeSummaryControllers.removeAll()
@@ -387,7 +388,8 @@ final class AppServices: ObservableObject {
         return arbiter
     }
 
-    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration()
+    private let meetingHooks: [any MeetingLifecycleHook] = [MeetingExporter.shared]
+    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration(hooks: self.meetingHooks)
 
     /// Set by the open meeting view so quit can save notes typed in the last second.
     weak var meetingNotes: MeetingNotesModel?
@@ -452,7 +454,8 @@ final class AppServices: ObservableObject {
             },
             keepsNewAudioCompact: true,
             compactsEarlierAudio: true,
-            hasPowerForCompaction: { MeetingAudioCompaction.hasPower(ProcessInfo.processInfo.thermalState, onBattery: MeetingAudioCompaction.isOnBattery) }
+            hasPowerForCompaction: { MeetingAudioCompaction.hasPower(ProcessInfo.processInfo.thermalState, onBattery: MeetingAudioCompaction.isOnBattery) },
+            hooks: self.meetingHooks
         )
         self._meetingSessionCoordinator = coordinator
         PichiMeetingRatingPromptController.shared.observe(coordinator)
@@ -725,13 +728,7 @@ final class AppServices: ObservableObject {
     /// Read-only meeting check that does not initialize the meeting stack.
     var hasActiveMeetingSessionActivity: Bool {
         guard let coordinator = self._meetingSessionCoordinator else { return false }
-        if coordinator.hasPendingStart { return true }
-        switch coordinator.state {
-        case .preparing, .recording, .recordingDegraded, .stopping, .processing:
-            return true
-        case .idle, .completed, .interrupted, .failed:
-            return false
-        }
+        return coordinator.hasPendingStart || coordinator.state.isInProgress
     }
 
     var hasActiveFileTranscriptionActivity: Bool {

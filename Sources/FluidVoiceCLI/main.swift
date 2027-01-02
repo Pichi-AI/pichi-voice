@@ -50,7 +50,10 @@ let result = FluidServeCommand.run(
     accessEnabled: requiresPrivateAccess ? FluidServeMeetings.isAccessEnabled(bundleIdentifier: bundleIdentifier) : false,
     toolPath: executable.path,
     ownerBundleIdentifier: bundleIdentifier,
-    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app"
+    appName: (NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist"))?["CFBundleDisplayName"] as? String) ?? "Voice app",
+    liveSocketPath: FluidServeLive.socketURL(bundleIdentifier: bundleIdentifier).path,
+    write: { FileHandle.standardOutput.write(Data($0.utf8)) },
+    note: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
 )
 // A transition may start while the helper reads. Never publish an answer admitted under
 // an earlier generation, including a legacy missing marker replaced during the read.
@@ -61,5 +64,5 @@ if requiresPrivateAccess {
     }
 }
 let stream = result.exitCode == 0 ? FileHandle.standardOutput : FileHandle.standardError
-stream.write(Data((result.output + "\n").utf8))
+if !result.output.isEmpty { stream.write(Data((result.output + "\n").utf8)) }
 exit(result.exitCode)

@@ -116,11 +116,8 @@ struct CommandModeView: View {
                         )
                         .frame(width: min(CommandWorkspaceLayout.sidebarWidth, geometry.size.width))
                         .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(self.theme.palette.separator)
-                                .frame(width: 1)
+                            FluidHairline(axis: .vertical)
                                 .allowsHitTesting(false)
-                                .accessibilityHidden(true)
                         }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
@@ -205,7 +202,7 @@ struct CommandModeView: View {
                         Text("New session")
                     } icon: {
                         Image(systemName: "square.and.pencil")
-                            .font(.system(size: 17, weight: .regular))
+                            .font(.fluidSystem(size: 17, weight: .regular))
                             .symbolRenderingMode(.monochrome)
                     }
                 }

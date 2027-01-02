@@ -311,7 +311,7 @@ struct CommandMarkdownContent: View {
                             self.tableCell(rows[index][column], heading: false)
                         }
                     }
-                    .overlay(alignment: .top) { Rectangle().fill(self.theme.palette.separator).frame(height: 0.5) }
+                    .overlay(alignment: .top) { FluidHairline() }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))

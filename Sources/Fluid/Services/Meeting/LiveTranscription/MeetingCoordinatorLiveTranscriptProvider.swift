@@ -7,7 +7,8 @@ protocol MeetingLiveTranscriptSource: AnyObject {
 
 extension MeetingSessionCoordinator: MeetingLiveTranscriptSource {
     var liveTranscriptReading: MeetingLiveTranscriptReading {
-        .live(isRecording: self.isRecording, sessionID: self.activeSession?.id, snapshot: self.liveTranscript)
+        guard self.activeSession?.isLocalContentConcealed != true else { return .idle }
+        return .live(isRecording: self.isRecording, sessionID: self.activeSession?.id, snapshot: self.liveTranscript)
     }
 }
 

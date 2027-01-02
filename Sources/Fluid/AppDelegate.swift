@@ -116,6 +116,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
+        MeetingLiveSocketServer.shared.start()
 
         // Record first-open synchronously before async analytics bootstrap so
         // onboarding initialization is deterministic on brand-new installs.
@@ -149,6 +150,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await MeetingScreenRecorder.shared.finishBeforeExit()
             await QuitStep.run("edits", limit: nil) { await MeetingHistorySnapshot.finishSavingEdits() }
             await QuitStep.run("notes", limit: nil) { await AppServices.shared.meetingNotes?.flushAndWait() }
+            await QuitStep.run("exports", limit: nil) { await MeetingExporter.shared.finishPending() }
             await QuitStep.run("updater", limit: nil) { await SimpleUpdater.shared.shutdownForTermination() }
             await QuitStep.run("history", limit: nil) { await TranscriptionHistoryStore.shared.finishPendingWrites() }
             if let error = TranscriptionHistoryStore.shared.persistenceError {
@@ -189,6 +191,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         self.closeZeppelinForTermination()
         LocalAPIServer.shared.stop()
+        MeetingLiveSocketServer.shared.stop()
         // Clean up the update check timer
         self.updateCheckTimer?.invalidate()
         self.updateCheckTimer = nil

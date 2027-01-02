@@ -207,6 +207,63 @@ final class MeetingRecoveryTests: XCTestCase {
         }
     }
 
+    func testDisabledPrewarmLeavesHistoryUnloadedAndAllowsImmediateEnable() async throws {
+        let defaults = SettingsStore.shared.defaults
+        let original = defaults.object(forKey: "FluidMeetEnabled")
+        defer { defaults.set(original, forKey: "FluidMeetEnabled") }
+        SettingsStore.shared.fluidMeetEnabled = false
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let saved = self.makeSession(state: .completed, audioTracks: [self.makeMicrophoneTrack(chunks: [])])
+        try await store.create(saved)
+        let snapshot = MeetingHistorySnapshot { try await store.loadHistory() }
+        let capture = StubCaptureController()
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter()
+        )
+        let prewarm = FluidPagePrewarmState()
+        prewarm.begin()
+        let page = MeetingTranscriptionView(
+            coordinator: coordinator,
+            asrService: ASRService(),
+            historySnapshot: snapshot,
+            onOpenVoiceEngine: {},
+            onOpenSettings: { _ in }
+        )
+        .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: .dark))
+        .environment(\.fluidPagePrewarmState, prewarm)
+        let host = NSHostingView(rootView: page)
+        let frame = NSRect(x: 0, y: 0, width: 1100, height: 768)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let container = NSView(frame: frame)
+        window.contentView = container
+        host.frame = frame
+        container.addSubview(host)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        host.removeFromSuperview()
+        try await Task.sleep(for: .milliseconds(50))
+        prewarm.end(presented: false)
+        XCTAssertFalse(snapshot.hasLoaded)
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+
+        // Keep presentation-only model downloads out of the test on reattachment.
+        SettingsStore.shared.fluidMeetEnabled = true
+        prewarm.begin()
+        defer { prewarm.end(presented: false) }
+        let loaded = self.expectation(description: "First enabled attachment reads saved meetings")
+        let observation = snapshot.$hasLoaded.first(where: { $0 }).sink { _ in loaded.fulfill() }
+        defer { observation.cancel() }
+        container.addSubview(host)
+        host.layoutSubtreeIfNeeded()
+        await self.fulfillment(of: [loaded], timeout: 3)
+        XCTAssertEqual(snapshot.sessions.map(\.id), [saved.id])
+        XCTAssertEqual(capture.startCount, 0)
+    }
+
     func testDisabledFluidMeetRejectsRecordingBeforeTouchingCaptureOrStorage() async throws {
         let settings = SettingsStore.shared
         let original = UserDefaults.standard.object(forKey: "FluidMeetEnabled")
@@ -2718,7 +2775,12 @@ final class MeetingRecoveryTests: XCTestCase {
             .setup(isStarting: true, recentSession: nil),
             .recording(session: session, trackHealth: [:], liveTranscript: live),
             .stopping(session: session, trackHealth: [:], liveTranscript: live),
+            .processing(session: session, stage: .pending),
+            .processing(session: session, stage: .saving),
             .processing(session: session, stage: .identifyingSpeakers),
+            .processing(session: session, stage: .transcribing),
+            .processing(session: session, stage: .finalizing),
+            .processing(session: session, stage: .completed),
             .result(session),
             .failed(session: session, message: "Transcription could not finish. Try again."),
             .failed(session: nil, message: "Choose an available microphone."),
@@ -2726,7 +2788,7 @@ final class MeetingRecoveryTests: XCTestCase {
         var actionCount = 0
         let action = { actionCount += 1 }
         for scheme in [ColorScheme.dark, .light] {
-            for width in [CGFloat(520), 1000] {
+            for width in [CGFloat(375), 520, 1280, 2400] {
                 for state in states {
                     let canvas = MeetingTranscriptionCanvas(
                         setupDraft: .constant(MeetingTranscriptionSetupDraft()),
@@ -2970,6 +3032,75 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Visual verification preserves meeting and audio preferences")
     }
 
+    func testMeetingProcessingPresentationAlwaysHasOneActiveStep() {
+        let stages: [MeetingProcessingStage] = [
+            .pending,
+            .saving,
+            .identifyingSpeakers,
+            .transcribing,
+            .finalizing,
+            .completed,
+        ]
+        var previousStepRank = 0
+        for stage in stages {
+            let presentation = MeetingProcessingPresentation(stage: stage)
+            XCTAssertGreaterThanOrEqual(
+                presentation.activeStep.rawValue,
+                previousStepRank,
+                "Active step must never move backward during \(stage.rawValue)"
+            )
+            previousStepRank = presentation.activeStep.rawValue
+
+            let statuses = MeetingProcessingStep.allCases.map { presentation.status(for: $0) }
+            XCTAssertEqual(
+                statuses.filter { $0 == .active }.count,
+                1,
+                "Stage \(stage.rawValue) must always highlight exactly one active step"
+            )
+            for step in MeetingProcessingStep.allCases {
+                let expected: MeetingProcessingStepStatus = if step.rawValue < presentation.activeStep.rawValue {
+                    .completed
+                } else if step == presentation.activeStep {
+                    .active
+                } else {
+                    .pending
+                }
+                XCTAssertEqual(presentation.status(for: step), expected)
+            }
+        }
+    }
+
+    func testStopAndTranscribeEntersProcessingSavingBeforeBackendEmitsStage() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
+        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
+        let processing = GatedProcessingController()
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: capture,
+            processing: processing,
+            audioArbiter: StubArbiter()
+        )
+        let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
+        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
+        let stopTask = Task { try await coordinator.stopAndTranscribe() }
+        for _ in 0..<200 where !processing.didStart {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(processing.didStart)
+        XCTAssertEqual(
+            coordinator.state,
+            .processing(started.id, .saving),
+            "Stopping capture must immediately enter .processing(.saving) instead of lingering on .stopping"
+        )
+        processing.openGate()
+        let finished = try await stopTask.value
+        XCTAssertEqual(finished.state, .completed)
+    }
+
     func testFluidMeetSetupReadinessStatesRenderWithoutSideEffects() throws {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()
@@ -3040,6 +3171,8 @@ final class MeetingRecoveryTests: XCTestCase {
         let tabWidth: CGFloat = 420
         for scheme in [ColorScheme.dark, .light] {
             let base = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme)
+            var probeLook = base.look
+            probeLook.divider = Color(red: 1, green: 0, blue: 1)
             // Distinct probe colors isolate geometry from text rasterization and native materials.
             let probeTheme = AppTheme(
                 palette: AppTheme.Palette(
@@ -3060,7 +3193,8 @@ final class MeetingRecoveryTests: XCTestCase {
                 ),
                 typography: base.typography,
                 metrics: base.metrics,
-                materials: base.materials
+                materials: base.materials,
+                look: probeLook
             )
             for section in [MeetingDocumentSection.transcript, .summary] {
                 for horizontal in [true, false] {
@@ -3306,6 +3440,33 @@ final class MeetingRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(actions.count, 0, "Rendering recording controls must not start or stop real audio capture")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Recording presentation must not change saved settings or audio routing")
+    }
+
+    func testFluidMeetDocumentTabsReserveTrailingHeightWithoutBaselineShift() {
+        let theme = AppTheme.adaptive(accent: FluidBrandColors.blue, colorScheme: .dark)
+        func measureHeight<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+            let host = NSHostingView(
+                rootView: view
+                    .frame(width: width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .appTheme(theme)
+            )
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        for width in [CGFloat(520), 220] {
+            let withoutTrailing = MeetingDocumentTabs(selection: .constant(.summary))
+            let withTrailing = MeetingDocumentTabs(selection: .constant(.notes)) {
+                FluidCopyButton(help: "Copy notes", quiet: true) { true }
+            }
+            XCTAssertEqual(
+                measureHeight(withTrailing, width: width),
+                measureHeight(withoutTrailing, width: width),
+                accuracy: 0.5,
+                "Trailing action must not shift tab bar height at width \(Int(width))"
+            )
+        }
     }
 
     // MARK: - Fixtures
@@ -6824,8 +6985,9 @@ final class MeetingRecoveryTests: XCTestCase {
         let (session, speakerA, speakerB, segmentID) = self.makeCorrectionSession(state: .completed)
         try await store.create(session)
 
+        let hook = RecordingMeetingHook()
         let coordinator = MeetingSessionCoordinator(
-            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter(), hooks: [hook]
         )
 
         _ = try await coordinator.renameSpeaker(sessionID: session.id, speakerID: speakerA, to: "Renamed A")
@@ -6840,6 +7002,10 @@ final class MeetingRecoveryTests: XCTestCase {
         reloaded = try await store.load(id: session.id)
         XCTAssertEqual(reloaded?.speakers.first(where: { $0.id == speakerB })?.mergedIntoSpeakerID, speakerA)
         XCTAssertEqual(reloaded?.transcriptSegments.first(where: { $0.id == segmentID })?.speakerID, speakerA)
+
+        _ = try await coordinator.undoTranscriptCorrection(sessionID: session.id)
+        _ = try await coordinator.renameSession(sessionID: session.id, to: "Renamed meeting")
+        XCTAssertEqual(hook.edited, Array(repeating: session.id, count: 5), "Every saved change reaches exports")
 
         // A history-scoped correction never adopts the session into a coordinator slot.
         XCTAssertNil(coordinator.activeSession)
@@ -9026,11 +9192,11 @@ final class MeetingRecoveryTests: XCTestCase {
             let result = try await coordinator.retryProcessing()
             XCTAssertEqual(result.state, .completed)
 
-            // process()'s success path enqueues sweepExpiredAudio as a detached Task; poll for it.
+            // The sweep saves the deletion date before it removes the files. Wait for both steps.
             var reloaded: MeetingSession?
             for _ in 0..<80 {
                 reloaded = try await store.load(id: session.id)
-                if reloaded?.retention.audioDeletedAt != nil { break }
+                if reloaded?.retention.audioDeletedAt != nil, !FileManager.default.fileExists(atPath: tracksURL.path) { break }
                 try await Task.sleep(nanoseconds: 5_000_000)
             }
             XCTAssertNotNil(reloaded?.retention.audioDeletedAt)
@@ -10818,7 +10984,14 @@ final class MeetingRecoveryTests: XCTestCase {
         let capture = StubCaptureController()
         let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
         capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
-        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(), audioArbiter: StubArbiter())
+        let hook = RecordingMeetingHook()
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: capture,
+            processing: StubProcessingController(),
+            audioArbiter: StubArbiter(),
+            hooks: [hook]
+        )
         let started = try await coordinator.startRecording(configuration: self.makeConfiguration())
         let updated = try await coordinator.updateNotes(sessionID: started.id, to: "## Agenda\n- budget\n\n")
         XCTAssertEqual(updated.notes, "## Agenda\n- budget")
@@ -10829,6 +11002,10 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(completed.notes, "## Agenda\n- budget")
         let reloaded = try await store.load(id: started.id)
         XCTAssertEqual(reloaded?.notes, "## Agenda\n- budget")
+        XCTAssertEqual(hook.finished, [started.id])
+        XCTAssertEqual(hook.edited, [], "Notes typed while recording belong to the finished meeting")
+        _ = try await coordinator.updateNotes(sessionID: started.id, to: "Follow up")
+        XCTAssertEqual(hook.edited, [started.id])
     }
 
     func testNotesTypedWhileStartingOrStoppingAreNotOverwrittenBySnapshots() async throws {
