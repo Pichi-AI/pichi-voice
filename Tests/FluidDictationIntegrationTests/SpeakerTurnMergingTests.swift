@@ -659,6 +659,78 @@ final class FluidAudioProviderWordTimingTests: XCTestCase {
         provider.setWordBoostingActiveForTesting(false)
         XCTAssertTrue(provider.supportsWordTimings)
     }
+
+    @MainActor
+    func testRecognitionAttachesOnlyAcceptedVoiceCorrectionsToOriginalWords() async throws {
+        let guest = try PichiMeetingGuestProfile()
+        defer { guest.restore() }
+        let defaults = PrivateProfileDefaults.shared
+        let key = "DictionarySharedFeatureMatcherEnabled"
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.set(true, forKey: key)
+        let root = PrivateProfileStorage.current.rootDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Target")
+        let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("words.json"), profile: PrivateProfileStorage.current)
+        let provider = FluidAudioProvider(
+            modelOverride: .parakeetTDTv2, configureWordBoosting: false,
+            enhancementOptions: .init(experimentalUnifiedFinalEnabled: false, pronunciationMatchingEnabled: true, customDictionaryEntries: [entry]),
+            pronunciationStore: store
+        )
+        let capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 6, modelKey: "parakeet-v2")
+        _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+        var profile = PronunciationDictionaryProfile(
+            dictionaryEntryID: entry.id, label: entry.replacement, modelKey: capture.modelKey,
+            hiddenSize: 2, enrollments: [capture, capture, capture]
+        )
+        profile.matchThreshold = 0.45
+        let input = ASRResult(
+            text: "misheard", confidence: 0.8, duration: 0.48, processingTime: 0.1,
+            tokenTimings: [TokenTiming(token: "misheard", tokenId: 1, startTime: 0, endTime: 0.48, confidence: 0.8)]
+        )
+        let match = PronunciationWindowMatch(prototypeIndex: 0, score: 0.49, frameRange: 0..<6)
+        func evidence(_ id: UUID, _ range: Range<Int>) -> DictionaryAcousticEvidence {
+            DictionaryAcousticEvidence(
+                id: UUID(), entryID: id, label: "Old", profileKey: "reference", modelKey: capture.modelKey,
+                sourceWordRange: 1..<2, frames: .init(hiddenSize: 2, values: [1, 0]), matchFrameRange: range
+            )
+        }
+        let accepted = evidence(entry.id, match.frameRange)
+        let candidates = [evidence(entry.id, 1..<7), accepted, evidence(UUID(), match.frameRange)]
+        for ids: Set<UUID>? in [nil, [entry.id]] {
+            let final = provider.finalizingPronunciation(
+                for: input, matches: [match], profiles: [profile], eligibleIDs: ids, acousticEvidence: candidates
+            )
+            let alignment = try XCTUnwrap(final.dictionaryLearningAlignment)
+            XCTAssertEqual(final.text, entry.replacement)
+            XCTAssertEqual(alignment.modelKey, capture.modelKey)
+            XCTAssertEqual(alignment.originalText, input.text)
+            XCTAssertEqual(alignment.acousticOutput, final.text)
+            XCTAssertEqual(alignment.words.map(\.text), [input.text])
+            XCTAssertEqual(final.wordTimings.map(\.text), [input.text])
+            XCTAssertEqual(alignment.voiceSpellings, [.init(entryID: entry.id, label: entry.replacement, spelling: input.text)])
+            XCTAssertEqual(alignment.acousticEvidence, [accepted.aligned(to: 0..<1, label: entry.replacement)])
+            XCTAssertTrue(FluidAudioProvider.meetingWords(for: final, textMayBeCorrected: true, sampleCount: 7680).isEmpty)
+        }
+        for matches in [[match], []] {
+            let unchanged = provider.finalizingPronunciation(
+                for: input, matches: matches, profiles: [profile], eligibleIDs: [], acousticEvidence: candidates
+            )
+            let alignment = try XCTUnwrap(unchanged.dictionaryLearningAlignment)
+            XCTAssertEqual(unchanged.text, input.text)
+            XCTAssertEqual(alignment.acousticOutput, input.text)
+            XCTAssertTrue(alignment.acousticEvidence.isEmpty)
+            XCTAssertTrue(alignment.voiceSpellings.isEmpty)
+        }
+        defaults.set(false, forKey: key)
+        XCTAssertNil(provider.finalizingPronunciation(for: input, matches: [], profiles: []).dictionaryLearningAlignment)
+        defaults.set(true, forKey: key)
+        provider.setWordBoostingActiveForTesting(true)
+        XCTAssertNil(provider.finalizingPronunciation(for: input, matches: [], profiles: []).dictionaryLearningAlignment)
+        await provider.releaseResidency()
+    }
 }
 
 #endif

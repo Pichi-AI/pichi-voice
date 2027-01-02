@@ -1375,7 +1375,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         ).map(\.dictionaryEntryID))
         eligibleIDs.formUnion(self.pronunciationTransfers.map(\.source.dictionaryEntryID))
         var acousticEvidence: [DictionaryAcousticEvidence] = []
-        var acceptedEvidence: [DictionaryAcousticEvidence] = []
         var temporalMatches: Set<TemporalMatchKey> = []
         if self.incrementalSharedFeatures {
             if !self.sharedFeaturesEnabled { matches.removeAll() }
@@ -1407,20 +1406,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             matches = try await self.refineEdgeMatches(matches, profiles: profiles, samples: samples, manager: manager, transcript: result.text, timings: result.tokenTimings ?? [], evidence: &acousticEvidence, temporalMatches: &temporalMatches)
         }
         try self.requireCurrentRecording(generation)
-        var voiceSpellings: [DictionaryVoiceSpelling] = []
-        let text = self.effectivePronunciationMatchingEnabled && originalText == result.text
-            ? Self.applyPronunciationMatches(
-                result: result,
-                matches: matches,
-                profiles: profiles,
-                labels: Self.dictionaryLabels(from: self.effectiveCustomDictionaryEntries).filter { eligibleIDs.contains($0.key) },
-                temporalMatches: temporalMatches,
-                entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries,
-                onAccepted: { id, label, range, frames in
-                    acceptedEvidence += Self.acceptedAcousticEvidence(acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames)
-                },
-                onReplaced: { voiceSpellings.append($0) }
-            ) : result.text
+        let canCorrect = self.effectivePronunciationMatchingEnabled && originalText == result.text
+        let final = self.finalizingPronunciation(
+            for: result, matches: canCorrect ? matches : [], profiles: profiles, eligibleIDs: eligibleIDs,
+            temporalMatches: temporalMatches, acousticEvidence: acousticEvidence
+        )
         let finishFinishedAt = ProcessInfo.processInfo.systemUptime
         DebugLogger.shared.debug(
             "ASR_BENCH incremental_final_split acceptedBefore=\(acceptedBeforeFinal) " +
@@ -1429,10 +1419,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 "finishMs=\(Self.milliseconds(from: appendFinishedAt, to: finishFinishedAt))",
             source: "ASRBenchmark"
         )
-        return Self.finalResult(
-            for: result, learningModelKey: self.learningModelKey, acousticOutput: text,
-            acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
-        )
+        return final
     }
 
     private static func parakeetProcessingMilliseconds(for result: ASRResult) -> Int {
@@ -1724,6 +1711,43 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
 
     /// Group tokens once. Audio lookup and dictionary learning both refer to
     /// what was heard, even when pronunciation matching changes the output.
+    /// Shared by single-pass and incremental recognition. Only replacements that survive
+    /// the dictionary checks can attach a spelling or its exact audio window to the result.
+    func finalizingPronunciation(
+        for result: ASRResult, matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile],
+        eligibleIDs: Set<UUID>? = nil, temporalMatches: Set<TemporalMatchKey> = [],
+        acousticEvidence: [DictionaryAcousticEvidence] = []
+    ) -> ASRTranscriptionResult {
+        guard !matches.isEmpty else {
+            return Self.finalResult(for: result, learningModelKey: self.learningModelKey, acousticOutput: result.text)
+        }
+        let entries = self.effectiveCustomDictionaryEntries
+        var labels = Self.dictionaryLabels(from: entries)
+        if let eligibleIDs {
+            labels = labels.filter { eligibleIDs.contains($0.key) }
+        }
+        var acceptedEvidence: [DictionaryAcousticEvidence] = []
+        var voiceSpellings: [DictionaryVoiceSpelling] = []
+        let corrected = Self.applyPronunciationMatches(
+            result: result,
+            matches: matches,
+            profiles: profiles,
+            labels: labels,
+            temporalMatches: temporalMatches,
+            entries: entries + BuiltInDictionary.entries,
+            onAccepted: { id, label, range, frames in
+                acceptedEvidence += Self.acceptedAcousticEvidence(
+                    acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames
+                )
+            },
+            onReplaced: { voiceSpellings.append($0) }
+        )
+        return Self.finalResult(
+            for: result, learningModelKey: self.learningModelKey, acousticOutput: corrected,
+            acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
+        )
+    }
+
     static func finalResult(
         for result: ASRResult, learningModelKey: String?, acousticOutput: String? = nil,
         acousticEvidence: [DictionaryAcousticEvidence] = [], voiceSpellings: [DictionaryVoiceSpelling] = []
@@ -1791,7 +1815,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 hits.map { PronunciationWindowMatch(prototypeIndex: index, score: $0.score, frameRange: $0.frameRange) }
             }
             var acousticEvidence: [DictionaryAcousticEvidence] = []
-            var acceptedEvidence: [DictionaryAcousticEvidence] = []
             var temporalMatches: Set<TemporalMatchKey> = []
             let refined = try await self.refineEdgeMatches(
                 matches,
@@ -1804,22 +1827,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 temporalMatches: &temporalMatches,
                 features: features
             )
-            var voiceSpellings: [DictionaryVoiceSpelling] = []
-            let corrected = Self.applyPronunciationMatches(
-                result: result,
-                matches: self.sharedFeaturesEnabled ? refined : [],
-                profiles: references.map(\.profile),
-                labels: Self.dictionaryLabels(from: self.effectiveCustomDictionaryEntries),
-                temporalMatches: temporalMatches,
-                entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries,
-                onAccepted: { id, label, range, frames in
-                    acceptedEvidence += Self.acceptedAcousticEvidence(acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames)
-                },
-                onReplaced: { voiceSpellings.append($0) }
-            )
-            let final = Self.finalResult(
-                for: result, learningModelKey: self.learningModelKey, acousticOutput: corrected,
-                acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
+            let final = self.finalizingPronunciation(
+                for: result, matches: self.sharedFeaturesEnabled ? refined : [], profiles: references.map(\.profile),
+                temporalMatches: temporalMatches, acousticEvidence: acousticEvidence
             )
             return (final, textMayBeCorrected)
         } catch {
