@@ -497,12 +497,53 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             await AudioTopologyListenerExecution.perform { CoreAudioMicActivitySignal.queryIsRunningSomewhere(id) }
         }
         var wait: @MainActor (Int) async throws -> Void = { try await Task.sleep(for: .milliseconds($0)) }
+    }
 
-        func retire(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress, _ token: @escaping AudioObjectPropertyListenerBlock) async {
-            let status = await self.remove(id, address, token)
-            if !AudioTopologyListenerExecution.isBenignRemovalStatus(status) {
-                _ = await self.remove(id, address, token)
+    // All three properties use the global scope and main element. A HAL error
+    // does not release the listener. Keep its exact block until removal succeeds.
+    private struct Property: Hashable {
+        let id: AudioObjectID
+        let selector: AudioObjectPropertySelector
+    }
+
+    private var serviceEpoch: UInt64 = 0
+    private var installing = Set<Property>()
+    private var removals: [Property: Task<Void, Never>] = [:]
+    private var remaining: [Property: AudioObjectPropertyListenerBlock] = [:]
+
+    private func install(
+        _ id: AudioObjectID, _ address: AudioObjectPropertyAddress,
+        _ token: @escaping AudioObjectPropertyListenerBlock, generation: UInt64
+    ) async -> OSStatus {
+        let key = Property(id: id, selector: address.mSelector)
+        guard self.installing.insert(key).inserted else { return kAudioHardwareUnspecifiedError }
+        defer { self.installing.remove(key) }
+        await self.removals[key]?.value
+        guard self.isCurrent(generation) else { return kAudioHardwareUnspecifiedError }
+        if let old = self.remaining[key] {
+            // One further attempt per normal registration retry, with its backoff.
+            let status = await self.hardware.remove(id, address, old)
+            guard AudioTopologyListenerExecution.isBenignRemovalStatus(status) else { return status }
+            self.remaining[key] = nil
+            guard self.isCurrent(generation) else { return kAudioHardwareUnspecifiedError }
+        }
+        return await self.hardware.add(id, address, token)
+    }
+
+    private func retire(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress, _ token: @escaping AudioObjectPropertyListenerBlock) {
+        let key = Property(id: id, selector: address.mSelector)
+        let service = self.serviceEpoch
+        self.removals[key] = Task { @MainActor in
+            defer { self.removals[key] = nil }
+            // Stop has no background polling. Bound the cleanup and keep a failed
+            // token for the next registration of this property.
+            for delay in [0, 0, 80, 160] {
+                if delay > 0 { try? await self.hardware.wait(delay) }
+                guard self.serviceEpoch == service else { return }
+                let status = await self.hardware.remove(id, address, token)
+                if AudioTopologyListenerExecution.isBenignRemovalStatus(status) { return }
             }
+            if self.serviceEpoch == service { self.remaining[key] = token }
         }
     }
 
@@ -566,13 +607,14 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         self.perDeviceTokens = [:]
         self.lastKnownRunning = [:]
         self.desiredUIDs = [:]
-        Task { [hardware] in
-            await Self.remove(
-                hardware: hardware,
-                deviceListToken: deviceListToken,
-                serviceRestartedToken: serviceRestartedToken,
-                registrations: registrations
-            )
+        if let deviceListToken {
+            self.retire(AudioObjectID(kAudioObjectSystemObject), Self.devicesAddress, deviceListToken)
+        }
+        if let serviceRestartedToken {
+            self.retire(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, serviceRestartedToken)
+        }
+        for registration in registrations {
+            self.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
         }
     }
 
@@ -675,12 +717,14 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
                 }
             }
             // Restart protection must exist before any other token can be invalidated by coreaudiod.
-            let restartedStatus = await self.hardware.add(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken)
+            let restartedStatus = await self.install(
+                AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken, generation: generation
+            )
             if restartedStatus == noErr, self.isCurrent(generation) {
                 self.serviceRestartedToken = restartedToken
             } else {
                 if restartedStatus == noErr {
-                    await self.hardware.retire(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken)
+                    self.retire(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, restartedToken)
                 }
                 return false
             }
@@ -698,7 +742,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             phase: .listener
         )
         #endif
-        let status = await self.hardware.add(AudioObjectID(kAudioObjectSystemObject), address, token)
+        let status = await self.install(AudioObjectID(kAudioObjectSystemObject), address, token, generation: generation)
         #if DEBUG
         AudioTopologyDiagnostics.record(
             .listenerAddEnd,
@@ -717,7 +761,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             return true
         }
         if status == noErr {
-            await self.hardware.retire(AudioObjectID(kAudioObjectSystemObject), address, token)
+            self.retire(AudioObjectID(kAudioObjectSystemObject), address, token)
         }
         return false
     }
@@ -733,9 +777,8 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             self.cancelRetry()
             let obsolete = self.perDeviceTokens.values
             self.perDeviceTokens = [:]
-            self.lastKnownRunning = [:]
             for registration in obsolete {
-                await self.hardware.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
+                self.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
             }
             guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
         }
@@ -743,6 +786,12 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
 
         let desired = Dictionary(devices.map { ($0.id, $0.uid) }, uniquingKeysWith: { first, _ in first })
+        // A change to another device can race a failed read. Carry only an
+        // observed busy state for the same device into the new baseline. Never
+        // count a previously idle or newly connected input as a new call.
+        self.lastKnownRunning = self.lastKnownRunning.filter { id, active in
+            self.perDeviceTokens[id] != nil || (active && desired[id] != nil && desired[id] == self.desiredUIDs[id])
+        }
         self.desiredUIDs = desired
         let obsolete = self.perDeviceTokens.values.filter {
             desired[$0.identity.deviceID] != $0.identity.uid
@@ -753,7 +802,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             self.lastKnownRunning[registration.identity.deviceID] = nil
         }
         for registration in obsolete {
-            await self.hardware.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
+            self.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
         }
         guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation else { return }
 
@@ -813,7 +862,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
                 phase: .listener
             )
             #endif
-            let status = await self.hardware.add(device.id, Self.runningSomewhereAddress, token)
+            let status = await self.install(device.id, Self.runningSomewhereAddress, token, generation: generation)
             #if DEBUG
             AudioTopologyDiagnostics.record(
                 .listenerAddEnd,
@@ -831,11 +880,15 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
             guard self.isCurrent(generation), self.reconciliationEpoch == reconciliation,
                   self.desiredUIDs[device.id] == device.uid, self.perDeviceTokens[device.id] == nil
             else {
-                await self.hardware.retire(device.id, Self.runningSomewhereAddress, token)
+                self.retire(device.id, Self.runningSomewhereAddress, token)
                 return
             }
             self.perDeviceTokens[device.id] = Registration(identity: identity, token: token)
-            self.lastKnownRunning[device.id] = initialRunning
+            let wasActive = self.lastKnownRunning[device.id] == true
+            self.lastKnownRunning[device.id] = initialRunning ?? self.lastKnownRunning[device.id]
+            if wasActive, initialRunning == false {
+                self.onEdge?(MicActivityEdge(isActive: false))
+            }
 
             // Closes the callback-before-token-commit window: re-read after ownership is visible.
             await self.handleRunningSomewhereChanged(identity: identity)
@@ -920,6 +973,8 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         // invalidate every callback/query, then build one fresh listener set.
         self.lifecycleGeneration &+= 1
         self.reconciliationEpoch &+= 1
+        self.serviceEpoch &+= 1
+        self.remaining = [:]
         self.cancelRetry()
         let replacementGeneration = self.lifecycleGeneration
         self.deviceListToken = nil
@@ -928,23 +983,6 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
         self.lastKnownRunning = [:]
         self.desiredUIDs = [:]
         await self.bootstrap(generation: replacementGeneration)
-    }
-
-    private static func remove(
-        hardware: Hardware,
-        deviceListToken: AudioObjectPropertyListenerBlock?,
-        serviceRestartedToken: AudioObjectPropertyListenerBlock?,
-        registrations: [Registration]
-    ) async {
-        if let deviceListToken {
-            await hardware.retire(AudioObjectID(kAudioObjectSystemObject), self.devicesAddress, deviceListToken)
-        }
-        if let serviceRestartedToken {
-            await hardware.retire(AudioObjectID(kAudioObjectSystemObject), Self.serviceRestartedAddress, serviceRestartedToken)
-        }
-        for registration in registrations {
-            await hardware.retire(registration.identity.deviceID, Self.runningSomewhereAddress, registration.token)
-        }
     }
 }
 
