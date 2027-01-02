@@ -137,6 +137,122 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         await fixture.shutdown()
     }
 
+    func testDeletedRecordingIsNotSentWhenTheServerReturns() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        await fixture.transport.setOffline(true)
+        let deleted = try await fixture.createSource(), kept = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(deleted.id)?.transcriptBytes != nil && fixture.record(kept.id)?.transcriptBytes != nil }
+
+        try await fixture.meetings.delete(id: deleted.id)
+        try await fixture.eventually { try fixture.record(deleted.id) == nil }
+        XCTAssertNil(fixture.service.snapshot.items[deleted.id])
+
+        await fixture.transport.setOffline(false)
+        await fixture.service.notifyServerAvailabilityChanged()
+        try await fixture.eventually { try fixture.record(kept.id)?.receipt != nil }
+        let sent = await fixture.transport.receivedSources
+        XCTAssertEqual(sent, [kept.id.uuidString.lowercased()], "Only the recording that still exists was sent")
+        await fixture.shutdown()
+    }
+
+    /// A crash right after the files were removed leaves the frozen text in the queue.
+    func testQueuedTextWithoutItsRecordingIsWithdrawnBeforeTheNextDelivery() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        await fixture.transport.setOffline(true)
+        let lost = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(lost.id)?.state == .retryScheduled }
+        let folder = try await fixture.meetings.existingSessionDirectory(for: lost.id)
+        try FileManager.default.removeItem(at: XCTUnwrap(folder))
+
+        await fixture.transport.setOffline(false)
+        await fixture.service.notifyServerAvailabilityChanged()
+        try await fixture.eventually { try fixture.record(lost.id) == nil }
+        let sent = await fixture.transport.receivedSources
+        XCTAssertTrue(sent.isEmpty)
+        await fixture.shutdown()
+    }
+
+    func testDeletionStopsARequestThatIsWaitingForTheServer() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        await fixture.transport.setHolding(true)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { await fixture.transport.isHoldingRequest }
+        try await fixture.meetings.delete(id: source.id)
+        try await fixture.eventually { try fixture.record(source.id) == nil }
+        await fixture.transport.setHolding(false)
+        let sent = await fixture.transport.receivedSources
+        XCTAssertTrue(sent.isEmpty)
+        // The queue goes on with the next recording.
+        let next = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(next.id)?.receipt != nil }
+        await fixture.shutdown()
+    }
+
+    func testDeletingASentRecordingKeepsItsReceiptAndNotItsText() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
+        let receipt = try XCTUnwrap(fixture.record(source.id)?.receipt)
+        try await fixture.meetings.delete(id: source.id)
+        try await fixture.eventually { try fixture.record(source.id)?.sourcePurged == true }
+        let left = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertNil(left.transcriptBytes)
+        XCTAssertEqual(left.receipt, receipt)
+        XCTAssertEqual(fixture.service.snapshot.items[source.id], .accepted(receipt))
+        await fixture.shutdown()
+    }
+
+    /// The files are removed first. When the list of recordings cannot be written after that, the deletion
+    /// reports an error, and the text has to go all the same.
+    func testTheTextGoesWithTheFilesWhenTheListCannotBeWritten() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
+        let existing = try await fixture.meetings.existingSessionDirectory(for: source.id)
+        let folder = try XCTUnwrap(existing)
+        let index = folder.deletingLastPathComponent().appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createDirectory(at: index.appendingPathComponent("in the way"), withIntermediateDirectories: true)
+
+        do { try await fixture.meetings.delete(id: source.id); XCTFail("The list could not be written") } catch {}
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        try await fixture.eventually { try fixture.record(source.id)?.sourcePurged == true }
+        XCTAssertNil(try fixture.record(source.id)?.transcriptBytes)
+        await fixture.shutdown()
+    }
+
+    /// The deletion waits for the request that reads the receipt, and the app closes before that request ends.
+    func testShutdownFinishesTheDeletionThatWaitsForAReceiptRequest() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: false)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
+        await fixture.transport.setHolding(true)
+        let reading = Task { try? await fixture.service.reconcile(source.id) }
+        try await fixture.eventually { await fixture.transport.isHoldingRequest }
+        try await fixture.meetings.delete(id: source.id)
+        XCTAssertNotNil(try fixture.record(source.id)?.transcriptBytes, "The text goes only after the request")
+
+        await fixture.service.shutdown()
+        _ = await reading.value
+        let left = try XCTUnwrap(fixture.record(source.id))
+        XCTAssertNil(left.transcriptBytes)
+        XCTAssertNotNil(left.receipt)
+        await fixture.account.shutdown()
+    }
+
     /// Paid deliveries that were waiting when the drafts-only build started keep their source
     /// and operation, but they are retired: they never reach the server and leave the queue.
     func testUpgradeToDraftsRetiresWaitingPaidDeliveryWithoutReplay() async throws {
@@ -443,6 +559,12 @@ private actor DraftFixtureTransport: LegacyAccountTransporting {
     private var offline = false
     private(set) var requestPaths: [String] = []
     private(set) var onlineRequestPaths: [String] = []
+    private(set) var receivedSources: [String] = []
+    private var holds = false
+    private(set) var isHoldingRequest = false
+
+    /// The server takes the connection and does not answer.
+    func setHolding(_ value: Bool) { holds = value }
 
     init(configuration: LegacyAccountConfiguration) { self.configuration = configuration }
 
@@ -475,11 +597,17 @@ private actor DraftFixtureTransport: LegacyAccountTransporting {
         let path = request.url?.path ?? ""
         requestPaths.append(path)
         if offline { throw LegacyAccountConnectivityFailure.unavailable }
+        if holds {
+            isHoldingRequest = true
+            defer { isHoldingRequest = false }
+            try await Task.sleep(for: .seconds(60))
+        }
         onlineRequestPaths.append(path)
         let body = request.httpBody ?? Data()
         let posted = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
         let source = posted?["transcriptImport"] as? [String: Any]
         guard let key = (source?["sessionID"] as? String)?.lowercased() else { throw AccountError.invalidConfiguration }
+        receivedSources.append(key)
         switch path {
         case Self.draftPath:
             guard let posted, Set(posted.keys) == ["workspaceId", "title", "transcriptImport"] else {

@@ -15,6 +15,8 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     static let quickPass: TimeInterval = 0.35
     /// Known speech that the next draft hears again.
     private static let overlap: ClosedRange<TimeInterval> = 1.5...3
+    /// The end of a recording that holds hardly more than a part of a word.
+    private static let shortUpdate: TimeInterval = 0.5
     /// The pause that ends a phrase. No word is new when only this much was added.
     private static let pause = 12_288
     /// The same word may move by a few frames between two passes.
@@ -60,10 +62,10 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     ) -> Bool {
         guard policy.hearsOnlyTheEnd else { return true }
         // A short update just after a whole pass can go straight to the definitive text.
-        // After a tail draft, keep the early last word unless an entire screen interval
+        // After a tail draft, keep the early last word unless all of that time
         // was quiet. A sentence join needs its boundaries even when the room is quiet.
         if endingRecording, policy == .screen, !self.known.isEmpty {
-            let interval = Int(policy.wait.lowerBound * Self.sampleRate)
+            let interval = Int(Self.shortUpdate * Self.sampleRate)
             let added = samples.count - self.heard
             if added > 0, added < interval {
                 if !self.isDrafted { return isRead() }

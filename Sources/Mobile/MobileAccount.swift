@@ -279,6 +279,7 @@ struct MobileAccountSettings: View {
             // this page, where an inherited title would resolve large and cover the first row.
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("account.settings")
+            .clearsPasswordsBeforeLeaving()
     }
 }
 
@@ -304,7 +305,47 @@ struct MobileAccountOnboarding: View {
             .background(theme.palette.secondaryText.opacity(0.06), in: RoundedRectangle(cornerRadius: theme.metrics.corners.md))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("onboarding.account")
+            .clearsPasswordsBeforeLeaving()
     }
+}
+
+extension View {
+    /// iOS offers to save a password when its field leaves the screen filled, also one that was
+    /// never sent. `onDisappear` comes too late for that. Put it on the page, not on the field:
+    /// a row that scrolls away must keep what was typed.
+    func clearsPasswordsBeforeLeaving() -> some View {
+        self.background(MobileBeforeLeaving().accessibilityHidden(true))
+    }
+}
+
+private struct MobileBeforeLeaving: UIViewControllerRepresentable {
+    final class Controller: UIViewController {
+        /// A swipe back that is given up in the middle clears the field too: iOS asks before the swipe ends.
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            var page: UIViewController = self
+            while let parent = page.parent, !(parent is UINavigationController), !(parent is UITabBarController) { page = parent }
+            for field in Self.passwords(in: page.view) where field.text?.isEmpty == false {
+                field.text = ""
+                // SwiftUI takes the empty text over like a typed one.
+                field.sendActions(for: .editingChanged)
+            }
+        }
+
+        private static func passwords(in view: UIView) -> [UITextField] {
+            if let field = view as? UITextField { return field.isSecureTextEntry ? [field] : [] }
+            return view.subviews.flatMap(self.passwords)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.view.isUserInteractionEnabled = false
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func updateUIViewController(_: Controller, context: Context) {}
 }
 
 /// Account operations stay separate from optional cloud consent.

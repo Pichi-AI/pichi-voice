@@ -67,6 +67,9 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     private var commands: [UUID: OwnedCommand] = [:]
     private var requests: [UUID: Task<PichiPublicationHTTPResponse, Error>] = [:]
     private var delivering = Set<MeetingSessionID>()
+    private var deliveryRequests: [MeetingSessionID: Task<PichiPublicationHTTPResponse, Error>] = [:]
+    /// Deleted while their text was being sent. The running delivery withdraws them at its end.
+    private var withdrawn = Set<MeetingSessionID>()
     private var cleaning = Set<MeetingSessionID>()
     private var worker: (id: UUID, task: Task<Void, Never>)?
     private var shutdownTask: Task<Void, Never>?
@@ -570,7 +573,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         profile: PrivateProfileSnapshot, store: PichiPublicationOutboxStore,
         decode: (PichiPublicationHTTPResponse) throws -> (Value, PichiPublicationReceipt)) async throws -> Value {
         guard self.delivering.insert(record.sessionID).inserted else { throw AccountError.busy }
-        defer { self.delivering.remove(record.sessionID) }
+        defer { self.finishReceiptRequest(record.sessionID, store: store) }
         // Reload after taking the per-record lease. A suspended caller may hold a
         // snapshot from before another request committed a review or server deadline.
         guard let current = try await store.record(id: record.sessionID), current.receipt != nil else {
@@ -609,8 +612,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         }
     }
 
-    private func performLegacyResponse(_ request: URLRequest, context: AccountContext,
-                                       profile: PrivateProfileSnapshot) async throws -> PichiPublicationHTTPResponse {
+    private func performLegacyResponse(_ request: URLRequest, context: AccountContext, profile: PrivateProfileSnapshot,
+                                       delivering recording: MeetingSessionID? = nil) async throws -> PichiPublicationHTTPResponse {
         guard self.account.isLegacySession, self.requests.count < 4 else { throw PichiPublicationNetworkFailure.unavailable }
         try self.check(profile, context: context)
         try await self.requireNetworkAdmission(profile: profile, context: context)
@@ -637,14 +640,18 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             }
         }
         self.requests[id] = task
-        defer { self.requests.removeValue(forKey: id) }
+        self.track(task, delivering: recording)
+        defer {
+            self.requests.removeValue(forKey: id)
+            if let recording { self.deliveryRequests.removeValue(forKey: recording) }
+        }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     private func reconcileLegacy(record: PichiPublicationOutboxRecord, profile: PrivateProfileSnapshot,
                                  context: AccountContext, store: PichiPublicationOutboxStore) async throws {
         guard self.delivering.insert(record.sessionID).inserted else { throw AccountError.busy }
-        defer { self.delivering.remove(record.sessionID) }
+        defer { self.finishReceiptRequest(record.sessionID, store: store) }
         guard case .legacy(let configuration) = record.configuration, let receipt = record.receipt,
               record.retryAfterRequiresReview != true, (record.retryNotBefore ?? .distantPast) <= Date() else {
             throw PichiPublicationOutboxFailure.invalidTransition
@@ -813,6 +820,26 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         }
     }
 
+    @MainActor func sourceWasDeleted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {
+        if self.delivering.contains(id) {
+            self.withdrawn.insert(id)
+            self.deliveryRequests[id]?.cancel()
+            return
+        }
+        await self.localOperation(allowClosing: true) {
+            guard let configuration = self.account.publicationConfiguration else { return }
+            do {
+                let store: PichiPublicationOutboxStore
+                if self.scope?.id == admission.profile.id, let existing = self.outbox { store = existing }
+                else {
+                    let cipher = self.recordingCipher?.profileID == admission.profile.id ? self.recordingCipher : nil
+                    store = PichiPublicationOutboxStore(profile: admission.profile, destination: configuration, cipher: cipher)
+                }
+                try await self.withdraw(id, from: store)
+            } catch { /* The next delivery looks for the source first and withdraws the text then. */ }
+        }
+    }
+
     func prepareForPrivateProfileTransition() async throws {
         self.closing = true; self.closedProfile = PrivateProfileStorage.current
         self.userPaused = true
@@ -900,12 +927,22 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             do {
                 let record = try await store.withhold(id: id, reason: reason)
                 self.project(record, profile: admission.profile)
-            } catch { self.storageFailed(profile: admission.profile, because: error) }
+            } catch {
+                guard !(await self.isDeleted(id, in: admission.profile)) else { return }
+                self.storageFailed(profile: admission.profile, because: error)
+            }
         } catch {
-            if let failure = error as? PichiPublicationOutboxFailure, failure != .capacityExceeded {
+            if let failure = error as? PichiPublicationOutboxFailure, failure != .capacityExceeded,
+               !(await self.isDeleted(id, in: admission.profile)) {
                 self.storageFailed(profile: admission.profile, because: error)
             }
         }
+    }
+
+    /// A recording can be deleted while its text is being prepared. Its queue entry is gone then, and nothing is broken.
+    private func isDeleted(_ id: MeetingSessionID, in profile: PrivateProfileSnapshot) async -> Bool {
+        guard let exists = try? await self.meetings.hasSource(id: id, in: profile) else { return false }
+        return !exists
     }
 
     private func command<T: Sendable>(preparesCapture: Bool = false, _ operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
@@ -928,12 +965,20 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         self.cleanupLocals.remove(id)
     }
 
-    private func perform(_ request: PichiPublicationRequest, profile: PrivateProfileSnapshot) async throws -> PichiPublicationReceipt {
-        let response = try await self.performResponse(request, profile: profile)
+    private func track(_ task: Task<PichiPublicationHTTPResponse, Error>, delivering recording: MeetingSessionID?) {
+        guard let recording else { return }
+        self.deliveryRequests[recording] = task
+        if self.withdrawn.contains(recording) { task.cancel() }
+    }
+
+    private func perform(_ request: PichiPublicationRequest, profile: PrivateProfileSnapshot,
+                         delivering recording: MeetingSessionID? = nil) async throws -> PichiPublicationReceipt {
+        let response = try await self.performResponse(request, profile: profile, delivering: recording)
         return try request.receipt(from: response, account: self.account)
     }
 
-    private func performResponse(_ request: PichiPublicationRequest, profile: PrivateProfileSnapshot) async throws -> PichiPublicationHTTPResponse {
+    private func performResponse(_ request: PichiPublicationRequest, profile: PrivateProfileSnapshot,
+                                 delivering recording: MeetingSessionID? = nil) async throws -> PichiPublicationHTTPResponse {
         guard let http, self.requests.count < 4 else { throw PichiPublicationNetworkFailure.unavailable }
         try self.check(profile, context: request.context)
         try await self.requireNetworkAdmission(profile: profile, context: request.context)
@@ -947,7 +992,11 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             return response
         }
         self.requests[id] = task
-        defer { self.requests.removeValue(forKey: id) }
+        self.track(task, delivering: recording)
+        defer {
+            self.requests.removeValue(forKey: id)
+            if let recording { self.deliveryRequests.removeValue(forKey: recording) }
+        }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
@@ -1018,10 +1067,46 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     private func deliver(id: MeetingSessionID, profile: PrivateProfileSnapshot, context: AccountContext, store: PichiPublicationOutboxStore) async {
         guard self.delivering.insert(id).inserted else { return }
-        defer { self.delivering.remove(id) }
+        await self.deliverOnce(id: id, profile: profile, context: context, store: store)
+        self.delivering.remove(id)
+        guard self.withdrawn.remove(id) != nil else { return }
+        try? await self.withdraw(id, from: store)
+    }
+
+    /// A recording can be deleted while only its receipt is being read. That request may end; the text goes after it.
+    private func finishReceiptRequest(_ id: MeetingSessionID, store: PichiPublicationOutboxStore) {
+        self.delivering.remove(id)
+        guard self.withdrawn.remove(id) != nil else { return }
+        // Shutdown may have begun. It waits for this task and closes the queue only then.
+        let operation = UUID()
+        self.cleanupLocals.insert(operation)
+        self.locals[operation] = Task {
+            try? await self.withdraw(id, from: store)
+            self.locals.removeValue(forKey: operation)
+            self.cleanupLocals.remove(operation)
+        }
+    }
+
+    private func withdraw(_ id: MeetingSessionID, from store: PichiPublicationOutboxStore) async throws {
+        // The delivery that is ending may be cancelled. Its recording is deleted all the same.
+        let left = try await Task { try await store.withdrawDeletedSource(id: id) }.value
+        guard !self.closing, self.outbox === store, let scope = self.scope else { return }
+        if let left { return self.project(left, profile: scope) }
+        self.itemOrder.removeAll { $0 == id }
+        self.analysisPolls.removeValue(forKey: id)
+        self.snapshot.items.removeValue(forKey: id)
+        self.snapshot.automaticRecordingIDs.remove(id)
+    }
+
+    private func deliverOnce(id: MeetingSessionID, profile: PrivateProfileSnapshot, context: AccountContext, store: PichiPublicationOutboxStore) async {
         do {
             try self.check(profile, context: context)
             try await self.requireNetworkAdmission(profile: profile, context: context)
+            // A deletion that could not reach this queue, for example before a crash, is honoured here.
+            guard try await self.meetings.hasSource(id: id, in: profile) else {
+                try await self.withdraw(id, from: store)
+                return
+            }
             if let pending = try await store.record(id: id), self.savesDraftsOnly != (pending.mobileDraft == true) {
                 // Retain prior admissions locally. A software upgrade cannot silently replay
                 // an immutable paid operation on a different endpoint, or the reverse.
@@ -1037,12 +1122,12 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 let request = try PichiPublicationRequest.importSource(configuration: configuration, context: context,
                     operationID: record.operationID, transcriptBytes: bytes, sourceSHA256: digest,
                     assessment: record.originalAssessment, boundary: record.multipartBoundary)
-                receipt = try await self.perform(request, profile: profile)
+                receipt = try await self.perform(request, profile: profile, delivering: id)
             case .legacy(let configuration):
                 if record.mobileDraft == true {
                     let request = try PichiLegacyPublicationRequest.draftRequest(origin: configuration.apiBaseURL,
                         context: context, transcriptBytes: bytes)
-                    let response = try await self.performLegacyResponse(request, context: context, profile: profile)
+                    let response = try await self.performLegacyResponse(request, context: context, profile: profile, delivering: id)
                     receipt = try PichiLegacyPublicationRequest.draftReceipt(from: response, context: context,
                         sessionID: id, transcriptBytes: bytes)
                 } else if record.automaticAccountContext == true {
@@ -1050,14 +1135,14 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                     let body = try PichiLegacyPublicationRequest.accountContextBody(context: context,
                         transcriptBytes: bytes, managerSpeakerID: record.managerSpeakerHint)
                     let request = try PichiLegacyPublicationRequest.importSource(origin: configuration.apiBaseURL, frozenBody: body)
-                    let response = try await self.performLegacyResponse(request, context: context, profile: profile)
+                    let response = try await self.performLegacyResponse(request, context: context, profile: profile, delivering: id)
                     receipt = try PichiLegacyPublicationRequest.accountContextReceipt(from: response, context: context,
                         sessionID: record.sessionID, canonicalSourceSHA256: canonical, managerSpeakerID: record.managerSpeakerHint)
                 } else {
                     guard let selection = record.legacySelection else { throw PichiPublicationOutboxFailure.notAdmitted }
                     let body = try PichiLegacyPublicationRequest.importBody(context: context, transcriptBytes: bytes, selection: selection)
                     let request = try PichiLegacyPublicationRequest.importSource(origin: configuration.apiBaseURL, frozenBody: body)
-                    let response = try await self.performLegacyResponse(request, context: context, profile: profile)
+                    let response = try await self.performLegacyResponse(request, context: context, profile: profile, delivering: id)
                     receipt = try PichiLegacyPublicationRequest.receipt(from: response, context: context, transcriptBytes: bytes, selection: selection)
                 }
             }

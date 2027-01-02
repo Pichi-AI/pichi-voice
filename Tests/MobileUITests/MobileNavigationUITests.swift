@@ -650,7 +650,7 @@ final class MobileNavigationUITests: XCTestCase {
             openNavigation("meetings", title: language == "ru" ? "Записи" : "Recordings")
             XCTAssertTrue(app.buttons["meeting.start"].waitForExistence(timeout: 5), "The visible Meetings control must actually leave the Account screen")
             XCTAssertEqual(app.keyboards.count, 0, "Leaving Account must dismiss its secure input keyboard")
-            declineSystemPasswordSaveOffer()
+            assertNoOfferToSaveAPassword()
             openNavigation("settings", title: language == "ru" ? "Настройки" : "Settings")
             if app.buttons["settings.account"].exists { app.buttons["settings.account"].tap() }
             XCTAssertTrue(app.secureTextFields["account.legacy.password"].waitForExistence(timeout: 5))
@@ -2421,16 +2421,11 @@ final class MobileNavigationUITests: XCTestCase {
         }
     }
 
-    /// iOS offers to save a typed password after its field leaves the screen. The offer's window covers
-    /// the navigation at once, while its sheet took up to 13 s on a busy machine. The review stores no
-    /// credentials, so it declines the offer.
-    private func declineSystemPasswordSaveOffer(timeout: TimeInterval = 20) {
+    /// iOS offers to save a password whose field leaves the screen filled. The offer's window covers
+    /// the navigation at once, while its sheet took up to 13 s on a busy machine.
+    private func assertNoOfferToSaveAPassword() {
         let offer = app.sheets.matching(NSPredicate(format: "label IN %@", ["Save Password?", "Сохранить пароль?"])).firstMatch
-        guard offer.waitForExistence(timeout: timeout) else { return }
-        let notNow = offer.buttons.matching(NSPredicate(format: "label IN %@", ["Not Now", "Не сейчас"])).firstMatch
-        XCTAssertTrue(notNow.waitForExistence(timeout: 2), "The system password offer must offer Not Now")
-        notNow.tap()
-        XCTAssertTrue(offer.waitForNonExistence(timeout: 5), "Declining must close the system password offer")
+        XCTAssertFalse(offer.waitForExistence(timeout: 20), "A password that was never sent must not be offered for saving")
     }
 
     private func openNavigation(_ identifier: String, title: String, captureStep: Bool = true) {

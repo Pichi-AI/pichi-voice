@@ -27286,6 +27286,23 @@
         }
       }
     },
+    "Low Power Mode is on, so the text appears after each phrase.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Power Mode is on, so the text appears after each phrase."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включён режим энергосбережения, поэтому текст появляется после каждой фразы."
+          }
+        }
+      }
+    },
     "Lowercase First Letter": {
       "extractionState": "manual",
       "localizations": {

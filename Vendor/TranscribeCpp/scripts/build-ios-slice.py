@@ -3,7 +3,8 @@
 
 The official slice is compiled for every arm64 processor, so it multiplies one row by one column
 at a time. Patches/ios-cpu-v1.patch chooses the kernels while the engine runs, and
-Patches/ctc-scores-v1.patch hands out the frame scores of the CTC head. Only the rebuilt binaries,
+Patches/ctc-scores-v1.patch hands out the frame scores of the CTC head, and
+Patches/gpu-failure-v1.patch reports a GPU that iOS stopped in the middle. Only the rebuilt binaries,
 their signatures and public headers and the notice change: every other entry of the checked-in
 archive is copied as it is. --mac rebuilds the Apple silicon slice with the encoder and the CTC
 patches and keeps the official Intel code. The new archive and manifest go to --output. Compare the
@@ -25,6 +26,7 @@ import zipfile
 
 PACKAGE = Path(__file__).resolve().parents[1]
 PATCH = PACKAGE / "Patches/ios-cpu-v1.patch"
+GPU_PATCH = PACKAGE / "Patches/gpu-failure-v1.patch"
 ARCHIVE = "TranscribeCpp.xcframework.zip"
 ROOT = "TranscribeCpp.xcframework/"
 FRAMEWORK = "ios-arm64/CTranscribe.framework"
@@ -32,7 +34,7 @@ MAC_FRAMEWORK = "macos-arm64_x86_64/CTranscribe.framework"
 NOTICE = ROOT + "NOTICE.pichi-encoder-sdk.txt"
 NOTICE_TEXT = """Pichi builds of transcribe.cpp v0.1.2.
 Mac arm64 CPU and Metal: rebuilt from pinned source plus encoder-features-v1.patch and ctc-scores-v1.patch.
-iPhone and iPad: rebuilt from pinned source plus ios-cpu-v1.patch and ctc-scores-v1.patch, optional encoder API unavailable.
+iPhone and iPad: rebuilt from pinned source plus ios-cpu-v1.patch, ctc-scores-v1.patch and gpu-failure-v1.patch, optional encoder API unavailable.
 Mac x86_64 and iOS simulator: official v0.1.2 code, optional encoder and CTC score APIs unavailable.
 No model weights or user data are included.
 """
@@ -47,7 +49,7 @@ DEVICE = [*COMMON, "-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=iphoneos", "-
 # as an older processor, and once with a GPU.
 HOST = [*COMMON, "-DTRANSCRIBE_BUILD_TESTS=ON", "-DGGML_BLAS=OFF", "-DGGML_ACCELERATE=OFF"]
 CPU_TESTS = ["transcribe_api_smoke", "transcribe_cpu_products_unit", "transcribe_ctc_scores_unit"]
-GPU_TESTS = ["transcribe_metal_on_demand_unit"]
+GPU_TESTS = ["transcribe_metal_on_demand_unit", "transcribe_metal_failure_unit"]
 TEST_BUILDS = {"dotprod": (CPU_TESTS, NO_METAL, "-march=armv8-a"),
                "no-dotprod": (CPU_TESTS, NO_METAL, "-march=armv8-a -DGGML_NEON_WITHOUT_DOTPROD"),
                "metal": (GPU_TESTS, METAL, "-march=armv8-a")}
@@ -59,7 +61,7 @@ command, sha, home_folders = sdk.command, sdk.sha, sdk.home_folders
 
 
 def patched_source(work: Path, log: Path) -> Path:
-    return sdk.patched_source(work / "ios-cpu-source", [PATCH, sdk.CTC_PATCH], log)
+    return sdk.patched_source(work / "ios-cpu-source", [PATCH, sdk.CTC_PATCH, GPU_PATCH], log)
 
 
 def run_tests(source: Path, work: Path, output: Path, cmake: str, jobs: int):
@@ -217,7 +219,7 @@ def main():
                "macos_framework_sha256": sdk.hashlib.sha256(
                    mac_files[ROOT + MAC_FRAMEWORK + "/Versions/A/CTranscribe"]).hexdigest()}
     replace_entries(current, output / ARCHIVE, changed)
-    build = {"patch_sha256": sha(PATCH), "cmake_options": DEVICE,
+    build = {"patch_sha256": sha(PATCH), "gpu_failure_patch_sha256": sha(GPU_PATCH), "cmake_options": DEVICE,
              "cmake_version": command([args.cmake, "--version"]).splitlines()[0],
              "xcode_version": command(["xcodebuild", "-version"]),
              "native_tests": " and ".join(CPU_TESTS) + " passed with and without dot product instructions, "
