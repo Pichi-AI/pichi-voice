@@ -582,7 +582,7 @@ public actor GigaAMRuntime {
 
     private func transcribeAttempt(_ samples: [Float], cancellation: TranscribeCpp.CancellationToken, captureEncoderFeatures: Bool) throws -> GigaAMTranscript {
         try Task.checkCancellation()
-        guard samples.allSatisfy(\.isFinite) else { throw GigaAMError.invalidAudio }
+        guard GigaAMFrontend.allFinite(samples) else { throw GigaAMError.invalidAudio }
         guard self.isReady else { throw GigaAMError.notPrepared }
         let start = ProcessInfo.processInfo.systemUptime
         guard !samples.isEmpty else { return GigaAMTranscript(text: "", confidence: 0, words: [], endOfUtteranceProbability: nil, processingDuration: 0) }

@@ -219,7 +219,7 @@ final class GigaAMCoreMLInference {
                 }
             }
         }
-        guard values.allSatisfy(\.isFinite) else { throw GigaAMError.invalidOutput }
+        guard GigaAMFrontend.allFinite(values) else { throw GigaAMError.invalidOutput }
         return Output(values: values, frameCount: validFrames, vocabularySize: shape[2])
     }
 }

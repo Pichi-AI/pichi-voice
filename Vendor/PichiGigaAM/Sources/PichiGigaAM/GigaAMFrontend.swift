@@ -10,6 +10,23 @@ final class GigaAMFrontend {
     static let melCount = 64
     private static let binCount = fftSize / 2 + 1
 
+    /// Keep the same IEEE-754 classification without a key path per PCM,
+    /// spectrum or encoder value. Both signs of NaN sort above infinity.
+    static func allFinite(_ values: [Float]) -> Bool {
+        #if os(macOS)
+        return values.withUnsafeBufferPointer { buffer in
+            var index = 0
+            while index < buffer.count {
+                if buffer[index].magnitude.bitPattern >= Float.infinity.bitPattern { return false }
+                index += 1
+            }
+            return true
+        }
+        #else
+        return values.allSatisfy(\.isFinite)
+        #endif
+    }
+
     private let setup: vDSP_DFT_Setup
     private let window: [Float]
     private let filters: [Float]
@@ -76,7 +93,7 @@ final class GigaAMFrontend {
         let values = data.withUnsafeBytes { bytes in
             (0..<count).map { Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self))) }
         }
-        guard values.allSatisfy(\.isFinite) else { throw GigaAMError.frontendInitialization }
+        guard GigaAMFrontend.allFinite(values) else { throw GigaAMError.frontendInitialization }
         return values
     }
 
@@ -110,7 +127,7 @@ final class GigaAMFrontend {
             }
             // Finite PCM can overflow Float power. Keep zero * infinity (NaN)
             // and the original summation order on those frames.
-            let finite = power.allSatisfy(\.isFinite)
+            let finite = GigaAMFrontend.allFinite(power)
             for mel in 0..<Self.melCount {
                 // Double accumulation matches the existing JS frontend, which computes
                 // its filter sum in IEEE double before storing the float32 result.

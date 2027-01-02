@@ -37,7 +37,7 @@ public actor GigaAMNeuralPreviewEngine {
 
     static func validate(_ samples: [Float], longContext: Bool) throws {
         let capacity = longContext ? longWindowSampleCount : shortWindowSampleCount
-        guard !samples.isEmpty, samples.count <= capacity, samples.allSatisfy(\.isFinite) else {
+        guard !samples.isEmpty, samples.count <= capacity, GigaAMFrontend.allFinite(samples) else {
             throw GigaAMError.invalidAudio
         }
     }
