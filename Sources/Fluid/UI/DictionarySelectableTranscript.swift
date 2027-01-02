@@ -163,7 +163,8 @@ private struct LazyPageEnds<Row: Hashable>: ViewModifier {
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content.scrollPosition(self.$position).environment(\.transcriptPageEnds, self.ends)
-                .environment(\.transcriptEndRequested, self.ends.presses > 0 && self.ends.edge == .bottom)
+                // Only a page that is laid out whole waits for this. Lazy rows are not built anew while the way to the end is found.
+                .environment(\.transcriptEndRequested, self.lastRow == nil && self.ends.presses > 0 && self.ends.edge == .bottom)
                 .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { self.ends.pageHeight = $1 }
                 .task(id: self.ends.presses) {
                     guard self.ends.presses > 0 else { return }
