@@ -25,7 +25,9 @@ final class MeetingIntegrationPresentationTests: XCTestCase {
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
-        let exporter = MeetingExporter(store: MeetingSessionStore(rootDirectory: root), destinations: [])
+        let store = MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings"))
+        let destination = ObsidianMeetingExportDestination(readPreferences: { settings.meetingExportPreferences["obsidian"] ?? .init() })
+        let exporter = MeetingExporter(store: store, destinations: [destination])
         var picks: [URL?] = [nil, vault, nil, replacement]
         let section = MeetingObsidianSettings(settings: settings, exporter: exporter) { panel in
             XCTAssertTrue(panel.canChooseDirectories && panel.canCreateDirectories)
@@ -81,6 +83,18 @@ final class MeetingIntegrationPresentationTests: XCTestCase {
         await host.settle { displays(AppLocalization.text("Needs attention")) }
         XCTAssertTrue(displays(AppLocalization.text("Needs attention")))
         XCTAssertTrue(displays(AppLocalization.text("This folder can’t be found. Choose another to keep exporting.")))
+        var base = PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session("Planning", state: .completed))
+        base.audioTracks[0].chunks = []
+        let session = PichiMeetingUIFixtures.withTranscript(base, texts: ["Plan"])
+        try await store.create(session)
+        let directory = try await store.sessionDirectory(for: session.id)
+        exporter.meetingFinished(session, in: directory)
+        await exporter.finishPending()
+        let reason = AppLocalization.format("The folder “%@” could not be found.", replacement.lastPathComponent)
+        let failure = AppLocalization.format("The last export failed. %@", reason)
+        await host.settle { displays(failure) }
+        XCTAssertTrue(displays(failure))
+        if language == .russian { XCTAssertTrue(failure.contains("экспорт")) }
         try switchTranscript()
         await host.settle { displays(AppLocalization.text("Off")) }
         XCTAssertFalse(displays(AppLocalization.text("Needs attention")))

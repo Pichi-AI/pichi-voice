@@ -7,6 +7,7 @@ struct MeetingObsidianSettings: View {
     private let present: (NSOpenPanel) -> URL?
     @Environment(\.theme) private var theme
     @State private var isExpanded = false
+    @State private var missingFolder: String?
 
     init() {
         self.init(settings: .shared, exporter: .shared) { $0.runModal() == .OK ? $0.url : nil }
@@ -42,6 +43,12 @@ struct MeetingObsidianSettings: View {
             self.header
         }
         .disclosureGroupStyle(FluidDisclosureGroupStyle())
+        .task(id: self.preferences.enabledItems.isEmpty ? nil : self.preferences.target) {
+            self.missingFolder = nil
+            guard !self.preferences.enabledItems.isEmpty, let folder = self.preferences.target else { return }
+            let reachable = await Task.detached(priority: .utility) { FileManager.default.isReadableFile(atPath: folder) }.value
+            if !Task.isCancelled, !reachable { self.missingFolder = folder }
+        }
     }
 
     private var header: some View {
@@ -71,8 +78,10 @@ struct MeetingObsidianSettings: View {
 
     private var problem: String? {
         guard let folder = self.preferences.target else { return AppLocalization.text("Choose a folder to start exporting.") }
-        if !FileManager.default.fileExists(atPath: folder) { return AppLocalization.text("This folder can’t be found. Choose another to keep exporting.") }
-        return self.exporter.failures[ObsidianMeetingExportDestination.destinationID].map { AppLocalization.format("The last export failed. %@", $0) }
+        if let failure = self.exporter.failures[ObsidianMeetingExportDestination.destinationID] {
+            return AppLocalization.format("The last export failed. %@", failure)
+        }
+        return folder == self.missingFolder ? AppLocalization.text("This folder can’t be found. Choose another to keep exporting.") : nil
     }
 
     private var folderRow: some View {
