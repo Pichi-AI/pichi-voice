@@ -209,6 +209,31 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         }
     }
 
+    func testOptionalPreviewWarmupLeavesFinalAvailableAndIsJoinedBeforeUnload() async throws {
+        let output = try self.transcript()
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in
+            let gate = PreparationGate()
+            provider.startPreviewPreparation {
+                await gate.suspend()
+                XCTAssertTrue(Task.isCancelled)
+                let loaded = await native.isReady
+                XCTAssertTrue(loaded)
+            }
+            await gate.waitUntilSuspended()
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let final = try await provider.transcribeFinal([Float](repeating: 0.1, count: 48_000))
+            XCTAssertEqual(final.text, output.text)
+            await provider.endAdmittedTranscription(leaseID: lease)
+            let release = Task { await provider.unloadModel() }
+            while provider.isReady { await Task.yield() }
+            await gate.resume()
+            await release.value
+            let loaded = await native.isReady
+            XCTAssertFalse(loaded)
+        }
+    }
+
     func testContinuousAdaptivePreviewSuppliesCompleteWindowsToTheSameFinalLease() async throws {
         let output = try self.transcript()
         try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in

@@ -21,6 +21,7 @@ public actor GigaAMRuntime {
     private var frontend: GigaAMFrontend
     private var coreML: GigaAMCoreMLInference?
     private var shortCoreML: GigaAMCoreMLInference?
+    private var preparingShort = false
     private var gguf: GigaAMGGUFInference?
     private var loadedIdentity: String?
     private let resources: @Sendable () -> GigaAMResourcePolicy
@@ -221,11 +222,14 @@ public actor GigaAMRuntime {
 
     /// Optional six-second specialization, prepared from the same verified
     /// package. Canonical recognition stays available if preparation fails.
-    public func prepareAdaptivePreview() throws -> Bool {
+    public func prepareAdaptivePreview() async throws -> Bool {
         try Task.checkCancellation()
         guard let package = self.loadedURL, let descriptor = self.descriptor, descriptor == GigaAMModelCatalog.coreMLModel,
               self.executionStatus?.backend == .neuralEngine else { return false }
         if self.shortCoreML != nil { return true }
+        guard !self.preparingShort, let canonical = self.coreML else { return false }
+        self.preparingShort = true
+        defer { self.preparingShort = false }
         do {
             let short = try Self.compileDerivedGraph(
                 from: package,
@@ -234,9 +238,10 @@ public actor GigaAMRuntime {
                 frameCount: GigaAMShortGraph.frameCount,
                 store: self.compiledModelStore
             )
-            try short.load(computeUnits: .cpuAndNeuralEngine)
+            let prepared = try await Self.loadPreview(short)
             try Task.checkCancellation()
-            self.shortCoreML = short
+            guard self.coreML === canonical, self.executionStatus?.backend == .neuralEngine else { return false }
+            self.shortCoreML = prepared
             return true
         } catch {
             try Task.checkCancellation()
@@ -244,14 +249,23 @@ public actor GigaAMRuntime {
         }
     }
 
-    public func recognizePreview(_ samples: [Float], longContext: Bool) throws -> [GigaAMWordTiming] {
+    // Specializing a graph for a new device can take seconds. Hand off the
+    // unpublished instance exclusively so the runtime remains free for Stop.
+    @concurrent
+    private static func loadPreview(_ short: sending GigaAMCoreMLInference) async throws -> sending GigaAMCoreMLInference {
+        try short.load(computeUnits: .cpuAndNeuralEngine)
+        return short
+    }
+
+    public func recognizePreview(_ samples: [Float], longContext: Bool) async throws -> [GigaAMWordTiming] {
         try Task.checkCancellation()
         try GigaAMNeuralPreviewEngine.validate(samples, longContext: longContext)
-        if !longContext && self.shortCoreML == nil {
-            guard try self.prepareAdaptivePreview() else { throw GigaAMError.notPrepared }
+        let useCanonical = longContext || self.preparingShort
+        if !useCanonical && self.shortCoreML == nil {
+            guard try await self.prepareAdaptivePreview() else { throw GigaAMError.notPrepared }
         }
         guard self.executionStatus?.backend == .neuralEngine,
-              let backend = longContext ? self.coreML : self.shortCoreML,
+              let backend = useCanonical ? self.coreML : self.shortCoreML,
               let vocabulary = self.vocabulary else { throw GigaAMError.notPrepared }
         return try autoreleasepool {
             let features = self.frontend.features(samples)

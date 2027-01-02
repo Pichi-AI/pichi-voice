@@ -586,6 +586,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private var previewSampleCount = 0
     private(set) var usesFixedPreviewCadence = false
     private var preparationTask: Task<Void, Error>?
+    private var previewPreparation: Task<Void, Never>?
     private var lifecycleGeneration = 0
     private var executionAttemptPending = false
     private var preparedDefaultCPUReason: GigaAMExecutionStatus.FallbackReason?
@@ -792,9 +793,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             }
             if self.expectedModelFingerprint == nil, model.descriptor == GigaAMModelCatalog.coreMLModel,
                await runtime.supportsAdaptivePreview {
-                _ = try await runtime.prepareAdaptivePreview()
                 try Task.checkCancellation()
                 guard self.lifecycleGeneration == generation, self.runtime === runtime else { throw CancellationError() }
+                self.startPreviewPreparation { _ = try? await runtime.prepareAdaptivePreview() }
                 self.neuralDecoder = { try await runtime.recognizePreview($0, longContext: $1) }
                 DebugLogger.shared.info("GigaAM integrated Core ML preview configured", source: "GigaAM")
             }
@@ -817,6 +818,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                 throw CancellationError()
             }
         } catch {
+            if self.lifecycleGeneration == generation {
+                await self.cancelPreviewPreparation()?.value
+            }
             await runtime.unload()
             if self.lifecycleGeneration == generation {
                 self.runtime = nil
@@ -826,6 +830,20 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             }
             throw error
         }
+    }
+
+    // Canonical load has already passed a prediction. The optional short
+    // graph can now warm independently and is joined before model release.
+    func startPreviewPreparation(_ prepare: @escaping @Sendable () async -> Void) {
+        guard self.previewPreparation == nil else { return }
+        self.previewPreparation = Task(priority: .utility) { await prepare() }
+    }
+
+    private func cancelPreviewPreparation() -> Task<Void, Never>? {
+        let task = self.previewPreparation
+        self.previewPreparation = nil
+        task?.cancel()
+        return task
     }
 
     private func beginExecutionIfNeeded(_ runtime: any PichiGigaAMInferenceRuntime) async throws {
@@ -1386,6 +1404,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.previewSampleCount = 0
         self.usesFixedPreviewCadence = false
         let preparationTask = self.preparationTask
+        let previewPreparation = self.cancelPreviewPreparation()
         let warmup = self.cancelReferenceWarmup()
         let runtime = self.runtime
         self.preparationTask = nil
@@ -1396,6 +1415,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         if let task = preparationTask { _ = try? await task.value }
         await adaptive?.close()
         _ = await warmup?.value
+        await previewPreparation?.value
         await runtime?.unload()
     }
 
