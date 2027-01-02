@@ -297,6 +297,65 @@ final class MeetingWholeRecordingTests: XCTestCase {
         XCTAssertLessThan(self.level(660, in: paragraph, from: 0.05, to: 1.95), 0.01)
     }
 
+    /// A recording of one voice is shared as it was compressed: the same sound from its first sample, without the recorder's marks.
+    func testOneVoiceOfOneFileIsSharedWithoutEncodingItAgain() async throws {
+        let writer = try MeetingAudioChunkWriter(track: self.track(.microphone, []), sessionDirectory: self.folder, chunkDuration: 2, eventHandler: { _ in })
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        for tenth in Array(0..<25) + Array(40..<60) {
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+            buffer.frameLength = 1600
+            for frame in 0..<1600 { buffer.floatChannelData?[0][frame] = Float(0.3 * sin(Double(tenth * 1600 + frame) * 2 * .pi * 440 / 16_000)) }
+            let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: CMTimeValue(tenth), timescale: 10), sampleRate: 16_000)
+            while !writer.enqueue(sample) { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        let track = await writer.stop(), session = self.session([track])
+        XCTAssertEqual(track.chunks.count, 2, "A pause begins a new part")
+        let original = self.folder.appendingPathComponent("tracks/recording.mp4")
+        let (file, contents) = try MeetingRecordingLibrary.open(original)
+        close(file)
+        let number = try XCTUnwrap(track.chunks.first?.storedSound.place?.track)
+
+        func share(_ session: MeetingSession, _ name: String) async throws -> (url: URL, copies: Int) {
+            let folder = self.folder.appendingPathComponent(name), copies = OSAllocatedUnfairLock(initialState: 0)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let url = try await MeetingAudioExporter.export(of: session, from: self.folder, into: folder,
+                                                            copyItem: { copies.withLock { $0 += 1 }; try FileManager.default.copyItem(at: $0, to: $1) })
+            return (url, copies.withLock { $0 })
+        }
+        let shared = try await share(session, "shared")
+        XCTAssertEqual(shared.copies, 0, "Nothing is laid out for an encoder")
+        XCTAssertEqual(shared.url.pathExtension, "m4a")
+        let bytes = try Data(contentsOf: shared.url)
+        XCTAssertNil(bytes.range(of: Data("chunkID".utf8)), "The recorder's marks stay in the recording")
+        let run = try XCTUnwrap(contents.runs[number]?.last)
+        let (source, _) = try MeetingRecordingLibrary.open(original)
+        defer { close(source) }
+        let last = try XCTUnwrap(MeetingRecordingContents.bytes(source, run.offset, run.sizes.reduce(0) { $0 + Int($1) }))
+        XCTAssertNotNil(bytes.range(of: last), "The compressed sound is the recorded one")
+
+        let heard = try self.heard(AVURLAsset(url: shared.url)), recorded = try self.heard(AVURLAsset(url: original))
+        XCTAssertEqual(Double(heard.count) / 16_000, 6, accuracy: 0.001)
+        XCTAssertEqual(heard.count, recorded.count, accuracy: 1)
+        XCTAssertLessThan(zip(heard, recorded).map { abs($0 - $1) }.max() ?? 1, 0.0001, "Every sample is in its place, the first ones too")
+
+        // A part that the recording does not know any more stays out of the shared file.
+        var shorter = session
+        shorter.audioTracks[0].chunks.removeLast()
+        let rest = try await share(shorter, "rest")
+        XCTAssertGreaterThan(rest.copies, 0)
+        let end = try XCTUnwrap(shorter.audioTracks[0].chunks.map(\.presentationEnd.seconds).max())
+        XCTAssertEqual(Double(try self.heard(AVURLAsset(url: rest.url)).count) / 16_000, end, accuracy: 0.1)
+
+        // Sound that lies elsewhere on the clock has to be moved.
+        var moved = session
+        for index in moved.audioTracks[0].chunks.indices where index > 0 {
+            moved.audioTracks[0].chunks[index].presentationStart.value += Int64(moved.audioTracks[0].chunks[index].presentationStart.timescale)
+            moved.audioTracks[0].chunks[index].presentationEnd.value += Int64(moved.audioTracks[0].chunks[index].presentationEnd.timescale)
+        }
+        let later = try await share(moved, "later")
+        XCTAssertGreaterThan(later.copies, 0)
+    }
+
     /// Every device has a clock of its own. The voices stay together to the end, and no piece is lost at a joint.
     func testVoicesOfDifferentClocksStayTogether() async throws {
         func host(_ nanoseconds: Int64) -> MeetingMediaTime { .init(value: nanoseconds, timescale: 1_000_000_000) }

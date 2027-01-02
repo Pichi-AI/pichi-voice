@@ -145,6 +145,8 @@ enum MobileRecordingNotice: Equatable {
     case captions(String)
     /// The selected model falls behind on this device, and another one would not.
     case slowModel(quicker: String)
+    /// The device saves its battery, so words come after each phrase. Told only before the first words.
+    case waitsForPhrases
     /// When speaker names appear, told only before the first words.
     case speakerLabels(whileRecording: Bool)
 
@@ -153,6 +155,7 @@ enum MobileRecordingNotice: Equatable {
         availability: MeetingLiveAvailability,
         hasText: Bool,
         quickerModel: String? = nil,
+        waitsForPhrases: Bool = false,
         speakerLabels: MeetingSpeakerProcessingMode?,
         isCompactHeight: Bool,
         showsContent: Bool
@@ -164,7 +167,9 @@ enum MobileRecordingNotice: Equatable {
         case .available: break
         }
         if let quickerModel, !isCompactHeight { return .slowModel(quicker: quickerModel) }
-        guard let speakerLabels, !hasText, !isCompactHeight else { return nil }
+        guard !hasText, !isCompactHeight else { return nil }
+        if waitsForPhrases { return .waitsForPhrases }
+        guard let speakerLabels else { return nil }
         return .speakerLabels(whileRecording: speakerLabels == .streaming)
     }
 }

@@ -1,5 +1,9 @@
 import Foundation
+import os
 import PichiGigaAM
+#if os(iOS)
+import UIKit
+#endif
 
 extension GigaAMModelDescriptor {
     /// The E2E tokenizer identifies formatted exports; older character exports do not
@@ -485,6 +489,45 @@ nonisolated protocol PichiGigaAMInferenceRuntime: AnyObject, Sendable {
 
 extension GigaAMRuntime: PichiGigaAMInferenceRuntime {}
 
+#if os(iOS)
+/// Numbers the times the app was in use on the screen, for readers on any thread. A reader that gets
+/// the same number twice knows that the app did not leave the screen in between.
+nonisolated final class PichiScreenTime: Sendable {
+    static let shared = PichiScreenTime()
+    private let state = OSAllocatedUnfairLock(initialState: (count: 0, isOn: false))
+    private let actions = OSAllocatedUnfairLock(initialState: [@Sendable () -> Bool]())
+
+    init(center: NotificationCenter = .default,
+         isActive: @escaping @MainActor @Sendable () -> Bool = { UIApplication.shared.applicationState == .active }) {
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.state.withLock { $0.isOn = false }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.state.withLock { $0.isOn = false }
+            self?.giveBack()
+        }
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.giveBack()
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.begin() }
+        Task { @MainActor [weak self] in if isActive() { self?.begin() } }
+    }
+
+    /// Nil while the app is not in use: in the background, behind Control Center, during a call.
+    var current: Int? { self.state.withLock { $0.isOn ? $0.count : nil } }
+
+    /// Runs each time the app goes to the background or iOS runs short of memory, until the action
+    /// says that it has nothing left to do.
+    func atEnd(_ action: @escaping @Sendable () -> Bool) { self.actions.withLock { $0.append(action) } }
+
+    private func giveBack() { self.actions.withLock { $0 = $0.filter { $0() } } }
+
+    private func begin() {
+        self.state.withLock { if !$0.isOn { $0 = ($0.count + 1, true) } }
+    }
+}
+#endif
+
 final class PichiGigaAMProvider: TranscriptionProvider {
     /// Compiled graphs of the public Core ML model are derived from verified weights, not
     /// user data, so they live in the installation's caches and survive relaunches there.
@@ -493,7 +536,18 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     }
 
     func makeRuntime() throws -> GigaAMRuntime {
-        try GigaAMRuntime(compiledModelCacheDirectory: self.compiledModelCacheDirectory)
+        #if os(iOS)
+        let runtime = try GigaAMRuntime(compiledModelCacheDirectory: self.compiledModelCacheDirectory,
+                                        screen: { PichiScreenTime.shared.current })
+        PichiScreenTime.shared.atEnd { [weak runtime] in
+            guard let runtime else { return false }
+            Task { await runtime.leaveScreen() }
+            return true
+        }
+        return runtime
+        #else
+        return try GigaAMRuntime(compiledModelCacheDirectory: self.compiledModelCacheDirectory)
+        #endif
     }
 
     struct FinalizationMetrics {

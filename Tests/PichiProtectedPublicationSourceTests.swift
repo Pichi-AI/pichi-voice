@@ -116,6 +116,33 @@ extension MeetingSessionStoreCheckpointTests {
         check(try PichiProtectedPublicationPayload.validate(exportedSource.transcriptBytes).contains(provisional.id),
               "Shared wire guard accepts actual exporter-shaped provisional participant bytes")
 
+        // Whatever else a recording keeps stays on the device. Each private field holds a word of its own.
+        value = original
+        value.notes = "CANARY-notes"; value.externalID = "CANARY-external"; value.communicationModuleID = "CANARY-module"
+        value.locationName = "CANARY-place"; value.recordingASRModel = "CANARY-model"
+        value.selectedMicrophone.displayName = "CANARY-microphone"
+        value.location = .init(latitude: 12.345678, longitude: 87.654321, horizontalAccuracy: 5, capturedAt: value.startedAt,
+                               addresses: ["ru": "CANARY-address"])
+        var speaker = MeetingSessionSpeaker(id: UUID(), displayName: "Synthetic", diarizationClusterID: "CANARY-cluster",
+            trackKind: .microphone, isLocalUser: false,
+            identityCandidates: [.init(id: UUID(), displayName: "CANARY-candidate", source: "CANARY-source", rejected: true, confirmedAt: nil)])
+        speaker.usesCustomDisplayName = true
+        value.speakers = [speaker]; value.transcriptSegments[0].speakerID = speaker.id
+        let kept = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        for name in ["notes", "external", "module", "place", "model", "microphone", "address", "cluster", "candidate", "source"] {
+            check(kept.contains("CANARY-\(name)"), "The recording itself keeps its \(name)")
+        }
+        let sent = try PichiProtectedPublicationSource.prepare(for: value).transcriptBytes, wire = String(decoding: sent, as: UTF8.self)
+        check(!wire.contains("CANARY") && !wire.contains("12.345") && !wire.contains("87.654"),
+              "Notes, places, devices, suggested names and identifiers never leave with the transcript")
+        let document = try JSONSerialization.jsonObject(with: sent) as! [String: Any]
+        func keys(_ name: String) -> Set<String> { Set((document[name] as! [[String: Any]]).flatMap(\.keys)) }
+        check(Set(document.keys) == ["format", "schemaVersion", "sessionID", "title", "languageCode", "startedAt", "endedAt",
+                                     "durationSeconds", "speakers", "segments", "privacy"]
+              && keys("speakers").isSubset(of: ["id", "displayName", "isLocalUser", "identityIsProvisional"])
+              && keys("segments").isSubset(of: ["id", "startSeconds", "endSeconds", "speakerID", "text"]),
+              "A new field cannot join the sent document unnoticed")
+
         let cancelled = Task { () throws -> PichiProtectedPublicationSource in
             withUnsafeCurrentTask { $0?.cancel() }
             return try PichiProtectedPublicationSource.prepare(for: original)

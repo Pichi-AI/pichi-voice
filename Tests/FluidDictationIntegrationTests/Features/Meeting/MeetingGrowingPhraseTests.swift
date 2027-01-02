@@ -28,31 +28,34 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), 48_000, "A slow device never waits longer than before")
     }
 
-    func testAHotDeviceOrAnUnprovenModelStopsHurrying() {
-        for state in [ProcessInfo.ThermalState.nominal, .fair] {
-            for keepsUp in [true, false] {
-                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: keepsUp, thermalState: state), .reader)
+    func testAHotDeviceAnUnprovenModelOrLowPowerModeStopsHurrying() {
+        for savesPower in [true, false] {
+            for state in [ProcessInfo.ThermalState.nominal, .fair] {
+                for keepsUp in [true, false] {
+                    XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: keepsUp, savesPower: savesPower, thermalState: state), .reader)
+                }
+                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: true, savesPower: savesPower, thermalState: state),
+                               savesPower ? .calm : .screen)
+                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: false, savesPower: savesPower, thermalState: state), .calm)
             }
-            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: true, thermalState: state), .screen)
-            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: false, thermalState: state), .calm)
-        }
-        for state in [ProcessInfo.ThermalState.serious, .critical] {
-            for isRead in [true, false] {
-                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: isRead, keepsUp: true, thermalState: state), .calm)
+            for state in [ProcessInfo.ThermalState.serious, .critical] {
+                for isRead in [true, false] {
+                    XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: isRead, keepsUp: true, savesPower: savesPower, thermalState: state), .calm)
+                }
             }
         }
     }
 
-    func testTheScreenGetsNewWordsSoonAndTheDeviceRestsAsLongAsItWorks() async throws {
+    func testTheScreenGetsNewWordsSoonAndTheDeviceRestsTwiceAsLongAsItWorks() async throws {
         let script = Script(Self.twoSentences, secondsPerWord: 0.5)
         var phrase = MeetingGrowingPhrase()
-        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 8_000)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 24_000)
         script.secondsPerSpokenSecond = 0.1
         _ = try await script.pass(over: 3, of: &phrase, policy: .screen)
-        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 8_000)
-        script.secondsPerSpokenSecond = 0.3
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 24_000, "A quick device rests too: the energy is the same for every pass")
+        script.secondsPerSpokenSecond = 0.25
         _ = try await script.pass(over: 4, of: &phrase, policy: .screen)
-        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), Int(1.2 * 16_000), "As long as the last pass")
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 2 * 16_000, "Twice the time of the last pass")
         script.secondsPerSpokenSecond = 2
         _ = try await script.pass(over: 5, of: &phrase, policy: .screen)
         XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 48_000)
@@ -116,7 +119,7 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         var phrase = MeetingGrowingPhrase()
         _ = try await script.pass(over: 3, of: &phrase, policy: .calm)
         for state in [ProcessInfo.ThermalState.serious, .critical] {
-            let policy = MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: true, thermalState: state)
+            let policy = MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: true, savesPower: false, thermalState: state)
             audience.isReading(now: 100)
             XCTAssertTrue(phrase.allowsDraft(policy, endingRecording: false, isRead: audience.isPresent(now: 101)))
             XCTAssertTrue(phrase.allowsDraft(policy, endingRecording: true, isRead: audience.isPresent(now: 129)))
@@ -222,6 +225,20 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertTrue(forReader)
         let afterReader = await audience.wantsDrafts(now: 130) { false }
         XCTAssertFalse(afterReader)
+    }
+
+    func testAnOlderDeviceInLowPowerModeWaitsForThePhraseUnlessAnotherAppReads() async {
+        let audience = MeetingLiveTextAudience()
+        XCTAssertTrue(audience.waitsForPhrases(now: 100, savesPower: true, isOlderDevice: true))
+        XCTAssertFalse(audience.waitsForPhrases(now: 100, savesPower: false, isOlderDevice: true))
+        XCTAssertFalse(audience.waitsForPhrases(now: 100, savesPower: true, isOlderDevice: false), "A newer chip has cheap drafts")
+        let onScreen = await audience.wantsDrafts(now: 100, savesPower: true) { true }
+        XCTAssertEqual(onScreen, !MeetingLiveTextAudience.isOlderDevice)
+        audience.isReading(now: 100)
+        XCTAssertFalse(audience.waitsForPhrases(now: 101, savesPower: true, isOlderDevice: true))
+        let read = await audience.wantsDrafts(now: 101, savesPower: true) { false }
+        XCTAssertTrue(read)
+        XCTAssertTrue(audience.waitsForPhrases(now: 130, savesPower: true, isOlderDevice: true), "The reader has gone")
     }
 
     // MARK: - What a draft hears
@@ -1029,14 +1046,13 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(timing.computeSeconds, Double(passes) * 10)
     }
 
-    func testTheScreenShowsEachWordBeforeTheNextOneIsOver() async throws {
+    func testTheScreenShowsNewWordsEveryOneAndAHalfSeconds() async throws {
         let text = "раз два три четыре пять шесть семь восемь"
         let recognizer = SlowRecognizer(Speech(text, secondsPerWord: 0.5, gap: 0.1), policy: .screen, passMilliseconds: 0)
         let result = try await self.recognize(seconds: Array(repeating: 0.5, count: 8), with: recognizer)
         let words = text.split(separator: " ")
-        for count in 1...words.count {
-            XCTAssertTrue(result.previews.contains(words.prefix(count).joined(separator: " ")), "\(count): \(result.previews)")
-        }
+        let shown = [3, 6, 8].map { words.prefix($0).joined(separator: " ") }
+        XCTAssertEqual(result.previews.filter { !$0.isEmpty }, shown, "Each pass costs energy, so none comes sooner")
         XCTAssertEqual(result.saved, [text])
     }
 

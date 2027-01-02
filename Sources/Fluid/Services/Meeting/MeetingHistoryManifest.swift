@@ -12,7 +12,8 @@ nonisolated enum MeetingHistoryManifest {
     private static let escaped = Data(#"\u"#.utf8)
 
     static func decode(_ data: Data, with decoder: JSONDecoder) throws -> MeetingSession? {
-        guard data.count >= 128 * 1024, let scan = try MeetingRecoveryManifest.scan(data) else { return nil }
+        // The scanner already bounds the manifest size and the usable transcript prefix.
+        guard let scan = try MeetingRecoveryManifest.scan(data) else { return nil }
         do {
             let compact = scan.compact
             let start = scan.scanned.lowerBound
@@ -82,6 +83,42 @@ nonisolated enum MeetingHistoryManifest {
         let node: Node
         var codingPath: [any CodingKey] { [] }
         var userInfo: [CodingUserInfoKey: Any] { [:] }
+
+        func field<T: Decodable>(_ type: T.Type) throws -> T {
+            if type == UUID.self, let id = self.identifier(), let value = id as? T { return value }
+            return try T(from: self)
+        }
+
+        private static let hex: [UInt8] = (0...255).map { code in
+            switch code {
+            case 48...57: UInt8(code - 48)
+            case 65...70: UInt8(code - 55)
+            case 97...102: UInt8(code - 87)
+            default: 0xFF
+            }
+        }
+
+        // IDs repeat for each word. Accept only the standard ASCII spelling and
+        // leave any other representation to UUID's own Decodable implementation.
+        private func identifier() -> UUID? {
+            guard let raw = yyjson_get_str(node), yyjson_get_len(node) == 36 else { return nil }
+            let source = UnsafeRawBufferPointer(start: raw, count: 36)
+            guard source[8] == 45, source[13] == 45, source[18] == 45, source[23] == 45 else { return nil }
+            var bytes: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            let success = withUnsafeMutableBytes(of: &bytes) { output in
+                var start = 0
+                for i in output.indices {
+                    if i == 4 || i == 6 || i == 8 || i == 10 { start += 1 }
+                    let high = Self.hex[Int(source[start])]
+                    let low = Self.hex[Int(source[start + 1])]
+                    guard (high | low) <= 15 else { return false }
+                    output[i] = high << 4 | low
+                    start += 2
+                }
+                return true
+            }
+            return success ? UUID(uuid: bytes) : nil
+        }
 
         func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
             guard yyjson_is_obj(node), yyjson_obj_size(node) <= 48 else { throw Fallback.useFoundation }
@@ -162,10 +199,10 @@ nonisolated enum MeetingHistoryManifest {
 
         func contains(_ key: Key) -> Bool { self.lookup(key) != nil }
         func decodeNil(forKey key: Key) throws -> Bool { try self.child(key).decodeNil() }
-        func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { try T(from: self.child(key)) }
+        func decode<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T { try self.child(key).field(type) }
         func decodeIfPresent<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
             guard let node = self.lookup(key), !yyjson_is_null(node) else { return nil }
-            return try T(from: Value(node: node))
+            return try Value(node: node).field(type)
         }
 
         func nestedContainer<K: CodingKey>(keyedBy type: K.Type, forKey key: Key) throws -> KeyedDecodingContainer<K> {

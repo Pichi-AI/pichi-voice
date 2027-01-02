@@ -33,11 +33,28 @@ public actor GigaAMRuntime {
     public private(set) var executionStatus: GigaAMExecutionStatus?
     public private(set) var lastTranscriptionWork = GigaAMTranscriptionWork()
     private var windowReuse = GigaAMWindowReuse()
+    /// Numbers the times the app was on screen; nil while it is not. iOS stops GPU work off screen.
+    private let screen: (@Sendable () -> Int?)?
+    private var screenGPU: GigaAMGGUFInference?
+    /// The time on screen in which the GPU failed. It gets its next chance when the app comes back.
+    private var refusedScreen: Int?
+    private var isScreenPass = false
+    /// Whether the GPU of this device was faster than its processor; nil until both heard the same sound.
+    private var screenGPUPays: Bool?
+    private var slowComparisons = 0
     #if DEBUG
     private var windowInferenceForTesting: (@Sendable ([Float], Bool) throws -> GigaAMTranscript)?
+    private var screenInferenceForTesting: (@Sendable ([Float]) throws -> GigaAMTranscript)?
+    private var duringScreenGPULoadForTesting: (@Sendable () -> Void)?
+    func setDuringScreenGPULoadForTesting(_ action: (@Sendable () -> Void)?) { self.duringScreenGPULoadForTesting = action }
 
-    init(windowInferenceForTesting: @escaping @Sendable ([Float], Bool) throws -> GigaAMTranscript) throws {
-        self.resources = { .current }
+    init(resources: @escaping @Sendable () -> GigaAMResourcePolicy = { .current }, screen: (@Sendable () -> Int?)? = nil,
+         screenGPUPays: Bool? = true, screenInferenceForTesting: (@Sendable ([Float]) throws -> GigaAMTranscript)? = nil,
+         windowInferenceForTesting: @escaping @Sendable ([Float], Bool) throws -> GigaAMTranscript) throws {
+        self.resources = resources
+        self.screen = screen
+        self.screenGPUPays = screenGPUPays
+        self.screenInferenceForTesting = screenInferenceForTesting
         self.frontend = try GigaAMFrontend()
         self.compiledModelStore = .process
         self.windowInferenceForTesting = windowInferenceForTesting
@@ -47,9 +64,11 @@ public actor GigaAMRuntime {
     /// `compiledModelCacheDirectory` keeps the compiled graphs of the default Core ML model
     /// across loads and launches. The app passes a directory in its own caches; without
     /// one, each load compiles into the temporary directory and removes it on unload.
+    /// `screen` lets short passes use the GPU where the processor is the rule (iPhone and iPad).
     public init(resources: @escaping @Sendable () -> GigaAMResourcePolicy = { .current },
-                compiledModelCacheDirectory: URL? = nil) throws {
+                compiledModelCacheDirectory: URL? = nil, screen: (@Sendable () -> Int?)? = nil) throws {
         self.resources = resources
+        self.screen = screen
         self.frontend = try GigaAMFrontend()
         self.compiledModelStore = .process(cacheDirectory: compiledModelCacheDirectory)
     }
@@ -352,6 +371,7 @@ public actor GigaAMRuntime {
         self.windowInferenceForTesting = nil
         #endif
         autoreleasepool {
+            self.releaseScreenGPU()
             self.gguf?.unload()
             self.gguf = nil
             self.shortCoreML = nil
@@ -394,6 +414,7 @@ public actor GigaAMRuntime {
 
     private func transcribeWithFallback(_ samples: [Float], cancellation: TranscribeCpp.CancellationToken, captureEncoderFeatures: Bool) throws -> GigaAMTranscript {
         let start = ProcessInfo.processInfo.systemUptime
+        if let result = try self.transcribeOnScreen(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures) { return result }
         do { return try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures) }
         catch {
             try Task.checkCancellation()
@@ -436,6 +457,97 @@ public actor GigaAMRuntime {
             return GigaAMTranscript(text: result.text, confidence: result.confidence, words: result.words,
                                     endOfUtteranceProbability: result.endOfUtteranceProbability,
                                     processingDuration: ProcessInfo.processInfo.systemUptime - start, encoderWindows: result.encoderWindows)
+        }
+    }
+
+    /// A short pass on the GPU while the app is on screen, or nil when the processor has to do it:
+    /// off screen, after a failure, and when the app left the screen before the pass was over. The
+    /// caller then recognizes the same sound anew, so nothing of an unfinished pass is ever used.
+    private func transcribeOnScreen(_ samples: [Float], cancellation: TranscribeCpp.CancellationToken,
+                                    captureEncoderFeatures: Bool) throws -> GigaAMTranscript? {
+        guard let screen = self.screen else { return nil }
+        self.reportProcessor()
+        // One window only: a long input must not mix the words of both engines.
+        guard let time = screen(), time != self.refusedScreen, self.screenGPUPays != false,
+              self.executionStatus?.fallbackReason != .explicitCPU,
+              !samples.isEmpty, samples.count <= 20 * GigaAMFrontend.sampleRate,
+              self.windowReuse.session == nil, samples.allSatisfy(\.isFinite) else { return nil }
+        do {
+            // A shorter piece says little about the speed.
+            guard self.screenGPUPays == true || samples.count >= 2 * GigaAMFrontend.sampleRate,
+                  try self.prepareScreenGPU() else { return nil }
+            // Loading takes a moment, in which the app may have left the screen.
+            guard screen() == time else { self.releaseScreenGPU(); return nil }
+            self.isScreenPass = true
+            defer { self.isScreenPass = false }
+            var result = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+            if self.screenGPUPays == nil {
+                // The first pass also prepares the GPU, so the second one counts.
+                result = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+            }
+            guard screen() == time else {
+                self.releaseScreenGPU()
+                self.lastTranscriptionWork = GigaAMTranscriptionWork()
+                return nil
+            }
+            if self.screenGPUPays == nil {
+                self.isScreenPass = false
+                self.lastTranscriptionWork = GigaAMTranscriptionWork()
+                let processor = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+                self.compareScreenGPU(result.processingDuration, with: processor.processingDuration)
+                return processor
+            }
+            self.executionStatus = .init(backend: .gpu)
+            return result
+        } catch {
+            self.releaseScreenGPU()
+            try Task.checkCancellation()
+            if error is CancellationError { throw error }
+            self.refusedScreen = time
+            self.lastTranscriptionWork = GigaAMTranscriptionWork()
+            return nil
+        }
+    }
+
+    /// The generation of a GPU says that it can be worth using, this says that it is, on this very device.
+    /// One slow pass can come from other work on the screen, three in a row cannot.
+    private func compareScreenGPU(_ gpu: TimeInterval, with processor: TimeInterval) {
+        if gpu * 1.5 <= processor { self.screenGPUPays = true; return }
+        self.slowComparisons += 1
+        guard self.slowComparisons >= 3 else { return }
+        self.screenGPUPays = false
+        self.releaseScreenGPU()
+    }
+
+    private func prepareScreenGPU() throws -> Bool {
+        #if DEBUG
+        if self.screenInferenceForTesting != nil {
+            self.duringScreenGPULoadForTesting?()
+            return self.resources().admitsScreenGPU
+        }
+        #endif
+        if self.screenGPU?.isLoaded == true { return true }
+        guard let loadedURL = self.loadedURL, let descriptor = self.descriptor, self.gguf?.isLoaded == true,
+              self.resources().admitsScreenGPU else { return false }
+        let native = GigaAMGGUFInference(modelURL: loadedURL, modelSHA256: descriptor.modelSHA256)
+        try native.load(gpu: true)
+        self.screenGPU = native
+        return true
+    }
+
+    /// Gives back the memory of the GPU's model when the app goes to the background, where it has to
+    /// stay small. The processor's model stays. A moment behind Control Center does not count.
+    public func leaveScreen() { self.releaseScreenGPU() }
+
+    private func releaseScreenGPU() {
+        self.screenGPU?.unload()
+        self.screenGPU = nil
+        self.reportProcessor()
+    }
+
+    private func reportProcessor() {
+        if self.screen != nil, self.executionStatus?.backend == .gpu {
+            self.executionStatus = .init(backend: .cpu, fallbackReason: .backgroundExecution)
         }
     }
 
@@ -560,6 +672,7 @@ public actor GigaAMRuntime {
 
     private func infer(_ samples: [Float], cancellation: TranscribeCpp.CancellationToken, captureEncoderFeatures: Bool) throws -> GigaAMTranscript {
         #if DEBUG
+        if self.isScreenPass, let infer = self.screenInferenceForTesting { return try infer(samples) }
         if let infer = self.windowInferenceForTesting { return try infer(samples, captureEncoderFeatures) }
         #endif
         // A model call can create autoreleased Objective-C tensors and backing buffers.
@@ -567,7 +680,7 @@ public actor GigaAMRuntime {
         return try autoreleasepool {
             guard self.isReady else { throw GigaAMError.notPrepared }
             let start = ProcessInfo.processInfo.systemUptime
-            if let native = self.gguf {
+            if let native = self.isScreenPass ? self.screenGPU : self.gguf {
                 let output = try native.predictDetailed(samples, cancellationToken: cancellation,
                     captureEncoderFeatures: captureEncoderFeatures)
                 try Task.checkCancellation()

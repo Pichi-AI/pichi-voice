@@ -97,6 +97,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             availability: MeetingLiveAvailability = .available,
             hasText: Bool = false,
             quicker: String? = nil,
+            waits: Bool = false,
             speakers: MeetingSpeakerProcessingMode? = .streaming,
             compact: Bool = false,
             shows: Bool = true
@@ -106,6 +107,7 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
                 availability: availability,
                 hasText: hasText,
                 quickerModel: quicker,
+                waitsForPhrases: waits,
                 speakerLabels: speakers,
                 isCompactHeight: compact,
                 showsContent: shows
@@ -131,6 +133,15 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         XCTAssertEqual(notice(paused: true, quicker: "GigaAM"), .paused)
         XCTAssertEqual(notice(availability: .degraded(reason: "Behind"), quicker: "GigaAM"), .captions("Behind"))
         XCTAssertNil(notice(quicker: "GigaAM", compact: true), "Short screens keep their room for the text")
+        XCTAssertEqual(notice(waits: true), .waitsForPhrases, "No words yet explains itself before names do")
+        XCTAssertEqual(notice(waits: true, speakers: nil), .waitsForPhrases)
+        XCTAssertEqual(notice(quicker: "GigaAM", waits: true), .slowModel(quicker: "GigaAM"))
+        XCTAssertNil(notice(hasText: true, waits: true), "The first phrase shows how it works")
+        XCTAssertNil(notice(waits: true, compact: true))
+        let text = "Low Power Mode is on, so the text appears after each phrase."
+        XCTAssertEqual(AppLocalization.text(text, language: .english, bundle: .main), text)
+        XCTAssertEqual(AppLocalization.text(text, language: .russian, bundle: .main),
+                       "Включён режим энергосбережения, поэтому текст появляется после каждой фразы.")
     }
 
     func testShareChoicesFollowWhatTheRecordingStillHas() {
@@ -359,13 +370,15 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         second.frameLength = 16_000
         let samples = try XCTUnwrap(second.floatChannelData?[0])
         for frame in 0..<16_000 { samples[frame] = 0.2 * sin(Float(frame) * 2 * .pi * 440 / 16_000) }
+        // Sound that fits the clock is copied as it is stored, in a moment. The clock of this microphone is slow by 2 ms
+        // a second, so every part has to be moved, and that takes the encoder.
         for index in 0..<(minutes * 60) {
             while writer.retainedPCMBytes > 200_000 { try await Task.sleep(for: .milliseconds(1)) }
-            XCTAssertTrue(writer.enqueue(try MeetingCapturePCMConverter.sampleBuffer(buffer: second, presentationTime: CMTime(value: Int64(index), timescale: 1))))
+            XCTAssertTrue(writer.enqueue(try MeetingCapturePCMConverter.sampleBuffer(buffer: second, presentationTime: CMTime(value: Int64(index) * 1002, timescale: 1000))))
         }
         session.audioTracks = [await writer.stop()]
         session.state = .completed
-        session.endedAt = session.startedAt.addingTimeInterval(Double(minutes * 60))
+        session.endedAt = session.startedAt.addingTimeInterval(Double(minutes * 60) * 1.002)
         try await fixture.store.save(session)
         return session
     }

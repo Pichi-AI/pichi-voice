@@ -18,6 +18,7 @@ assert hashlib.sha256(archive.read_bytes()).hexdigest() == manifest["artifact_sh
 scores = manifest["ctc_scores"]
 for name, digest in {"encoder-features-v1.patch": manifest["patch_sha256"],
                      "ios-cpu-v1.patch": manifest["ios_cpu"]["patch_sha256"],
+                     "gpu-failure-v1.patch": manifest["ios_cpu"]["gpu_failure_patch_sha256"],
                      "ctc-scores-v1.patch": scores["patch_sha256"]}.items():
     patch = package / "Patches" / name
     assert hashlib.sha256(patch.read_bytes()).hexdigest() == digest, f"{name} changed; rebuild the artifact"

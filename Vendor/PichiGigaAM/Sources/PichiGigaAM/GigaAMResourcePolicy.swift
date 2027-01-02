@@ -9,13 +9,17 @@ public struct GigaAMResourcePolicy: Sendable, Equatable {
     public let physicalMemory: UInt64
     public let availableProcessMemory: UInt64?
     public let requiresBackgroundExecution: Bool
+    /// A14, M1 and newer multiply small matrices on the GPU. An A10X without that needs two to four
+    /// times as long as its processor, and an iPhone 18 Pro a quarter of it (measured on 1 January 2027).
+    public let hasFastGPU: Bool
 
     public init(hasGPU: Bool, physicalMemory: UInt64, availableProcessMemory: UInt64? = nil,
-                requiresBackgroundExecution: Bool = false) {
+                requiresBackgroundExecution: Bool = false, hasFastGPU: Bool = false) {
         self.hasGPU = hasGPU
         self.physicalMemory = physicalMemory
         self.availableProcessMemory = availableProcessMemory
         self.requiresBackgroundExecution = requiresBackgroundExecution
+        self.hasFastGPU = hasFastGPU
     }
 
     public static var current: Self {
@@ -33,14 +37,29 @@ public struct GigaAMResourcePolicy: Sendable, Equatable {
         // Select CPU before loading and keep it for the complete operation. Checking
         // scene state before each prediction races an in-flight GPU command when
         // Notification Center, the Home screen or another application takes over.
+        // `admitsScreenGPU` adds the GPU for short passes, each of which the processor can repeat.
         let requiresBackgroundExecution = true
         #else
         let requiresBackgroundExecution = false
         #endif
-        return Self(hasGPU: MTLCreateSystemDefaultDevice() != nil,
+        let device = MTLCreateSystemDefaultDevice()
+        #if targetEnvironment(simulator)
+        let hasFastGPU = false
+        #else
+        let hasFastGPU = device?.supportsFamily(.apple7) == true
+        #endif
+        return Self(hasGPU: device != nil,
                     physicalMemory: ProcessInfo.processInfo.physicalMemory,
                     availableProcessMemory: headroom,
-                    requiresBackgroundExecution: requiresBackgroundExecution)
+                    requiresBackgroundExecution: requiresBackgroundExecution,
+                    hasFastGPU: hasFastGPU)
+    }
+
+    /// Whether a second copy of the model may lie on the GPU while the app is on screen. The one of
+    /// the processor always stays, so a pass that the GPU does not finish is repeated at once.
+    public var admitsScreenGPU: Bool {
+        self.requiresBackgroundExecution && self.hasFastGPU && self.physicalMemory >= 5_500_000_000
+            && self.availableProcessMemory.map { $0 >= 1_024 * 1_024 * 1_024 } ?? true
     }
 
     public var gpuAdmissionReason: GigaAMExecutionStatus.FallbackReason? {
