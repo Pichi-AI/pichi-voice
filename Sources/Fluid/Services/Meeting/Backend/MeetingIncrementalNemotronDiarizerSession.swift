@@ -4,11 +4,18 @@ import Foundation
 /// sample, including silence, in order. Calls are joined and serial; a gap is never padded or
 /// hidden. The owner must acknowledge activity only after all consumers release that prefix.
 nonisolated protocol MeetingIncrementalNemotronDiarizerSession: MeetingNemotronDiarizerSession {
+    /// Every nonfinal prefix through this absolute sample count has a zero processed
+    /// watermark and no activity, regardless of how the input was partitioned.
+    var initialUnscoredSamples: Int { get }
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate
     func discardActivity(beforeSample: Int) async throws
     /// Joins an admitted native call before releasing model state. No further input is valid.
     func cleanupStreaming() async
+}
+
+extension MeetingIncrementalNemotronDiarizerSession {
+    nonisolated var initialUnscoredSamples: Int { 0 }
 }
 
 /// Activity is a non-destructive snapshot, not a delta. Open voices retain their real start

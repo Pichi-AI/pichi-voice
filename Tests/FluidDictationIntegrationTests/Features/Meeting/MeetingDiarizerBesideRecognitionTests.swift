@@ -414,6 +414,67 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 32_001], chunk: 320_000, active: true)
     }
 
+    func testAnImmediateClockRejectsTheLongOfferAndStillScoresTheOrdinaryAppend() async throws {
+        let beside = MeetingDiarizerBesideRecognition(MeetingSpeakerFreeDiarizerSession())
+        let tail = self.audio(32_001)
+        let offered = await beside.offerFinalTail(tail, sourceStartSample: 0)
+        XCTAssertFalse(offered)
+        _ = try await beside.appendStreaming(tail, sourceStartSample: 0)
+        let update = try await beside.finishStreaming(totalSamples: tail.count)
+        XCTAssertEqual(update.processedThroughSample, tail.count)
+        XCTAssertTrue(update.activity.isEmpty)
+        await beside.cleanupStreaming()
+    }
+
+    func testGuaranteedPrefixPrecedesTheFirstLiveChunk() {
+        for config in [Nemotron3Config.fast128, .fast32, .fast24, .fast] {
+            let count = Nemotron3StreamingFrontend.initialUnscoredSamples(for: config)
+            var frontend = Nemotron3StreamingFrontend(config: config)
+            frontend.append([Float](repeating: 0, count: count))
+            XCTAssertNil(frontend.nextChunk(final: false))
+            frontend.append([Float](repeating: 0, count: config.chunkRightContext * config.subsamplingFactor * 160 + 256))
+            XCTAssertNotNil(frontend.nextChunk(final: false))
+        }
+        XCTAssertGreaterThanOrEqual(Nemotron3StreamingFrontend.initialUnscoredSamples(for: .fast128), 160_000)
+        var invalid = Nemotron3Config.fast128
+        invalid.chunkLen = .max
+        XCTAssertEqual(Nemotron3StreamingFrontend.initialUnscoredSamples(for: invalid), 0)
+    }
+
+    func testShortRecordingFinishesItsSpeakersWhileTheFirstPreviewIsStillRunning() async throws {
+        // The first preview has 3 s. Stop freezes 6.3 s more while that pass is blocked.
+        try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000, expectEarly: true, active: true, unscored: 163_680)
+        try await self.stopDuringFirstPass(windows: [48_000, 112_000], chunk: 320_000, expectEarly: true, active: true, unscored: 160_000)
+        try await self.stopDuringFirstPass(
+            windows: [48_000, 100_800],
+            chunk: 320_000,
+            expectEarly: true,
+            failFlush: true,
+            active: true,
+            unscored: 163_680
+        )
+    }
+
+    func testLongPauseSuccessorKeepsTheSecondSpeakerOutOfOwnerClipsAndHoldsBothWords() async throws {
+        // A second speaker overlaps the last 1.3 s. Neither word may be published
+        // without the final activity, even if the worker has already computed it.
+        try await self.stopDuringFirstPass(
+            windows: [48_000, 100_800],
+            chunk: 320_000,
+            expectEarly: true,
+            protect: true,
+            unscored: 160_000,
+            rivalStart: 128_000
+        )
+    }
+
+    func testLongOfferRespectsTheWholeRecordingClockAndTheSessionGuarantee() async throws {
+        for (frames, unscored) in [(160_001, Int.max), (148_800, 148_799), (148_800, 0)] {
+            try await self.stopDuringFirstPass(windows: [48_000, frames - 48_000], chunk: 320_000, active: true, unscored: unscored)
+        }
+        try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000, shared: true, active: true, unscored: 160_000)
+    }
+
     func testFailedOfferedFlushPreservesBothASRCheckpointsAndFailsStop() async throws {
         try await self.stopDuringFirstPass(windows: [174_400, 17_600], chunk: 320_000, expectEarly: true, failFlush: true)
     }
@@ -437,7 +498,8 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
 
     private func stopDuringFirstPass(
         windows: [Int], chunk: Int, shared: Bool = false, expectEarly: Bool = false, failFlush: Bool = false, failAppend: Bool = false,
-        protect: Bool = false, active: Bool = false, expectPrefix: Bool = false
+        protect: Bool = false, active: Bool = false, expectPrefix: Bool = false, unscored: Int = 0,
+        rivalStart: Int? = nil
     ) async throws {
         let expectsFailure = failAppend || failFlush
         let first = windows[0], total = windows.reduce(0, +)
@@ -466,7 +528,9 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             failFlush: failFlush,
             failAt: failAppend ? first : nil,
             active: active,
-            livePrefixAt: expectPrefix ? first : nil
+            livePrefixAt: expectPrefix ? first : nil,
+            unscored: unscored,
+            rivalStart: rivalStart
         )
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -541,6 +605,15 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
                 XCTAssertTrue(final.isFinal)
                 XCTAssertEqual(final.processedThroughSample, total)
                 XCTAssertEqual(final.asrStableThroughSample, total)
+                if let state {
+                    let pending = await state.metadataDiagnostics
+                    XCTAssertEqual(pending?.pendingProtectedWords, windows.count)
+                    XCTAssertEqual(pending?.diarizationProcessedThroughSample, 0)
+                    let emission = try await state.finish(final)
+                    XCTAssertEqual(emission.diagnostics.pendingProtectedWords, 0)
+                    XCTAssertTrue(emission.diagnostics.isFinal)
+                    await probe.checkpoint(emission.safeBatch)
+                }
                 return nil
             },
             failure: { error in
@@ -565,10 +638,14 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             XCTAssertFalse(expectsFailure)
             try session.requireFinished()
             if expectEarly || expectPrefix {
-                let clips = try XCTUnwrap(session.ownerEvidence()?.samples.first?.clips)
-                XCTAssertEqual(clips.map(\.count), [80_000, 80_000])
-                XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<82_560]) == true)
-                XCTAssertTrue(clips.last?.elementsEqual(speech[(total - 82_560)..<(total - 2_560)]) == true)
+                let evidence = try XCTUnwrap(session.ownerEvidence())
+                XCTAssertEqual(evidence.samples.count, 1)
+                let clips = try XCTUnwrap(evidence.samples.first?.clips)
+                let end = (rivalStart ?? total) - 2_560
+                let frames = min(80_000, (end - 2_560) / 2)
+                XCTAssertEqual(clips.map(\.count), [frames, frames])
+                XCTAssertTrue(clips.first?.elementsEqual(speech[2_560..<(2_560 + frames)]) == true)
+                XCTAssertTrue(clips.last?.elementsEqual(speech[(end - frames)..<end]) == true)
             }
         } catch is PauseStopProbe.FlushFailure where expectsFailure {
             XCTAssertThrowsError(try session.requireFinished())
@@ -579,7 +656,7 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             throw error
         }
         await controller.cancelAndWait()
-        if let state {
+        if let state, expectsFailure {
             let diagnostics = await state.metadataDiagnostics
             let position = await state.retainActivityFromSample
             XCTAssertGreaterThan(position, 0)
@@ -587,9 +664,9 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
             XCTAssertEqual(diagnostics?.diarizationProcessedThroughSample, first)
             XCTAssertEqual(diagnostics?.pendingProtectedWords, 1)
             XCTAssertEqual(diagnostics?.isFinal, false)
-            await state.cancel()
         }
-        await probe.checkCompleted(speech: speech, windows: windows, protected: protect)
+        await state?.cancel()
+        await probe.checkCompleted(speech: speech, windows: windows, protected: protect && expectsFailure)
         await session.cleanup()
     }
 
@@ -760,6 +837,8 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private let failAt: Int?
     private let active: Bool
     private let livePrefixAt: Int?
+    nonisolated let initialUnscoredSamples: Int
+    private let rivalStart: Int?
     private let entered: XCTestExpectation
     private let release: AsyncStream<Void>
     private let flushed: XCTestExpectation
@@ -771,7 +850,9 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     private var blocked = true
 
     init(entered: XCTestExpectation, release: AsyncStream<Void>, flushed: XCTestExpectation, failFlush: Bool,
-         failAt: Int?, active: Bool, livePrefixAt: Int?) {
+         failAt: Int?, active: Bool, livePrefixAt: Int?, unscored: Int, rivalStart: Int?) {
+        self.initialUnscoredSamples = unscored
+        self.rivalStart = rivalStart
         self.active = active
         self.livePrefixAt = livePrefixAt
         self.failAt = failAt
@@ -815,10 +896,16 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     }
 
     private func update(final: Bool) -> MeetingIncrementalDiarizationUpdate {
-        .init(
-            activity: [.init(slotIndex: 0, start: 0, end: Double(self.scored.count) / 16_000)],
+        let scoredNow = final || self.scored.count > self.initialUnscoredSamples
+        let end = Double(self.scored.count) / 16_000
+        var activity: [MeetingNemotronSpeakerSegment] = scoredNow ? [.init(slotIndex: 0, start: 0, end: end)] : []
+        if final, let rivalStart {
+            activity.append(.init(slotIndex: 1, start: Double(rivalStart) / 16_000, end: end))
+        }
+        return .init(
+            activity: activity,
             acceptedThroughSample: self.scored.count,
-            processedThroughSample: self.scored.count,
+            processedThroughSample: scoredNow ? self.scored.count : 0,
             retainedFromSample: 0,
             isFinal: final
         )
@@ -829,6 +916,10 @@ private actor PauseStopProbe: MeetingParakeetASRSession, MeetingIncrementalNemot
     func diarize(samples: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { XCTFail("Unexpected replay"); return [] }
 
     func progress(_ value: MeetingStreamingPCMObservation) {
+        if value.acceptedThroughSample <= self.initialUnscoredSamples {
+            XCTAssertEqual(value.processedThroughSample, 0)
+            XCTAssertTrue(value.activity.isEmpty)
+        }
         XCTAssertFalse(value.isFinal)
         XCTAssertTrue(value.batch.segments.isEmpty)
         self.accepted.append(value.acceptedThroughSample)
