@@ -24,6 +24,20 @@ final class MeetingPCMStoragePolicyTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(Space(at: FileManager.default.temporaryDirectory).unused), 0)
     }
 
+    func testAMacRecordingStartsWhenEitherAnswerAboutFreeSpaceIsEnough() throws {
+        let required = MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: 2), home = FileManager.default.temporaryDirectory
+        for (reclaimable, unused) in [(required, 0), (0, required), (nil, required)] as [(Int64?, Int64?)] {
+            XCTAssertNoThrow(try MeetingCaptureEngine.preflightStorage(at: home, trackCount: 2) { _ in
+                .init(reclaimable: reclaimable, unused: unused)
+            })
+        }
+        for (reclaimable, unused) in [(required - 1, required - 1), (nil, nil)] as [(Int64?, Int64?)] {
+            XCTAssertThrowsError(try MeetingCaptureEngine.preflightStorage(at: home, trackCount: 2) { _ in
+                .init(reclaimable: reclaimable, unused: unused)
+            }) { guard case MeetingCaptureError.insufficientDiskSpace = $0 else { return XCTFail("\($0)") } }
+        }
+    }
+
     func testFirstPlaybackURLUsesArchiveWhenReadyAndOtherwiseUsesFinalizedCAFPath() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("FluidVoice-PCM-presentation-\(UUID().uuidString)", isDirectory: true)

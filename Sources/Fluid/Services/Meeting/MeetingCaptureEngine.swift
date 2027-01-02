@@ -636,12 +636,21 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         })
     }
 
-    private nonisolated static func preflightStorage(at directory: URL, trackCount: Int) throws {
-        let values = try directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+    /// Pichi: free space right now is a yes too, when the system's larger estimate is too low or missing.
+    nonisolated static func preflightStorage(
+        at directory: URL,
+        trackCount: Int,
+        freeSpace: (URL) throws -> MeetingPCMStoragePolicy.FreeSpace = { try .init(at: $0) }
+    ) throws {
         let required = MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: trackCount)
-        guard let capacity = values.volumeAvailableCapacityForImportantUsage, capacity >= required else {
-            throw MeetingCaptureError.insufficientDiskSpace
+        let space = try freeSpace(directory)
+        if (space.reclaimable ?? -1) < required {
+            DebugLogger.shared.warning(
+                "free_space_answer reclaimable=\(space.reclaimable ?? -1) unused=\(space.unused ?? -1) required=\(required)",
+                source: "MeetingCaptureEngine"
+            )
         }
+        guard space.holds(required) else { throw MeetingCaptureError.insufficientDiskSpace }
     }
 }
 
