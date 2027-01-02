@@ -668,6 +668,92 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
     }
 
     @MainActor
+    func testLeavingThePageCancelsItsFirstFrame() async throws {
+        var calls = 0
+        let host = PichiMeetingUIHost(FirstDrawObserver { calls += 1 }, size: NSSize(width: 400, height: 300))
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let frame = try XCTUnwrap(host.descendants(FirstDrawObserver.Frame.self).first)
+        frame.draw(.zero)
+        FirstDrawObserver.dismantleNSView(frame, coordinator: ())
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(calls, 0)
+    }
+
+    @MainActor
+    func testEndBeforeTheFirstFrameReachesTheLastParagraph() async throws {
+        let entries = (0..<24).map { MeetingResultTranscriptProjection.Document.Entry(rowIndex: $0, id: UUID(), text: "Line \($0)") }
+        let host = PichiMeetingUIHost(TranscriptPage {
+            MeetingTranscriptPageRows(entries: entries, spacing: 6, needsWholePage: false) { entry in
+                DictionarySelectableTranscript(text: NSAttributedString(string: entry.text), onCorrect: nil)
+                    .frame(width: 330, height: 54)
+            }
+        }.pageKeysReachItsEnds(lastRow: nil as Int?), size: NSSize(width: 400, height: 260))
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let frame = try XCTUnwrap(host.descendants(FirstDrawObserver.Frame.self).first)
+        let draw = frame.action
+        frame.action = nil
+        let initial = host.descendants(DictionarySelectableTextView.self)
+        XCTAssertEqual(initial.count, 8)
+        let editor = try XCTUnwrap(initial.first)
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        let height = document.bounds.height
+        let ends = try XCTUnwrap(editor.pageEnds)
+        // Both End and Command-Down take this path. Hold the ordinary first-draw append back.
+        ends.lead(to: .bottom)
+        let reached = await host.settle(atMost: 2) {
+            host.descendants(DictionarySelectableTextView.self).count == entries.count
+                && abs(scroll.documentVisibleRect.maxY - document.bounds.maxY) < 2
+        }
+        XCTAssertTrue(reached)
+        XCTAssertGreaterThan(document.bounds.height, height * 2)
+        draw?()
+        await host.settle(timeout: 0.1)
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, document.bounds.maxY, accuracy: 2)
+        ends.lead(to: .top)
+        let home = await host.settle(atMost: 2) { scroll.documentVisibleRect.minY < 2 }
+        XCTAssertTrue(home)
+    }
+
+    @MainActor
+    func testDrawingTheRestOfTheSamePageKeepsItsSelectionAndScrollPosition() async throws {
+        let entries = (0..<24).map { MeetingResultTranscriptProjection.Document.Entry(rowIndex: $0, id: UUID(), text: "Line \($0)") }
+        func page(whole: Bool) -> some View {
+            ScrollView {
+                MeetingTranscriptPageRows(entries: entries, spacing: 6, needsWholePage: whole) { entry in
+                    DictionarySelectableTranscript(text: NSAttributedString(string: entry.text), onCorrect: nil)
+                        .frame(width: 330, height: 54)
+                }
+            }
+        }
+        let size = NSSize(width: 400, height: 260)
+        let host = PichiMeetingUIHost(page(whole: false), size: size)
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let initial = host.descendants(DictionarySelectableTextView.self)
+        XCTAssertEqual(initial.count, 8)
+        let editor = try XCTUnwrap(initial.first { $0.string == "Line 3" })
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+        scroll.documentView?.scroll(NSPoint(x: 0, y: 90))
+        let offset = scroll.contentView.bounds.minY
+        XCTAssertGreaterThan(offset, 0)
+        let complete = await host.settle { host.descendants(DictionarySelectableTextView.self).count == entries.count }
+        XCTAssertTrue(complete)
+        XCTAssertTrue(host.descendants(DictionarySelectableTextView.self).contains { $0 === editor })
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertEqual(scroll.contentView.bounds.minY, offset, accuracy: 1)
+
+        let following = PichiMeetingUIHost(page(whole: true), size: size)
+        defer { following.close() }
+        following.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(following.descendants(DictionarySelectableTextView.self).count, entries.count)
+    }
+
+    @MainActor
     func testAReadOnlySelectionAndSearchRevealBelongToOneParagraph() async throws {
         let search = TranscriptSearch("needle")
         let value = String(repeating: "some words\n", count: 35) + "needle"

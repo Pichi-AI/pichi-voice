@@ -635,13 +635,13 @@ struct MeetingResultCanvas: View {
                                 .padding(.vertical, self.theme.metrics.spacing.sm)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             } else if let reading {
-                                // Pichi: a page is bounded, so it is laid out whole and its height is exact, not estimated.
-                                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                                    // Keep the native editors in their slots. Each editor's interaction
-                                    // identity still follows its meeting, paragraph and page.
-                                    ForEach(Array(reading.pages[pageIndex].enumerated()), id: \.offset) { _, entry in
-                                        self.transcriptParagraph(entry, onPage: pageIndex, of: reading)
-                                    }
+                                MeetingTranscriptPageRows(
+                                    entries: reading.pages[pageIndex],
+                                    spacing: self.theme.metrics.spacing.xxl,
+                                    needsWholePage: pageIndex != 0 || self.playback.activeSegmentID != nil
+                                        || self.transcriptSearch != nil || self.editedParagraphID != nil
+                                ) { entry in
+                                    self.transcriptParagraph(entry, onPage: pageIndex, of: reading)
                                 }
                             }
                         } header: {
@@ -675,7 +675,7 @@ struct MeetingResultCanvas: View {
         }
         let document = VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                scroller.onChange(of: pageIndex) { _, _ in
+                scroller.pageKeysReachItsEnds(lastRow: nil as Int?).onChange(of: pageIndex) { _, _ in
                     // A playback turn already reveals the spoken line.
                     if self.playback.activeSegmentID == nil || !self.listening.isFollowing {
                         proxy.scrollTo("meeting-document-top", anchor: .top)

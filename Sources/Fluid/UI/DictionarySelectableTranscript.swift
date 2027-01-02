@@ -141,6 +141,8 @@ private struct TranscriptPageEndsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var transcriptEndRequested = false
+
     var transcriptPageEnds: TranscriptPageEnds? {
         get { self[TranscriptPageEndsKey.self] }
         set { self[TranscriptPageEndsKey.self] = newValue }
@@ -161,6 +163,7 @@ private struct LazyPageEnds<Row: Hashable>: ViewModifier {
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content.scrollPosition(self.$position).environment(\.transcriptPageEnds, self.ends)
+                .environment(\.transcriptEndRequested, self.ends.presses > 0 && self.ends.edge == .bottom)
                 .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { self.ends.pageHeight = $1 }
                 .task(id: self.ends.presses) {
                     guard self.ends.presses > 0 else { return }

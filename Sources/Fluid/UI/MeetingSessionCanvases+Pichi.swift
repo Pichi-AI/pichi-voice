@@ -403,3 +403,30 @@ extension View {
             .padding(.top, -gap)
     }
 }
+
+/// Append the rest of the same bounded page after its opening lines draw. The
+/// first editors keep their slots, selection and position. A page turn can reuse
+/// all the mounted editors, and search and playback can address every line.
+struct MeetingTranscriptPageRows<Row: View>: View {
+    typealias Entry = MeetingResultTranscriptProjection.Document.Entry
+    let entries: [Entry]
+    let spacing: CGFloat
+    let needsWholePage: Bool
+    let row: (Entry) -> Row
+    @Environment(\.transcriptEndRequested) private var endRequested
+    @State private var hasDrawn = false
+
+    var body: some View {
+        let count = self.hasDrawn || self.needsWholePage || self.endRequested ? self.entries.count : 8
+        VStack(alignment: .leading, spacing: self.spacing) {
+            ForEach(Array(self.entries.prefix(count).enumerated()), id: \.offset) { _, entry in
+                self.row(entry)
+            }
+        }
+        .background {
+            if !self.hasDrawn {
+                FirstDrawObserver { self.hasDrawn = true }
+            }
+        }
+    }
+}
