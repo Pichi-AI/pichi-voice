@@ -414,6 +414,21 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         try await self.stopDuringFirstPass(windows: [174_400, 32_001], chunk: 320_000, active: true)
     }
 
+    func testGuaranteedPrefixPrecedesTheFirstLiveChunk() {
+        for config in [Nemotron3Config.fast128, .fast32, .fast24, .fast] {
+            let count = Nemotron3StreamingFrontend.initialUnscoredSamples(for: config)
+            var frontend = Nemotron3StreamingFrontend(config: config)
+            frontend.append([Float](repeating: 0, count: count))
+            XCTAssertNil(frontend.nextChunk(final: false))
+            frontend.append([Float](repeating: 0, count: config.chunkRightContext * config.subsamplingFactor * 160 + 256))
+            XCTAssertNotNil(frontend.nextChunk(final: false))
+        }
+        XCTAssertGreaterThanOrEqual(Nemotron3StreamingFrontend.initialUnscoredSamples(for: .fast128), 160_000)
+        var invalid = Nemotron3Config.fast128
+        invalid.chunkLen = .max
+        XCTAssertEqual(Nemotron3StreamingFrontend.initialUnscoredSamples(for: invalid), 0)
+    }
+
     func testShortRecordingFinishesItsSpeakersWhileTheFirstPreviewIsStillRunning() async throws {
         // The first preview has 3 s. Stop freezes 6.3 s more while that pass is blocked.
         try await self.stopDuringFirstPass(windows: [48_000, 100_800], chunk: 320_000,

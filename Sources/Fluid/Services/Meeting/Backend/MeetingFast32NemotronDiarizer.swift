@@ -95,6 +95,10 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
         self.streamingIntervals = MeetingFast32SpeakerIntervals(speakerCount: config.numSpeakers)
     }
 
+    var initialUnscoredSamples: Int {
+        Nemotron3StreamingFrontend.initialUnscoredSamples(for: self.config)
+    }
+
     /// Factory cleanup normally follows its joined body. The condition also protects an
     /// accidental racing retirement: an admitted native call keeps its model until it ends.
     func cleanup() {
