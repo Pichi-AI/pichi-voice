@@ -11,10 +11,14 @@ final class MeetingLiveSocketServer {
 
     private var task: Task<Void, Never>?
 
-    func start() {
+    func start(
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        socketPath: String? = nil,
+        onListening: @escaping @Sendable () -> Void = {}
+    ) {
         guard self.task == nil else { return }
-        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
-        let path = FluidServeLive.socketURL(bundleIdentifier: bundleIdentifier).path
+        guard let bundleIdentifier else { return }
+        let path = socketPath ?? FluidServeLive.socketURL(bundleIdentifier: bundleIdentifier).path
         // Checked for the whole stream, so turning sharing off also stops a stream already running.
         let stream = MeetingLiveEventStream(
             provider: MeetingCoordinatorLiveTranscriptProvider(),
@@ -25,7 +29,7 @@ final class MeetingLiveSocketServer {
         )
         self.task = Task {
             do {
-                try await Self.run(path: path, stream: stream)
+                try await Self.run(path: path, stream: stream, onListening: onListening)
             } catch is CancellationError {
             } catch {
                 DebugLogger.shared.error("Live transcript socket failed: \(error)", source: "MeetingLiveSocketServer")
@@ -35,9 +39,12 @@ final class MeetingLiveSocketServer {
 
     /// The socket file stays behind: a newer instance may already own that path, and the command
     /// treats a socket nobody answers as "not running".
-    func stop() {
-        self.task?.cancel()
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
+        let running = self.task
+        running?.cancel()
         self.task = nil
+        return running
     }
 
     nonisolated static func run(

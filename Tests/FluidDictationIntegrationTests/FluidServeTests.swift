@@ -578,6 +578,61 @@ final class FluidServeTests: XCTestCase {
         }
     }
 
+    func testLiveServerRequiresAnExplicitSharingGrant() async throws {
+        let bundle = "test.live.\(UUID().uuidString.prefix(12))"
+        let path = "/tmp/\(UUID().uuidString).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let server = MeetingLiveSocketServer()
+        let listening = expectation(description: "Listening under the synthetic app identity")
+        server.start(bundleIdentifier: nil) { XCTFail("Missing app identity cannot serve meetings") }
+        server.start(bundleIdentifier: bundle, socketPath: path) { listening.fulfill() }
+        server.start(bundleIdentifier: bundle, socketPath: path) { XCTFail("Duplicate listener") }
+        await fulfillment(of: [listening], timeout: 5)
+        let refusal = await self.runLive([], socketPath: path) { _ in XCTFail("No sharing grant") }
+        await server.stop()?.value
+        XCTAssertEqual(refusal, .failure(FluidServeMeetings.ReadError.accessOff.localizedDescription, code: 2))
+        let stopped = await self.runLive([], socketPath: path) { _ in XCTFail("Already stopped") }
+        XCTAssertEqual(stopped.exitCode, 1)
+    }
+
+    func testLiveExplainsPermissionAndAddressFailuresWithoutPrintingText() async throws {
+        let path = "/tmp/\(UUID().uuidString).sock"
+        let descriptor = try MeetingLiveSocketServer.bindPrivateSocket(at: path)
+        defer {
+            close(descriptor)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        XCTAssertEqual(chmod(path, 0), 0)
+        let denied = await self.runLive([], socketPath: path) { _ in XCTFail("Private socket") }
+        XCTAssertEqual(denied.exitCode, 1)
+        XCTAssertTrue(denied.output.contains("sandbox"), denied.output)
+        let invalid = await self.runLive([], socketPath: path + String(repeating: "x", count: 104)) { _ in XCTFail("Invalid address") }
+        XCTAssertEqual(invalid.exitCode, 1)
+        XCTAssertTrue(invalid.output.contains(String(cString: strerror(ENAMETOOLONG))), invalid.output)
+    }
+
+    func testLiveDoesNotReportSuccessOnAnInterruptedStream() async throws {
+        let path = "/tmp/\(UUID().uuidString).sock"
+        let descriptor = try MeetingLiveSocketServer.bindPrivateSocket(at: path)
+        defer {
+            close(descriptor)
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        guard listen(descriptor, 1) == 0 else { return XCTFail("Could not listen") }
+        let client = Task { await self.runLive(["--json"], socketPath: path) { _ in XCTFail("Interrupted before the first event") } }
+        let connected = await Task.detached {
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, 5000) > 0 else { return false }
+            let peer = accept(descriptor, nil, nil)
+            guard peer >= 0 else { return false }
+            close(peer)
+            return true
+        }.value
+        XCTAssertTrue(connected)
+        let result = await client.value
+        XCTAssertEqual(result, .failure("The app closed the live transcript before the meeting ended."))
+    }
+
     func testLiveFailsWhenTheAppIsNotRunning() async {
         let result = await self.runLive([], socketPath: "/tmp/\(UUID().uuidString).sock") { _ in XCTFail("Nothing to print") }
         XCTAssertEqual(result.exitCode, 1)
