@@ -128,6 +128,102 @@ final class ParakeetDictionaryTimingTests: XCTestCase {
         }
     }
 
+    func testAmbiguousEvidenceInOverlappingChunksIsNotUsedForLearning() {
+        let id = UUID()
+        var cache = FluidAudioProvider.IncrementalPronunciationEvidence()
+        let first = self.chunkEvidence(entryID: id, range: 12..<14)
+        let next = self.chunkEvidence(entryID: id, range: 2..<4)
+        cache.replace(sampleOffset: 0, frameCount: 16, evidence: [first])
+        cache.replace(sampleOffset: 12_800, frameCount: 16, evidence: [next])
+        XCTAssertEqual(cache.candidates.map(\.matchFrameRange), [12..<14, 12..<14])
+        for order in [cache.candidates, Array(cache.candidates.reversed())] {
+            let chosen = FluidAudioProvider.acceptedAcousticEvidence(
+                order, entryID: id, label: "Target", wordRange: 1..<2, frameRange: 12..<14
+            )
+            XCTAssertTrue(chosen.isEmpty)
+        }
+        cache.replace(sampleOffset: 12_800, frameCount: 16, evidence: [])
+        let chosen = FluidAudioProvider.acceptedAcousticEvidence(
+            cache.candidates, entryID: id, label: "Target", wordRange: 1..<2, frameRange: 12..<14
+        )
+        XCTAssertEqual(chosen.map(\.id), [first.id])
+    }
+
+    @MainActor
+    func testOnlyAnInferenceFailureMayUseAnotherFinalManager() async throws {
+        let provider = FluidAudioProvider(configureWordBoosting: false)
+        let primary = AsrManager()
+        let fallback = AsrManager()
+        let expected = FluidAudioProvider.finalResult(for: self.finalInput(), learningModelKey: nil)
+        var attempts: [ObjectIdentifier] = []
+        let delivered = try await provider.runFinalRecognition([], manager: primary, fallback: fallback, source: "meeting") { manager in
+            attempts.append(ObjectIdentifier(manager))
+            if manager === primary { throw CocoaError(.fileReadUnknown) }
+            return (expected, true)
+        }
+        XCTAssertEqual(attempts, [ObjectIdentifier(primary), ObjectIdentifier(fallback)])
+        XCTAssertEqual(delivered.result.text, expected.text)
+        XCTAssertTrue(delivered.textMayBeCorrected)
+        for alternate in [nil, primary] {
+            attempts.removeAll()
+            do {
+                _ = try await provider.runFinalRecognition([], manager: primary, fallback: alternate, source: "full") { manager in
+                    attempts.append(ObjectIdentifier(manager))
+                    throw CocoaError(.fileReadUnknown)
+                }
+                XCTFail("An absent or identical manager cannot retry")
+            } catch let error as CocoaError {
+                XCTAssertEqual(error.code, .fileReadUnknown)
+            }
+            XCTAssertEqual(attempts, [ObjectIdentifier(primary)])
+        }
+    }
+
+    @MainActor
+    func testCancellationOrRecordingChangeCannotRestartOrPublishRecognition() async throws {
+        let provider = FluidAudioProvider(configureWordBoosting: false)
+        let primary = AsrManager()
+        let fallback = AsrManager()
+        let expected = FluidAudioProvider.finalResult(for: self.finalInput(), learningModelKey: nil)
+        var calls = 0
+        for source in ["full", "meeting"] {
+            calls = 0
+            do {
+                _ = try await provider.runFinalRecognition([], manager: primary, fallback: fallback, source: source) { _ in
+                    calls += 1
+                    throw CancellationError()
+                }
+                XCTFail("Cancellation must propagate")
+            } catch is CancellationError {}
+            XCTAssertEqual(calls, 1)
+        }
+        for replacementDuringFallback in [false, true] {
+            calls = 0
+            do {
+                _ = try await provider.runFinalRecognition([], manager: primary, fallback: fallback, source: "meeting") { manager in
+                    calls += 1
+                    if replacementDuringFallback, manager === primary { throw CocoaError(.fileReadUnknown) }
+                    provider.resetStreamingPreviewCache()
+                    if !replacementDuringFallback { throw CocoaError(.fileReadUnknown) }
+                    return (expected, false)
+                }
+                XCTFail("Must not return a previous recording")
+            } catch is CancellationError {}
+            XCTAssertEqual(calls, replacementDuringFallback ? 2 : 1)
+        }
+        let cancelled = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await provider.runFinalRecognition([], manager: primary, fallback: fallback, source: "full") { _ in
+                XCTFail("An already cancelled request cannot start")
+                return (expected, false)
+            }
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("Cancellation must propagate before inference")
+        } catch is CancellationError {}
+    }
+
     @MainActor
     func testRecognitionAttachesOnlyAcceptedVoiceCorrectionsToOriginalWords() async throws {
         let guest = try PichiMeetingGuestProfile()

@@ -1284,6 +1284,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         let generation = self.recordingGeneration
         try await self.refreshAutomaticPronunciationProfiles(warmReferences: false)
+        try self.requireCurrentRecording(generation)
         defer { self.scheduleTemporalWarmup() }
         defer {
             let resetStartedAt = ProcessInfo.processInfo.systemUptime
@@ -1330,29 +1331,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
         }
 
-        // If the boosted final manager fails, fall back to the unboosted streaming
-        // manager so the user still gets a transcription (just without CTC rescoring).
-        do {
-            let startedAt = Date().timeIntervalSince1970
-            let outcome = try await self.transcribeFinalResult(samples, manager: manager, leadIn: self.meetingOptions == nil)
-            try self.requireCurrentRecording(generation)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: false)
-            return outcome.result
-        } catch {
-            try self.requireCurrentRecording(generation)
-            guard let fallback = self.streamingAsrManager, fallback !== manager else {
-                throw error
-            }
-            DebugLogger.shared.warning(
-                "FluidAudioProvider: Boosted final transcription failed (\(error.localizedDescription)), retrying without vocab boost",
-                source: "FluidAudioProvider"
-            )
-            let startedAt = Date().timeIntervalSince1970
-            let outcome = try await self.transcribeFinalResult(samples, manager: fallback, leadIn: self.meetingOptions == nil)
-            try self.requireCurrentRecording(generation)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: true)
-            return outcome.result
+        let leadIn = self.meetingOptions == nil
+        let outcome = try await self.runFinalRecognition(samples, manager: manager, fallback: self.streamingAsrManager, source: "full") {
+            try await self.transcribeFinalResult(samples, manager: $0, leadIn: leadIn)
         }
+        return outcome.result
     }
 
     private func transcribeIncrementalPreview(
@@ -1554,7 +1537,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     }
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
+        let generation = self.recordingGeneration
         try await self.refreshAutomaticPronunciationProfiles(warmReferences: false)
+        try self.requireCurrentRecording(generation)
         defer { self.scheduleTemporalWarmup() }
         guard let manager = self.finalAsrManager ?? self.streamingAsrManager else {
             throw NSError(
@@ -1564,20 +1549,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             )
         }
 
-        let outcome: (result: ASRTranscriptionResult, textMayBeCorrected: Bool)
-        do {
-            let startedAt = Date().timeIntervalSince1970
-            outcome = try await self.transcribeFinalResult(samples, manager: manager)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: false, source: "meeting")
-        } catch {
-            guard let fallback = self.streamingAsrManager, fallback !== manager else {
-                throw error
-            }
-            let startedAt = Date().timeIntervalSince1970
-            outcome = try await self.transcribeFinalResult(samples, manager: fallback)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: true, source: "meeting")
+        let outcome = try await self.runFinalRecognition(samples, manager: manager, fallback: self.streamingAsrManager, source: "meeting") {
+            try await self.transcribeFinalResult(samples, manager: $0)
         }
-
         let words = Self.meetingWords(for: outcome.result, textMayBeCorrected: outcome.textMayBeCorrected, sampleCount: samples.count)
         return (outcome.result, words)
     }
@@ -1778,9 +1752,41 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
+    typealias FinalRecognition = (result: ASRTranscriptionResult, textMayBeCorrected: Bool)
+
+    /// Dictation and meeting alignment may retry an actual inference failure once
+    /// with the unboosted manager. Neither may revive a cancelled or replaced recording.
+    func runFinalRecognition(
+        _ samples: [Float], manager: AsrManager, fallback: AsrManager?, source: String,
+        recognize: (AsrManager) async throws -> FinalRecognition
+    ) async throws -> FinalRecognition {
+        let generation = self.recordingGeneration
+        try Task.checkCancellation()
+        var startedAt = Date().timeIntervalSince1970
+        let outcome: FinalRecognition
+        let usedFallback: Bool
+        do {
+            outcome = try await recognize(manager)
+            usedFallback = false
+        } catch {
+            try self.requireCurrentRecording(generation)
+            guard !(error is CancellationError), let fallback, fallback !== manager else { throw error }
+            DebugLogger.shared.warning(
+                "FluidAudioProvider: Final transcription failed (\(error.localizedDescription)), retrying without vocab boost",
+                source: "FluidAudioProvider"
+            )
+            startedAt = Date().timeIntervalSince1970
+            outcome = try await recognize(fallback)
+            usedFallback = true
+        }
+        try self.requireCurrentRecording(generation)
+        self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: usedFallback, source: source)
+        return outcome
+    }
+
     private func transcribeFinalResult(
         _ samples: [Float], manager: AsrManager, leadIn: Bool = false
-    ) async throws -> (result: ASRTranscriptionResult, textMayBeCorrected: Bool) {
+    ) async throws -> FinalRecognition {
         let generation = self.recordingGeneration
         let profiles = self.effectivePronunciationMatchingEnabled ? Self.preparedEdgeProfiles(await self.pronunciationProfiles(), cache: self.edgeReferenceCache, enabled: self.sharedFeaturesEnabled) : []
         try self.requireCurrentRecording(generation)
@@ -2209,8 +2215,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     static func acceptedAcousticEvidence(
         _ evidence: [DictionaryAcousticEvidence], entryID: UUID, label: String, wordRange: Range<Int>, frameRange: Range<Int>
     ) -> [DictionaryAcousticEvidence] {
-        evidence.filter { $0.entryID == entryID && $0.matchFrameRange == frameRange }
-            .map { $0.aligned(to: wordRange, label: label) }
+        // Overlapping chunks may find the same word at the same absolute frames.
+        // Keep the text but never feed back an arbitrary chunk's feature vector.
+        var selected: DictionaryAcousticEvidence?
+        for item in evidence where item.entryID == entryID && item.matchFrameRange == frameRange {
+            guard selected == nil else { return [] }
+            selected = item
+        }
+        guard let selected else { return [] }
+        return [selected.aligned(to: wordRange, label: label)]
     }
 
     static func applyPronunciationMatches(
