@@ -206,14 +206,18 @@ struct PIISpokenNumbers {
             let isThousands = token.isDigits && repeated == nil && !token.word.hasPrefix("0")
                 && (next?.value == 1_000 && token.word.utf16.count <= 3 || next?.word == "hundred" && token.word.utf16.count <= 2)
             let isRest = token.isDigits && token.word.utf16.count == 3 && total > 0 && part == nil && repeated == nil
-            if token.isDigits, !isThousands, !isRest {
+            // "one hundred 23" and "сорок 5": digits end an open number where a word would.
+            let isEnd = token.isDigits && token.word.utf16.count <= 2 && !token.word.hasPrefix("0") && repeated == nil
+                && range != nil && next?.counted == nil && !isZero
+                && (part == nil || Int(token.word).map { self.fits($0, after: part ?? 0) } == true)
+            if token.isDigits, !isThousands, !isRest, !isEnd {
                 close()
                 let whole = repeated.map { NSUnionRange($0, token.range) } ?? token.range
                 result.append((times > 1 && token.word.count == 1 ? String(repeating: token.word, count: times) : token.word, whole))
                 (times, repeated) = (1, nil)
                 continue
             }
-            guard let value = token.value ?? (isThousands || isRest ? Int(token.word) : nil), token.word != "and" else { continue }
+            guard let value = token.value ?? (isThousands || isRest || isEnd ? Int(token.word) : nil), token.word != "and" else { continue }
             if let start = repeated {
                 close()
                 result.append((String(repeating: String(value), count: value < 10 ? times : 1), NSUnionRange(start, token.range)))

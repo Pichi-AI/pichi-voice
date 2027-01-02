@@ -30,6 +30,7 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "my number is «415 555 2 zeros one two» thanks",
             "my number is «415 555 2 zeros 12» thanks",
             "my number is «415 5 hundred fifty five 0123» thanks",
+            "мой телефон «восемь девятьсот 12 триста 45 шестьдесят 7 восемьдесят 9» запишите",
             "my number is «4 hundred fifteen 555 0123» thanks",
             "мой телефон «916 123 3 нуля 7» запишите",
             "my number is «415 555 123 oh» thanks",
@@ -71,6 +72,7 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "вот снилс «сто сорок шесть восемьсот семьдесят четыре шестьсот восемьдесят. девять сорок восемь» готово",
             "снилс «сто двенадцать тире двести тридцать три тире четыреста сорок пять девяносто пять» записали",
             "мой снилс «112 233 445 95» записали",
+            "мой снилс «сто 12 двести 33 четыреста 45 девяносто 5» записали",
         ]),
         (.inn, [
             "инн «семьдесят семь ноль семь ноль восемь тридцать восемь девяносто три» проверили",
@@ -79,7 +81,8 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "инн компании «77 07 08 38 93» проверили",
             "инн «пятьсот сто семьсот тридцать два двести пятьдесят девять» проверили",
         ]),
-        (.identifier, ["social security number is «one two three four five six seven eight nine» okay",
+        (.identifier, ["my social security number is «one hundred 23 forty 5 sixty seven eighty nine» okay",
+                       "social security number is «one two three four five six seven eight nine» okay",
                        "my social security number is «one two three four five six seven eight nine», one more time", "ssn «123-45-6789» okay"]),
         (.account, [
             "расчётный счёт «40702 810 9 0000 0001234» в банке",
@@ -209,7 +212,8 @@ final class PIIDictatedFieldsTests: XCTestCase {
             ("one hundred and twenty three", "123"), ("восемь 903 двести двадцать 10", "8 903 220 10"), ("пятнадцатого третьего", "15 3"),
             ("две тысячи пятьсот, три тысячи", "2500 3000"), ("сто двадцать три тысячи четыреста пятьдесят шесть", "123456"),
             ("123 тысячи 456", "123456"), ("девятьсот двенадцать три нуля пять", "912 000 5"), ("двадцать три нуля", "20 000"),
-            ("две семёрки", "77"), ("восемь, э, ну, девять", "8 9"), ("восемь. девять", "8 9"), ("912 э 345", "912 345"),
+            ("две семёрки", "77"), ("one hundred 23 forty 5", "123 45"), ("сорок 5 6", "45 6"), ("сорок, 5", "40 5"),
+            ("сорок 05", "40 05"), ("двадцать 2 нуля", "20 00"), ("две тысячи 5", "2005"), ("сто 23 тысячи 456", "123456"), ("восемь, э, ну, девять", "8 9"), ("восемь. девять", "8 9"), ("912 э 345", "912 345"),
             ("э, восемь домов э пять", " 8 домов 5"), ("до нуля пять", "до нуля 5"),
         ] { XCTAssertEqual(try XCTUnwrap(PIISpokenNumbers(said)).text, written, said) }
         XCTAssertNil(PIISpokenNumbers("встреча 15 марта and more"))

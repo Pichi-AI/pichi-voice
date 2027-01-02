@@ -210,6 +210,28 @@ final class PichiFreeDraftPublicationXCTests: XCTestCase {
         await fixture.shutdown()
     }
 
+    /// The files are removed first. When the list of recordings cannot be written after that, the deletion
+    /// reports an error, and the text has to go all the same.
+    func testTheTextGoesWithTheFilesWhenTheListCannotBeWritten() async throws {
+        let fixture = try DraftFixture(savesDraftsOnly: true)
+        try await fixture.start()
+        try await fixture.service.setDeleteLocalAfterAcceptance(false)
+        let source = try await fixture.createSource()
+        try await fixture.eventually { try fixture.record(source.id)?.receipt != nil }
+        let existing = try await fixture.meetings.existingSessionDirectory(for: source.id)
+        let folder = try XCTUnwrap(existing)
+        let index = folder.deletingLastPathComponent().appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createDirectory(at: index.appendingPathComponent("in the way"), withIntermediateDirectories: true)
+
+        do { try await fixture.meetings.delete(id: source.id); XCTFail("The list could not be written") } catch {}
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        try await fixture.eventually { try fixture.record(source.id)?.sourcePurged == true }
+        XCTAssertNil(try fixture.record(source.id)?.transcriptBytes)
+        await fixture.shutdown()
+    }
+
     /// The deletion waits for the request that reads the receipt, and the app closes before that request ends.
     func testShutdownFinishesTheDeletionThatWaitsForAReceiptRequest() async throws {
         let fixture = try DraftFixture(savesDraftsOnly: false)
