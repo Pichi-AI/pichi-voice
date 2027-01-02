@@ -243,6 +243,25 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             endOfUtteranceProbability: nil, processingDuration: 0)
     }
 
+    func testTextOnlyRulesLeaveEveryWindowAndItsDiagnosticsIntact() async throws {
+        let features = try self.features([0, 1, 2, 3, 4, 5])
+        let source = self.transcript("Alfa, ещё Alfa!", [("Alfa,", 0, 0.24), ("ещё", 1, 1.2), ("Alfa!", 20, 20.24)])
+        let windows = try [0.0, 20.0].map { offset in
+            try GigaAMEncoderWindow(offset: offset, ownership: offset..<(offset + 0.24), features: features)
+        }
+        let entries = [SettingsStore.CustomDictionaryEntry(triggers: ["ещё Alfa"], replacement: "Alpha")]
+        let output = try await GigaAMEncoderDictionary.correct(
+            transcript: source, windows: windows, modelKey: "synthetic", words: [], entries: entries
+        )
+        XCTAssertEqual(output.text, source.text)
+        XCTAssertTrue(output.accepted.isEmpty)
+        XCTAssertEqual(output.diagnostics.map(\.reason), [.noSearchHits, .noSearchHits])
+        let invalid = try await GigaAMEncoderDictionary.correct(
+            transcript: source, windows: windows.reversed(), modelKey: "synthetic", words: [], entries: entries
+        )
+        XCTAssertEqual(invalid.diagnostics.map(\.reason), [.invalidWindows])
+    }
+
     func testCohortDistancesStayWithinEachWordCutAndVetoSet() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let other = try self.features([20, 21, 22, 23, 24, 25])
