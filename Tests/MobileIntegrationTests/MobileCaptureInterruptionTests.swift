@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CoreMedia
+import os
 import XCTest
 @testable import PichiVoiceMobile
 
@@ -633,6 +634,26 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         }
         let real = try MeetingPCMStoragePolicy.FreeSpace(at: FileManager.default.temporaryDirectory)
         XCTAssertGreaterThan(try XCTUnwrap(real.unused), 0)
+    }
+
+    func testOnlyAPreparedYesAboutFreeSpaceIsNotAskedAgain() async throws {
+        let required = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture()
+        for (first, questions) in [(Int64(0), 2), (required, 1)] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let asked = OSAllocatedUnfairLock(initialState: 0)
+            let capture = IOSMeetingCaptureEngine(audioInput: FakeAudioInput(), notifications: NotificationCenter(), freeSpace: { _ in
+                let count = asked.withLock { $0 += 1; return $0 }
+                return .init(reclaimable: count == 1 ? first : required, unused: 0)
+            })
+            let (session, configuration) = Self.visit()
+            await capture.prepareInput(sessionID: session.id, configuration: configuration)
+            _ = try await capture.start(session: session, configuration: configuration,
+                sessionDirectory: directory, eventHandler: { _ in })
+            XCTAssertEqual(asked.withLock { $0 }, questions)
+            _ = try await capture.stop(sessionID: session.id)
+        }
     }
 
     func testAPreparedMicrophoneThatIsNotUsedIsGivenBack() async throws {
