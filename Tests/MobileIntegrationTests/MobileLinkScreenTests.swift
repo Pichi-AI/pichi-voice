@@ -96,6 +96,7 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The same window returns to the list") { !model.shown }
         gate.continuation.finish()
         try await until("The recovery offer opens after the complete read") { window.openPages == 1 }
+        XCTAssertEqual(model.microphoneReads, 0, "Recovery should not enumerate input devices")
         let limits = await store.pageLimits
         let pageSize = await store.pageSize
         let reads = await store.historyReads
@@ -284,6 +285,7 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The list is read again after the link") { await store.historyReads > reads }
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(window.openPages, 0, "The link must not take the person from the list")
+        XCTAssertEqual(model.microphoneReads, 0, "Returning to the list should not change the audio session")
         await coordinator.shutdownForTermination()
         #endif
     }
@@ -405,7 +407,14 @@ final class MobileLinkScreenTests: XCTestCase {
         add(attachment)
     }
 
-    private final class LinkModel: ObservableObject {
+    @MainActor private final class LinkModel: ObservableObject {
+        private(set) var microphoneReads = 0
+
+        func readMicrophones() -> MeetingMicrophoneCatalogSnapshot {
+            microphoneReads += 1
+            return .init(identities: [], defaultCoreAudioUID: nil)
+        }
+
         @Published var answersLink = true
         /// What the page was drawn with last.
         var shown = true
@@ -423,7 +432,7 @@ final class MobileLinkScreenTests: XCTestCase {
             MobileMeetingRoot(coordinator: coordinator, asr: services.asr, store: store,
                 privacy: services.transcriptPrivacy, required: services.requiredResources,
                 privacyActivation: services.privacyActivation,
-                microphones: { .init(identities: [], defaultCoreAudioUID: nil) })
+                microphones: { [model] in await model.readMicrophones() })
                 .environment(\.mobileLinkAnswering, model.answersLink)
                 .environment(\.scenePhase, .active)
                 .onChange(of: coordinator.state) { _, state in model.shownState = state }
