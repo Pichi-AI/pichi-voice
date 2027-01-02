@@ -443,8 +443,13 @@ struct MobileMeetingRoot: View {
                 accountInteraction.cancelOwnedSignInOnDisappear()
             }
         }
-        .modifier(MobileMicrophoneDiscovery(page: microphonePage, asr: asr, microphones: microphones,
-                                            snapshot: $microphoneSnapshot, report: report))
+        .modifier(MobileMicrophoneDiscovery(
+            page: microphonePage,
+            asr: asr,
+            microphones: microphones,
+            snapshot: $microphoneSnapshot,
+            report: report
+        ))
         .onChange(of: historyPath) { _, path in
             if !path.isEmpty { privatePresentation.offeredRecovery = true }
             leavePage()

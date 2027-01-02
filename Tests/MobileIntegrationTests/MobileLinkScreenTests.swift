@@ -391,8 +391,11 @@ final class MobileLinkScreenTests: XCTestCase {
         }
 
         func post(_ reason: AVAudioSession.RouteChangeReason) {
-            NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil,
-                                            userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+            NotificationCenter.default.post(
+                name: AVAudioSession.routeChangeNotification,
+                object: nil,
+                userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue]
+            )
         }
     }
 
@@ -400,15 +403,19 @@ final class MobileLinkScreenTests: XCTestCase {
         @ObservedObject var model: PickerModel
 
         var body: some View {
-            let _ = model.shownPage = model.page
-            let _ = model.shownCover = model.covered
-            let _ = model.shownPhase = model.phase
             MobileRecordingSettings(microphones: model.snapshot.identities)
-                .modifier(MobileMicrophoneDiscovery(page: model.page, asr: model.asr,
-                                                    microphones: { [model] in await model.read() },
-                                                    snapshot: $model.snapshot, report: { XCTFail(String(describing: $0)) }))
+                .modifier(MobileMicrophoneDiscovery(
+                    page: model.page,
+                    asr: model.asr,
+                    microphones: { [model] in await model.read() },
+                    snapshot: $model.snapshot,
+                    report: { XCTFail(String(describing: $0)) }
+                ))
                 .environment(\.mobileLinkAnswering, model.covered)
                 .environment(\.scenePhase, model.phase)
+                .onChange(of: model.page, initial: true) { _, page in model.shownPage = page }
+                .onChange(of: model.covered, initial: true) { _, covered in model.shownCover = covered }
+                .onChange(of: model.phase, initial: true) { _, phase in model.shownPhase = phase }
         }
     }
     #endif
