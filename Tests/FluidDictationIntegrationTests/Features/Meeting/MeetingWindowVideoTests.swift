@@ -709,6 +709,8 @@ final class MeetingWindowVideoTests: XCTestCase {
             }
             XCTAssertEqual(reader.status, .completed)
             let longest = try XCTUnwrap(zip(times, times.dropFirst()).map { $1 - $0 }.max())
+            XCTAssertEqual(writer.frameCount, times.count)
+            XCTAssertEqual(writer.longestGap.seconds * 1000, Double(longest), accuracy: 0.01)
             print("video-stall run=\(run) frames=\(times.count) longest_ms=\(longest) holds=\(input.holdRevision)")
             XCTAssertEqual(input.holdRevision, 0)
             XCTAssertEqual(longest, 900)
@@ -996,6 +998,33 @@ final class MeetingWindowVideoTests: XCTestCase {
             XCTAssertFalse(source.permits(title: unavailable))
             XCTAssertTrue(source.permits(title: "Call (2)"))
         }
+    }
+
+    func testWindowWaitReasonsAndSummaryRevealOnlyTimingAndCounts() throws {
+        let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let log = MeetingWindowVideoLog(target: .window) { line in lines.withLock { $0.append(line) } }
+        let window = MeetingWindowScreenSource(window: MeetingVideoWindow(
+            id: 1, processID: 33, bundleID: "test.browser", application: "Browser", title: "Call", generation: UUID()
+        ))
+        XCTAssertTrue(window.permitsObservedTitle("Call", log: log))
+        XCTAssertFalse(window.permitsObservedTitle("Mail", log: log))
+        XCTAssertFalse(window.permitsObservedTitle("Mail", log: log))
+        XCTAssertFalse(window.permitsObservedTitle(nil, log: log))
+        XCTAssertFalse(window.permitsObservedTitle("", log: log))
+        let input = MeetingWindowVideoInput(log: log), source = Source()
+        input.offer(try image(), at: origin, from: source)
+        XCTAssertFalse(window.permitsObservedTitle(nil, log: log))
+        var check = MeetingWindowFrameCheck()
+        check.observe(allowed: true, at: origin, input: input, source: source, pixels: try image(), pts: origin)
+        for ms in stride(from: Int64(100), through: 500, by: 20) {
+            check.observe(allowed: true, at: origin + CMTime(value: ms, timescale: 1000), input: input, source: source)
+        }
+        input.stop(.completed)
+        log.finish(nil)
+        XCTAssertEqual(lines.withLock { $0 }, [
+            "reason=titleDiffers", "reason=windowHidden", "reason=windowHidden", "reason=readingsLate",
+            "frames=0 longestGapMs=0 latePictures=1"
+        ].map { "Meeting window_video target=window " + $0 })
     }
 
     func testDiagnosticsNameTheStateOnceAndNeverTheWindow() {

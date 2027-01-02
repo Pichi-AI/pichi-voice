@@ -36,14 +36,21 @@ most one new surface outside the encoder until two later checks agree. A repeat
 must never advance the movie past this picture while it is waiting. A change,
 an unreadable title or a gap in observation drops the unconfirmed picture.
 When the same title is visible after a gap, reject late callbacks from the
-gap and continue with the next fresh picture. If no replacement arrives for a
-lost still slide, restart the selected stream to obtain a fresh frame.
+gap and continue with the next fresh picture. Matching titles cannot rule out a
+switch and return during a missed reading (45 ms or more). Allow repeats of the
+last approved picture while no candidate is waiting. Only 350 ms of continuously
+observed silence after a discarded picture indicates a lost still slide. New
+pictures and further gaps reset that timer. For a lost still slide, restart the
+selected stream to obtain a fresh frame.
 The title check only runs during window video, including a window recorded
 without microphone audio. It does not increase the video frame rate.
 A hold survives frame replacement and asynchronous storage checks. After a
 hold, reopen the stream and discard queued pictures from before the return.
 A window on another Space remains selected. The recording shows a held or
-missing video, and the diagnostics log names its state without the title.
+missing video. Diagnostics distinguish title changes, hidden or unreadable
+windows and late readings. The closing summary counts successful writer appends
+(including repeats), the longest gap between them in milliseconds and pictures
+discarded for late readings. It contains no window title, application or size.
 A window ID and title cannot distinguish two browser tabs with the same title
 or a switch that leaves no observable change between readings.
 Use a dedicated window when only one tab should be visible. When computer sound is off,

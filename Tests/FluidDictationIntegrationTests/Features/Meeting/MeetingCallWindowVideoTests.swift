@@ -497,7 +497,11 @@ final class MeetingCallWindowVideoTests: XCTestCase {
 
         XCTAssertEqual(lines.all.filter { $0.message.contains("Private") }.map(\.source), [])
         let video = lines.all.filter { $0.source == "MeetingWindowVideoCapture" }.map(\.message)
-        let reasons = video.filter { $0.contains("reason=") }, states = video.filter { !$0.contains("reason=") }
+        let reasons = video.filter { $0.contains("reason=") }, states = video.filter { $0.contains("state=") }
+        let totals = video.filter { $0.contains("frames=") }
+        XCTAssertEqual(totals.count, 1)
+        XCTAssertNotNil(totals.first?.range(of: #"^Meeting window_video target=callWindow frames=[1-9][0-9]* longestGapMs=[0-9]+ latePictures=0$"#, options: .regularExpression))
+        XCTAssertEqual(video.count, reasons.count + states.count + totals.count)
         XCTAssertEqual(reasons, ["windowHidden", "starting", "failed", "starting"].map { "Meeting window_video target=callWindow reason=\($0)" })
         XCTAssertEqual(
             states,

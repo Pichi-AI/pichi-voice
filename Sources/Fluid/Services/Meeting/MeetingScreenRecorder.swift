@@ -221,7 +221,8 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
             do { try source.verify() } catch MeetingWindowMovie.Status.waiting {}
             let startedAt = Date()
             let origin = CMClockGetTime(CMClockGetHostTimeClock())
-            let input = MeetingWindowVideoInput()
+            let log = MeetingWindowVideoLog(target: request.video.screenTarget)
+            let input = MeetingWindowVideoInput(log: log)
             self.input = input
             let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             self.stopSignal = signal.continuation
@@ -242,6 +243,7 @@ final class MeetingScreenRecorder: NSObject, ObservableObject {
                     return try Self.checkSpace(at: files.work, limit: limit, used: used)
                 },
                 progress: { [weak self] state, _ in
+                    log.record(state)
                     guard let self, self.currentID == id, !self.stopping else { return }
                     self.show(state, hasAudio: request.hasAudio)
                 }
