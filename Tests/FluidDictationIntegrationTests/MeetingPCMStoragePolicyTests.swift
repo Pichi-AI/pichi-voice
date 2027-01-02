@@ -14,6 +14,16 @@ final class MeetingPCMStoragePolicyTests: XCTestCase {
         XCTAssertEqual(MeetingPCMStoragePolicy.trackCount(for: .inRoom), 1)
     }
 
+    func testEitherLargeEnoughAnswerAboutFreeSpaceIsAYes() throws {
+        typealias Space = MeetingPCMStoragePolicy.FreeSpace
+        XCTAssertTrue(Space(reclaimable: 10, unused: 0).holds(10))
+        XCTAssertTrue(Space(reclaimable: 0, unused: 10).holds(10))
+        XCTAssertTrue(Space(reclaimable: nil, unused: 10).holds(10))
+        XCTAssertFalse(Space(reclaimable: 9, unused: 9).holds(10))
+        XCTAssertFalse(Space(reclaimable: nil, unused: nil).holds(0))
+        XCTAssertGreaterThan(try XCTUnwrap(Space(at: FileManager.default.temporaryDirectory).unused), 0)
+    }
+
     func testFirstPlaybackURLUsesArchiveWhenReadyAndOtherwiseUsesFinalizedCAFPath() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("FluidVoice-PCM-presentation-\(UUID().uuidString)", isDirectory: true)

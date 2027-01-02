@@ -54,6 +54,22 @@ nonisolated enum MeetingPCMStoragePolicy {
         return Int64(ceil(Double(pcm) * self.safetyMultiplier)) + pcm + self.stagingHeadroomBytes
     }
 
+    /// Pichi: what the system says about the free space of a volume. `reclaimable` also counts what it
+    /// would delete for an important file, but it can be far too low or missing on a phone with plenty
+    /// of room. `unused` is free right now. Either one that is large enough is a yes.
+    struct FreeSpace: Equatable, Sendable {
+        var reclaimable: Int64?, unused: Int64?
+
+        init(reclaimable: Int64?, unused: Int64?) { (self.reclaimable, self.unused) = (reclaimable, unused) }
+
+        init(at url: URL) throws {
+            let values = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+            self.init(reclaimable: values.volumeAvailableCapacityForImportantUsage, unused: values.volumeAvailableCapacity.map(Int64.init))
+        }
+
+        func holds(_ required: Int64) -> Bool { [self.reclaimable, self.unused].contains { ($0 ?? -1) >= required } }
+    }
+
     static func requiredFreeSpaceDescription(trackCount: Int) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

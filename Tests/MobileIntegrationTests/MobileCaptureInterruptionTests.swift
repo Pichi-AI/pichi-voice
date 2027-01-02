@@ -600,6 +600,41 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(input.calls, ["prepare", "start", "suspend", "shutdown"])
     }
 
+    /// A phone with 21 GB free once refused a recording, because the system's answer about the space it
+    /// could make free was too low at that moment.
+    func testARecordingStartsWhenEitherAnswerAboutFreeSpaceIsEnough() async throws {
+        let required = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture()
+        let cases: [(MeetingPCMStoragePolicy.FreeSpace, Bool)] = [
+            (.init(reclaimable: required, unused: 0), true), (.init(reclaimable: 0, unused: required), true),
+            (.init(reclaimable: nil, unused: required), true), (.init(reclaimable: required - 1, unused: required - 1), false),
+            (.init(reclaimable: nil, unused: nil), false),
+        ]
+        for (answer, starts) in cases {
+            for isPrepared in [false, true] {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let input = FakeAudioInput()
+                let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter(), freeSpace: { _ in answer })
+                let (session, configuration) = Self.visit()
+                if isPrepared { await capture.prepareInput(sessionID: session.id, configuration: configuration) }
+                do {
+                    _ = try await capture.start(session: session, configuration: configuration,
+                        sessionDirectory: directory, eventHandler: { _ in })
+                    XCTAssertTrue(starts, "\(answer)")
+                    input.deliver(at: 1_000)
+                    let result = try await capture.stop(sessionID: session.id)
+                    XCTAssertEqual(result.tracks.first?.chunks.count, 1, "\(answer)")
+                } catch MeetingCaptureError.insufficientDiskSpace {
+                    XCTAssertFalse(starts, "\(answer)")
+                    await capture.discardPreparedInput(sessionID: session.id)
+                }
+            }
+        }
+        let real = try MeetingPCMStoragePolicy.FreeSpace(at: FileManager.default.temporaryDirectory)
+        XCTAssertGreaterThan(try XCTUnwrap(real.unused), 0)
+    }
+
     func testAPreparedMicrophoneThatIsNotUsedIsGivenBack() async throws {
         let (session, configuration) = Self.visit()
         for ending in ["discard", "quit", "failed start"] {
