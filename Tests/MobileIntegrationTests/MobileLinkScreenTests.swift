@@ -9,6 +9,24 @@ import XCTest
 /// that is not read behind it. Synthetic recordings only.
 @MainActor
 final class MobileLinkScreenTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    /// The hosted app can be waiting for account restoration. These windows own a synthetic
+    /// guest and must not depend on a preceding test having opened the shared profile.
+    private func prepareWindowProfile() throws {
+        _ = AppServices.shared
+        let previous = PrivateProfileStorage.current
+        let admitted = PrivateProfileStorage.acceptsNewWork
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("LinkProfile-\(UUID())")
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(guest)
+        addTeardownBlock {
+            PrivateProfileStorage.select(previous)
+            if !admitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+    #endif
+
     func testTheLinkScreenSaysWhatIsDoneInBothLanguagesAndAppearances() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
@@ -43,6 +61,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         let suite = root.lastPathComponent
         let settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
@@ -76,6 +95,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
         // The guest store offers a preview only when there are more rows than fit on it.
@@ -96,6 +116,7 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The same window returns to the list") { !model.shown }
         gate.continuation.finish()
         try await until("The recovery offer opens after the complete read") { window.openPages == 1 }
+        XCTAssertEqual(model.microphoneReads, 0, "Recovery should not enumerate input devices")
         let limits = await store.pageLimits
         let pageSize = await store.pageSize
         let reads = await store.historyReads
@@ -142,6 +163,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture()
         addTeardownBlock { await fixture.cleanup() }
         let deleted: MeetingSessionID
@@ -210,6 +232,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let fixture = try MobileKioskRecordingTests.Fixture(streams: true)
         addTeardownBlock { await fixture.cleanup() }
         let recording = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
@@ -255,6 +278,7 @@ final class MobileLinkScreenTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic window belongs on a task-owned simulator")
         #else
+        try prepareWindowProfile()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         let suite = root.lastPathComponent
         let settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
@@ -284,9 +308,110 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The list is read again after the link") { await store.historyReads > reads }
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(window.openPages, 0, "The link must not take the person from the list")
+        XCTAssertEqual(model.microphoneReads, 0, "Returning to the list should not change the audio session")
         await coordinator.shutdownForTermination()
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    func testMicrophonePickerFollowsTheVisiblePageAndLatestDevice() async throws {
+        try prepareWindowProfile()
+        let picker = PickerModel()
+        let window = try Window(PickerPage(model: picker))
+        defer { picker.finishFirst(); window.close() }
+        try await until("The recording page requests its inputs") { picker.reads == 1 && picker.waiting != nil }
+        picker.post(.categoryChange)
+        picker.post(.newDeviceAvailable)
+        try await until("The headset arrives before the original request returns") { picker.uid == "input-2" }
+        picker.finishFirst()
+        try await until("The outdated request returns") { picker.finishedFirst }
+        XCTAssertEqual(picker.uid, "input-2")
+        picker.post(.oldDeviceUnavailable)
+        try await until("Unplugging the headset refreshes the picker") { picker.uid == "input-3" }
+        picker.covered = true
+        try await until("The link covers the page") { picker.shownCover }
+        picker.post(.newDeviceAvailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 3)
+        picker.covered = false
+        try await until("The link returns to the same settings page") { picker.uid == "input-4" }
+        picker.page = nil
+        try await until("Recordings hides the saved settings path") { picker.shownPage == nil }
+        picker.post(.oldDeviceUnavailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 4)
+        picker.page = .participants
+        try await until("Voice enrollment receives a fresh snapshot") { picker.uid == "input-5" }
+        picker.phase = .background
+        try await until("The scene is in the background") { picker.shownPhase == .background }
+        picker.post(.newDeviceAvailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 5)
+        picker.phase = .active
+        try await until("Returning to Settings refreshes the inputs") { picker.uid == "input-6" }
+        XCTAssertEqual(picker.reads, 6)
+
+        let lease = try picker.asr.acquireExclusiveActivity(.meeting)
+        picker.post(.oldDeviceUnavailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 6, "Voice enrollment has exclusive use of the input")
+        picker.asr.releaseExclusiveActivity(lease)
+        try await until("The picker refreshes once after enrollment releases the input") { picker.uid == "input-7" }
+    }
+
+    @MainActor private final class PickerModel: ObservableObject {
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        @Published var page: MobileSettingsDestination? = .recording
+        @Published var covered = false
+        @Published var phase = ScenePhase.active
+        @Published var snapshot = MeetingMicrophoneCatalogSnapshot(identities: [], defaultCoreAudioUID: nil)
+        var shownPage: MobileSettingsDestination?
+        var shownCover = false
+        var shownPhase = ScenePhase.active
+        var reads = 0
+        var finishedFirst = false
+        var waiting: CheckedContinuation<Void, Never>?
+        var uid: String? { snapshot.identities.first?.captureDeviceID }
+
+        func read() async -> MeetingMicrophoneCatalogSnapshot {
+            reads += 1
+            let id = "input-\(reads)"
+            if reads == 1 {
+                // Input enumeration can ignore cancellation and deliver an old snapshot.
+                await withCheckedContinuation { waiting = $0 }
+                finishedFirst = true
+            }
+            let input = MeetingMicrophoneIdentity(captureDeviceID: id, coreAudioUID: id, displayName: id)
+            return .init(identities: [input], defaultCoreAudioUID: id)
+        }
+
+        func finishFirst() {
+            waiting?.resume()
+            waiting = nil
+        }
+
+        func post(_ reason: AVAudioSession.RouteChangeReason) {
+            NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil,
+                                            userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+    }
+
+    private struct PickerPage: View {
+        @ObservedObject var model: PickerModel
+
+        var body: some View {
+            let _ = model.shownPage = model.page
+            let _ = model.shownCover = model.covered
+            let _ = model.shownPhase = model.phase
+            MobileRecordingSettings(microphones: model.snapshot.identities)
+                .modifier(MobileMicrophoneDiscovery(page: model.page, asr: model.asr,
+                                                    microphones: { [model] in await model.read() },
+                                                    snapshot: $model.snapshot, report: { XCTFail(String(describing: $0)) }))
+                .environment(\.mobileLinkAnswering, model.covered)
+                .environment(\.scenePhase, model.phase)
+        }
+    }
+    #endif
 
     private func until(_ what: String, _ condition: () async -> Bool) async throws {
         // The offer of an unfinished recording alone may wait 15 seconds for the launch.
@@ -331,6 +456,9 @@ final class MobileLinkScreenTests: XCTestCase {
     /// What a start no longer shares the store with: the time to read a long list of recordings,
     /// printed for the report. No limit is asserted, the number depends on the device.
     func testReadingAHundredRecordingsTakesMeasurableTime() async throws {
+        #if targetEnvironment(simulator)
+        try prepareWindowProfile()
+        #endif
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MeetingSessionStore(rootDirectory: root)
@@ -405,7 +533,14 @@ final class MobileLinkScreenTests: XCTestCase {
         add(attachment)
     }
 
-    private final class LinkModel: ObservableObject {
+    @MainActor private final class LinkModel: ObservableObject {
+        private(set) var microphoneReads = 0
+
+        func readMicrophones() -> MeetingMicrophoneCatalogSnapshot {
+            microphoneReads += 1
+            return .init(identities: [], defaultCoreAudioUID: nil)
+        }
+
         @Published var answersLink = true
         /// What the page was drawn with last.
         var shown = true
@@ -423,7 +558,7 @@ final class MobileLinkScreenTests: XCTestCase {
             MobileMeetingRoot(coordinator: coordinator, asr: services.asr, store: store,
                 privacy: services.transcriptPrivacy, required: services.requiredResources,
                 privacyActivation: services.privacyActivation,
-                microphones: { .init(identities: [], defaultCoreAudioUID: nil) })
+                microphones: { [model] in model.readMicrophones() })
                 .environment(\.mobileLinkAnswering, model.answersLink)
                 .environment(\.scenePhase, .active)
                 .onChange(of: coordinator.state) { _, state in model.shownState = state }
