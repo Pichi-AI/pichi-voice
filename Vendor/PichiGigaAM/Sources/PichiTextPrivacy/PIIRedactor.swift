@@ -222,7 +222,9 @@ public enum PIIRedactor {
         let emailJoin = #"(?:\.|\s+(?:точка|dot|дефис|hyphen|минус|нижнее\s+подч[её]ркивание|underscore|плюс|plus)\s+)"#
         let domainJoin = #"(?:\.|\s+(?:точка|dot)\s+)"#
         // A long row of numbers makes this pattern slow, and an address has nothing to gain from digits.
-        if !onlyNumbers { try matches(boundary + emailAtom + "(?:" + emailJoin + emailAtom + #"|\s+\d+)*[\s,;]*(?:@|собака|собачка|sobaka|sobachka|at)[\s,;]*[\p{L}\p{N}-]+(?:"# + domainJoin + #"[\p{L}\p{N}-]+)*"# + domainJoin + #"(?:com|net|org|info|biz|dev|app|io|me|su|ru|рф|ком|ру)"# + end, .email) }
+        if !onlyNumbers {
+            try matches(boundary + emailAtom + "(?:" + emailJoin + emailAtom + #"|\s+\d+)*[\s,;]*(?:@|собака|собачка|sobaka|sobachka|at)[\s,;]*[\p{L}\p{N}-]+(?:"# + domainJoin + #"[\p{L}\p{N}-]+)*"# + domainJoin + #"(?:com|net|org|info|biz|dev|app|io|me|su|ru|рф|ком|ру)"# + end, .email)
+        }
         try matches(#"(?:\+\s?7|(?<!\d)[78])(?:[\s()-]*\d){10}(?!\d)"#, .phone)
         try matches(#"\+\d{1,3}(?:[\s()-]*\d){8,12}(?!\d)"#, .phone)
         try matches(boundary + #"9(?:[\s()-]*\d){9}(?!\d)"#, .phone)

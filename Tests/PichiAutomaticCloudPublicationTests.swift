@@ -514,6 +514,18 @@ extension PichiPublicationOutboxTests {
               "A deletion during a receipt request leaves the receipt and removes the text")
         cleanup.busy = false
 
+        // The recording is deleted at once, at whatever step its text is being prepared.
+        var deletedAtOnce: Set<UUID> = []
+        for pause in 0..<8 {
+            let gone = try await createSource()
+            deletedAtOnce.insert(gone.id)
+            try await Task.sleep(for: .milliseconds(pause * 4))
+            try? await meetings.delete(id: gone.id, expectedOwnership: gone.profileOwnership!)
+            try await wait { try record(gone.id)?.transcriptBytes == nil }
+            check(service.snapshot.cloudSyncEnabled && service.snapshot.availability != .storageUnavailable,
+                  "A deletion during the preparation does not switch the uploads off")
+        }
+
         await transport.holdNextResponse()
         let editedSource = try await createSource()
         try await wait { await transport.isHolding() }
@@ -568,8 +580,9 @@ extension PichiPublicationOutboxTests {
         try await wait { try record(admittedBeforeRetentionOff.id)?.sourcePurged == true }
         check(await transport.postCount() == postsBeforeReenable,
               "Re-enabling cleanup compacts the existing durable receipt without another POST")
-        let knownAutomaticIDs: Set<UUID> = [source.id, editedSource.id, lateEdited.id, acceptedBeforeOff.id,
-            acceptedWithRetentionOff.id, admittedBeforeRetentionOff.id, repeatedlyThrottled.id, serverPaced.id]
+        let knownAutomaticIDs = deletedAtOnce.union([source.id, editedSource.id, lateEdited.id, acceptedBeforeOff.id,
+            acceptedWithRetentionOff.id, admittedBeforeRetentionOff.id, repeatedlyThrottled.id, serverPaced.id,
+            receiptRead.id])
         var coherentProjection = true
         for _ in 0..<130 {
             _ = try await service.status(for: UUID())
