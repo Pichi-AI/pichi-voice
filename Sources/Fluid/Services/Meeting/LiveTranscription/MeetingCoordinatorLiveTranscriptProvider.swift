@@ -7,7 +7,8 @@ protocol MeetingLiveTranscriptSource: AnyObject {
 
 extension MeetingSessionCoordinator: MeetingLiveTranscriptSource {
     var liveTranscriptReading: MeetingLiveTranscriptReading {
-        .live(isRecording: self.isRecording, sessionID: self.activeSession?.id, snapshot: self.liveTranscript)
+        guard self.activeSession?.isLocalContentConcealed != true else { return .idle }
+        return .live(isRecording: self.isRecording, sessionID: self.activeSession?.id, snapshot: self.liveTranscript)
     }
 }
 
@@ -37,6 +38,14 @@ nonisolated struct MeetingCoordinatorLiveTranscriptProvider: MeetingLiveTranscri
     private static func sharedCoordinator() -> (any MeetingLiveTranscriptSource)? {
         let services = AppServices.shared
         return services.isMeetingSessionCoordinatorMaterialized ? services.meetingSessionCoordinator : nil
+    }
+
+    @MainActor func streamReader() async -> MeetingLiveStreamReader {
+        guard let coordinator = self.source() as? MeetingSessionCoordinator else {
+            return MeetingLiveStreamReader { await self.currentLiveTranscript() }
+        }
+        let subscription = MeetingLiveSubscription(coordinator: coordinator)
+        return MeetingLiveStreamReader { await subscription.read() }
     }
 
     func currentLiveTranscript() async -> MeetingLiveTranscriptReading {

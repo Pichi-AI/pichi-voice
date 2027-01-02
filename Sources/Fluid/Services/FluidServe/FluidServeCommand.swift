@@ -2,6 +2,7 @@ import Foundation
 
 /// The `pichivoice` command, kept apart from `main.swift` so the app's tests can run it directly.
 /// It reads, prints and returns: no state is kept between calls and nothing is written.
+/// Only `meet live` prints as it goes, through `write`, and keeps running until the meeting ends.
 nonisolated enum FluidServeCommand {
     struct Result: Equatable {
         var output: String
@@ -19,10 +20,12 @@ nonisolated enum FluidServeCommand {
       \(FluidServeMeetings.toolName) meet show <id|latest> [--from MM:SS] [--to MM:SS] [--json]
       \(FluidServeMeetings.toolName) meet summary <id|latest> [--style NAME]
       \(FluidServeMeetings.toolName) meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
+      \(FluidServeMeetings.toolName) meet live [--json]
       \(FluidServeMeetings.toolName) status [--json]
       \(FluidServeMeetings.toolName) mcp            (serves meetings, file transcriptions and dictations to an AI agent)
 
     An id is the first column of `meet list`; its first characters are enough.
+    `meet live` prints the meeting being recorded as people speak, until it ends. The app must be open.
     """
 
     static func run(
@@ -34,7 +37,10 @@ nonisolated enum FluidServeCommand {
         appName: String = "Voice app",
         now: Date = Date(),
         timeZone: TimeZone = .current,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        liveSocketPath: String = FluidServeLive.socketURL(bundleIdentifier: "local.voice.unbundled").path,
+        write: (String) -> Void = { _ in },
+        note: (String) -> Void = { _ in }
     ) -> Result {
         var arguments = arguments
         guard let area = arguments.first else { return Result(output: self.usage, exitCode: 0) }
@@ -70,6 +76,16 @@ nonisolated enum FluidServeCommand {
                 return .failure(error.localizedDescription, code: 2)
             }
             do {
+                if arguments.first == "live" {
+                    let options = try self.parse(Array(arguments.dropFirst()), valued: [], flags: ["--json"])
+                    guard options.positional.isEmpty else { throw UsageError(message: "meet live takes no meeting id.") }
+                    return FluidServeLive.stream(
+                        socketPath: liveSocketPath,
+                        json: options.flags.contains("--json"),
+                        write: write,
+                        note: note
+                    )
+                }
                 return try self.meet(arguments, root: root, appName: appName, now: now, timeZone: timeZone, fileManager: fileManager)
             } catch let error as UsageError {
                 return .failure("\(error.message)\n\n\(self.usage)")

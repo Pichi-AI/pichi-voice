@@ -3,12 +3,24 @@ import Foundation
 /// Reads FluidMeet's in-memory live transcript for `GET /v1/meetings/live`.
 nonisolated protocol MeetingLiveTranscriptProviding: Sendable {
     func currentLiveTranscript() async -> MeetingLiveTranscriptReading
+    func streamReader() async -> MeetingLiveStreamReader
+}
+
+nonisolated struct MeetingLiveStreamReader: Sendable {
+    let read: @Sendable () async -> MeetingLiveTranscriptReading
+}
+
+nonisolated extension MeetingLiveTranscriptProviding {
+    func streamReader() async -> MeetingLiveStreamReader {
+        MeetingLiveStreamReader { await self.currentLiveTranscript() }
+    }
 }
 
 /// The live snapshot together with the session it belongs to, read at the same moment.
 nonisolated struct MeetingLiveTranscriptReading: Equatable {
     let sessionID: UUID?
     let snapshot: MeetingLiveTranscriptSnapshot
+    var endsStream = false
 
     /// No meeting is recording.
     static let idle = MeetingLiveTranscriptReading(
@@ -91,14 +103,14 @@ nonisolated struct MeetingLiveResponse: Encodable {
         case partials
     }
 
-    private static func speaker(_ speaker: MeetingLiveSpeaker) -> String {
+    static func speaker(_ speaker: MeetingLiveSpeaker) -> String {
         switch speaker {
         case .you: "you"
         case .them: "them"
         }
     }
 
-    private static func availability(_ availability: MeetingLiveAvailability) -> Availability {
+    static func availability(_ availability: MeetingLiveAvailability) -> Availability {
         switch availability {
         case .available:
             Availability(state: "available", reason: nil)

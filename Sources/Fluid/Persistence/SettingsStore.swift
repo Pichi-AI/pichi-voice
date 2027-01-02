@@ -2421,6 +2421,20 @@ final class SettingsStore: ObservableObject {
     }
 
     #if os(macOS)
+    /// By `MeetingExportDestination.id`.
+    var meetingExportPreferences: [String: MeetingExportPreferences] {
+        get {
+            self.defaults.data(forKey: Keys.meetingExportPreferences)
+                .flatMap { try? JSONDecoder().decode([String: MeetingExportPreferences].self, from: $0) } ?? [:]
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            objectWillChange.send()
+            if newValue != self.meetingExportPreferences { MeetingExporter.preferencesChanged() }
+            self.defaults.set(data, forKey: Keys.meetingExportPreferences)
+        }
+    }
+
     var preferredOutputDeviceUID: String? {
         get { self.defaults.string(forKey: Keys.preferredOutputDeviceUID) }
         set { self.defaults.set(newValue, forKey: Keys.preferredOutputDeviceUID) }
@@ -6691,6 +6705,7 @@ extension SettingsStore {
         static let meetingCalendarDisabledIDs = "MeetingCalendarDisabledIDs"
         static let meetingCalendarPromptDismissed = "MeetingCalendarPromptDismissed"
         static let meetingCalendarOrder = "MeetingCalendarOrder"
+        static let meetingExportPreferences = "MeetingExportPreferences"
         static let microphoneSelectionMode = "MicrophoneSelectionMode"
         // Keep the original persisted key so existing installs migrate in place.
         static let microphoneSelectionMigrationVersion = "AppOnlyMicrophoneSelectionMigrationVersion"

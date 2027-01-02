@@ -549,6 +549,10 @@ final class TranscriptionHistoryStore: ObservableObject {
     private var pendingUpserts: [UUID: TranscriptionHistoryEntry] = [:]
     private var pendingDeletes: Set<UUID> = []
     private var pendingReplacement = false
+    private var hasPendingChanges: Bool {
+        self.pendingReplacement || !self.pendingUpserts.isEmpty || !self.pendingDeletes.isEmpty
+    }
+
     @Published private(set) var isLoading = true
     @Published private(set) var persistenceError: String?
 
@@ -1124,9 +1128,17 @@ final class TranscriptionHistoryStore: ObservableObject {
                     entry.windowTitle.lowercased().contains(lowercased)
             }
         }
-        guard pinnedFirst, !starredOnly else { return matches }
+        guard pinnedFirst, !starredOnly, matches.contains(where: \.isStarred) else { return matches }
         // Stable, linear partition for History's display; stored chronology and other readers stay unchanged.
-        return matches.filter(\.isStarred) + matches.filter { !$0.isStarred }
+        var ordered: [TranscriptionHistoryEntry] = []
+        ordered.reserveCapacity(matches.count)
+        for entry in matches where entry.isStarred {
+            ordered.append(entry)
+        }
+        for entry in matches where !entry.isStarred {
+            ordered.append(entry)
+        }
+        return ordered
     }
 
     /// Get entries filtered by date range
@@ -1362,25 +1374,30 @@ final class TranscriptionHistoryStore: ObservableObject {
                         upserts[entry.id] = self.retainedEntries.first(where: { $0.id == entry.id }) ?? entry
                     }
                 }
-                var merged = self.pendingReplacement ? [] : loaded.filter { !self.pendingDeletes.contains($0.id) && upserts[$0.id] == nil }
-                merged.append(contentsOf: upserts.values)
+                var merged = loaded
+                if self.hasPendingChanges || !upserts.isEmpty {
+                    merged = self.pendingReplacement ? [] : loaded.filter { !self.pendingDeletes.contains($0.id) && upserts[$0.id] == nil }
+                    merged.append(contentsOf: upserts.values)
+                    merged.sort { $0.timestamp > $1.timestamp }
+                }
                 // Repair source corrections saved by versions that only updated
                 // identical source/final pairs. Ordinary scoped persistence owns
                 // this one-time change, including pending audio retry capsules.
                 var corrected = self.pendingUpserts
                 if self.canAccess, PrivateProfileStorage.acceptsNewWork {
-                    merged = merged.map { entry in
+                    for index in merged.indices {
+                        let entry = merged[index]
                         var updated = entry.reconcilingSourceCorrections()
-                        guard updated != entry else { return entry }
+                        guard updated != entry else { continue }
                         updated.markRestored(over: entry.searchRevision)
                         corrected[updated.id] = updated
                         if let admission = self.recordingWrites[updated.id], !admission.finished, !admission.revoked {
                             admission.entry = updated
                         }
-                        return updated
+                        merged[index] = updated
                     }
                 }
-                self.entries = merged.sorted { $0.timestamp > $1.timestamp }
+                self.entries = merged
                 if self.canAccess { self.refreshTodaySummary() }
                 self.audioPruningDeferred = legacyPending
                 self.hasLoaded = true

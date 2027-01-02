@@ -281,10 +281,14 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
         try await rig.processing.preview(.init(id: UUID(), text: "last wo", start: 1.2, end: 1.6))
         try await rig.settle("The words before Stop are shown") { $0.utterances.count == 1 && $0.partials[.you]?.text == "last wo" }
 
+        let provider = MeetingCoordinatorLiveTranscriptProvider { [coordinator = rig.coordinator] in coordinator }
+        let readers = [await provider.streamReader(), await provider.streamReader()]
         var shown: [(state: MeetingCoordinatorState, text: MeetingLiveTranscriptSnapshot)] = []
         let observation = rig.coordinator.$liveTranscript.dropFirst().sink { shown.append((rig.coordinator.state, $0)) }
         defer { observation.cancel() }
         rig.capture.onStop = {
+            let current = await provider.currentLiveTranscript()
+            XCTAssertEqual(current, .idle)
             // The microphone is off and its file is closed; recognition of what it heard goes on.
             try await rig.processing.preview(.init(id: UUID(), text: "last words here", start: 1.2, end: 2.8))
             try await rig.settle("The whole draft is shown while Stop closes capture") { $0.partials[.you]?.text == "last words here" }
@@ -292,6 +296,13 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
         }
         let completed = try await rig.coordinator.stopAndTranscribe()
 
+        for reader in readers {
+            let tail = await reader.read()
+            XCTAssertTrue(tail.endsStream)
+            XCTAssertEqual(tail.snapshot.utterances.map(\.text), ["Good", "last", "words", "here"])
+        }
+        let late = await provider.streamReader().read()
+        XCTAssertEqual(late, .idle)
         XCTAssertEqual(completed.transcriptSegments.map(\.text), ["Good", "last", "words", "here"])
         let last = try XCTUnwrap(shown.last { $0.text != .empty })
         XCTAssertEqual(last.text.utterances.map(\.id), completed.transcriptSegments.map(\.id), "The live text ends with every saved word")

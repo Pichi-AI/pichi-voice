@@ -625,6 +625,7 @@ struct MeetingRecordingSettings: View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
             MeetingBrowserSettings()
             MeetingCalendarSettings()
+            if MeetingExporter.shared.offersDestinations { MeetingExportSettings() }
         }
     }
 

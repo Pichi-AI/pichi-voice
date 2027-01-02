@@ -116,6 +116,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         OnboardingAISetupController.live.resumePendingDownload()
         LocalAPIServer.shared.start()
+        MeetingLiveSocketServer.shared.start()
 
         // Record first-open synchronously before async analytics bootstrap so
         // onboarding initialization is deterministic on brand-new installs.
@@ -189,6 +190,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         self.closeZeppelinForTermination()
         LocalAPIServer.shared.stop()
+        MeetingLiveSocketServer.shared.stop()
         // Clean up the update check timer
         self.updateCheckTimer?.invalidate()
         self.updateCheckTimer = nil

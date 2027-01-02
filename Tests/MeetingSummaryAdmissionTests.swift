@@ -545,6 +545,12 @@ final class AdmissionURLProtocol: URLProtocol, @unchecked Sendable {
             "Rejected API admission has no adapter effect or retained processing ownership")
     }
     private static func localAPIAdmission() async throws {
+        self.check(InferenceAPIController.errorResponse(for: ASRActivityError.activityInProgress(.meeting)).status == 503,
+                   "Busy meeting transcription allows retry")
+        self.check(InferenceAPIController.errorResponse(for: MeetingModelResidencyError.busy).status == 503,
+                   "Busy model ownership allows retry")
+        self.check(InferenceAPIController.errorResponse(for: ASRActivityError.settingsRestoreUnavailable).status == 400,
+                   "Other admission errors keep the client error status")
         let endpoint = "http://127.0.0.1:1234/v1"
         let backend = AdmissionBackend(["custom:api-local": "synthetic-local-key"])
         let (settings, service, _) = self.fixture(backend, provider: "api-local", endpoint: endpoint, key: "synthetic-local-key")

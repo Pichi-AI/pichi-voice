@@ -128,6 +128,25 @@ final class PichiSettingsSearchTests: XCTestCase {
         }
     }
 
+    func testIntegrationsUseOneRowAndNameNoExportThatIsNotOffered() {
+        for language in [PichiInterfaceLanguage.english, .russian] {
+            self.withLanguage(language) {
+                XCTAssertFalse(MeetingExporter.shared.offersDestinations)
+                for query in ["Obsidian", "Markdown"] {
+                    XCTAssertTrue(SettingsSearchIndex.results(for: query, availability: self.availability()).isEmpty, query)
+                }
+                for query in ["Google Meet", "Chrome Web Store"] {
+                    let matches = SettingsSearchIndex.results(for: query, availability: self.availability())
+                    XCTAssertEqual(matches.first?.target, .meetingIntegrations, query)
+                    let title = SettingsSearchIndex.title(for: .meetingIntegrations)
+                    let hit = AppSearchHit(kind: .settings, target: .settings(.meetingIntegrations), title: title, snippet: "", date: nil)
+                    XCTAssertEqual(AppSearchResultsView.displayTitle(hit), language == .english ? "Integrations" : "Интеграции")
+                    XCTAssertEqual(matches.filter { $0.target == .meetingIntegrations }.count, 1, query)
+                }
+            }
+        }
+    }
+
     func testRussianSynonymsFindRowsNamedDifferently() {
         self.withLanguage(.russian) {
             XCTAssertEqual(self.first("порт"), .localAPI)

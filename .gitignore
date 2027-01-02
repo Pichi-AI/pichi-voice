@@ -279,6 +279,7 @@ builds/
 !/docs/development/upstream.md
 !/docs/development/upstream-sync-1.6.13.md
 !/docs/development/upstream-sync-39b49777b.md
+!/docs/development/upstream-sync-802650274.md
 !/docs/development/upstream-sync-882cbcae6.md
 !/docs/development/upstream-sync-683edfa3e.md
 !/docs/development/least-change-refactoring.md

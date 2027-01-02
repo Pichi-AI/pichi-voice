@@ -49,6 +49,7 @@ final class AppServices: ObservableObject {
                 await self._localAIModelResidency?.shutdown(); self._localAIModelResidency = nil
                 MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector); self._meetingAutoDetector = nil
                 MeetingRecordingPillController.shared.deactivate()
+                await MeetingExporter.shared.retireProfile()
                 try await PrivateProfileSources.prepare(coordinator: self._meetingSessionCoordinator, asr: self._asr)
                 self._fileTranscriptionService = nil
                 self.summaryControllers.removeAll(); self.activeSummaryControllers.removeAll()
@@ -352,6 +353,9 @@ final class AppServices: ObservableObject {
         self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.mustStay }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
         let controller = PichiMeetingSummaryController(sessionID: sessionID, generator: generator)
+        controller.summarySaved = { id, language in
+            MeetingExporter.shared.groundedSummarySaved(id, language: language)
+        }
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.
@@ -387,7 +391,8 @@ final class AppServices: ObservableObject {
         return arbiter
     }
 
-    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration()
+    private let meetingHooks: [any MeetingLifecycleHook] = [MeetingExporter.shared]
+    private(set) lazy var meetingSummaryGeneration = MeetingSummaryGeneration(hooks: self.meetingHooks)
 
     /// Set by the open meeting view so quit can save notes typed in the last second.
     weak var meetingNotes: MeetingNotesModel?
@@ -452,7 +457,8 @@ final class AppServices: ObservableObject {
             },
             keepsNewAudioCompact: true,
             compactsEarlierAudio: true,
-            hasPowerForCompaction: { MeetingAudioCompaction.hasPower(ProcessInfo.processInfo.thermalState, onBattery: MeetingAudioCompaction.isOnBattery) }
+            hasPowerForCompaction: { MeetingAudioCompaction.hasPower(ProcessInfo.processInfo.thermalState, onBattery: MeetingAudioCompaction.isOnBattery) },
+            hooks: self.meetingHooks
         )
         self._meetingSessionCoordinator = coordinator
         PichiMeetingRatingPromptController.shared.observe(coordinator)
@@ -725,13 +731,7 @@ final class AppServices: ObservableObject {
     /// Read-only meeting check that does not initialize the meeting stack.
     var hasActiveMeetingSessionActivity: Bool {
         guard let coordinator = self._meetingSessionCoordinator else { return false }
-        if coordinator.hasPendingStart { return true }
-        switch coordinator.state {
-        case .preparing, .recording, .recordingDegraded, .stopping, .processing:
-            return true
-        case .idle, .completed, .interrupted, .failed:
-            return false
-        }
+        return coordinator.hasPendingStart || coordinator.state.isInProgress
     }
 
     var hasActiveFileTranscriptionActivity: Bool {
@@ -913,10 +913,13 @@ final class AppServices: ObservableObject {
             let stepFinished = await step.value
             finished = finished && stepFinished
         }
+        // Optional export is last. In particular it must never extend the recording.
+        let exported = await self.finishExportsBeforeQuit()
         // The closed services stay: the window still asks for them, and would get new ones.
-        return finished
+        return finished && exported
     }
 
+    private var finishExportsBeforeQuit: @MainActor () async -> Bool = { await MeetingExporter.shared.finishForQuit() }
     private var finishSavesBeforeQuit: @MainActor () async -> Void = PrivateProfileSources.finishSavesBeforeQuit
     private lazy var pasteDelivery = PasteDeliveryCoordinator.shared
     private lazy var agentPlugins = AgentPluginListModel.shared
@@ -926,6 +929,7 @@ final class AppServices: ObservableObject {
     static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
                              files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
                              profiles: PrivateProfileService? = nil, agentPlugins: AgentPluginListModel? = nil,
+                             finishExports: @escaping @MainActor () async -> Bool = { true },
                              finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
         let services = AppServices()
         services._asr = asr
@@ -935,6 +939,7 @@ final class AppServices: ObservableObject {
         if let pasteDelivery { services.pasteDelivery = pasteDelivery }
         if let agentPlugins { services.agentPlugins = agentPlugins }
         services.privateProfiles = profiles ?? PrivateProfileService()
+        services.finishExportsBeforeQuit = finishExports
         services.finishSavesBeforeQuit = finishSaves
         return services
     }

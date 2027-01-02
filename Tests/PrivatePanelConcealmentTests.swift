@@ -1,3 +1,24 @@
+// UI-free boundaries for the recording pill's actual hide and immediate teardown operations.
+enum PillState { case pill, shown, hidden, floating, recordingStopped }
+struct LayoutDouble { let panelFrame: CGRect }
+struct PillReducerDouble {
+    let isPillDismissed = false
+    func apply(_ event: PillState) {}
+}
+final class FlightDouble {
+    private(set) var cancelled = false
+    func cancel() { self.cancelled = true }
+}
+final class NSAnimationContext {
+    var duration: Double = 0
+    static func runAnimationGroup(_ action: (NSAnimationContext) -> Void) { action(Self()) }
+}
+final class MeetingFloatingCaptionsController {
+    static let shared = MeetingFloatingCaptionsController()
+    private(set) var hidden = false
+    func hide() { self.hidden = true }
+}
+
 @main struct PrivatePanelConcealmentTests {
     @MainActor static func main() async throws {
         var checks = 0
@@ -44,6 +65,8 @@
         check(!prompt.canPresentCurrentProfile, "Closing admission immediately fences prompt actions")
         PrivateProfileStorage.conceal(generation: UUID())
         NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
+        check(pill.flightAnimator.cancelled, "Conceal cancels a pill flight without waiting for animation")
+        check(MeetingFloatingCaptionsController.shared.hidden, "The pill also hides the live captions")
         for panel in panels {
             check(!panel.isVisible, "Every independent panel is hidden before synchronous notification returns")
             check(panel.contentView == nil, "Every independent panel detaches old private pixels")

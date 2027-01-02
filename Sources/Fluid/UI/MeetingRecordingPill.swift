@@ -2,31 +2,72 @@ import AppKit
 import Combine
 import SwiftUI
 
+extension CATransform3D {
+    static func centeredScale(_ scale: CGFloat, in bounds: CGRect) -> CATransform3D {
+        guard scale != 1 else { return CATransform3DIdentity }
+        let cx = bounds.midX
+        let cy = bounds.midY
+        var transform = CATransform3DMakeTranslation(cx, cy, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        return CATransform3DTranslate(transform, -cx, -cy, 0)
+    }
+}
+
 /// Small always-on-top overlay shown automatically while a meeting is recording: live audio level and a
 /// stop button, visible even when FluidVoice is buried under the meeting app.
 @MainActor
 final class MeetingRecordingPillController: ObservableObject {
+    enum PillVisibility: Equatable {
+        case shown
+        case minimizing
+        case hidden
+        case restoring
+        case closing
+
+        var isDismissed: Bool {
+            switch self {
+            case .shown, .restoring, .closing: false
+            case .minimizing, .hidden: true
+            }
+        }
+    }
+
     static let shared = MeetingRecordingPillController()
 
     @Published private(set) var presentation: MeetingOverlayPresentation = .pill
     @Published private(set) var isPillHovered = false
-    /// The pill's window is kept but ordered out. Its level meter must not go on drawing then.
+    /// Stop the kept window's meter as soon as minimization starts.
     @Published private(set) var isPillHidden = false
+    @Published private(set) var pillVisibility: PillVisibility = .shown
 
     // Shared only by cooperating types in this file.
 
     // swiftlint:disable:next strict_fileprivate
     fileprivate static let overlayPadding = MeetingOverlayPadding.uniform(24)
 
+    private static let dissolveDuration: TimeInterval = 0.15
+    private static let closeEndScale: CGFloat = 0.94
+    private static let scaleAnimationKey = "meetingPillVisibilityScale"
+
     private weak var coordinator: MeetingSessionCoordinator?
     private var panel: MeetingFloatingCaptionsPanel?
-    private var reducer = MeetingOverlayPresentationReducer()
+    private let flightAnimator = MeetingPillFlightAnimator()
+    private var reducer = MeetingOverlayPresentationReducer() {
+        didSet {
+            if !self.reducer.isPillDismissed, self.pillVisibility.isDismissed {
+                self.pillVisibility = .shown
+            }
+        }
+    }
+
     private var visibleAnchor: MeetingOverlayVisibleAnchor?
     private var stateSubscription: AnyCancellable?
     private var profileSubscription: AnyCancellable?
     private var screenParametersObserver: NSObjectProtocol?
     private var windowMoveObserver: NSObjectProtocol?
     private var pillDragStart: (anchor: MeetingOverlayVisibleAnchor, pointer: NSPoint)?
+    private var visibilityAnimationGeneration: UInt64 = 0
+    private var suppressesWindowMoveUpdates = false
 
     private init() {
         self.profileSubscription = NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)
@@ -37,6 +78,7 @@ final class MeetingRecordingPillController: ObservableObject {
 
     private func concealPrivatePresentation() {
         self.hideOverlay()
+        self.orderOutPill()
         self.panel?.contentView = nil
         self.panel = nil
         self.isPillHidden = false
@@ -64,7 +106,10 @@ final class MeetingRecordingPillController: ObservableObject {
     func deactivate() {
         self.stateSubscription?.cancel()
         self.stateSubscription = nil
-        self.hideOverlay()
+        self.reducer.apply(.recordingStopped)
+        self.presentation = .pill
+        self.orderOutPill()
+        MeetingFloatingCaptionsController.shared.hide()
         for observer in [self.screenParametersObserver, self.windowMoveObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -98,22 +143,36 @@ final class MeetingRecordingPillController: ObservableObject {
     func dismissPill() {
         self.reducer.apply(.pillDismissed)
         guard self.reducer.isPillDismissed else { return }
-        self.orderOutPill()
+        self.animateOutPill()
         let message = self.coordinator?.isPaused == true
             ? "Recording pill hidden. Recording is paused." : "Recording pill hidden. Recording continues."
         AccessibilityNotification.Announcement(AppLocalization.text(message)).post()
     }
 
+    /// Restores a pill that was hidden during the current meeting.
+    func restorePill() {
+        guard SettingsStore.shared.fluidMeetEnabled else { return }
+        guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
+        guard let coordinator, coordinator.isRecording, self.reducer.sessionID == coordinator.activeSession?.id,
+              self.reducer.isPillDismissed else { return }
+        self.reducer.apply(.pillRestored)
+        guard !self.reducer.isPillDismissed else { return }
+        self.presentation = self.reducer.presentation ?? .pill
+        self.show(coordinator: coordinator, resetFrameToPresentation: false, animated: true)
+        AccessibilityNotification.Announcement(AppLocalization.text("Recording pill shown.")).post()
+    }
+
     func setPillHovered(_ hovered: Bool) {
-        guard self.isPillHovered != hovered else { return }
-        self.isPillHovered = hovered
-        (self.panel?.contentView as? MeetingFloatingHostingView)?.overlayAccessoryFrame = hovered
+        let effectiveHovered = hovered && self.pillVisibility == .shown
+        guard self.isPillHovered != effectiveHovered else { return }
+        self.isPillHovered = effectiveHovered
+        (self.panel?.contentView as? MeetingFloatingHostingView)?.overlayAccessoryFrame = effectiveHovered
             ? MeetingOverlayGeometry.pillDismissFrame(padding: Self.overlayPadding)
             : nil
     }
 
     func beginPillDrag(at pointer: NSPoint) {
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isVisible, self.pillVisibility == .shown else { return }
         self.pillDragStart = (self.anchor(from: Self.visibleSurfaceFrame(from: panel.frame)), pointer)
     }
 
@@ -141,7 +200,7 @@ final class MeetingRecordingPillController: ObservableObject {
 
     /// Visible surface of the current overlay, excluding transparent shadow padding.
     var currentOverlayFrame: NSRect? {
-        guard let panel, panel.isVisible else { return nil }
+        guard let panel, panel.isVisible, self.pillVisibility == .shown else { return nil }
         return Self.visibleSurfaceFrame(from: panel.frame)
     }
 
@@ -170,10 +229,11 @@ final class MeetingRecordingPillController: ObservableObject {
 
     /// `.pill` is the small capsule; `.captions` is the separate scrollable, resizable window.
     /// Exactly one of them is on screen while recording.
-    private func show(coordinator: MeetingSessionCoordinator, resetFrameToPresentation: Bool) {
+    private func show(coordinator: MeetingSessionCoordinator, resetFrameToPresentation: Bool, animated: Bool = false) {
         guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
         // Keep Stop and the level meter, but an encrypted recording never opens captions.
         if coordinator.activeSession?.isLocalContentConcealed == true {
+            self.reducer.apply(.contentConcealed)
             self.presentation = .pill
             MeetingFloatingCaptionsController.shared.deactivate()
         }
@@ -183,17 +243,25 @@ final class MeetingRecordingPillController: ObservableObject {
             self.visibleAnchor = self.defaultAnchor()
         }
         let panel = self.panelOrCreate(coordinator: coordinator)
-        if resetFrameToPresentation {
-            self.positionPill()
-        }
         switch self.presentation {
         case .pill:
             MeetingFloatingCaptionsController.shared.hide()
             // Degraded/recovered state updates must not bring back a dismissed pill.
-            if self.reducer.isPillDismissed {
+            switch self.pillVisibility {
+            case .shown:
+                if !panel.isVisible || animated || resetFrameToPresentation {
+                    self.presentPill(panel, animated: animated)
+                }
+            case .minimizing:
+                break
+            case .restoring:
+                if resetFrameToPresentation {
+                    self.presentPill(panel, animated: false)
+                }
+            case .hidden:
                 self.orderOutPill()
-            } else {
-                self.orderFrontPill(panel)
+            case .closing:
+                self.presentPill(panel, animated: animated)
             }
         case .captions:
             self.orderOutPill()
@@ -204,22 +272,259 @@ final class MeetingRecordingPillController: ObservableObject {
     private func hideOverlay() {
         self.reducer.apply(.recordingStopped)
         self.presentation = .pill
-        self.orderOutPill()
         MeetingFloatingCaptionsController.shared.hide()
+        if let panel, panel.isVisible, self.pillVisibility == .shown {
+            self.animateClosePill(panel)
+        } else {
+            self.orderOutPill()
+        }
     }
 
-    private func orderFrontPill(_ panel: NSPanel) {
-        if self.isPillHidden { self.isPillHidden = false }
-        panel.orderFrontRegardless()
+    private func presentPill(_ panel: MeetingFloatingCaptionsPanel, animated: Bool) {
+        self.isPillHidden = false
+        self.visibilityAnimationGeneration &+= 1
+        let generation = self.visibilityAnimationGeneration
+        let midFlightSnapshot = self.flightAnimator.currentPresentationSnapshot()
+        panel.ignoresMouseEvents = false
+        panel.level = .floating
+
+        guard let restingLayout = self.restingLayout(for: panel) else {
+            self.flightAnimator.cancel()
+            self.pillVisibility = .shown
+            self.resetLayerScale(of: panel)
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+            return
+        }
+        self.visibleAnchor = self.anchor(from: restingLayout.visibleSurfaceFrame)
+
+        guard animated, let coordinator = self.coordinator else {
+            self.flightAnimator.cancel()
+            self.pillVisibility = .shown
+            self.resetLayerScale(of: panel)
+            panel.alphaValue = 1
+            self.setPanelFrameWithoutUpdatingAnchor(restingLayout.panelFrame, on: panel)
+            panel.orderFrontRegardless()
+            return
+        }
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion {
+            self.flightAnimator.cancel()
+            self.pillVisibility = .shown
+            self.resetLayerScale(of: panel)
+            self.setPanelFrameWithoutUpdatingAnchor(restingLayout.panelFrame, on: panel)
+            if !panel.isVisible {
+                panel.alphaValue = 0
+                panel.orderFrontRegardless()
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.dissolveDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+            return
+        }
+
+        let restingAnchor = self.anchor(from: restingLayout.visibleSurfaceFrame)
+        let targetScreen = self.screen(for: restingAnchor, panel: panel)
+        let screenFrame = targetScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let backingScale = targetScreen?.backingScaleFactor ?? 2
+        let trajectory: MeetingPillMinimizeTrajectory = if let midFlightSnapshot {
+            MeetingOverlayGeometry.pillRestoreTrajectory(
+                from: midFlightSnapshot.center,
+                to: restingLayout.visibleSurfaceFrame,
+                screenFrame: screenFrame
+            )
+        } else {
+            MeetingOverlayGeometry.pillMinimizeTrajectory(
+                visibleSurfaceFrame: restingLayout.visibleSurfaceFrame,
+                screenFrame: screenFrame
+            ).reversed
+        }
+
+        self.pillVisibility = .restoring
+        self.resetLayerScale(of: panel)
+        self.setPanelFrameWithoutUpdatingAnchor(restingLayout.panelFrame, on: panel)
+        panel.alphaValue = 1
+        panel.orderOut(nil)
+
+        self.flightAnimator.flyRestore(
+            trajectory: trajectory,
+            startingFrom: midFlightSnapshot,
+            coordinator: coordinator,
+            backingScale: backingScale
+        ) { [weak self] in
+            guard let self, self.visibilityAnimationGeneration == generation, let panel = self.panel else { return }
+            self.pillVisibility = .shown
+            panel.ignoresMouseEvents = false
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func animateOutPill() {
+        guard let panel, panel.isVisible || self.flightAnimator.isAnimating else {
+            self.orderOutPill()
+            return
+        }
+
+        self.visibilityAnimationGeneration &+= 1
+        let generation = self.visibilityAnimationGeneration
+        let showDismissButton = self.isPillHovered
+        self.pillDragStart = nil
+        self.isPillHidden = true
+        self.pillVisibility = .minimizing
+        self.setPillHovered(false)
+        panel.ignoresMouseEvents = true
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if reduceMotion {
+            self.flightAnimator.cancel()
+            guard panel.isVisible else {
+                self.orderOutPill()
+                return
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.dissolveDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.visibilityAnimationGeneration == generation else { return }
+                    self.orderOutPill()
+                }
+            }
+            return
+        }
+
+        guard let coordinator = self.coordinator else {
+            self.orderOutPill()
+            return
+        }
+
+        let visibleFrame = Self.visibleSurfaceFrame(from: panel.frame)
+        let anchor = self.anchor(from: visibleFrame)
+        let targetScreen = self.screen(for: anchor, panel: panel)
+        let screenFrame = targetScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let backingScale = targetScreen?.backingScaleFactor ?? 2
+        let trajectory = MeetingOverlayGeometry.pillMinimizeTrajectory(
+            visibleSurfaceFrame: visibleFrame,
+            screenFrame: screenFrame
+        )
+
+        self.flightAnimator.flyMinimize(
+            trajectory: trajectory,
+            coordinator: coordinator,
+            showDismissButton: showDismissButton,
+            backingScale: backingScale,
+            onPresented: {
+                panel.orderOut(nil)
+            },
+            onCompleted: { [weak self] in
+                guard let self, self.visibilityAnimationGeneration == generation else { return }
+                self.orderOutPill()
+            }
+        )
+    }
+
+    /// Quiet in-place dissolve used when recording actually ends — contrasts with directional minimize.
+    private func animateClosePill(_ panel: MeetingFloatingCaptionsPanel) {
+        self.visibilityAnimationGeneration &+= 1
+        let generation = self.visibilityAnimationGeneration
+        self.flightAnimator.cancel()
+        self.pillDragStart = nil
+        self.pillVisibility = .closing
+        self.setPillHovered(false)
+        panel.ignoresMouseEvents = true
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !reduceMotion, let layer = panel.contentView?.layer {
+            let startTransform = layer.presentation()?.sublayerTransform ?? layer.sublayerTransform
+            let endTransform = CATransform3D.centeredScale(Self.closeEndScale, in: layer.bounds)
+            self.animateLayerScale(
+                layer,
+                from: startTransform,
+                to: endTransform,
+                duration: Self.dissolveDuration,
+                timingFunction: CAMediaTimingFunction(name: .easeOut)
+            )
+        }
+
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.dissolveDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.visibilityAnimationGeneration == generation else { return }
+                self.orderOutPill()
+            }
+        }
     }
 
     /// AppKit sends no mouse-exited event to a window ordered out under the pointer.
     private func orderOutPill() {
         let keepsHiddenPanel = self.panel != nil
         if self.isPillHidden != keepsHiddenPanel { self.isPillHidden = keepsHiddenPanel }
+        self.visibilityAnimationGeneration &+= 1
+        self.flightAnimator.cancel()
         self.pillDragStart = nil
+        self.pillVisibility = self.reducer.isPillDismissed ? .hidden : .shown
         self.setPillHovered(false)
-        self.panel?.orderOut(nil)
+        if let panel {
+            panel.orderOut(nil)
+            panel.level = .floating
+            panel.ignoresMouseEvents = false
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                panel.animator().alphaValue = 1
+            }
+            self.resetLayerScale(of: panel)
+            if let restingLayout = self.restingLayout(for: panel) {
+                self.setPanelFrameWithoutUpdatingAnchor(restingLayout.panelFrame, on: panel)
+            }
+        }
+        self.suppressesWindowMoveUpdates = false
+    }
+
+    private func setPanelFrameWithoutUpdatingAnchor(_ frame: CGRect, on panel: NSPanel) {
+        let previous = self.suppressesWindowMoveUpdates
+        self.suppressesWindowMoveUpdates = true
+        panel.setFrame(frame, display: true)
+        self.suppressesWindowMoveUpdates = previous
+    }
+
+    private func animateLayerScale(
+        _ layer: CALayer,
+        from: CATransform3D,
+        to: CATransform3D,
+        duration: TimeInterval,
+        timingFunction: CAMediaTimingFunction
+    ) {
+        layer.removeAnimation(forKey: Self.scaleAnimationKey)
+
+        let scale = CABasicAnimation(keyPath: "sublayerTransform")
+        scale.fromValue = NSValue(caTransform3D: from)
+        scale.toValue = NSValue(caTransform3D: to)
+        scale.duration = duration
+        scale.timingFunction = timingFunction
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = to
+        CATransaction.commit()
+
+        layer.add(scale, forKey: Self.scaleAnimationKey)
+    }
+
+    private func resetLayerScale(of panel: NSPanel) {
+        guard let layer = panel.contentView?.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: Self.scaleAnimationKey)
+        layer.sublayerTransform = CATransform3DIdentity
+        CATransaction.commit()
     }
 
     private func setPresentation(_ presentation: MeetingOverlayPresentation) {
@@ -240,14 +545,14 @@ final class MeetingRecordingPillController: ObservableObject {
             if let anchor = captions.collapsedAnchor { self.visibleAnchor = anchor }
             guard let pillFrame = self.positionPill() else {
                 captions.hide()
-                self.orderFrontPill(panel)
+                self.presentPill(panel, animated: false)
                 return
             }
             captions.collapse(into: pillFrame) { [weak self] in
                 guard let self, self.panel === panel else { return }
                 // A display may have disappeared while the pill was hidden.
                 self.positionPill()
-                self.orderFrontPill(panel)
+                self.presentPill(panel, animated: false)
             }
         }
     }
@@ -263,21 +568,24 @@ final class MeetingRecordingPillController: ObservableObject {
         )
     }
 
-    /// Returns the pill's visible surface, or nil when no screen can hold it.
-    @discardableResult
-    private func positionPill() -> NSRect? {
-        guard let panel else { return nil }
+    private func restingLayout(for panel: NSPanel) -> MeetingOverlayLayout? {
         let anchor = self.resolvedAnchor(for: panel)
         let screenVisible = self.screenVisibleFrame(for: anchor, panel: panel)
         guard screenVisible.width > 0, screenVisible.height > 0 else { return nil }
-        let layout = MeetingOverlayGeometry.layout(
+        return MeetingOverlayGeometry.layout(
             anchor: anchor,
             visibleSize: MeetingOverlayPresentation.pill.visibleSize,
             padding: Self.overlayPadding,
             screenVisible: screenVisible
         )
+    }
+
+    /// Returns the pill's visible surface, or nil when no screen can hold it.
+    @discardableResult
+    private func positionPill() -> NSRect? {
+        guard let panel, let layout = self.restingLayout(for: panel) else { return nil }
         self.visibleAnchor = self.anchor(from: layout.visibleSurfaceFrame)
-        panel.setFrame(layout.panelFrame, display: true)
+        self.setPanelFrameWithoutUpdatingAnchor(layout.panelFrame, on: panel)
         return layout.visibleSurfaceFrame
     }
 
@@ -333,12 +641,16 @@ final class MeetingRecordingPillController: ObservableObject {
         return self.defaultAnchor()
     }
 
-    private func screenVisibleFrame(for anchor: MeetingOverlayVisibleAnchor, panel: NSPanel?) -> CGRect {
+    private func screen(for anchor: MeetingOverlayVisibleAnchor, panel: NSPanel?) -> NSScreen? {
         let point = NSPoint(x: anchor.centerX, y: anchor.bottomY)
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) || $0.visibleFrame.contains(point) }) {
-            return screen.visibleFrame
+            return screen
         }
-        return (OverlayScreenResolver.screenForCurrentPointer() ?? panel?.screen ?? NSScreen.main)?.visibleFrame ?? .zero
+        return OverlayScreenResolver.screenForCurrentPointer() ?? panel?.screen ?? NSScreen.main
+    }
+
+    private func screenVisibleFrame(for anchor: MeetingOverlayVisibleAnchor, panel: NSPanel?) -> CGRect {
+        self.screen(for: anchor, panel: panel)?.visibleFrame ?? .zero
     }
 
     private static func visibleSurfaceFrame(from panelFrame: CGRect) -> CGRect {
@@ -362,8 +674,12 @@ final class MeetingRecordingPillController: ObservableObject {
             object: panel,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, let panel = self.panel else { return }
+            MainActor.assumeIsolated {
+                guard let self,
+                      let panel = self.panel,
+                      !self.suppressesWindowMoveUpdates,
+                      self.pillVisibility == .shown
+                else { return }
                 self.visibleAnchor = self.anchor(from: Self.visibleSurfaceFrame(from: panel.frame))
             }
         }
@@ -383,8 +699,19 @@ final class MeetingRecordingPillController: ObservableObject {
     }
 
     private func repositionForDisplayChange() {
-        guard let panel, panel.isVisible else { return }
-        self.positionPill()
+        switch self.pillVisibility {
+        case .minimizing:
+            self.orderOutPill()
+        case .restoring:
+            if let panel {
+                self.presentPill(panel, animated: false)
+            }
+        case .shown:
+            guard let panel, panel.isVisible, !self.suppressesWindowMoveUpdates else { return }
+            self.positionPill()
+        case .hidden, .closing:
+            break
+        }
     }
 }
 
@@ -476,7 +803,6 @@ struct MeetingRecordingPillContent: View {
             height: MeetingOverlayPresentation.pill.visibleSize.height
         )
         .background(self.compactSurface)
-        .meetingOverlayDarkTheme()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(self.coordinator.activeSession?.isLocalContentConcealed == true
             ? AppLocalization.text("recording.protection.concealed.title") : AppLocalization.text("Show live captions"))
@@ -502,15 +828,22 @@ struct MeetingRecordingPillContent: View {
     }
 
     private var dismissButton: some View {
-        FluidCloseButton(title: self.coordinator.isPaused ? "Hide pill. Recording is paused." : "Hide pill. Recording continues.", size: .chipIcon) { self.pill.dismissPill() }
-            .frame(width: MeetingOverlayGeometry.pillDismissDiameter, height: MeetingOverlayGeometry.pillDismissDiameter)
-            .background(FluidOverlaySurface(
-                cornerRadius: MeetingOverlayGeometry.pillDismissDiameter / 2,
-                border: .staticAngular(angle: .degrees(0), lineWidth: 1),
-                shadow: nil
-            ))
-            .contentShape(Circle())
-            .accessibilityHidden(true)
+        Button {
+            self.pill.dismissPill()
+        } label: {
+            Image(systemName: "minus")
+        }
+        .fluidAction(size: .chipIcon, quiet: true)
+        .help(AppLocalization.text(self.coordinator.isPaused ? "Hide pill. Recording is paused." : "Hide pill. Recording continues."))
+        .accessibilityLabel(AppLocalization.text(self.coordinator.isPaused ? "Hide pill. Recording is paused." : "Hide pill. Recording continues."))
+        .frame(width: MeetingOverlayGeometry.pillDismissDiameter, height: MeetingOverlayGeometry.pillDismissDiameter)
+        .background(FluidOverlaySurface(
+            cornerRadius: MeetingOverlayGeometry.pillDismissDiameter / 2,
+            border: .staticAngular(angle: .degrees(0), lineWidth: 1),
+            shadow: nil
+        ))
+        .contentShape(Circle())
+        .accessibilityHidden(true)
     }
 }
 
@@ -578,7 +911,7 @@ private struct MeetingOverlayDarkTheme: ViewModifier {
 }
 
 extension View {
-    /// The pill and its bar are black in every appearance, so their controls must be too.
+    /// The floating captions bar has a black surface in every appearance.
     func meetingOverlayDarkTheme() -> some View {
         self.modifier(MeetingOverlayDarkTheme())
     }
@@ -710,14 +1043,12 @@ private struct MeetingRecordingLevelBars: View {
 
     @Environment(\.theme) private var theme
 
-    private static let weights: [CGFloat] = [0.35, 0.55, 0.8, 0.6, 1.0, 0.7, 0.9, 0.5, 0.35]
-
     var body: some View {
         FluidOverlayLevelBars(
-            heights: Self.weights.map { max(3, CGFloat(self.level) * 18 * $0) },
-            width: 2.5,
-            spacing: 2.5,
-            cornerRadius: 1.25,
+            heights: MeetingRecordingLevelBarSpec.heights(for: self.level),
+            width: MeetingRecordingLevelBarSpec.width,
+            spacing: MeetingRecordingLevelBarSpec.spacing,
+            cornerRadius: MeetingRecordingLevelBarSpec.cornerRadius,
             color: self.isPaused ? self.theme.palette.tertiaryText : self.theme.palette.accent,
             glowColor: self.theme.palette.accent,
             glowRadius: 0

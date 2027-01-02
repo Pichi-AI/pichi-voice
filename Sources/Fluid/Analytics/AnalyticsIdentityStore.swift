@@ -152,12 +152,24 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
     }
 
     func didPurge(for id: String?) {
-        self.lock.withLock {
-            guard self.currentID == id else { return }
+        let isCurrent = self.lock.withLock {
+            guard self.currentID == id else { return false }
             self.pendingPurge = false
-            self.defaults.removeObject(forKey: self.purgeKey)
-            if let request = self.purgeRequest { try? FileManager.default.removeItem(at: request) }
+            return true
         }
+        guard isCurrent else { return }
+        // Saving makes SwiftUI wait for the main thread, which may itself be waiting for the lock.
+        if Thread.isMainThread {
+            self.clearSavedPurge()
+        } else {
+            DispatchQueue.main.async { self.clearSavedPurge() }
+        }
+    }
+
+    private func clearSavedPurge() {
+        guard self.isReadable(), !self.needsPurge else { return }
+        if let request = self.purgeRequest { try? FileManager.default.removeItem(at: request) }
+        self.defaults.removeObject(forKey: self.purgeKey)
     }
 
     /// Returns whether this is the first recorded launch.

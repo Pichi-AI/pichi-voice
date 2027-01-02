@@ -198,6 +198,8 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
             try await drain.wait(configuration: configuration) { entered.fulfill() }
             return response
         })
+        var saved: [(UUID, String)] = []
+        controller.summarySaved = { saved.append(($0, $1)) }
         controller.generationStateChanged = { controller in
             if !controller.generating { settled.fulfill() }
         }
@@ -212,6 +214,8 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertEqual(drain.stages, ["map"], "The first inference stays admitted with its original destination")
         drain.release()
         await fulfillment(of: [settled], timeout: 5)
+        XCTAssertEqual(saved.map { $0.0 }, [session.id])
+        XCTAssertEqual(saved.map { $0.1 }, ["ru"])
         XCTAssertFalse(controller.generating)
         XCTAssertNil(controller.error)
         XCTAssertEqual(controller.document, document)
