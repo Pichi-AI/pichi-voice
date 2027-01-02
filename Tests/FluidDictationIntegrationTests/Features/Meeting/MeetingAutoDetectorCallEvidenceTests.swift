@@ -2376,18 +2376,43 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertNil(h.mic.onEdge)
     }
 
+    func testDeviceOnlyReleaseRetiresPersistentWindowWhileDetectionIsOff() async throws {
+        let h = DetectorHarness()
+        h.flags.browserEnabled = false
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        let first = try XCTUnwrap(h.confirmTeams())
+        h.detector.timeoutDismissed(episodeID: first)
+        let oldEdge = try XCTUnwrap(h.mic.onEdge)
+        oldEdge(.init(isActive: false))
+        h.flags.nativeEnabled = false
+        await h.detector.pollTick()
+        h.advance(MeetingAutoDetector.micReleaseEpisodeEndSeconds + 1)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        h.flags.nativeEnabled = true
+        h.windowProvider.windows = [.init(processID: 300, windowID: 950, title: nil, layer: 0)]
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        let second = try XCTUnwrap(h.confirmTeams())
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(h.prompts.count, 2)
+    }
+
     func testMicrophoneCallbacksAreInvalidAcrossLockAndToggle() async throws {
         let h = DetectorHarness()
         h.flags.nativeEnabled = false
         let changes = self.prepare(h)
         defer { h.detector.stop() }
         let beforeLock = try XCTUnwrap(h.mic.onEdge)
+        let ownerBeforeLock = try XCTUnwrap(changes.changed)
         h.detector.disarmAndClearTransientState()
         XCTAssertNil(changes.changed)
         XCTAssertNil(h.mic.onEdge)
         XCTAssertEqual(h.mic.stops, 1)
         h.detector.rearmAfterTransientDisarm()
         let beforeToggle = try XCTUnwrap(h.mic.onEdge)
+        let ownerBeforeToggle = try XCTUnwrap(changes.changed)
         XCTAssertEqual(h.mic.starts, 2)
         h.flags.browserEnabled = false
         await h.detector.pollTick()
@@ -2400,6 +2425,8 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         h.detector.onDetectionWakeup = { wakes += 1 }
         beforeLock(.init(isActive: true))
         beforeToggle(.init(isActive: false))
+        ownerBeforeLock()
+        ownerBeforeToggle()
         XCTAssertEqual(wakes, 0)
         current(.init(isActive: true))
         XCTAssertEqual(wakes, 1)
