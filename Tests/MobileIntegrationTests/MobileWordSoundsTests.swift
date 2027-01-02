@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import os
 @testable import PichiVoiceMobile
 import XCTest
 
@@ -125,25 +126,30 @@ final class MobileWordSoundsTests: XCTestCase {
 
     /// iPadOS ends an app in the background when one thread is busy for more than 9 of 15 seconds.
     func testLongWorkRestsLongerThanItWorks() async {
-        let rests = Rests(), portions = MobileWorkPortions(length: .milliseconds(10)) { await rests.add($0) }
-        var work = portions
+        let rests = Rests(), time = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+        var work = MobileWorkPortions(length: .milliseconds(10), now: { time.withLock { $0 } }) { delay in
+            await rests.add(delay)
+            time.withLock { $0 = $0.advanced(by: delay) }
+        }
         var goesOn = await work.next { true }
-        var count = await rests.all.count
+        var all = await rests.all
         XCTAssertTrue(goesOn)
-        XCTAssertEqual(count, 0, "Short work needs no rest")
-        usleep(20_000)
+        XCTAssertTrue(all.isEmpty, "Short work needs no rest")
+        time.withLock { $0 = $0.advanced(by: .milliseconds(20)) }
         goesOn = await work.next { true }
-        let all = await rests.all
+        all = await rests.all
         XCTAssertTrue(goesOn)
-        XCTAssertEqual(all.count, 1)
-        XCTAssertGreaterThanOrEqual(all.first ?? .zero, .milliseconds(40))
+        XCTAssertEqual(all, [.milliseconds(40)])
+        time.withLock { $0 = $0.advanced(by: .milliseconds(9)) }
         goesOn = await work.next { true }
-        count = await rests.all.count
+        all = await rests.all
         XCTAssertTrue(goesOn)
-        XCTAssertEqual(count, 1, "Each portion is counted anew")
-        usleep(20_000)
+        XCTAssertEqual(all, [.milliseconds(40)], "Each portion is counted anew")
+        time.withLock { $0 = $0.advanced(by: .milliseconds(1)) }
         goesOn = await work.next { false }
+        all = await rests.all
         XCTAssertFalse(goesOn)
+        XCTAssertEqual(all, [.milliseconds(40), .milliseconds(20)])
     }
 
     func testTheSearchStopsForANewRecordingAndIsDoneAfterIt() async throws {

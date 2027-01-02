@@ -125,12 +125,21 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         if let terminalFailure, let prefix = self.livePrefix, prefix.start <= start { throw terminalFailure }
     }
 
+    /// Longer loans can hide live evidence between the owner's one-second slices.
+    /// Only combine them when the entire recording is still before the first possible
+    /// activity update, even if the native worker has not caught up with us.
+    private func canOfferTail(count: Int) -> Bool {
+        if count <= 2 * 16_000 { return true }
+        let limit = min(10 * 16_000, self.session.initialUnscoredSamples)
+        return self.latest.processedThroughSample == 0 && self.accepted <= limit && count <= limit - self.accepted
+    }
+
     /// Reserve the last append and flush together, or leave normal delivery untouched.
     /// Neither accepting this offer nor scoring it advances the recognizer's clock.
     func offerFinalTail(_ samples: [Float], sourceStartSample: Int) -> Bool {
         guard !Task.isCancelled, !self.closed, self.failure == nil, self.end == .recording,
               self.livePrefix == nil, self.offeredTail == nil, sourceStartSample == self.accepted,
-              !samples.isEmpty, samples.count <= 2 * 16_000,
+              !samples.isEmpty, self.canOfferTail(count: samples.count),
               self.accepted - self.latest.processedThroughSample + samples.count <= self.maximumLag else { return false }
         self.offeredTail = OfferedPCM(start: sourceStartSample, samples: samples)
         self.startStep()

@@ -578,6 +578,17 @@ public nonisolated struct Nemotron3FeatureLoader {
 /// frame-exact with center-padded batch extraction, plus the chunk cadence of
 /// `Nemotron3FeatureLoader`. Model-free so the cadence and framing are unit-testable.
 nonisolated struct Nemotron3StreamingFrontend {
+    private static let hop = 160
+
+    /// A live chunk needs at least one full core of mel frames. Ignore the extra
+    /// right context and the half-window needed to complete each centered frame.
+    /// This conservative bound still holds when the final sample is off the hop grid.
+    static func initialUnscoredSamples(for config: Nemotron3Config) -> Int {
+        guard config.chunkLen > 0, config.chunkRightContext >= 0,
+              config.chunkLen <= Int.max / config.subsamplingFactor / Self.hop else { return 0 }
+        return (config.chunkLen * config.subsamplingFactor - 1) * Self.hop
+    }
+
     private let config: Nemotron3Config
     /// Pre-emphasis is applied here, before padding, so the extractor runs without it.
     private let mel = AudioMelSpectrogram(preemph: 0)
@@ -754,7 +765,7 @@ nonisolated struct Nemotron3StreamingFrontend {
     /// Extend the mel cache with every frame whose STFT window is fully available;
     /// `final` zero-pads the right edge exactly like center-mode extraction.
     private mutating func computeMel(final: Bool) {
-        let hop = 160
+        let hop = Self.hop
         let half = mel.nFFT / 2
         let received = samplesReceived
         let target: Int

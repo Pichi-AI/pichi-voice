@@ -189,6 +189,35 @@ final class MeetingNemotronRealModelSmokeTests: XCTestCase {
         }
     }
 
+    func testOnlyTheSessionWhoseFirstWindowIsStillOpenCanTakeTheLongTail() async throws {
+        let samples = Array(repeating: Float(0.1), count: 148_800)
+        let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
+        for config in [Nemotron3Config.fast128, .fast32] {
+            let model = TailModel()
+            let models = try Nemotron3Models(
+                config: config, model: model, silenceEmbedding: Array(repeating: 0.125, count: 512))
+            let factory = Fast32NemotronDiarizerFactory(config: config, models: models)
+            defer { factory.cleanup() }
+            let live = try await factory.makeDiarizer(epoch: epoch)
+            let streaming = try XCTUnwrap(live as? any MeetingIncrementalNemotronDiarizerSession)
+            let beside = MeetingDiarizerBesideRecognition(streaming)
+            let prefix = try await beside.appendStreaming(Array(samples.prefix(48_000)), sourceStartSample: 0)
+            let tail = Array(samples.dropFirst(prefix.acceptedThroughSample))
+            let offered = await beside.offerFinalTail(tail, sourceStartSample: prefix.acceptedThroughSample)
+            XCTAssertEqual(offered, config.chunkLen == 128)
+            let pending = try await beside.appendStreaming(tail, sourceStartSample: prefix.acceptedThroughSample)
+            if offered {
+                XCTAssertEqual(pending.processedThroughSample, 0)
+                XCTAssertTrue(pending.activity.isEmpty)
+            }
+            let update = try await beside.finishStreaming(totalSamples: samples.count)
+            XCTAssertEqual(update.processedThroughSample, samples.count)
+            XCTAssertEqual(update.activity, [MeetingNemotronSpeakerSegment(slotIndex: 0, start: 0, end: 9.3)])
+            XCTAssertEqual(model.calls, config.chunkLen == 128 ? 1 : 4)
+            await beside.cleanupStreaming()
+        }
+    }
+
     func testTerminalFlushSkipsOnlyEmptyPredictionsInLiveReplayAndRestoredSessions() async throws {
         // At 164800 samples the first prediction already emits all 1031 frames. At 166400
         // the second prediction owns all 17 tail frames. Both end before live warmup.
