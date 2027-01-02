@@ -184,7 +184,8 @@ final class MeetingAutoDetector {
     private let audioProcessActivity: any AudioProcessActivityProviding
     private let windowSnapshotProvider: any WindowSnapshotProviding
     private let browserTabReader: any BrowserTabReading
-    private var pageSignals: (any MeetingBrowserSignalListening)?
+    private var pageObservation: (id: UUID, source: any MeetingBrowserSignalListening)?
+    private var pageSignals: (any MeetingBrowserSignalListening)? { self.pageObservation?.source }
     private let activityGate: any DetectionActivityGate
     private let clock: any MeetingClockProviding
     private let isNativeDetectionEnabled: () -> Bool
@@ -224,7 +225,8 @@ final class MeetingAutoDetector {
     private var audioQueryUnknown = false
     private var recoveryRevision: UInt64?
     private var lastEndWatchStatus: String?
-    private var inputListening = false
+    private var processObservationID: UUID?
+    private var inputListening: Bool { self.processObservationID != nil }
     private var microphoneObservationID: UUID?
     private var disarmed = false
     private var inputRevision: UInt64 = 0
@@ -312,6 +314,7 @@ final class MeetingAutoDetector {
         self.removeTransientDisarmObservers()
         self.lastLoggedRejectionByPID.removeAll()
         self.frontmostBeforeDisarm = [:]
+        self.lastMicReleaseAt = nil
         self.records = [:]
         self.episodesByKey = [:]
         self.lastBrowserPollAt = [:]
@@ -342,7 +345,8 @@ final class MeetingAutoDetector {
         self.microphoneObservationID = nil
         self.micActivity.onEdge = nil
         self.micActivity.stop()
-        self.lastMicReleaseAt = nil
+        // Keep an observed release until its episode expires, even with detection off.
+        // Teams and Webex can retain the same window across successive calls.
         self.clearDeviceAudioEvidence()
     }
 
@@ -360,11 +364,11 @@ final class MeetingAutoDetector {
         guard let events = self.audioProcessActivity.inputEvents else { return }
         if self.isBrowserDetectionEnabled() {
             if self.pageSignals == nil, let source = self.browserTabReader.signalSource {
-                self.pageSignals = source
-                let generation = self.runGeneration
+                let id = UUID()
+                self.pageObservation = (id, source)
                 source.start { [weak self] in
-                    guard let self, generation == self.runGeneration, self.inputListening,
-                          self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
+                    guard let self, self.pageObservation?.id == id, self.inputListening,
+                          !self.disarmed, self.isBrowserDetectionEnabled() else { return }
                     self.inputRevision &+= 1
                     self.restrictPendingEndWatch()
                     // The menu uses the published target before the async poll
@@ -379,26 +383,31 @@ final class MeetingAutoDetector {
                 self.restrictPendingEndWatch()
             }
         } else {
-            self.pageSignals?.stop()
-            self.pageSignals = nil
+            self.stopPageObservation()
         }
         guard !self.inputListening else { return }
-        self.inputListening = true
-        let generation = self.runGeneration
+        let id = UUID()
+        self.processObservationID = id
         events.start { [weak self] in
-            guard let self, generation == self.runGeneration, self.inputListening else { return }
+            guard let self, self.processObservationID == id else { return }
             self.inputChanged()
         }
     }
 
+    private func stopPageObservation() {
+        let source = self.pageSignals
+        self.pageObservation = nil
+        source?.stop()
+    }
+
     private func stopInputListener() {
+        let wasListening = self.inputListening
+        self.processObservationID = nil
         self.stopMicrophoneObservation()
         self.cancelAudioRecovery()
-        self.pageSignals?.stop()
-        self.pageSignals = nil
+        self.stopPageObservation()
         self.observePendingJoin(nil)
-        if self.inputListening { self.audioProcessActivity.inputEvents?.stop() }
-        self.inputListening = false
+        if wasListening { self.audioProcessActivity.inputEvents?.stop() }
         self.retryInput?.cancel()
         self.retryInput = nil
         self.standaloneWakeup?.cancel()

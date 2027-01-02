@@ -43,6 +43,18 @@ private final class FakeMicActivity: MicActivitySignalProviding {
 }
 
 @MainActor
+private final class PageChanges: MeetingBrowserSignalListening {
+    var changed: (@MainActor () -> Void)?
+    func start(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
+    func stop() { self.changed = nil }
+    func forget(_ pid: Int32) {}
+    func evidence(for pid: Int32) -> MeetingBrowserEvidence { .absent }
+    func endRestriction() -> MeetingBrowserEndRestriction? { nil }
+    func ended(_ room: MeetingBrowserSignal.Room, pid: Int32) -> Bool { false }
+    func matchesRoom(_ room: MeetingBrowserSignal.Room, document: String) -> Bool? { nil }
+}
+
+@MainActor
 private final class InputChanges: MeetingProcessInputObserving {
     var changed: (@MainActor @Sendable () -> Void)?
     func start(_ changed: @escaping @MainActor @Sendable () -> Void) { self.changed = changed }
@@ -2374,6 +2386,30 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.mic.stops, 1)
         XCTAssertNil(changes.changed)
         XCTAssertNil(h.mic.onEdge)
+    }
+
+    func testPageCallbacksExpireEvenWhenNativeDetectionStaysEnabled() async throws {
+        let h = DetectorHarness()
+        let pages = PageChanges()
+        h.browserReader.signalSource = pages
+        let changes = prepare(h)
+        defer { h.detector.stop() }
+        let stale = try XCTUnwrap(pages.changed)
+        h.flags.browserEnabled = false
+        await h.detector.pollTick()
+        XCTAssertNil(pages.changed)
+        XCTAssertNotNil(changes.changed)
+        h.flags.browserEnabled = true
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(pages.changed)
+        var wakes = 0
+        h.detector.onDetectionWakeup = { wakes += 1 }
+        stale()
+        XCTAssertEqual(wakes, 0)
+        current()
+        XCTAssertEqual(wakes, 1)
+        XCTAssertEqual(h.mic.starts, 1)
+        XCTAssertEqual(h.mic.stops, 0)
     }
 
     func testDeviceOnlyReleaseRetiresPersistentWindowWhileDetectionIsOff() async throws {
