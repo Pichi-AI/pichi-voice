@@ -310,6 +310,43 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertNil(try MeetingHistoryManifest.decode(try encoder.encode(changed), with: decoder))
     }
 
+    func testHistoryReadsMediumRecordingsAndKeepsIdentifierSemantics() throws {
+        var session = self.longRecording()
+        session.transcriptSegments = Array(session.transcriptSegments.prefix(100))
+        let spelling = "01234567-89Ab-cDeF-fedC-ba9876543210"
+        let identifier = try XCTUnwrap(UUID(uuidString: spelling))
+        session.transcriptSegments[1].id = identifier
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(session)
+        XCTAssertTrue((64 * 1024 ..< 128 * 1024).contains(data.count))
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(text.contains(identifier.uuidString))
+
+        for value in [spelling, spelling.lowercased(), spelling.replacingOccurrences(of: "-", with: #"\u002D"#)] {
+            let variant = Data(text.replacingOccurrences(of: identifier.uuidString, with: value).utf8)
+            let decoder = CountingDecoder()
+            let expected = try decoder.decode(MeetingSession.self, from: variant)
+            let listing = try XCTUnwrap(MeetingHistoryManifest.decode(variant, with: decoder))
+            XCTAssertEqual(listing, expected)
+            XCTAssertEqual(listing.asSaved, expected.asSaved)
+            XCTAssertEqual(listing.listed, expected.listed)
+            XCTAssertEqual(listing.transcriptSegments[1].id, identifier)
+            XCTAssertEqual(decoder.ordinaryRows, 1, "Only the ambiguous speaker needs the array decoder")
+        }
+        let decoder = JSONDecoder()
+        let invalid = [
+            String(spelling.dropLast()), spelling + "0", spelling.replacingOccurrences(of: "-", with: "_"),
+            "G" + spelling.dropFirst(), spelling.dropLast() + "g", "ё" + spelling.dropFirst(2),
+            #"\u0000"# + spelling.dropFirst(), "null"
+        ]
+        for value in invalid {
+            let variant = Data(text.replacingOccurrences(of: identifier.uuidString, with: value).utf8)
+            XCTAssertThrowsError(try decoder.decode(MeetingSession.self, from: variant))
+            XCTAssertNil(try MeetingHistoryManifest.decode(variant, with: decoder))
+        }
+    }
+
     func testHistoryFallbackKeepsFoundationNumberAndDuplicateKeySemantics() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
