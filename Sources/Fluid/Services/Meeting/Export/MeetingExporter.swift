@@ -22,7 +22,13 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     private let destinations: [any MeetingExportDestination]
     private var tails: [String: Task<Void, Never>] = [:]
     /// Finished meetings whose export waits for a title generated from the transcript.
-    private var awaitingTitle: [MeetingSessionID: UUID] = [:]
+    private struct PendingExport {
+        let token = UUID()
+        let profile: PrivateProfileSnapshot
+        let preferences: [String: MeetingExportPreferences]
+    }
+
+    private var awaitingTitle: [MeetingSessionID: PendingExport] = [:]
 
     init(store: any MeetingSessionStoring = MeetingSessionStore.shared, destinations: [any MeetingExportDestination]) {
         self.store = store
@@ -32,16 +38,22 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     /// Waits for the final title, so a new note is not renamed moments after it appears.
     func meetingFinished(_ id: MeetingSessionID, afterTitle: @escaping @MainActor () async -> Void) {
         guard PrivateProfileStorage.acceptsNewWork else { return }
-        let profile = PrivateProfileStorage.current
-        let token = UUID()
-        self.awaitingTitle[id] = token
+        let pending = PendingExport(
+            profile: PrivateProfileStorage.current,
+            preferences: Dictionary(uniqueKeysWithValues: self.destinations.map { ($0.id, $0.preferences()) })
+        )
+        self.awaitingTitle[id] = pending
         Task {
             await afterTitle()
-            guard self.awaitingTitle[id] == token else { return }
+            guard self.awaitingTitle[id]?.token == pending.token else { return }
             self.awaitingTitle[id] = nil
-            guard PrivateProfileStorage.isReadable(profile) else { return }
-            self.export(id, .meetingFinished)
+            self.finish(id, pending: pending)
         }
+    }
+
+    private func finish(_ id: MeetingSessionID, pending: PendingExport) {
+        guard PrivateProfileStorage.isReadable(pending.profile) else { return }
+        self.export(id, .meetingFinished, original: pending.preferences)
     }
 
     func meetingEdited(_ id: MeetingSessionID) {
@@ -52,7 +64,9 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
         self.export(id, .summarySaved(kind))
     }
 
-    private func export(_ id: MeetingSessionID, _ trigger: Trigger) {
+    private func export(
+        _ id: MeetingSessionID, _ trigger: Trigger, original: [String: MeetingExportPreferences]? = nil
+    ) {
         let profile = PrivateProfileStorage.current
         let admitted: @Sendable () -> Bool = {
             PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
@@ -61,6 +75,7 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
         let store = self.store
         for destination in self.destinations {
             let preferences = destination.preferences()
+            if let original, original[destination.id] != preferences { continue }
             guard let target = preferences.target, !preferences.enabledItems.isEmpty else { continue }
             let previous = self.tails[destination.id]
             // One at a time per destination, so an older snapshot never lands on top of a newer one
@@ -93,11 +108,10 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
 
     /// Quit calls this: exports still waiting for a title go out under the current one.
     func finishPending() async {
-        let waiting = self.awaitingTitle.keys
-        self.awaitingTitle = [:]
-        for id in waiting {
-            guard PrivateProfileStorage.isReadable(profile) else { return }
-            self.export(id, .meetingFinished)
+        let waiting = self.awaitingTitle
+        self.awaitingTitle.removeAll()
+        for (id, pending) in waiting {
+            self.finish(id, pending: pending)
         }
         for tail in self.tails.values {
             await tail.value

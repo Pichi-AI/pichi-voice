@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One Markdown file per meeting. Obsidian picks files up from the vault, so it does not need to be running.
@@ -129,9 +130,12 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
     /// Unlike an atomic write, this keeps the file's creation date, which Obsidian sorts by.
     private static func replaceContents(of url: URL, with text: String) throws {
         let directory = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let replacement = directory.appendingPathComponent(url.lastPathComponent)
-        try Data(text.utf8).write(to: replacement)
+        let replacement = directory.appendingPathComponent(UUID().uuidString)
+        defer {
+            _ = Darwin.unlink(replacement.path)
+            _ = Darwin.rmdir(directory.path)
+        }
+        try Data(text.utf8).write(to: replacement, options: .withoutOverwriting)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
     }
 

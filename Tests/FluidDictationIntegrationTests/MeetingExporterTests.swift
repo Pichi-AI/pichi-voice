@@ -233,6 +233,15 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertFalse(MeetingExportRun.canExport(session, profileID: "guest"))
     }
 
+    func testEnablingExportWhileWaitingForTitleDoesNotPublishAnOlderMeeting() async throws {
+        let meeting = try await self.saveMeeting(notes: "Private")
+        self.preferences.enabledItems = []
+        self.exporter.meetingFinished(meeting.id) {}
+        self.preferences.enabledItems = [.notes]
+        await self.exporter.finishPending()
+        XCTAssertEqual(try self.noteNames(), [])
+    }
+
     func testDisabledOrRetiredDestinationDoesNotWriteWhileWaitingForTitle() async throws {
         let meeting = try await self.saveMeeting(notes: "Private")
         self.exporter.meetingFinished(meeting.id) {}
