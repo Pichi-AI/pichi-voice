@@ -94,6 +94,17 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         XCTAssertTrue(list(isQuiescent: true, available: nil).isMutationEnabled(saved.id))
     }
 
+    func testDayGroupsPreserveInputOrderAcrossMidnightAndInterleavedRows() {
+        let midnight = Calendar.current.startOfDay(for: Date())
+        let rows = [1.0, -1.0, 0.0].map {
+            PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: midnight.addingTimeInterval($0))
+        }
+        let groups = MeetingHomeList.groupedSessions(rows)
+        XCTAssertEqual(groups.map { $0.sessions.map(\.id) }, [[rows[0].id, rows[2].id], [rows[1].id]])
+        XCTAssertEqual(Set(groups.map(\.key)).count, 2)
+        XCTAssertTrue(MeetingHomeList.groupedSessions([]).isEmpty)
+    }
+
     func testRowsGroupByDayAndSearchMatchesTitlesAndSpeakers() async throws {
         let now = Date()
         var planning = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: now))

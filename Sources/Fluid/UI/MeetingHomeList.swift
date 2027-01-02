@@ -72,19 +72,15 @@ struct MeetingHomeList: View {
     }
 
     /// Sessions arrive newest-first, so a first-seen-order bucket walk keeps groups chronological.
-    private func groupedSessions(_ matches: [MeetingSession]) -> [(key: String, sessions: [MeetingSession])] {
-        let calendar = Calendar.current
-        var order: [String] = []
-        var buckets: [String: [MeetingSession]] = [:]
+    static func groupedSessions(_ matches: [MeetingSession], calendar: Calendar = .current) -> [(key: String, sessions: [MeetingSession])] {
+        var order: [Date] = []
+        var buckets: [Date: [MeetingSession]] = [:]
         for session in matches {
-            let key = Self.dayLabel(for: session.startedAt, calendar: calendar)
-            if buckets[key] == nil {
-                buckets[key] = []
-                order.append(key)
-            }
-            buckets[key]?.append(session)
+            let day = calendar.startOfDay(for: session.startedAt)
+            if buckets[day] == nil { order.append(day) }
+            buckets[day, default: []].append(session)
         }
-        return order.map { (key: $0, sessions: buckets[$0] ?? []) }
+        return order.map { (key: Self.dayLabel(for: $0, calendar: calendar), sessions: buckets[$0] ?? []) }
     }
 
     private static func dayLabel(for date: Date, calendar: Calendar) -> String {
@@ -223,7 +219,7 @@ struct MeetingHomeList: View {
     private func sessionList(_ matches: [MeetingSession]) -> some View {
         FluidScrollView {
             MeetingSessionStack(isShort: matches.count <= 40) {
-                ForEach(self.groupedSessions(matches), id: \.key) { group in
+                ForEach(Self.groupedSessions(matches), id: \.key) { group in
                     Section {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {
