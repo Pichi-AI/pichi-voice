@@ -27,9 +27,11 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         var adds: [Key: Int] = [:]
         var removes: [Key: Int] = [:]
         var waits: [Int] = []
+        var unreadable = Set<AudioObjectID>()
         var reads: [AudioObjectID: Int] = [:]
         var active = Set<AudioObjectID>()
         var onAdd: ((Key) -> Void)?
+        var beforeWait: (() -> Void)?
         var work: CoreAudioMicActivitySignal.Hardware {
             .init(add: { id, address, listener in
                 let key = Key(id, address)
@@ -55,9 +57,10 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
                 self.inputs.map { .init(id: $0, uid: "input-\($0)", name: "Test", hasInput: true, hasOutput: false) }
             }, running: { id in
                 self.reads[id, default: 0] += 1
-                return self.active.contains(id)
+                return self.unreadable.contains(id) ? nil : self.active.contains(id)
             }, wait: { milliseconds in
                 self.waits.append(milliseconds)
+                self.beforeWait?()
                 try await Task.sleep(for: .milliseconds(3))
             })
         }
@@ -68,10 +71,10 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         }
     }
 
-    private func until(_ condition: () -> Bool) async throws {
+    private func until(_ condition: () -> Bool, line: UInt = #line) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertTrue(condition())
+        XCTAssertTrue(condition(), line: line)
     }
 
     func testCatalogFailureKeepsRestartListenerAndBacksOff() async throws {
@@ -118,6 +121,126 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         XCTAssertEqual(hal.removes[.input(10)], 2)
         XCTAssertEqual(hal.removes[.input(11)], 1)
         XCTAssertTrue(hal.listeners.isEmpty)
+    }
+
+    func testStoppingDuringEachRegistrationRetiresItsLateSuccess() async throws {
+        for last in [Key.restart, .devices, .input(10)] {
+            let hal = Hardware()
+            let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+            hal.onAdd = { [weak signal] key in
+                if key == last { signal?.stop() }
+            }
+            signal.start()
+            try await self.until { hal.removes[last] == 1 && hal.listeners.isEmpty }
+            XCTAssertNil(hal.adds[.input(11)])
+            XCTAssertEqual(hal.adds, hal.removes)
+            XCTAssertTrue(hal.waits.isEmpty)
+        }
+    }
+
+    func testServiceRestartDuringDeviceRetryDropsStaleRegistrations() async throws {
+        let hal = Hardware()
+        hal.addFailures = [.input(10): 1]
+        var work = hal.work
+        work.wait = { _ in
+            let restart = try XCTUnwrap(hal.listeners[.restart])
+            hal.listeners.removeAll()
+            var address = AudioObjectPropertyAddress()
+            restart(0, &address)
+            try await Task.sleep(for: .seconds(5))
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: work)
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.listeners.count == 4 }
+        XCTAssertEqual(hal.adds[.restart], 2)
+        XCTAssertTrue(hal.removes.isEmpty)
+    }
+
+    func testDisconnectAndReconnectBeforeRetryDiscardsLateActivity() async throws {
+        let hal = Hardware()
+        hal.addFailures = [.input(11): 1]
+        var work = hal.work
+        var late: AudioObjectPropertyListenerBlock?
+        work.wait = { _ in
+            late = hal.listeners[.input(10)]
+            try hal.fire(.devices)
+            try await Task.sleep(for: .seconds(5))
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.listeners.count == 4 }
+        XCTAssertEqual(hal.removes, [.input(10): 1])
+        XCTAssertEqual(hal.adds[.input(10)], 2)
+        hal.active.insert(10)
+        var address = AudioObjectPropertyAddress()
+        try XCTUnwrap(late)(0, &address)
+        hal.active.insert(11)
+        try hal.fire(.input(11))
+        try await self.until { hal.reads[11] == 4 }
+        XCTAssertEqual(hal.reads[10], 4)
+        XCTAssertEqual(edges, [true])
+    }
+
+    func testRegistrationRechecksAnEdgeButFailedQueriesAreNotARelease() async throws {
+        let hal = Hardware()
+        hal.inputs = [10, 10]
+        hal.onAdd = { [weak hal] key in
+            if key == .input(10) { hal?.active.insert(10) }
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { edges == [true] }
+        XCTAssertEqual(hal.adds[.input(10)], 1)
+        hal.unreadable.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { hal.reads[10] == 3 }
+        XCTAssertEqual(edges, [true])
+        hal.unreadable = []
+        hal.active = []
+        try hal.fire(.input(10))
+        try await self.until { edges == [true, false] }
+    }
+
+    func testAnUnknownBaselineDoesNotInventTheStartOfACall() async throws {
+        let hal = Hardware()
+        hal.unreadable.insert(10)
+        hal.active.insert(10)
+        hal.onAdd = { [weak hal] key in
+            if key == .input(10) { hal?.unreadable.remove(10) }
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.reads[11] == 2 }
+        XCTAssertTrue(edges.isEmpty)
+        hal.active = []
+        try hal.fire(.input(10))
+        try await self.until { edges == [false] }
+    }
+
+    func testStopCancelsPendingRetryAndRestartGetsTheFastDelay() async throws {
+        let hal = Hardware()
+        hal.addFailures = [.restart: 5]
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        hal.beforeWait = { [weak signal, weak hal] in
+            if hal?.waits.count == 4 { signal?.stop() }
+        }
+        signal.start()
+        try await self.until { hal.waits.count == 4 }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.listeners.count == 4 }
+        XCTAssertEqual(hal.adds[.restart], 6)
+        XCTAssertEqual(hal.waits, [250, 250, 250, 500, 250])
     }
 }
 #endif
