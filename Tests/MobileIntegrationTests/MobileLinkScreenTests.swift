@@ -315,6 +315,7 @@ final class MobileLinkScreenTests: XCTestCase {
 
     #if targetEnvironment(simulator)
     func testMicrophonePickerFollowsTheVisiblePageAndLatestDevice() async throws {
+        try prepareWindowProfile()
         let picker = PickerModel()
         let window = try Window(PickerPage(model: picker))
         defer { picker.finishFirst(); window.close() }
@@ -349,9 +350,17 @@ final class MobileLinkScreenTests: XCTestCase {
         picker.phase = .active
         try await until("Returning to Settings refreshes the inputs") { picker.uid == "input-6" }
         XCTAssertEqual(picker.reads, 6)
+
+        let lease = try picker.asr.acquireExclusiveActivity(.meeting)
+        picker.post(.oldDeviceUnavailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 6, "Voice enrollment has exclusive use of the input")
+        picker.asr.releaseExclusiveActivity(lease)
+        try await until("The picker refreshes once after enrollment releases the input") { picker.uid == "input-7" }
     }
 
     @MainActor private final class PickerModel: ObservableObject {
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
         @Published var page: MobileSettingsDestination? = .recording
         @Published var covered = false
         @Published var phase = ScenePhase.active
@@ -395,7 +404,8 @@ final class MobileLinkScreenTests: XCTestCase {
             let _ = model.shownCover = model.covered
             let _ = model.shownPhase = model.phase
             MobileRecordingSettings(microphones: model.snapshot.identities)
-                .modifier(MobileMicrophoneDiscovery(page: model.page, microphones: { [model] in await model.read() },
+                .modifier(MobileMicrophoneDiscovery(page: model.page, asr: model.asr,
+                                                    microphones: { [model] in await model.read() },
                                                     snapshot: $model.snapshot, report: { XCTFail(String(describing: $0)) }))
                 .environment(\.mobileLinkAnswering, model.covered)
                 .environment(\.scenePhase, model.phase)
@@ -446,6 +456,9 @@ final class MobileLinkScreenTests: XCTestCase {
     /// What a start no longer shares the store with: the time to read a long list of recordings,
     /// printed for the report. No limit is asserted, the number depends on the device.
     func testReadingAHundredRecordingsTakesMeasurableTime() async throws {
+        #if targetEnvironment(simulator)
+        try prepareWindowProfile()
+        #endif
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileLinkScreen-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MeetingSessionStore(rootDirectory: root)
@@ -545,7 +558,7 @@ final class MobileLinkScreenTests: XCTestCase {
             MobileMeetingRoot(coordinator: coordinator, asr: services.asr, store: store,
                 privacy: services.transcriptPrivacy, required: services.requiredResources,
                 privacyActivation: services.privacyActivation,
-                microphones: { [model] in await model.readMicrophones() })
+                microphones: { [model] in model.readMicrophones() })
                 .environment(\.mobileLinkAnswering, model.answersLink)
                 .environment(\.scenePhase, .active)
                 .onChange(of: coordinator.state) { _, state in model.shownState = state }

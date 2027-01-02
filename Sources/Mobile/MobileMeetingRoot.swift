@@ -80,7 +80,7 @@ struct MobileMeetingRoot: View {
     let privacy: PichiTranscriptPrivacyService
     @ObservedObject var required: MobileRequiredResources
     @ObservedObject var privacyActivation: MobilePrivacyActivation
-    let microphones: @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot
+    let microphones: @MainActor @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var privateProfile = PrivateProfileService.shared
     @StateObject private var privatePresentation = MobilePrivatePresentationState()
@@ -192,7 +192,7 @@ struct MobileMeetingRoot: View {
          accountSession: AccountSessionService? = nil,
          cloudPublication: PichiCloudPublicationService? = nil,
          screenAwake: MobileScreenAwakeRegistry = .shared,
-         microphones: @escaping @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot) {
+         microphones: @escaping @MainActor @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot) {
         self.coordinator = coordinator; self.asr = asr; self.store = store
         self.screenAwake = screenAwake
         self.privacy = privacy; self.microphones = microphones
@@ -443,7 +443,7 @@ struct MobileMeetingRoot: View {
                 accountInteraction.cancelOwnedSignInOnDisappear()
             }
         }
-        .modifier(MobileMicrophoneDiscovery(page: microphonePage, microphones: microphones,
+        .modifier(MobileMicrophoneDiscovery(page: microphonePage, asr: asr, microphones: microphones,
                                             snapshot: $microphoneSnapshot, report: report))
         .onChange(of: historyPath) { _, path in
             if !path.isEmpty { privatePresentation.offeredRecovery = true }
@@ -1993,7 +1993,8 @@ private struct MeetingTranscriptParagraphs<Paragraph: View>: View {
 /// of the visible picker and cancel obsolete reads when a link, screen or route replaces it.
 struct MobileMicrophoneDiscovery: ViewModifier {
     let page: MobileSettingsDestination?
-    let microphones: @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot
+    @ObservedObject var asr: ASRService
+    let microphones: @MainActor @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot
     @Binding var snapshot: MeetingMicrophoneCatalogSnapshot
     let report: (Error) -> Void
     @Environment(\.isEnabled) private var isEnabled
@@ -2007,7 +2008,8 @@ struct MobileMicrophoneDiscovery: ViewModifier {
     }
 
     private var request: Request? {
-        guard isEnabled, !answersLink, scenePhase == .active,
+        // Voice enrollment owns the same audio lease as recording without starting a meeting.
+        guard isEnabled, !answersLink, scenePhase == .active, asr.activeExclusiveActivity != .meeting,
               let page, MobileMeetingRoot.listsMicrophones(page) else { return nil }
         return Request(page: page, routeRevision: routeRevision)
     }
@@ -2021,7 +2023,7 @@ struct MobileMicrophoneDiscovery: ViewModifier {
                 routeRevision &+= 1
             }
             .task(id: request) { [request] in
-                guard let request, !Task.isCancelled else { return }
+                guard let request, !Task.isCancelled, request == self.request else { return }
                 do {
                     let inputs = try await microphones()
                     guard !Task.isCancelled, routeRevision == request.routeRevision else { return }
