@@ -494,14 +494,20 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             return
         }
         // Live recognition has its own copy of the sound and hears the original.
-        let change = voiceMask.push(.init(sample: sourceSampleBuffer, producerEpoch: producerEpoch, isPaused: isPaused))
-        change.finished.forEach { self.store($0.sample, producerEpoch: $0.producerEpoch, isPaused: $0.isPaused) }
-        if let failure = change.failure { self.recordDroppedSample(detail: failure.localizedDescription) }
+        self.store(voiceMask.push(.init(sample: sourceSampleBuffer, producerEpoch: producerEpoch, isPaused: isPaused)))
     }
 
     /// The last sound waits in the mask for what follows it. Before an end or a cut, nothing follows.
     private func storeRestOfMaskedSound() {
-        self.voiceMask?.finish().forEach { self.store($0.sample, producerEpoch: $0.producerEpoch, isPaused: $0.isPaused) }
+        if let voiceMask { self.store(voiceMask.finish()) }
+    }
+
+    private func store(_ masked: (finished: [MeetingMaskedPackets.Packet], failures: [Error])) {
+        masked.finished.forEach { self.store($0.sample, producerEpoch: $0.producerEpoch, isPaused: $0.isPaused) }
+        for failure in masked.failures {
+            self.track.health.droppedSampleCount += 1
+            self.reportWriterFailure(detail: failure.localizedDescription)
+        }
     }
 
     private func store(_ sourceSampleBuffer: CMSampleBuffer, producerEpoch: UInt64, isPaused: Bool) {

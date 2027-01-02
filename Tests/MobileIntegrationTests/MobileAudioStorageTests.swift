@@ -85,7 +85,7 @@ final class MobileAudioStorageTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let (pcm, sample) = try self.syntheticSample(rate: 16_000)
         let packets = MeetingMaskedPackets(mask: MeetingVoiceMask())
-        let changed = packets.push(.init(sample: sample, producerEpoch: 0, isPaused: false)).finished + packets.finish()
+        let changed = packets.push(.init(sample: sample, producerEpoch: 0, isPaused: false)).finished + packets.finish().finished
         let sink = MeetingAudioFilePCMChunkSink(sessionDirectory: root)
         try sink.begin(relativeFilePath: "track.caf", format: pcm.format)
         let receipt = try sink.append(XCTUnwrap(changed.first).sample)

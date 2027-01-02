@@ -389,26 +389,32 @@ nonisolated final class MeetingMaskedPackets {
 
     init(mask: MeetingVoiceMask) { self.mask = mask }
 
-    /// Packets that are complete now. A packet that cannot be changed is refused and never returned as it was.
-    func push(_ packet: Packet) -> (finished: [Packet], failure: Error?) {
-        var finished = self.waiting.last.map { Self.follows(packet, $0) } == false ? self.finish() : []
+    /// Packets that are complete now, and why others were lost. A packet that cannot be changed is never returned as it was.
+    func push(_ packet: Packet) -> (finished: [Packet], failures: [Error]) {
+        var (finished, failures) = self.waiting.last.map { Self.follows(packet, $0) } == false ? self.finish() : ([], [])
         do {
             self.change(try Self.samples(of: packet.sample))
             self.waiting.append(packet)
-            try finished.append(contentsOf: self.takeFinished())
-            return (finished, nil)
-        } catch { return (finished + self.finish(), error) }
+            self.takeFinished(&finished, &failures)
+        } catch {
+            let rest = self.finish()
+            finished += rest.finished
+            failures += rest.failures + [error]
+        }
+        return (finished, failures)
     }
 
     /// The end of the sound, or a cut in it: whatever still waits comes out.
-    func finish() -> [Packet] {
+    func finish() -> (finished: [Packet], failures: [Error]) {
         defer {
             self.mask.reset()
             self.waiting = []; self.ready = []; self.early = MeetingVoiceMask.delay
         }
-        guard !self.waiting.isEmpty else { return [] }
+        var finished: [Packet] = [], failures: [Error] = []
+        guard !self.waiting.isEmpty else { return (finished, failures) }
         self.change([Float](repeating: 0, count: MeetingVoiceMask.delay))
-        return (try? self.takeFinished()) ?? []
+        self.takeFinished(&finished, &failures)
+        return (finished, failures)
     }
 
     private func change(_ input: [Float]) {
@@ -419,8 +425,7 @@ nonisolated final class MeetingMaskedPackets {
         self.ready.append(contentsOf: samples[skipped...])
     }
 
-    private func takeFinished() throws -> [Packet] {
-        var finished: [Packet] = []
+    private func takeFinished(_ finished: inout [Packet], _ failures: inout [Error]) {
         while let packet = self.waiting.first, case let count = CMSampleBufferGetNumSamples(packet.sample), self.ready.count >= count {
             self.waiting.removeFirst()
             defer { self.ready.removeFirst(count) }
@@ -432,10 +437,12 @@ nonisolated final class MeetingMaskedPackets {
                                                         dataLength: count * MemoryLayout<Float>.size)
                       }
                   }) == noErr
-            else { throw MeetingPCMSinkError.invalidSampleBuffer("The changed voice could not be stored.") }
+            else {
+                failures.append(MeetingPCMSinkError.invalidSampleBuffer("The changed voice could not be stored."))
+                continue
+            }
             finished.append(.init(sample: copy, producerEpoch: packet.producerEpoch, isPaused: packet.isPaused))
         }
-        return finished
     }
 
     private static func samples(of sample: CMSampleBuffer) throws -> [Float] {

@@ -122,18 +122,18 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
             for (first, end) in zip(offsets, offsets.dropFirst()) {
                 let block = try self.packet(Array(original[first..<end]), at: start + first)
                 let answer = packets.push(.init(sample: block, producerEpoch: 1, isPaused: false))
-                XCTAssertNil(answer.failure)
+                XCTAssertTrue(answer.failures.isEmpty)
                 XCTAssertEqual(try self.samples(block), Array(original[first..<end]), "Live recognition hears the original")
                 given.append(block)
                 finished += answer.finished
             }
             XCTAssertLessThan(finished.count, given.count, "The last packet waits for its sound")
-            finished += packets.finish()
+            finished += packets.finish().finished
             XCTAssertEqual(finished.map { CMSampleBufferGetPresentationTimeStamp($0.sample) }, given.map(CMSampleBufferGetPresentationTimeStamp))
             XCTAssertEqual(finished.map { CMSampleBufferGetNumSamples($0.sample) }, given.map(CMSampleBufferGetNumSamples))
             XCTAssertEqual(try finished.flatMap { try self.samples($0.sample) }, changed)
         }
-        XCTAssertTrue(packets.finish().isEmpty)
+        XCTAssertTrue(packets.finish().finished.isEmpty)
     }
 
     func testMaskedSoundIsNotCarriedAcrossACut() throws {
@@ -144,7 +144,7 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
             XCTAssertTrue(packets.push(.init(sample: try self.packet(speech, at: 0), producerEpoch: 1, isPaused: false)).finished.isEmpty)
             let atTheCut = packets.push(.init(sample: try self.packet(silence, at: next), producerEpoch: epoch, isPaused: isPaused)).finished
             XCTAssertEqual(try atTheCut.map { try self.samples($0.sample) }, [self.masked(speech)], "The sound before the cut is whole")
-            let after = packets.finish()
+            let after = packets.finish().finished
             XCTAssertEqual(try after.map { try self.samples($0.sample) }, [silence])
             XCTAssertEqual(after.map(\.producerEpoch), [epoch])
             XCTAssertEqual(after.map(\.isPaused), [isPaused])
@@ -157,9 +157,9 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
             let packets = MeetingMaskedPackets(mask: MeetingVoiceMask(seed: 127))
             XCTAssertTrue(packets.push(.init(sample: try self.packet(speech, at: 0), producerEpoch: 1, isPaused: false)).finished.isEmpty)
             let refused = packets.push(.init(sample: try self.packet(values, at: 1_600, rate: rate), producerEpoch: 1, isPaused: false))
-            XCTAssertNotNil(refused.failure)
+            XCTAssertEqual(refused.failures.count, 1)
             XCTAssertEqual(try refused.finished.map { try self.samples($0.sample) }, [self.masked(speech)])
-            XCTAssertTrue(packets.finish().isEmpty)
+            XCTAssertTrue(packets.finish().finished.isEmpty)
         }
     }
 
