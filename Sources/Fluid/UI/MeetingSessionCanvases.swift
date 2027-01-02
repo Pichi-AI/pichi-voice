@@ -464,6 +464,8 @@ struct MeetingResultCanvas: View {
     @StateObject private var correctionUndo = MeetingCorrectionUndoRegistration()
     /// The paragraph with an open field. The field itself holds the draft.
     @State private var editedParagraphID: MeetingTranscriptSegmentID?
+    /// Refused words whose field opened again while another paragraph was being corrected. It is the next one.
+    @State private var reopenedParagraphID: MeetingTranscriptSegmentID?
     /// A page turn can retire a field before the store answers. Keep its words with their original paragraph.
     @State private var refusedDrafts: [String: String] = [:]
     @State private var correctionStatus: TranscriptCorrectionStatus?
@@ -734,7 +736,7 @@ struct MeetingResultCanvas: View {
                 self.playback.stop()
                 self.readingProjection = nil
                 self.refusedDrafts.removeAll()
-                self.editedParagraphID = nil
+                (self.editedParagraphID, self.reopenedParagraphID) = (nil, nil)
                 self.correctionStatus = nil
                 self.refreshUndoRegistration()
             }
@@ -742,7 +744,7 @@ struct MeetingResultCanvas: View {
                 self.transcriptPage = 0
                 self.playback.stop()
                 self.refusedDrafts.removeAll()
-                self.editedParagraphID = nil
+                (self.editedParagraphID, self.reopenedParagraphID) = (nil, nil)
                 self.correctionStatus = nil
                 self.pendingUnknownSegmentIDs = []
                 self.isShowingAssignSpeakers = false
@@ -845,6 +847,13 @@ struct MeetingResultCanvas: View {
         }
     }
 
+    /// The page stays with a paragraph that still holds refused words, so that turning it cannot drop them.
+    private func release(_ id: MeetingTranscriptSegmentID) {
+        if self.reopenedParagraphID == id { self.reopenedParagraphID = nil }
+        guard self.editedParagraphID == id else { return }
+        (self.editedParagraphID, self.reopenedParagraphID) = (self.reopenedParagraphID, nil)
+    }
+
     private func transcriptParagraph(_ entry: MeetingResultTranscriptProjection.Document.Entry, onPage page: Int,
                                      of reading: MeetingResultTranscriptProjection.Document) -> some View {
         let row = reading.rows[entry.rowIndex]
@@ -885,9 +894,9 @@ struct MeetingResultCanvas: View {
                 self.editedParagraphID = row.id
                 return true
             },
-            onEndEdit: { if self.editedParagraphID == row.id { self.editedParagraphID = nil } },
+            onEndEdit: { self.release(row.id) },
             refusedDrafts: self.$refusedDrafts[identity],
-            onReopen: { if self.editedParagraphID == nil { self.editedParagraphID = row.id } },
+            onReopen: { if self.editedParagraphID == nil { self.editedParagraphID = row.id } else if !isEditing { self.reopenedParagraphID = row.id } },
             onLoseDraft: { message in
                 if self.session.piiRedactionEnabled != true {
                     let previous = self.refusedDrafts[identity].map { $0 + "\n" } ?? ""
@@ -900,7 +909,7 @@ struct MeetingResultCanvas: View {
                     let edits = try MeetingTranscriptTextCorrection.edits(
                         in: row.paragraph, at: reading.start(of: entry, onPage: page), for: edit, replacement: replacement)
                     // The words are on the page already, so no other paragraph waits for them to be stored.
-                    if self.editedParagraphID == row.id { self.editedParagraphID = nil }
+                    self.release(row.id)
                     return await self.onEditTranscriptSegments(edits, row.presentation.participantID)
                 } catch {
                     return error.localizedDescription

@@ -30,11 +30,13 @@ final class MeetingPCMStoragePolicyTests: XCTestCase {
             XCTAssertNoThrow(try MeetingCaptureEngine.preflightStorage(at: home, trackCount: 2) { _ in
                 .init(reclaimable: reclaimable, unused: unused)
             })
+            XCTAssertTrue(MeetingStorageReadiness.hasSufficientFreeSpace { _ in .init(reclaimable: reclaimable, unused: unused) })
         }
         for (reclaimable, unused) in [(required - 1, required - 1), (nil, nil)] as [(Int64?, Int64?)] {
             XCTAssertThrowsError(try MeetingCaptureEngine.preflightStorage(at: home, trackCount: 2) { _ in
                 .init(reclaimable: reclaimable, unused: unused)
             }) { guard case MeetingCaptureError.insufficientDiskSpace = $0 else { return XCTFail("\($0)") } }
+            XCTAssertFalse(MeetingStorageReadiness.hasSufficientFreeSpace { _ in .init(reclaimable: reclaimable, unused: unused) })
         }
     }
 

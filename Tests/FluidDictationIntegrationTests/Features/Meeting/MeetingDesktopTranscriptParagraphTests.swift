@@ -856,6 +856,70 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         next.cancelInlineEdit()
     }
 
+    @MainActor
+    func testARefusedCorrectionWaitsForTheParagraphCorrectedMeanwhileAndKeepsThePage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let count = MeetingResultTranscriptProjection.Document.maximumRowsPerPage
+        let lines = (0...count).map { "Remark \($0)." }
+        let session = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.session("Review", state: .completed), texts: lines))
+        var saves = [CheckedContinuation<String?, Never>]()
+        var lost = [String]()
+        let page = MeetingResultCanvas(
+            session: session,
+            isQuiescent: true,
+            canUndo: false,
+            notes: MeetingNotesModel { _, _ in throw CancellationError() },
+            onCopyTranscript: { _, _ in true },
+            onExportTranscript: { _, _, _ in },
+            onReassignSegments: { _, _ in },
+            onEditTranscriptSegments: { _, _ in await withCheckedContinuation { saves.append($0) } },
+            onLoseDraft: { lost.append($0) },
+            onNameUnknownSegment: { _, _ in },
+            onUndo: { false },
+            onRenameSession: { _ in },
+            onAssignSpeakers: { _ in nil },
+            onClose: nil
+        )
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 700))
+        defer { saves.forEach { $0.resume(returning: nil) }; host.close() }
+        func editor(_ row: Int) async throws -> DictionarySelectableTextView {
+            await host.settle { host.transcript(showing: lines[row]) != nil }
+            return try XCTUnwrap(host.transcript(showing: lines[row]))
+        }
+        func submit(_ text: DictionarySelectableTextView, _ replacement: String) async throws {
+            let before = saves.count
+            try host.type(replacement, into: try await host.openCorrection(of: "Remark", in: text))
+            XCTAssertTrue(text.commitInlineEdit())
+            let started = await host.settle { saves.count == before + 1 }
+            XCTAssertTrue(started)
+        }
+        func canTurn() -> Bool {
+            AccessibilityTree.element("meeting-transcript-page-next", under: host.view).map(TranscriptAccessibility.isEnabled) == true
+        }
+
+        let first = try await editor(0)
+        try await submit(first, "Earlier")
+        let second = try await editor(1)
+        XCTAssertFalse(first === second)
+        try host.type("Later", into: try await host.openCorrection(of: "Remark", in: second))
+        saves.removeFirst().resume(returning: "Refused first")
+        await host.settle(timeout: 0.2)
+        XCTAssertTrue(first.isFieldOpen)
+        XCTAssertTrue(second.isFieldOpen)
+        XCTAssertTrue(second.commitInlineEdit())
+        await host.settle { saves.count == 1 }
+        guard saves.count == 1 else { return XCTFail("The second correction was not sent") }
+        saves.removeFirst().resume(returning: nil)
+        await host.settle(timeout: 0.2)
+        XCTAssertTrue(first.isFieldOpen, "The refused words are still there to be sent again")
+        XCTAssertFalse(canTurn(), "A page turn would drop them")
+        first.cancelInlineEdit()
+        let freed = await host.settle { canTurn() }
+        XCTAssertTrue(freed)
+        XCTAssertTrue(lost.isEmpty)
+    }
+
     /// Integration: the hosted result screen lays out one bounded page of a long turn, with an exact
     /// document height, instead of the whole transcript in a lazily estimated stack. Pressing Back and
     /// Next is covered by the navigation unit tests: SwiftUI exposes no native control for them here.
