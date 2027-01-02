@@ -61,10 +61,7 @@ private struct EditableTitleModifier: ViewModifier {
                         .fluidFieldChrome(isFocused: self.focused, padding: 0)
                         .background(OutsideClickMonitor(onClick: self.commitOrCancel))
                         .accessibilityLabel("Rename \(self.title)")
-                        .onKeyPress(.escape) {
-                            self.cancel()
-                            return .handled
-                        }
+                        .onExitCommand(perform: self.cancel)
                         .task {
                             // Wait until the native field is mounted before requesting focus.
                             await Task.yield()

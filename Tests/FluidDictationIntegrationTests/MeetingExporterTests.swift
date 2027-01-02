@@ -343,7 +343,7 @@ final class MeetingExporterTests: XCTestCase {
         settings.meetingExportPreferences["obsidian"] = self.preferences
         let (started, entered) = AsyncStream.makeStream(of: Void.self)
         let gate = DispatchSemaphore(value: 0)
-        var destination = ObsidianMeetingExportDestination { settings.meetingExportPreferences["obsidian"] ?? .init() }
+        var destination = ObsidianMeetingExportDestination(readPreferences: { settings.meetingExportPreferences["obsidian"] ?? .init() })
         destination.prepareCommit = { _ in
             entered.finish()
             if gate.wait(timeout: .now() + 5) == .timedOut { throw CancellationError() }
@@ -461,7 +461,7 @@ final class MeetingExporterTests: XCTestCase {
         let settings = SettingsStore(defaults: a, initializeDesktop: false)
         let other = SettingsStore(defaults: b, initializeDesktop: false)
         let key = ObsidianMeetingExportDestination.destinationID
-        let destination = ObsidianMeetingExportDestination { settings.meetingExportPreferences[key] ?? .init() }
+        let destination = ObsidianMeetingExportDestination(readPreferences: { settings.meetingExportPreferences[key] ?? .init() })
         let exporter = MeetingExporter(store: self.store, destinations: [destination])
         let session = try await self.saveMeeting(notes: "Only notes")
         XCTAssertTrue(destination.preferences().enabledItems.isEmpty)
@@ -477,7 +477,7 @@ final class MeetingExporterTests: XCTestCase {
     }
 
     private var obsidian: ObsidianMeetingExportDestination {
-        ObsidianMeetingExportDestination { [weak self] in self?.preferences ?? .init() }
+        ObsidianMeetingExportDestination(readPreferences: { [weak self] in self?.preferences ?? .init() })
     }
 
     private func finish(_ meeting: MeetingSession) async {

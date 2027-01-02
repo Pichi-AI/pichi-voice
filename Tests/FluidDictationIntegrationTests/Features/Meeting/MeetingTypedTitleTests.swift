@@ -63,7 +63,7 @@ final class MeetingTypedTitleTests: XCTestCase {
         let center = NSPoint(x: size.width / 2, y: size.height / 2)
         let menu = try XCTUnwrap(host.contextMenu(at: center))
         menu.performActionForItem(at: 0)
-        await host.settle(atMost: 3) { (host.window.firstResponder as? NSTextView)?.string == "Weekly" }
+        _ = await host.settle(atMost: 3) { (host.window.firstResponder as? NSTextView)?.string == "Weekly" }
         let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
         XCTAssertEqual(editor.isFieldEditor, !meeting)
         if action != "unchanged" {
@@ -79,14 +79,14 @@ final class MeetingTypedTitleTests: XCTestCase {
         if action == "escape" {
             // Invoke the editor command directly, without generating a keyboard event.
             editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
-            await host.settle(atMost: 1) { host.window.firstResponder !== editor }
+            _ = await host.settle(atMost: 1) { host.window.firstResponder !== editor }
             XCTAssertFalse(host.window.firstResponder === editor)
         } else if action == "replace" {
             page.revision += 1
-            await host.settle(atMost: 2) { host.window.firstResponder !== editor }
+            _ = await host.settle(atMost: 2) { host.window.firstResponder !== editor }
             XCTAssertTrue(page.saved.isEmpty)
             if meeting {
-                await host.settle(atMost: 2) { (host.window.firstResponder as? NSTextView)?.string == "Edited" }
+                _ = await host.settle(atMost: 2) { (host.window.firstResponder as? NSTextView)?.string == "Edited" }
                 XCTAssertEqual((host.window.firstResponder as? NSTextView)?.string, "Edited")
             }
         }
