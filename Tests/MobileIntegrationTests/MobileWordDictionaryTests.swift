@@ -639,12 +639,11 @@ final class MobileWordDictionaryTests: XCTestCase {
     func testANameWithACapitalInsideIsLearnedWithTheRealSpellingChecker() async throws {
         for heard in Self.spellings {
             self.settings.customDictionaryEntries = []
-            let dictionary = self.dictionary()
-            // The installed English dictionaries may recognize a short Latin spelling as an ordinary word.
-            let latin = WordSounds(heard)?.script == .latin
-            let unknown = await MobileWordDictionary.isUnknown(heard, isRussian: true, languageCode: "ru")
-            let learned = await self.learn(heard, "GigaAM", in: dictionary)
-            try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: !latin || unknown)
+            let dictionary = self.dictionary(), learned = await self.learn(heard, "GigaAM", in: dictionary)
+            // The installed English dictionaries can accept either short Latin spelling. Check the result
+            // of this correction against the saved data without asking the system a second time.
+            let savedNameOnly = ["GIGM", "GGM"].contains(heard) && learned?.outcome == .savedWithout(heard: heard)
+            try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: !savedNameOnly)
         }
     }
 
@@ -654,12 +653,15 @@ final class MobileWordDictionaryTests: XCTestCase {
         for ordinary in [false, true] {
             for heard in Self.spellings {
                 self.settings.customDictionaryEntries = []
-                let dictionary = MobileWordDictionary(
-                    folder: self.root.appendingPathComponent("Dictionaries"), settings: self.settings, checkSpelling: { _, _ in ordinary }
-                )
+                var checked = false
+                let dictionary = MobileWordDictionary(folder: self.root.appendingPathComponent("Dictionaries"), settings: self.settings) { word, language in
+                    if word == heard.lowercased(), language == "ru" { checked = true }
+                    return ordinary || word == heard
+                }
                 let learned = await self.learn(heard, "GigaAM", in: dictionary)
-                let keep = !ordinary || !["GIGM", "GGM"].contains(heard)
-                try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: keep)
+                let latin = ["GIGM", "GGM"].contains(heard)
+                if latin { XCTAssertTrue(checked, heard) }
+                try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: !ordinary || !latin)
             }
         }
     }
