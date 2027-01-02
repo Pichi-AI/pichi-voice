@@ -162,12 +162,12 @@ struct PIISpokenNumbers {
         }
     }
 
-    /// "415 555 oh 123", "double 5 double 1": digits are written as digits, and the word beside them belongs to them.
+    /// "415 555 oh 123", "double 5 double 1", "2 zeros": digits are written as digits, and the word beside them belongs to them.
     /// In "oh, 5 people" a comma keeps them apart.
     private static func isMixed(_ run: [Token]) -> Bool {
         zip(run, run.dropFirst()).contains { first, second in
             guard !second.followsComma else { return false }
-            return (first.word == "oh" || first.repeats != nil) && second.isDigits || first.isDigits && second.word == "oh"
+            return (first.word == "oh" || first.repeats != nil) && second.isDigits || first.isDigits && (second.word == "oh" || second.counted != nil)
         }
     }
 
@@ -186,6 +186,12 @@ struct PIISpokenNumbers {
         for (index, token) in run.enumerated() {
             defer { last = token }
             if let digit = token.counted {
+                // "2 zeros": the count is a group already.
+                if let last, last.isDigits, let count = Int(last.word), (2...9).contains(count), last.word.count == 1, !token.followsComma,
+                   let group = result.last, NSEqualRanges(group.1, last.range) {
+                    result[result.count - 1] = (String(repeating: String(digit), count: count), NSUnionRange(last.range, token.range))
+                    continue
+                }
                 guard let count = last?.value, (2...9).contains(count), let counter = last?.range, range != nil, !token.followsComma else { close(); continue }
                 // "двадцать три нуля" is 20 000.
                 (part, range) = before
@@ -195,9 +201,10 @@ struct PIISpokenNumbers {
             }
             if token.followsComma { close() }
             if let repeats = token.repeats { close(); times = repeats; repeated = token.range; continue }
-            // "123 тысячи 456" is one number too.
-            let isThousands = token.isDigits && repeated == nil && !token.word.hasPrefix("0") && token.word.utf16.count <= 3
-                && run.indices.contains(index + 1) && run[index + 1].value == 1_000 && !run[index + 1].followsComma
+            // "123 тысячи 456" and "4 hundred five" are one number too.
+            let next = run.indices.contains(index + 1) && !run[index + 1].followsComma ? run[index + 1] : nil
+            let isThousands = token.isDigits && repeated == nil && !token.word.hasPrefix("0")
+                && (next?.value == 1_000 && token.word.utf16.count <= 3 || next?.word == "hundred" && token.word.utf16.count <= 2)
             let isRest = token.isDigits && token.word.utf16.count == 3 && total > 0 && part == nil && repeated == nil
             if token.isDigits, !isThousands, !isRest {
                 close()
