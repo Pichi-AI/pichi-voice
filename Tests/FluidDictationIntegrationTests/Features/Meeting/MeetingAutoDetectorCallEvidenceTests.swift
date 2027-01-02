@@ -36,8 +36,10 @@ private final class FakeWorkspaceEvents: WorkspaceEventsProviding {
 @MainActor
 private final class FakeMicActivity: MicActivitySignalProviding {
     var onEdge: ((MicActivityEdge) -> Void)?
-    func start() {}
-    func stop() {}
+    private(set) var starts = 0
+    private(set) var stops = 0
+    func start() { self.starts += 1 }
+    func stop() { self.stops += 1 }
 }
 
 @MainActor
@@ -2332,6 +2334,7 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         let h = DetectorHarness()
         let events = prepare(h)
         defer { h.detector.stop() }
+        XCTAssertEqual(h.mic.starts, 1)
         h.flags.browserEnabled = false
         h.audioProcessActivity.reading = snapshot(chrome)
         h.browserReader.result = call
@@ -2339,10 +2342,98 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         await h.detector.pollTick()
         XCTAssertTrue(h.browserReader.readPIDs.isEmpty)
         XCTAssertTrue(h.windowProvider.scans.isEmpty)
+        XCTAssertNotNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.stops, 0)
         h.flags.nativeEnabled = false
         await h.detector.pollTick()
+        XCTAssertNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.stops, 1)
         XCTAssertNil(events.changed)
         XCTAssertTrue(h.prompts.isEmpty)
+    }
+
+    func testManualEndWatchOwnsTheOnlyMicrophoneSubscriptionWhenDetectionIsOff() async {
+        let h = DetectorHarness()
+        h.flags.nativeEnabled = false
+        h.flags.browserEnabled = false
+        let changes = self.prepare(h)
+        defer { h.detector.stop() }
+        await h.detector.pollTick()
+        XCTAssertNil(changes.changed)
+        XCTAssertNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.starts, 0)
+        h.detector.awaitDetectedCall(sessionID: MeetingSessionID(), applicationBundleIdentifier: nil)
+        await h.detector.pollTick()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.mic.starts, 1)
+        XCTAssertNotNil(changes.changed)
+        XCTAssertNotNil(h.mic.onEdge)
+        h.detector.recordingStopped()
+        await h.detector.pollTick()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.mic.stops, 1)
+        XCTAssertNil(changes.changed)
+        XCTAssertNil(h.mic.onEdge)
+    }
+
+    func testMicrophoneCallbacksAreInvalidAcrossLockAndToggle() async throws {
+        let h = DetectorHarness()
+        h.flags.nativeEnabled = false
+        let changes = self.prepare(h)
+        defer { h.detector.stop() }
+        let beforeLock = try XCTUnwrap(h.mic.onEdge)
+        h.detector.disarmAndClearTransientState()
+        XCTAssertNil(changes.changed)
+        XCTAssertNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.stops, 1)
+        h.detector.rearmAfterTransientDisarm()
+        let beforeToggle = try XCTUnwrap(h.mic.onEdge)
+        XCTAssertEqual(h.mic.starts, 2)
+        h.flags.browserEnabled = false
+        await h.detector.pollTick()
+        XCTAssertEqual(h.mic.stops, 2)
+        h.flags.browserEnabled = true
+        await h.detector.pollTick()
+        let current = try XCTUnwrap(h.mic.onEdge)
+        XCTAssertEqual(h.mic.starts, 3)
+        var wakes = 0
+        h.detector.onDetectionWakeup = { wakes += 1 }
+        beforeLock(.init(isActive: true))
+        beforeToggle(.init(isActive: false))
+        XCTAssertEqual(wakes, 0)
+        current(.init(isActive: true))
+        XCTAssertEqual(wakes, 1)
+        h.detector.stop()
+        current(.init(isActive: false))
+        XCTAssertEqual(wakes, 1)
+        XCTAssertNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.stops, 3)
+    }
+
+    func testDeviceOnlyMicrophoneDoesNotDependOnProcessEventSupport() async throws {
+        let h = DetectorHarness()
+        h.flags.nativeEnabled = false
+        h.flags.browserEnabled = false
+        XCTAssertNil(h.audioProcessActivity.inputEvents)
+        h.detector.start(externallyDriven: true)
+        defer { h.detector.stop() }
+        XCTAssertEqual(h.mic.starts, 0)
+        h.flags.browserEnabled = true
+        await h.detector.pollTick()
+        XCTAssertEqual(h.mic.starts, 1)
+        let current = try XCTUnwrap(h.mic.onEdge)
+        current(.init(isActive: true))
+        current(.init(isActive: false))
+        h.flags.browserEnabled = false
+        await h.detector.pollTick()
+        XCTAssertNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.stops, 1)
+        h.flags.nativeEnabled = true
+        await h.detector.pollTick()
+        XCTAssertNotNil(h.mic.onEdge)
+        XCTAssertEqual(h.mic.starts, 2)
+        h.detector.stop()
+        XCTAssertEqual(h.mic.stops, 2)
     }
 
     func testAmbiguousHelperDoesNotSuppressUnrelatedVerifiedCallAndUnknownBlocksTap() async throws {

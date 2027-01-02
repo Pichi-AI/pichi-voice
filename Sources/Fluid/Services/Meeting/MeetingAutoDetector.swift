@@ -225,6 +225,7 @@ final class MeetingAutoDetector {
     private var recoveryRevision: UInt64?
     private var lastEndWatchStatus: String?
     private var inputListening = false
+    private var microphoneObservationID: UUID?
     private var disarmed = false
     private var inputRevision: UInt64 = 0
     private var sampledRevision: UInt64 = 0
@@ -284,17 +285,6 @@ final class MeetingAutoDetector {
         }
         self.disarmed = false
         self.reconcileInputListener()
-        self.micActivity.onEdge = { [weak self] edge in
-            guard let self, self.runGeneration == runGeneration, !self.disarmed else { return }
-            if self.inputListening {
-                // The device may already be busy, or have been opened by dictation.
-                // Never credit every recently foreground app with this microphone.
-                self.inputChanged()
-            } else if self.audioProcessActivity.inputEvents == nil {
-                self.handleMicEdge(edge, at: self.clock.now())
-            }
-        }
-        self.micActivity.start()
         self.installTransientDisarmObservers()
 
         guard !externallyDriven else { return }
@@ -317,7 +307,6 @@ final class MeetingAutoDetector {
         self.pollTask = nil
         self.externallyDriven = false
         self.workspaceEvents.stop()
-        self.micActivity.stop()
         self.titleEnrichmentInFlight.removeAll()
         self.titleEnrichmentGeneration.removeAll()
         self.removeTransientDisarmObservers()
@@ -329,11 +318,47 @@ final class MeetingAutoDetector {
         self.activeConsumedEpisodeKey = nil
     }
 
+    /// The device listener belongs to this detector, including on systems without
+    /// per-process events. Stopping it must also invalidate callbacks already queued.
+    private func startMicrophoneObservation() {
+        guard self.microphoneObservationID == nil else { return }
+        let id = UUID()
+        self.microphoneObservationID = id
+        self.micActivity.onEdge = { [weak self] edge in
+            guard let self, self.microphoneObservationID == id, !self.disarmed else { return }
+            if self.inputListening {
+                // The device may already be busy, or have been opened by dictation.
+                // Never credit every recently foreground app with this microphone.
+                self.inputChanged()
+            } else if self.audioProcessActivity.inputEvents == nil {
+                self.handleMicEdge(edge, at: self.clock.now())
+            }
+        }
+        self.micActivity.start()
+    }
+
+    private func stopMicrophoneObservation() {
+        guard self.microphoneObservationID != nil else { return }
+        self.microphoneObservationID = nil
+        self.micActivity.onEdge = nil
+        self.micActivity.stop()
+        self.lastMicReleaseAt = nil
+        self.clearDeviceAudioEvidence()
+    }
+
     private func reconcileInputListener() {
-        guard let events = self.audioProcessActivity.inputEvents else { return }
         let enabled = !self.disarmed && (self.isNativeDetectionEnabled() || self.isBrowserDetectionEnabled()
             || self.watchedRecording != nil || self.recordingAwaitingCall != nil)
-        if enabled && self.isBrowserDetectionEnabled() {
+        guard enabled else {
+            if self.microphoneObservationID != nil || self.inputListening || self.pageSignals != nil {
+                self.stopInputListener()
+            }
+            return
+        }
+        // Establish owner attribution before the first device callback, even if start is synchronous.
+        defer { self.startMicrophoneObservation() }
+        guard let events = self.audioProcessActivity.inputEvents else { return }
+        if self.isBrowserDetectionEnabled() {
             if self.pageSignals == nil, let source = self.browserTabReader.signalSource {
                 self.pageSignals = source
                 let generation = self.runGeneration
@@ -357,8 +382,7 @@ final class MeetingAutoDetector {
             self.pageSignals?.stop()
             self.pageSignals = nil
         }
-        guard enabled != self.inputListening else { return }
-        guard enabled else { self.stopInputListener(); return }
+        guard !self.inputListening else { return }
         self.inputListening = true
         let generation = self.runGeneration
         events.start { [weak self] in
@@ -368,6 +392,7 @@ final class MeetingAutoDetector {
     }
 
     private func stopInputListener() {
+        self.stopMicrophoneObservation()
         self.cancelAudioRecovery()
         self.pageSignals?.stop()
         self.pageSignals = nil
@@ -862,16 +887,20 @@ final class MeetingAutoDetector {
 
     // MARK: - Mic activity
 
+    private func clearDeviceAudioEvidence() {
+        for pid in self.records.keys where self.records[pid]?.audioEvidenceSource == .device {
+            self.records[pid]?.audioEvidenceAt = nil
+            self.records[pid]?.audioEvidenceSource = nil
+            if let bundleIdentifier = self.records[pid]?.bundleIdentifier {
+                DebugLogger.shared.log("audio-evidence-end path=device bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
+            }
+        }
+    }
+
     func handleMicEdge(_ edge: MicActivityEdge, at now: Date) {
         guard edge.isActive else {
             self.lastMicReleaseAt = now
-            for pid in self.records.keys where self.records[pid]?.audioEvidenceSource == .device {
-                self.records[pid]?.audioEvidenceAt = nil
-                self.records[pid]?.audioEvidenceSource = nil
-                if let bundleIdentifier = self.records[pid]?.bundleIdentifier {
-                    DebugLogger.shared.log("audio-evidence-end path=device bundle=\(bundleIdentifier)", source: "MeetingAutoDetector")
-                }
-            }
+            self.clearDeviceAudioEvidence()
             return
         }
         self.lastMicReleaseAt = nil
