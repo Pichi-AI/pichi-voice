@@ -195,6 +195,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     var progress: String { self.progressState?.text() ?? "" }
     var error: String? { self.failure?.text }
     /// The app owns active work; views may disappear and later reattach by session ID.
+    var summarySaved: ((UUID, String) -> Void)?
     var generationStateChanged: ((PichiMeetingSummaryController) -> Void)?
     let sessionID: UUID?
     /// An encrypted meeting writes no summary file, so its summary lives here alone.
@@ -352,6 +353,9 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
                     try await Task.detached(priority: .utility) {
                         try JSONEncoder().encode(artifact).write(to: directory.appendingPathComponent("pichi-meeting-summary.json"), options: .atomic)
                     }.value
+                    guard self.generationID == generationID, !Task.isCancelled,
+                          PrivateProfileStorage.isReadable(self.privateProfile) else { return }
+                    self.summarySaved?(session.id, result.configuration.language)
                 }
             } catch let error as PichiMeetingSummaryCleanupError {
                 if self.generationID == generationID {

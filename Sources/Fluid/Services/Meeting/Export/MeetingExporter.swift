@@ -13,6 +13,7 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
         case meetingFinished
         case meetingEdited
         case summarySaved(MeetingSummaryKind)
+        case groundedSummarySaved(language: String)
     }
 
     /// Why the latest export failed, by destination ID; cleared when one succeeds.
@@ -66,13 +67,13 @@ final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     }
 
     func meetingSummarized(_ id: MeetingSessionID, kind: MeetingSummaryKind) {
-        if let pending = self.awaitingTitle.removeValue(forKey: id) { self.finish(id, pending: pending) }
         self.export(id, .summarySaved(kind))
     }
 
     func export(
         _ id: MeetingSessionID, _ trigger: Trigger, original: [String: MeetingExportPreferences]? = nil
     ) {
+        if let pending = self.awaitingTitle.removeValue(forKey: id) { self.finish(id, pending: pending) }
         let profile = PrivateProfileStorage.current
         let generation = Self.preferenceGeneration.withLock { $0 }
         let admitted: @Sendable () -> Bool = {
@@ -189,6 +190,11 @@ nonisolated enum MeetingExportRun {
         case .meetingEdited:
             isEdit = true
             sections = self.meetingSections(for: session, items: items)
+        case let .groundedSummarySaved(language):
+            guard items.contains(.summary),
+                  let section = try self.groundedSummary(for: session, directory: directory, language: language) else { return false }
+            sections = [.init(key: self.summaryHeadingKey, order: 2, markdown: "## Summary"), section]
+            newSectionKeys = [section.key]
         case let .summarySaved(kind):
             guard items.contains(.summary) else { return false }
             sections = try self.summarySections(kind, directory: directory)
@@ -236,9 +242,7 @@ nonisolated enum MeetingExportRun {
         let order = 3 + (MeetingSummaryKind.allCases.firstIndex(of: kind) ?? 0)
         // A transcript can steer the model into adding an image or HTML that loads when the note is opened.
         // Entities rather than backslashes, which a backslash already in the text would undo.
-        let text = saved.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "![", with: "&#33;[", options: .literal)
-            .replacingOccurrences(of: "<(?=[A-Za-z/!?])", with: "&lt;", options: .regularExpression)
+        let text = self.safeSummaryMarkdown(saved.text)
         return [
             .init(key: self.summaryHeadingKey, order: 2, markdown: "## Summary"),
             .init(key: "summary-\(kind.rawValue)", order: order, markdown: "### \(title)\n\n\(text)\n\n*\(saved.notice)*"),

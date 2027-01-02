@@ -355,6 +355,9 @@ final class AppServices: ObservableObject {
         self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.mustStay }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
         let controller = PichiMeetingSummaryController(sessionID: sessionID, generator: generator)
+        controller.summarySaved = { id, language in
+            MeetingExporter.shared.groundedSummarySaved(id, language: language)
+        }
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.

@@ -379,6 +379,38 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertTrue(self.exporter.retries.isEmpty)
     }
 
+    func testGroundedSummaryExportsValidatedSourcesOnlyWithOriginalConsent() async throws {
+        let meeting = try await self.saveMeeting(notes: nil)
+        let segment = try XCTUnwrap(meeting.transcriptSegments.first)
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Launch <img src=x> ![](https://example.org)",
+            evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
+        var artifact = PichiMeetingSummaryArtifact(version: 6, transcriptHash: "outdated",
+            configurationIdentity: "fixture", generatedAt: Date(), document: document)
+        let directory = try await self.store.sessionDirectory(for: meeting.id)
+        let url = directory.appendingPathComponent("pichi-meeting-summary.json")
+        self.preferences.enabledItems = [.summary]
+        await self.finish(meeting)
+        try JSONEncoder().encode(artifact).write(to: url)
+        self.exporter.groundedSummarySaved(meeting.id, language: "en")
+        await self.exporter.finishPending()
+        XCTAssertTrue(try self.noteNames().isEmpty)
+        artifact.transcriptHash = PichiMeetingSummaryInput.fingerprint(meeting)
+        try JSONEncoder().encode(artifact).write(to: url)
+        self.preferences.enabledItems = [.notes]
+        self.exporter.groundedSummarySaved(meeting.id, language: "en")
+        await self.exporter.finishPending()
+        XCTAssertTrue(try self.noteNames().isEmpty)
+        self.preferences.enabledItems = [.summary]
+        self.exporter.groundedSummarySaved(meeting.id, language: "en")
+        await self.exporter.finishPending()
+        let text = try self.text()
+        XCTAssertTrue(text.contains("## Recap"))
+        XCTAssertTrue(text.contains("> Ship Friday"))
+        XCTAssertFalse(text.contains("<img"))
+        XCTAssertFalse(text.contains("!["))
+        XCTAssertFalse(text.contains("## Transcript"))
+    }
+
     // MARK: - Fixtures
 
     func testNoFileProtectedUnfinishedAndForeignSessionsCannotExport() async throws {
