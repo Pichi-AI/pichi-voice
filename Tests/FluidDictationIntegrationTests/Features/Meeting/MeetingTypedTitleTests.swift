@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
-import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 
 /// A title is on screen from the key that confirmed it. Saving a meeting reads and writes all of it, and until
@@ -24,6 +25,80 @@ final class MeetingTypedTitleTests: XCTestCase {
         try await snapshot.saveTitle(change) { self.renamed(meeting, value) }
         XCTAssertEqual(snapshot.sessions.first?.displayTitle, "Ёлка")
         XCTAssertFalse(snapshot.isRenaming)
+    }
+
+    private final class TitlePage: ObservableObject {
+        @Published var revision = 0
+        var saved: [String] = []
+    }
+
+    private struct TitleFixture: View {
+        @ObservedObject var page: TitlePage
+        let draft: EditableTitleDraft?
+
+        var body: some View {
+            Text("Weekly")
+                .editableTitle("Weekly", id: "meeting", submitUnchanged: true) { self.page.saved.append($0) }
+                .environment(\.editableTitleDraft, self.draft)
+                .id(self.page.revision)
+                .frame(width: 300)
+        }
+    }
+
+    func testOutsideAndInsideClicksEscapeAndReplacementInBothTitleEditors() async throws {
+        for meeting in [false, true] {
+            for action in ["save", "unchanged", "escape", "replace"] {
+                try await self.exerciseEditor(meeting: meeting, action: action)
+            }
+        }
+    }
+
+    private func exerciseEditor(meeting: Bool, action: String) async throws {
+        let page = TitlePage()
+        let draft = meeting ? EditableTitleDraft() : nil
+        let size = NSSize(width: 600, height: 300)
+        let host = PichiMeetingUIHost(TitleFixture(page: page, draft: draft), size: size)
+        defer { host.close() }
+        await host.settle(timeout: 0.15)
+        let center = NSPoint(x: size.width / 2, y: size.height / 2)
+        let menu = try XCTUnwrap(host.contextMenu(at: center))
+        menu.performActionForItem(at: 0)
+        await host.settle(atMost: 3) { (host.window.firstResponder as? NSTextView)?.string == "Weekly" }
+        let editor = try XCTUnwrap(host.window.firstResponder as? NSTextView)
+        XCTAssertEqual(editor.isFieldEditor, !meeting)
+        if action != "unchanged" {
+            editor.selectAll(nil)
+            editor.insertText("Edited", replacementRange: editor.selectedRange())
+        }
+        await host.settle(timeout: 0.1)
+        let bounds = host.frameInWindow(editor)
+        XCTAssertTrue(host.click(NSPoint(x: bounds.minX + 3, y: bounds.midY), throughApplication: true))
+        await host.settle(timeout: 0.1)
+        XCTAssertTrue(page.saved.isEmpty)
+        XCTAssertTrue(host.window.firstResponder === editor)
+        if action == "escape" {
+            // Invoke the editor command directly, without generating a keyboard event.
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            await host.settle(atMost: 1) { host.window.firstResponder !== editor }
+            XCTAssertFalse(host.window.firstResponder === editor)
+        } else if action == "replace" {
+            page.revision += 1
+            await host.settle(atMost: 2) { host.window.firstResponder !== editor }
+            XCTAssertTrue(page.saved.isEmpty)
+            if meeting {
+                await host.settle(atMost: 2) { (host.window.firstResponder as? NSTextView)?.string == "Edited" }
+                XCTAssertEqual((host.window.firstResponder as? NSTextView)?.string, "Edited")
+            }
+        }
+        let outside = NSPoint(x: 12, y: 12)
+        XCTAssertTrue(host.click(outside, throughApplication: true))
+        await host.settle(timeout: 0.15)
+        XCTAssertTrue(host.click(outside, throughApplication: true))
+        await host.settle(timeout: 0.1)
+        let shouldSave = action == "save" || (action == "replace" && meeting)
+        XCTAssertEqual(page.saved, shouldSave ? ["Edited"] : [], "meeting=\(meeting) action=\(action)")
+        XCTAssertNil(draft?.field(for: "meeting"))
+        XCTAssertFalse(host.window.firstResponder is NSTextView)
     }
 
     private struct Refused: Error {}
