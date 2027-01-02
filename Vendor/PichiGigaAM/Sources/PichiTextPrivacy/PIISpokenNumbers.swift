@@ -72,6 +72,8 @@ struct PIISpokenNumbers {
         var repeats: Int?
         var isOrdinal = false
         var isDigits = false
+        /// A comma ends a number: "пятьсот, три тысячи" is not 503.
+        var followsComma = false
     }
 
     private static let word = try? NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:-[\p{L}]+)*"#)
@@ -105,6 +107,8 @@ struct PIISpokenNumbers {
                 let gap = source.substring(with: NSRange(location: end, length: token.range.location - end))
                 if gap.utf16.count <= 3, gap.allSatisfy({ $0 == " " || $0 == "," || $0 == "-" || $0 == "\u{a0}" }),
                    token.word != "and" || last.value.map({ $0 % 100 == 0 }) == true {
+                    var token = token
+                    token.followsComma = gap.contains(",")
                     runs[runs.count - 1].append(token)
                     continue
                 }
@@ -125,6 +129,7 @@ struct PIISpokenNumbers {
         func open(_ value: Int, _ token: Token) { close(); part = value; range = token.range; isZero = value == 0 }
         var times = 1, repeated: NSRange?
         for token in run {
+            if token.followsComma { close() }
             if let repeats = token.repeats { close(); times = repeats; repeated = token.range; continue }
             if token.isDigits {
                 close()

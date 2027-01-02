@@ -109,6 +109,8 @@ nonisolated final class MeetingVoiceMask {
         return Target(source: source, tilt: slope, logPitch: log(pitch))
     }
 
+    private static let unknownVoice: Float = 1.35
+
     /// Forget the voice and the waiting sound at an explicit recording gap.
     func reset() {
         self.memory.clear()
@@ -179,7 +181,8 @@ nonisolated final class MeetingVoiceMask {
         var energy: Float = 0
         for index in 0..<Self.frameLength { energy += self.frame[index] * self.frame[index] }
         var found: Float?
-        if energy > 4e-6 * Float(Self.frameLength) {
+        // About -80 dB: a distant voice is quiet, and its pitch is as personal.
+        if energy > 1e-8 * Float(Self.frameLength) {
             // Autocorrelation of the sound below 900 Hz, corrected for the window.
             for bin in 0..<Self.bins {
                 self.scratch[bin] = bin <= 58 ? self.magnitude[bin] * self.magnitude[bin] * (bin > 50 ? 0.5 : 1) : 0
@@ -201,7 +204,11 @@ nonisolated final class MeetingVoiceMask {
                 self.lastLag = best
             }
         }
-        guard let pitch = found ?? self.meanLogPitch else { self.lastLag = 0; return (self.up, 1) }
+        guard let pitch = found ?? self.meanLogPitch else {
+            // No pitch was heard yet. A whisper or a first breath must not pass as it is.
+            self.lastLag = 0
+            return (self.up, Self.unknownVoice)
+        }
         if found == nil { self.lastLag = 0 }
         let mean = self.meanLogPitch.map { $0 + 0.008 * (pitch - $0) } ?? pitch
         self.meanLogPitch = mean

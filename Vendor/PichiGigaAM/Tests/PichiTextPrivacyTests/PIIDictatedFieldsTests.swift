@@ -15,6 +15,7 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "телефон «8 915 000 11 22» рабочий",
             "my number is «four one five five five five zero one two three» thanks",
             "call me at «four one five, five five five, oh one two three» tomorrow",
+            "my number is «five five five one two three four five six seven», one two three four five six",
             "reach me at «415 555 0123» please",
             "her cell is «plus one four one five five five five zero one nine nine» today",
         ]),
@@ -24,6 +25,7 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "карта «4111 1111 1111 1112» хотя одна цифра услышана неверно",
             "оплатите с карты «четыре один один один, один один один один, один один один один, один один один один» сегодня",
             "the card number is «four one one one one one one one one one one one one one one one» okay",
+            "карта «четыре один один один один один один один один один один один один один один один», пять тысяч снимите",
             "my card is «5555 5555 5555 4440» okay",
         ]),
         (.passport, [
@@ -31,18 +33,22 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "паспорт «45 08 номер 123456» выдан давно",
             "паспорт «сорок пять ноль восемь, сто двадцать три, четыреста пятьдесят шесть» выдан давно",
             "серия «4508 № 123456» записали",
+            "паспорт «сорок пять ноль восемь сто двадцать три четыреста пятьдесят шесть», два года назад",
             "my passport number is «five three one two three four five six seven» okay",
         ]),
         (.snils, [
             "снилс «сто двенадцать двести тридцать три четыреста сорок пять девяносто пять» записали",
+            "снилс «сто двенадцать двести тридцать три четыреста сорок пять девяносто пять», один раз повторю",
             "мой снилс «112 233 445 95» записали",
         ]),
         (.inn, [
             "инн «семьдесят семь ноль семь ноль восемь тридцать восемь девяносто три» проверили",
+            "инн «семь семь ноль семь ноль восемь три восемь девять три», пять лет назад получил",
             "инн компании «77 07 08 38 93» проверили",
             "инн «пятьсот сто семьсот тридцать два двести пятьдесят девять» проверили",
         ]),
-        (.identifier, ["social security number is «one two three four five six seven eight nine» okay", "ssn «123-45-6789» okay"]),
+        (.identifier, ["social security number is «one two three four five six seven eight nine» okay",
+                       "my social security number is «one two three four five six seven eight nine», one more time", "ssn «123-45-6789» okay"]),
         (.account, [
             "расчётный счёт «40702 810 9 0000 0001234» в банке",
             "номер счёта «сорок семь ноль два восемьсот десять девять ноль ноль ноль один два три четыре» в банке",
@@ -104,6 +110,11 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "we met on March fifteenth at ten thirty", "twenty five people came and one hundred stayed",
             "version two point five ships in may", "one of the three cards on the board", "call me in twenty minutes",
             "the company was founded in nineteen eighty five", "on the one hand it works",
+            "картридж стоит две тысячи пятьсот, три тысячи, четыре тысячи, пять тысяч",
+            "карта стоит две тысячи пятьсот, три тысячи, четыре тысячи, пять тысяч",
+            "набери обороты: тысяча двести, тысяча триста, тысяча четыреста рублей",
+            "Мы переехали на новый проспект лекарств 5 штук", "Адрес доставки уточним, в проезд входит 2 поездки",
+            "Я живу рядом, там площадь Ленина 5 минут пешком",
             "room 101 is on the first floor", "please address the two issues first",
         ] { XCTAssertEqual(try PIIRedactor.redact(text, ner: []).text, text, text) }
     }
@@ -117,12 +128,22 @@ final class PIIDictatedFieldsTests: XCTestCase {
         XCTAssertEqual(try PIIRedactor.redact(result.text, ner: []).text, result.text)
     }
 
+    /// The live text is checked again and again: a long row of numbers must not hold it up.
+    func testALongRowOfNumbersTakesNoLongerThanItsLength() throws {
+        for piece in ["один два три ", "a'"] {
+            let text = String(repeating: piece, count: 16_000 / piece.utf16.count), begin = Date()
+            _ = try PIIRedactor.redact(text, ner: [])
+            XCTAssertLessThan(Date().timeIntervalSince(begin), 3, piece)
+        }
+    }
+
     func testNumberWordsBecomeTheDigitsThatWereSaid() throws {
         for (said, written) in [
             ("сорок пять ноль восемь", "45 0 8"), ("тысяча девятьсот восемьдесят пятого", "1985"), ("две тысячи первый", "2001"),
             ("двухтысячного", "2000"), ("сто двадцать три четыреста пятьдесят шесть", "123 456"), ("двадцать двадцать", "20 20"),
             ("три пять", "3 5"), ("сто пять", "105"), ("nineteen eighty-five", "19 85"), ("double five triple oh one", "55 000 1"),
             ("one hundred and twenty three", "123"), ("восемь 903 двести двадцать 10", "8 903 220 10"), ("пятнадцатого третьего", "15 3"),
+            ("две тысячи пятьсот, три тысячи", "2500 3000"),
         ] { XCTAssertEqual(try XCTUnwrap(PIISpokenNumbers(said)).text, written, said) }
         XCTAssertNil(PIISpokenNumbers("встреча 15 марта and more"))
     }

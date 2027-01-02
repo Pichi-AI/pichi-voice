@@ -573,7 +573,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         profile: PrivateProfileSnapshot, store: PichiPublicationOutboxStore,
         decode: (PichiPublicationHTTPResponse) throws -> (Value, PichiPublicationReceipt)) async throws -> Value {
         guard self.delivering.insert(record.sessionID).inserted else { throw AccountError.busy }
-        defer { self.delivering.remove(record.sessionID) }
+        defer { self.finishReceiptRequest(record.sessionID, store: store) }
         // Reload after taking the per-record lease. A suspended caller may hold a
         // snapshot from before another request committed a review or server deadline.
         guard let current = try await store.record(id: record.sessionID), current.receipt != nil else {
@@ -651,7 +651,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     private func reconcileLegacy(record: PichiPublicationOutboxRecord, profile: PrivateProfileSnapshot,
                                  context: AccountContext, store: PichiPublicationOutboxStore) async throws {
         guard self.delivering.insert(record.sessionID).inserted else { throw AccountError.busy }
-        defer { self.delivering.remove(record.sessionID) }
+        defer { self.finishReceiptRequest(record.sessionID, store: store) }
         guard case .legacy(let configuration) = record.configuration, let receipt = record.receipt,
               record.retryAfterRequiresReview != true, (record.retryNotBefore ?? .distantPast) <= Date() else {
             throw PichiPublicationOutboxFailure.invalidTransition
@@ -927,12 +927,22 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             do {
                 let record = try await store.withhold(id: id, reason: reason)
                 self.project(record, profile: admission.profile)
-            } catch { self.storageFailed(profile: admission.profile, because: error) }
+            } catch {
+                guard !(await self.isDeleted(id, in: admission.profile)) else { return }
+                self.storageFailed(profile: admission.profile, because: error)
+            }
         } catch {
-            if let failure = error as? PichiPublicationOutboxFailure, failure != .capacityExceeded {
+            if let failure = error as? PichiPublicationOutboxFailure, failure != .capacityExceeded,
+               !(await self.isDeleted(id, in: admission.profile)) {
                 self.storageFailed(profile: admission.profile, because: error)
             }
         }
+    }
+
+    /// A recording can be deleted while its text is being prepared. Its queue entry is gone then, and nothing is broken.
+    private func isDeleted(_ id: MeetingSessionID, in profile: PrivateProfileSnapshot) async -> Bool {
+        guard let exists = try? await self.meetings.hasSource(id: id, in: profile) else { return false }
+        return !exists
     }
 
     private func command<T: Sendable>(preparesCapture: Bool = false, _ operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
@@ -1061,6 +1071,13 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         self.delivering.remove(id)
         guard self.withdrawn.remove(id) != nil else { return }
         try? await self.withdraw(id, from: store)
+    }
+
+    /// A recording can be deleted while only its receipt is being read. That request may end; the text goes after it.
+    private func finishReceiptRequest(_ id: MeetingSessionID, store: PichiPublicationOutboxStore) {
+        self.delivering.remove(id)
+        guard self.withdrawn.remove(id) != nil else { return }
+        Task { await self.localOperation(allowClosing: true) { try? await self.withdraw(id, from: store) } }
     }
 
     private func withdraw(_ id: MeetingSessionID, from store: PichiPublicationOutboxStore) async throws {

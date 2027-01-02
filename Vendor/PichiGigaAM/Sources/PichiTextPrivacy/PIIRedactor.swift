@@ -178,8 +178,14 @@ public enum PIIRedactor {
     /// ordinary quantity, unless it is long enough and right for a payment card.
     private static func spokenFields(in text: String) throws -> [PIIDetection] {
         guard let numbers = PIISpokenNumbers(text) else { return [] }
-        let cards = try paymentCards(in: numbers.text).detections.filter { Self.digits((numbers.text as NSString).substring(with: $0.range)).count >= 15 }
-        return try structured(numbers.text, cards: cards).compactMap { found in
+        var found = try self.structured(numbers.text, cards: [], onlyNumbers: true)
+        // A card named as one has its exact end. Numbers around it can make another valid row by chance.
+        let named = found.filter { $0.kind == .card }.map(\.range)
+        found += try self.paymentCards(in: numbers.text).detections.filter { card in
+            let value = (numbers.text as NSString).substring(with: card.range)
+            return Self.digits(value).count >= 15 && Self.isNotPrices(value) && !named.contains { NSIntersectionRange($0, card.range).length > 0 }
+        }
+        return found.compactMap { found in
             guard numbers.isSpoken(found.range), found.contextual || found.kind == .card else { return nil }
             var entity = found
             entity.range = numbers.source(of: found.range)
@@ -188,7 +194,14 @@ public enum PIIRedactor {
         }
     }
 
-    private static func structured(_ text: String, cards: [PIIDetection]) throws -> [PIIDetection] {
+    /// "две тысячи пятьсот, три тысячи, четыре тысячи" are prices.
+    private static func isNotPrices(_ value: String) -> Bool {
+        let groups = value.split(whereSeparator: { !$0.isNumber })
+        return groups.count < 2 || !groups.allSatisfy { $0.count > 2 && $0.hasSuffix("00") }
+    }
+
+    private static func structured(_ text: String, cards: [PIIDetection], onlyNumbers: Bool = false) throws -> [PIIDetection] {
+        // Said numbers have no such clear end as a row of digits. `dictatedFields` knows how long each one is.
         var entities: [PIIDetection] = []
         func matches(_ pattern: String, _ kind: PIIKind, capture: Int = 0, contextual: Bool = false,
                      validate: ((String) -> Bool)? = nil) throws {
@@ -202,22 +215,23 @@ public enum PIIRedactor {
                                       resolvedContextRange: capture > 0 ? match.range : nil))
             }
         }
-        try matches(#"[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}"#, .email)
+        if !onlyNumbers { try matches(#"[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}"#, .email) }
         // Preserve exact ASR offsets rather than reconstructing an address.
         // Spoken separators are permitted only inside a complete email grammar.
         let emailAtom = #"[\p{L}\p{N}_%+-]+"#
         let emailJoin = #"(?:\.|\s+(?:точка|dot|дефис|hyphen|минус|нижнее\s+подч[её]ркивание|underscore|плюс|plus)\s+)"#
         let domainJoin = #"(?:\.|\s+(?:точка|dot)\s+)"#
-        try matches(boundary + emailAtom + "(?:" + emailJoin + emailAtom + #"|\s+\d+)*[\s,;]*(?:@|собака|собачка|sobaka|sobachka|at)[\s,;]*[\p{L}\p{N}-]+(?:"# + domainJoin + #"[\p{L}\p{N}-]+)*"# + domainJoin + #"(?:com|net|org|info|biz|dev|app|io|me|su|ru|рф|ком|ру)"# + end, .email)
+        // A long row of numbers makes this pattern slow, and an address has nothing to gain from digits.
+        if !onlyNumbers { try matches(boundary + emailAtom + "(?:" + emailJoin + emailAtom + #"|\s+\d+)*[\s,;]*(?:@|собака|собачка|sobaka|sobachka|at)[\s,;]*[\p{L}\p{N}-]+(?:"# + domainJoin + #"[\p{L}\p{N}-]+)*"# + domainJoin + #"(?:com|net|org|info|biz|dev|app|io|me|su|ru|рф|ком|ру)"# + end, .email) }
         try matches(#"(?:\+\s?7|(?<!\d)[78])(?:[\s()-]*\d){10}(?!\d)"#, .phone)
         try matches(#"\+\d{1,3}(?:[\s()-]*\d){8,12}(?!\d)"#, .phone)
         try matches(boundary + #"9(?:[\s()-]*\d){9}(?!\d)"#, .phone)
         try matches(boundary + #"(?:телефон[а-яё]*|тел\.?|позвон[а-яё]*|мобильн[а-яё]*|phone|call)\s*[:=]?\s*((?<!\d)\d(?:[ -]?\d){4,6}(?![ -]?\d))"#, .phone, capture: 1, contextual: true)
         entities += try spokenPhones(in: text)
         try matches(boundary + #"\d{3}-\d{3}-\d{3}[ -]?\d{2}"# + end, .snils, validate: { snilsValid(digits($0)) })
-        try matches(#"снилс[^\d]{0,25}?((?<!\d)\d(?:[ -]?\d){8,10}(?![ -]?\d))"#, .snils, capture: 1, contextual: true)
-        try matches(#"(?:паспорт[а-яё]*|сери[яи]|passport)[^.]{0,30}?((?<!\d)\d(?:\s?\d){5,9}(?!\s?\d))"#, .passport, capture: 1, contextual: true)
-        try matches(boundary + #"инн[^\d]{0,15}(\d{12}|\d{10})"# + end, .inn, capture: 1, contextual: true)
+        if !onlyNumbers { try matches(#"снилс[^\d]{0,25}?((?<!\d)\d(?:[ -]?\d){8,10}(?![ -]?\d))"#, .snils, capture: 1, contextual: true) }
+        if !onlyNumbers { try matches(#"(?:паспорт[а-яё]*|сери[яи]|passport)[^.]{0,30}?((?<!\d)\d(?:\s?\d){5,9}(?!\s?\d))"#, .passport, capture: 1, contextual: true) }
+        if !onlyNumbers { try matches(boundary + #"инн[^\d]{0,15}(\d{12}|\d{10})"# + end, .inn, capture: 1, contextual: true) }
         try matches(boundary + #"(?:\d{12}|\d{10})"# + end, .inn, validate: { innValid(digits($0)) })
         try matches(#"(?:родил[а-яё]*|дата рождения|день рождения|года рождения|г\.р\.|date of birth|born)[^.]{0,25}?(\d{1,2}[. /-]\d{1,2}[. /-]\d{2,4}|\d{1,2}\s+[а-яё]+\s+\d{4}|\d{4})(?!\d)"#, .birthDate, capture: 1, contextual: true)
         entities += cards
@@ -228,11 +242,11 @@ public enum PIIRedactor {
             found.kind == .card && found.contextual && cards.contains { NSIntersectionRange($0.range, found.range).length > 0 }
         }
         try matches(boundary + #"[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}"# + end, .account)
-        try matches(#"(?:лицевой сч[её]т|номер сч[её]та|account number|р/с)\D{0,15}?((?<!\d)\d(?:[ -]?\d){9,24}(?![ -]?\d))"#, .account, capture: 1, contextual: true)
+        if !onlyNumbers { try matches(#"(?:лицевой сч[её]т|номер сч[её]та|account number|р/с)\D{0,15}?((?<!\d)\d(?:[ -]?\d){9,24}(?![ -]?\d))"#, .account, capture: 1, contextual: true) }
         // Context is required: blindly masking every 6-digit number destroys
         // dosages, study counts and product codes in this pharma scenario.
         try matches(#"(?:номер договора|номер полиса|номер документа|идентификатор|policy number|document id)\D{0,15}?([A-Z0-9][A-Z0-9 -]{5,30})"#, .identifier, capture: 1, contextual: true)
-        entities += try credentials(in: text)
+        if !onlyNumbers { entities += try credentials(in: text) }
         try addresses(rule)
         // ASR word units have no reliable sentence boundary. A free-form tail
         // after an address cue would absorb the next drug/dose phrase. Match
@@ -255,15 +269,17 @@ public enum PIIRedactor {
 
     /// Numbers as people dictate them: in groups, with breaths, and with words between the cue and the value.
     private static func dictatedFields(_ matches: Rule) throws {
-        func field(_ cue: String, _ gap: Int, _ value: String, _ kind: PIIKind) throws {
-            try matches(boundary + "(?:" + cue + ")" + end + #"[^\d.!?]{0,"# + "\(gap)" + "}?(" + value + ")" + #"(?![ -]?\d)"#, kind, 1, true, nil)
+        // The value ends with one of the spoken groups. The next number can belong to other words: "..., один раз".
+        let amount = Self.quantityUnitPattern.replacingOccurrences(of: "^", with: "")
+        func field(_ cue: String, _ gap: Int, _ value: String, _ kind: PIIKind, _ validate: ((String) -> Bool)? = nil) throws {
+            try matches(boundary + "(?:" + cue + ")" + end + #"[^\d.!?]{0,"# + "\(gap)" + "}?(" + value + #")(?!\d)(?!"# + amount + ")", kind, 1, true, validate)
         }
         func digits(_ count: String) -> String { #"(?<!\d)\d(?:[ -]?\d){"# + count + "}" }
         // A wrongly heard digit breaks the check sum, but not the privacy of the other fifteen.
-        try field(#"карт[а-яё]*|card"#, 30, digits("12,18"), .card)
+        try field(#"карт(?:а|ы|е|у|ой|ам|ах|очк[а-яё]*)|card"#, 30, digits("15") + "|" + digits("12,18"), .card, isNotPrices)
         let phoneCue = #"телефон[а-яё]*|тел|мобильн[а-яё]*|сотов[а-яё]*|(?:по|на|пере)?звони[а-яё]*|набер[а-яё]*|ватсап[а-яё]*|вотсап[а-яё]*|whatsapp|(?:мой|его|её|ее|наш|контактный|личный|рабочий)\s+номер|phone|mobile|cell|call|text|(?:my|his|her|our|contact)\s+number|reach\s+(?:me|him|her|us)"#
-        try field(phoneCue, 30, #"(?:(?:\+|плюс|plus)\s*)?(?<!\d)\d(?:[ ()-]{0,2}\d){9,14}"#, .phone)
-        try matches(boundary + #"(?:плюс|plus|\+)\s*\d(?:[ ()-]{0,2}\d){10,14}(?![ -]?\d)"#, .phone, 0, true, nil)
+        try field(phoneCue, 30, #"(?:(?:\+|плюс|plus)\s*)?(?<!\d)(?:[178](?:[ ()-]{0,2}\d){10}|[2-9](?:[ ()-]{0,2}\d){9}|\d(?:[ ()-]{0,2}\d){9,14})"#, .phone, isNotPrices)
+        try matches(boundary + #"(?:плюс|plus|\+)\s*(?:[17](?:[ ()-]{0,2}\d){10}|\d(?:[ ()-]{0,2}\d){10,14})(?!\d)"#, .phone, 0, true, nil)
         try field(#"инн|inn"#, 20, digits("11") + "|" + digits("9"), .inn)
         // серия 45 08 номер 123456
         let passport = #"(?<!\d)\d(?:[ -]?\d){3}\s*,?\s*(?:номер|№|number|no\.?)\s*\d(?:[ -]?\d){5}"#
@@ -283,18 +299,20 @@ public enum PIIRedactor {
     private static func addresses(_ matches: Rule) throws {
         let cue = #"(?:адрес[а-яё]*|прожива[а-яё]*|прописан[а-яё]*|зарегистрирован[а-яё]*|жив(?:у|[её]т|[её]м|[её]шь|ут)|переехал[а-яё]*|доставк[а-яё]*|доставьте|привезите)"#
         // "8 Марта", and no other number inside a name.
-        let word = #"(?:\d{1,3}(?:-?[а-яё]{1,3})?\s+)?\p{L}[\p{L}.'-]*"#, words = word + #"(?:\s+\p{L}[\p{L}.'-]*){0,2}?"#
+        let word = #"(?:\d{1,3}(?:-?[а-яё]{1,3})?\s+)?\p{L}[\p{L}.'-]{0,40}+"#, words = word + #"(?:\s+\p{L}[\p{L}.'-]{0,40}+){0,2}?"#
         let kind = #"(?:улиц[а-яё]*|ул\.?|проспект[а-яё]*|пр-кт|переул[а-яё]*|пер\.?|проезд[а-яё]*|шоссе|бульвар[а-яё]*|б-р|набережн[а-яё]*|наб\.?|площад[а-яё]*|пл\.?)"#
         // "дом 5 а", but "квартира 5 с детства".
         let number = #"\d{1,4}(?:(?:[а-яa-z]|\s[абгд])(?![\p{L}\p{N}]))?(?:[/\-]\d{1,4})?(?![\p{L}\p{N}])"#
         let street = "(?:" + kind + #"\s+"# + words + "|" + word + #"\s+"# + kind + ")"
         let quantity = Self.quantityUnitPattern.replacingOccurrences(of: "^", with: "")
-        let house = #"\s*,?\s*(?:(?:дом[а-яё]*|д\.?)\s*№?\s*)?"# + number + "(?!" + quantity + ")"
+        // Without the word "дом" a number is a house only where nothing else is counted: "площадь Ленина 5 минут".
+        let after = #"(?=\s*(?:$|[.,;:!?)]|(?:корп|стро|стр|подъезд|этаж|кв|комнат|оф|рядом|возле|около|напротив|недалеко)))"#
+        let house = #"\s*,?\s*(?:(?:дом[а-яё]*|д\.?)\s*№?\s*"# + number + "|" + number + after + ")(?!" + quantity + ")"
         let building = #"(?:\s*,?\s*(?:корпус[а-яё]*|корп\.?|к\.|строени[а-яё]*|стр\.?|подъезд[а-яё]*|этаж[а-яё]*)\s*№?\s*"# + number + "){0,3}"
         let flat = #"\s*,?\s*(?:квартир[а-яё]*|кв\.?|комнат[а-яё]*|офис[а-яё]*|оф\.?)\s*№?\s*"# + number
         try matches(boundary + cue + end + #"[^.!?\d]{0,60}?(?<![\p{L}\p{N}])("# + street + house + building + "(?:" + flat + ")?)", .address, 1, true, nil)
         try matches(boundary + street + house + building + flat, .address, 0, true, nil)
-        let english = #"\d{1,5}(?:[ -]\d{1,2}){0,2}\s+(?:[\p{L}\p{N}'.-]+\s+){1,4}?(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl|terrace|circle)(?![\p{L}\p{N}])\.?"#
+        let english = #"\d{1,5}(?:[ -]\d{1,2}){0,2}\s+(?:[\p{L}\p{N}'.-]{1,40}+\s+){1,4}?(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl|terrace|circle)(?![\p{L}\p{N}])\.?"#
         let unit = #"(?:\s*,?\s*(?:apartment|apt|unit|suite|flat|#)\.?\s*[\p{N}][\p{L}\p{N}-]*)"#
         try matches(boundary + #"(?:address|lives?|living|reside[sd]?|residing|moved|deliver(?:ed|y)?|ship)"# + end + #"[^.!?\d]{0,30}?("# + english + unit + "?)", .address, 1, true, nil)
         try matches(boundary + english + unit, .address, 0, true, nil)

@@ -39,6 +39,14 @@ final class MeetingVoiceMaskTests: XCTestCase {
         }
     }
 
+    /// A person far from the microphone is as quiet as this.
+    func testAQuietVoiceMovesAsWell() throws {
+        let quiet = self.voice(pitch: 120, seconds: 1.5).map { $0 * 0.003 }
+        XCTAssertLessThan(self.level(quiet[...]), 0.002)
+        let moved = try XCTUnwrap(self.pitch(of: masked(quiet).map { $0 * 300 }))
+        XCTAssertTrue((175...230).contains(moved), "\(moved) Hz")
+    }
+
     /// What makes one vowel differ from another stays in its order, and no longer where the speaker had it.
     func testTheSoundOfTheVocalTractMovesAndStaysClear() throws {
         let formant = 1_400.0

@@ -405,9 +405,10 @@ extension PichiPublicationOutboxTests {
         await service.notifySceneActive(true)
         try await wait {
             let local = try await meetings.loadTranscript(id: source.id), record = try record(source.id)
-            return local == nil && record?.state == .acceptedCleanupPending
+            // The deletion itself ends the cleanup, also when its caller fails right after it.
+            return local == nil && record?.sourcePurged == true
         }
-        check(try record(source.id)?.receipt != nil, "Failure after source deletion retains the durable accepted cleanup intent")
+        check(try record(source.id)?.receipt != nil, "Failure after source deletion keeps the receipt and no text")
         await service.notifySceneActive(true)
         try await wait { try record(source.id)?.sourcePurged == true }
         check(try await meetings.loadTranscript(id: source.id) == nil, "Existing owner deletion removes the local recording after accepted receipt")
@@ -498,6 +499,20 @@ extension PichiPublicationOutboxTests {
         check(try record(serverPaced.id)?.receipt != nil, "Server-paced validation recovers after its lower bound")
         check(await transport.validationGetCount() > validationsBeforePacedWake,
               "The admitted validation GET resumes after its server deadline")
+
+        // The recording is deleted while only its receipt is being read.
+        cleanup.busy = true
+        let receiptRead = try await createSource()
+        try await wait { try record(receiptRead.id)?.receipt != nil }
+        await transport.holdNextReceiptRequest()
+        let reading = Task { try? await service.reconcile(receiptRead.id) }
+        try await wait { await transport.isHolding() }
+        try await meetings.delete(id: receiptRead.id, expectedOwnership: receiptRead.profileOwnership!)
+        await transport.releaseResponse(); _ = await reading.value
+        try await wait { try record(receiptRead.id)?.sourcePurged == true }
+        check(try record(receiptRead.id)?.receipt != nil && record(receiptRead.id)?.transcriptBytes == nil,
+              "A deletion during a receipt request leaves the receipt and removes the text")
+        cleanup.busy = false
 
         await transport.holdNextResponse()
         let editedSource = try await createSource()
@@ -966,6 +981,8 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
     }
     func failNextHTTP(_ status: Int) { nextHTTPFailure = status }
     func loseNextResponse() { loseNext = true }
+    private var holdNextReceipt = false
+    func holdNextReceiptRequest() { holdNextReceipt = true }
     func holdNextResponse() { holdNext = true; responseCancelled = false }
     private func markResponseCancelled() { responseCancelled = true }
     func responseWasCancelled() -> Bool { responseCancelled }
@@ -1023,6 +1040,10 @@ private actor AutomaticFixtureTransport: LegacyAccountTransporting {
             row = rows[key]!
         } else if request.url!.path.hasPrefix("/api/recordings/"),
                   let id = Int(request.url!.lastPathComponent), let existing = rows.values.first(where: { $0["id"] as? Int == id }) {
+            if holdNextReceipt {
+                holdNextReceipt = false; holding = true
+                await withCheckedContinuation { gate = $0 }
+            }
             row = existing
         } else { throw AccountError.invalidConfiguration }
         return .init(status: 200, body: try JSONSerialization.data(withJSONObject: row), retryAfter: nil)
