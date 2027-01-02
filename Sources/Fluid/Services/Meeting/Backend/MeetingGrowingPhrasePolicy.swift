@@ -15,11 +15,11 @@ nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
     static let wholePhrase = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: false)
     /// An iPhone or iPad that is hot, or whose model has not shown yet that it keeps up with speech.
     static let calm = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
-    /// Text for the screen of an iPhone or iPad. The app is in front, where the system leaves it
-    /// more processor time than in the background, so the device rests as long as it works.
-    /// Passes this close together would settle a sentence with hardly any speech after it: in
-    /// replays 72 of 2809 words then differed from a whole pass, with five seconds 43, at the calm pace 39.
-    static let screen = Self(wait: 0.5...3, rest: 1, hearsOnlyTheEnd: true, heardAfter: 5)
+    /// Text for the screen of an iPhone or iPad. A pass every half second kept the processor of an
+    /// older iPad busy for 80 percent of a recording. At this pace it is a little over 40 percent, the
+    /// words come 0.7 seconds later, and in replays of 2001 words 22 instead of 34 differed from a whole pass.
+    /// A sentence settled with less speech after it changed more words and none of them sooner.
+    static let screen = Self(wait: 1.5...3, rest: 2, hearsOnlyTheEnd: true, heardAfter: 5)
     /// Another app acts on single words, so each word is needed soon after it was spoken.
     static let reader = Self(wait: 0.75...3, rest: 2, hearsOnlyTheEnd: true)
 
