@@ -269,9 +269,9 @@ enum SettingsSearchIndex {
         .init(target: .fluidMeet, title: AppBrand.text("Enable FluidMeet"), terms: ["Enable FluidMeet", "meetings recording disable turn off enable"]),
         .init(
             target: .meetingIntegrations,
-            title: "Pichi Voice for Chrome",
+            title: "Integrations",
             terms: [
-                "Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store",
+                "Pichi Voice for Chrome", "Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store",
                 "Check connection", "Obsidian", "Markdown", "Meeting export",
             ]
         ),

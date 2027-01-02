@@ -134,6 +134,9 @@ final class PichiSettingsSearchTests: XCTestCase {
                 for query in ["Obsidian", "Markdown", AppLocalization.text("Meeting export")] {
                     let matches = SettingsSearchIndex.results(for: query, availability: self.availability())
                     XCTAssertEqual(matches.first?.target, .meetingIntegrations, query)
+                    let title = SettingsSearchIndex.title(for: .meetingIntegrations)
+                    let hit = AppSearchHit(kind: .settings, target: .settings(.meetingIntegrations), title: title, snippet: "", date: nil)
+                    XCTAssertEqual(AppSearchResultsView.displayTitle(hit), language == .english ? "Integrations" : "Интеграции")
                     XCTAssertEqual(matches.filter { $0.target == .meetingIntegrations }.count, 1, query)
                 }
             }
