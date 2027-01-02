@@ -73,17 +73,20 @@ nonisolated enum MeetingAudioExporter {
         try manager.createDirectory(at: staging, withIntermediateDirectories: false,
                                     attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: staging) }
-        let composition = AVMutableComposition()
         let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
-        try await compose(audibleTracks(of: session), from: sourceDirectory, into: composition, origin: origin,
-                          useHostClock: session.timebase.recordingTimePolicy == .hostMonotonicV1,
-                          staging: staging, copyItem: copyItem)
         let encoded = staging.appendingPathComponent(window == nil ? "audio.m4a" : "video.mp4")
+        let isCopied = try window == nil && MeetingRecordingCopy.write(session, from: sourceDirectory, origin: origin, to: encoded)
+        let composition = AVMutableComposition()
+        if !isCopied {
+            try await compose(audibleTracks(of: session), from: sourceDirectory, into: composition, origin: origin,
+                              useHostClock: session.timebase.recordingTimePolicy == .hostMonotonicV1,
+                              staging: staging, copyItem: copyItem)
+        }
         let mix = mix(of: composition.tracks)
         if let window {
             try validatePublication()
             try await window.timing.export(movie: window.source, composition: composition, mix: mix, to: encoded)
-        } else {
+        } else if !isCopied {
             guard let encoder = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
                 throw CocoaError(.fileWriteUnknown)
             }
