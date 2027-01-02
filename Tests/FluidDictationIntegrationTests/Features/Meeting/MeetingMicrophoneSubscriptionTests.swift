@@ -25,6 +25,7 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         var addFailures: [Key: Int] = [:]
         var removeFailures: [Key: OSStatus] = [:]
         var adds: [Key: Int] = [:]
+        var consecutiveFailures: [Key: Int] = [:]
         var removes: [Key: Int] = [:]
         var waits: [Int] = []
         var unreadable = Set<AudioObjectID>()
@@ -47,6 +48,10 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
             }, remove: { id, address, _ in
                 let key = Key(id, address)
                 self.removes[key, default: 0] += 1
+                if self.consecutiveFailures[key, default: 0] > 0 {
+                    self.consecutiveFailures[key, default: 0] -= 1
+                    return kAudioHardwareUnspecifiedError
+                }
                 if let status = self.removeFailures.removeValue(forKey: key) {
                     if status == kAudioHardwareBadObjectError { self.listeners[key] = nil }
                     return status
@@ -259,8 +264,8 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         try await self.until { edges == [false] }
         hal.active.insert(10)
         try hal.fire(.input(10))
-        try await self.until { hal.reads[10, default: 0] >= 4 }
-        XCTAssertEqual(edges, [false, true])
+        try await self.until { edges == [false, true] }
+        XCTAssertEqual(hal.reads[10], 5)
         XCTAssertEqual(hal.adds[.input(10)], 1)
         XCTAssertEqual(hal.reads[11], 2)
         XCTAssertTrue(hal.removes.isEmpty)
@@ -301,6 +306,7 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         XCTAssertEqual(hal.adds[.input(10)], 2)
         XCTAssertTrue(edges.isEmpty)
     }
+
     func testUnavailableHardwareDoesNotWakeForeverOrReadTheOtherDevice() async throws {
         let hal = Hardware()
         let signal = CoreAudioMicActivitySignal(hardware: hal.work)
@@ -319,6 +325,74 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         hal.active.insert(10)
         try hal.fire(.input(10))
         try await self.until { edges == [true] }
+    }
+
+    func testDeviceListChangePreservesAnUnconfirmedReleaseButNotAnUnobservedStart() async throws {
+        let hal = Hardware()
+        hal.active.insert(10)
+        var work = hal.work
+        work.wait = { _ in
+            hal.waits.append(1)
+            try await Task.sleep(for: .seconds(5))
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.reads[11] == 2 }
+        hal.active = []
+        hal.unreadable.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { hal.waits == [1] }
+        hal.unreadable = []
+        hal.inputs.append(12)
+        hal.active = [11, 12]
+        try hal.fire(.devices)
+        try await self.until { hal.reads[12] == 2 }
+        XCTAssertEqual(edges, [false])
+        hal.active.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { hal.reads[10, default: 0] >= 6 }
+        XCTAssertEqual(edges, [false, true])
+    }
+
+    func testRepeatedRemovalFailuresCannotLeaveAnOrphanAfterStop() async throws {
+        let hal = Hardware()
+        hal.consecutiveFailures = [.devices: 2, .input(10): 3]
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        signal.start()
+        try await self.until { hal.reads[11] == 2 }
+        signal.stop()
+        try await self.until { hal.listeners.isEmpty }
+        XCTAssertEqual(hal.removes[.devices], 3)
+        XCTAssertEqual(hal.removes[.input(10)], 4)
+        XCTAssertEqual(hal.adds.values.reduce(0, +), 4)
+    }
+
+    func testUnresolvedListenerIsRetiredBeforeAnImmediateRestart() async throws {
+        let hal = Hardware()
+        hal.consecutiveFailures = [.input(10): 9, .restart: 2]
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.reads[11] == 2 }
+        let late = try XCTUnwrap(hal.listeners[.input(10)])
+        signal.stop()
+        signal.start()
+        try await self.until { hal.adds[.input(10)] == 2 && hal.listeners.count == 4 }
+        XCTAssertEqual(hal.removes[.input(10)], 10)
+        XCTAssertEqual(hal.adds[.input(11)], 2)
+        let reads = hal.reads[10]
+        hal.active.insert(10)
+        var address = AudioObjectPropertyAddress()
+        late(0, &address)
+        hal.active.insert(11)
+        try hal.fire(.input(11))
+        try await self.until { edges == [true] }
+        XCTAssertEqual(hal.reads[10], reads)
     }
 }
 #endif
