@@ -105,6 +105,30 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         XCTAssertTrue(MeetingHomeList.groupedSessions([]).isEmpty)
     }
 
+    func testRowRenameCommandHasBothInterfaceLanguages() {
+        XCTAssertEqual(AppLocalization.text("Rename…", language: .english, bundle: .main), "Rename…")
+        XCTAssertEqual(AppLocalization.text("Rename…", language: .russian, bundle: .main), "Переименовать…")
+    }
+
+    func testOneClickOpensTheListedMeetingWithoutStartingARename() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let row = PichiMeetingUIFixtures.session("Planning", state: .completed)
+        let recorder = Recorder()
+        let host = self.host([row], recorder: recorder)
+        defer { host.close() }
+        _ = await self.listHeight(host)
+        let actions = AppLocalization.format("Actions for %@", "Planning")
+        let menus = AccessibilityTree.menus(under: host.view)
+        XCTAssertTrue(menus.contains { $0.name.contains(actions) }, "Menu names: \(menus.map(\.name))")
+        let button = try XCTUnwrap(AccessibilityTree.controls(naming: "Planning", under: host.view).first)
+        let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: button))
+        XCTAssertTrue(host.click(NSPoint(x: frame.midX, y: frame.midY)))
+        let opened = await host.settle(timeout: 2) { !recorder.opened.isEmpty }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(recorder.opened, [row.id])
+        XCTAssertTrue(recorder.renamed.isEmpty)
+    }
+
     func testRowsGroupByDayAndSearchMatchesTitlesAndSpeakers() async throws {
         let now = Date()
         var planning = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: now))
@@ -216,6 +240,7 @@ final class PichiMeetingHomeListUITests: XCTestCase {
             }
             let menu = try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())")
             XCTAssertTrue(menu.items[0].isEnabled)
+            XCTAssertEqual(menu.items[0].title, AppLocalization.text("Rename…"))
             menu.performActionForItem(at: 0)
 
             let sheet = await host.presentedSheet()

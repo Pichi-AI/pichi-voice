@@ -398,6 +398,7 @@ private struct MeetingHomeRow: View {
             .editableTitle(
                 self.text.title,
                 id: self.text.editableTitleID, enabled: self.canRename ?? self.isQuiescent,
+                doubleClickEnabled: false,
                 menuAction: self.autoGenerateTitle,
                 onRename: self.onRename
             )
