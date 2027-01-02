@@ -21,6 +21,7 @@ public actor GigaAMRuntime {
     private var frontend: GigaAMFrontend
     private var coreML: GigaAMCoreMLInference?
     private var shortCoreML: GigaAMCoreMLInference?
+    private var preparingShort = false
     private var gguf: GigaAMGGUFInference?
     private var loadedIdentity: String?
     private let resources: @Sendable () -> GigaAMResourcePolicy
@@ -221,22 +222,20 @@ public actor GigaAMRuntime {
 
     /// Optional six-second specialization, prepared from the same verified
     /// package. Canonical recognition stays available if preparation fails.
-    public func prepareAdaptivePreview() throws -> Bool {
+    public func prepareAdaptivePreview() async throws -> Bool {
         try Task.checkCancellation()
         guard let package = self.loadedURL, let descriptor = self.descriptor, descriptor == GigaAMModelCatalog.coreMLModel,
               self.executionStatus?.backend == .neuralEngine else { return false }
         if self.shortCoreML != nil { return true }
+        guard !self.preparingShort, let canonical = self.coreML else { return false }
+        self.preparingShort = true
+        defer { self.preparingShort = false }
         do {
-            let short = try Self.compileDerivedGraph(
-                from: package,
-                fingerprint: descriptor.fingerprint,
-                short: true,
-                frameCount: GigaAMShortGraph.frameCount,
-                store: self.compiledModelStore
-            )
-            try short.load(computeUnits: .cpuAndNeuralEngine)
+            let prepared = try await Self.loadPreview(from: package, fingerprint: descriptor.fingerprint,
+                                                      store: self.compiledModelStore)
             try Task.checkCancellation()
-            self.shortCoreML = short
+            guard self.coreML === canonical, self.executionStatus?.backend == .neuralEngine else { return false }
+            self.shortCoreML = prepared
             return true
         } catch {
             try Task.checkCancellation()
@@ -244,14 +243,26 @@ public actor GigaAMRuntime {
         }
     }
 
-    public func recognizePreview(_ samples: [Float], longContext: Bool) throws -> [GigaAMWordTiming] {
+    // Specializing a graph for a new device can take seconds. Hand off the
+    // unpublished instance exclusively so the runtime remains free for Stop.
+    @concurrent
+    private static func loadPreview(from package: URL, fingerprint: String,
+                                    store: GigaAMCompiledModelStore) async throws -> sending GigaAMCoreMLInference {
+        try Task.checkCancellation()
+        let short = try Self.compileDerivedGraph(from: package, fingerprint: fingerprint, short: true,
+                                                frameCount: GigaAMShortGraph.frameCount, store: store)
+        try Task.checkCancellation()
+        try short.load(computeUnits: .cpuAndNeuralEngine)
+        return short
+    }
+
+    public func recognizePreview(_ samples: [Float], longContext: Bool) async throws -> [GigaAMWordTiming] {
         try Task.checkCancellation()
         try GigaAMNeuralPreviewEngine.validate(samples, longContext: longContext)
-        if !longContext && self.shortCoreML == nil {
-            guard try self.prepareAdaptivePreview() else { throw GigaAMError.notPrepared }
-        }
+        // A short request can arrive even before the utility task enters this actor.
+        // Only the owner prepares the specialization. No request waits for it.
         guard self.executionStatus?.backend == .neuralEngine,
-              let backend = longContext ? self.coreML : self.shortCoreML,
+              let backend = longContext ? self.coreML : (self.shortCoreML ?? self.coreML),
               let vocabulary = self.vocabulary else { throw GigaAMError.notPrepared }
         return try autoreleasepool {
             let features = self.frontend.features(samples)
@@ -393,20 +404,61 @@ public actor GigaAMRuntime {
                            reusingWindowsFor session: GigaAMWindowReuseSession? = nil) async throws -> GigaAMTranscript {
         self.lastTranscriptionWork = GigaAMTranscriptionWork()
         let cancellation = TranscribeCpp.CancellationToken()
-        do {
-            try Task.checkCancellation()
-            self.windowReuse.prepare(session: session, sampleCount: samples.count)
-            return try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
+            // Independent requests (including saved pronunciations) must neither
+            // read nor evict dictation windows. No suspension inside this scope.
+            let saved = session == nil ? self.windowReuse : nil
+            let backend = self.executionStatus?.backend
+            if saved != nil { self.windowReuse = GigaAMWindowReuse() }
+            defer {
+                if var saved {
+                    if saved.session?.isOpen != true || self.executionStatus?.backend != backend { saved.removeAll() }
+                    self.windowReuse = saved
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                self.windowReuse.prepare(session: session, sampleCount: samples.count)
                 let result = try self.transcribeWithFallback(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
                 return GigaAMTranscript(text: result.text, confidence: result.confidence, words: result.words,
                     endOfUtteranceProbability: result.endOfUtteranceProbability, processingDuration: result.processingDuration,
                     encoderWindows: result.encoderWindows, inferenceWork: self.lastTranscriptionWork)
-            } onCancel: { cancellation.cancel() }
-        } catch {
-            self.windowReuse.removeAll()
-            throw error
-        }
+            } catch {
+                self.windowReuse.removeAll()
+                throw error
+            }
+        } onCancel: { cancellation.cancel() }
     }
+
+    #if os(macOS)
+    /// Uses the same native prediction as finalization. Only the full input
+    /// range including both margins is eligible. Stop rechecks the PCM digest.
+    public func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                         session: GigaAMWindowReuseSession) throws -> [GigaAMWordTiming] {
+        try Task.checkCancellation()
+        guard session.isOpen else { throw CancellationError() }
+        guard self.isReady else { throw GigaAMError.notPrepared }
+        guard let range = GigaAMWindowReuse.completedRange(endingAt: end), range.count == samples.count else {
+            throw GigaAMError.invalidAudio
+        }
+        try GigaAMNeuralPreviewEngine.validate(samples, longContext: true)
+        let coreStart = end - GigaAMWindowReuse.overlap - GigaAMWindowReuse.core
+        let digest = GigaAMWindowReuse.digest(samples[...])
+        self.windowReuse.prepare(session: session, sampleCount: end)
+        let capture = captureEncoderFeatures && session.permitsFeatures
+        if let hit = self.windowReuse.output(coreStart: coreStart, sampleRange: range, digest: digest,
+                                             captureFeatures: capture) {
+            return hit.words
+        }
+        let output = try self.infer(samples, cancellation: TranscribeCpp.CancellationToken(),
+                                    captureEncoderFeatures: capture)
+        try Task.checkCancellation()
+        guard session.isOpen else { throw CancellationError() }
+        self.windowReuse.store(output, coreStart: coreStart, sampleRange: range, digest: digest,
+                               capturedFeatures: capture && !output.encoderWindows.isEmpty)
+        return output.words
+    }
+    #endif
 
     public func discardWindowReuse(for sessionID: UUID) {
         self.windowReuse.discard(for: sessionID)
@@ -553,20 +605,21 @@ public actor GigaAMRuntime {
 
     private func transcribeAttempt(_ samples: [Float], cancellation: TranscribeCpp.CancellationToken, captureEncoderFeatures: Bool) throws -> GigaAMTranscript {
         try Task.checkCancellation()
-        guard samples.allSatisfy(\.isFinite) else { throw GigaAMError.invalidAudio }
+        guard GigaAMFrontend.allFinite(samples) else { throw GigaAMError.invalidAudio }
         guard self.isReady else { throw GigaAMError.notPrepared }
         let start = ProcessInfo.processInfo.systemUptime
         guard !samples.isEmpty else { return GigaAMTranscript(text: "", confidence: 0, words: [], endOfUtteranceProbability: nil, processingDuration: 0) }
-        let coreSamples = 20 * GigaAMFrontend.sampleRate
-        let overlapSamples = GigaAMFrontend.sampleRate
+        let coreSamples = GigaAMWindowReuse.core
+        let overlapSamples = GigaAMWindowReuse.overlap
         var words: [GigaAMWordTiming] = []
         var encoderWindows: [GigaAMEncoderWindow] = []
         var featureBytes = 0
         // Optional correction/learning keeps the existing fifteen-minute bound.
-        var capture = captureEncoderFeatures && samples.count <= 900 * GigaAMFrontend.sampleRate
+        var capture = captureEncoderFeatures && samples.count <= GigaAMWindowReuseSession.featureSampleLimit
         var finalProbability: Float?
         for coreStart in stride(from: 0, to: samples.count, by: coreSamples) {
             try Task.checkCancellation()
+            if self.windowReuse.session?.permitsFeatures == false { capture = false }
             let coreEnd = min(samples.count, coreStart + coreSamples)
             let windowStart = max(0, coreStart - overlapSamples)
             let windowEnd = min(samples.count, coreEnd + overlapSamples)

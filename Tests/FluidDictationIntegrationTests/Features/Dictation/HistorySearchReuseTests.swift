@@ -37,6 +37,59 @@ final class HistorySearchReuseTests: XCTestCase {
         XCTAssertEqual(store.search(query: tag).map(\.id), [second], "A deleted record is gone at once")
     }
 
+    func testLiteralSearchMatchesUnicodeLowercasingForEveryLetterAndFallback() {
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+        let fields = letters.map(String.init) + ["Ёлка", "е\u{308}лка", "МАЙ", "маи\u{306}", "A\r\nB", "👩‍💻",
+                                                "ΑΒΣ", "Ǎ", "a\u{30c}", "", String(repeating: "К", count: 4097) + "Ё"]
+        for key in letters.map(String.init) + ["ЁЛ", "Ел", "АЙ", "аИ", "a\u{30c}", "👩", "βς", "\n", "кё"] {
+            let lower = key.lowercased()
+            var search = TranscriptionHistoryStore.HistoryLiteralSearch(lowercased: lower)
+            for field in fields {
+                XCTAssertEqual(search.contains(field), field.lowercased().contains(lower), key)
+            }
+        }
+    }
+
+    func testFinalAndSourceFieldsRemainIndependentWhenTheirByteCountsMatch() {
+        var search = TranscriptionHistoryStore.HistoryLiteralSearch(lowercased: "ёж")
+        for (raw, final, expected) in [("еж", "ёж", true), ("ёж", "еж", true), ("еж", "еж", false), ("", "", false)] {
+            let entry = TranscriptionHistoryEntry(timestamp: Date(), rawText: raw, processedText: final, appName: "",
+                                                  windowTitle: "", wasAIProcessed: false)
+            XCTAssertEqual(search.matches(entry), expected)
+        }
+    }
+
+    func testExtendingAndReplacingAQueryPreservesEveryFieldAndPinOrder() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: directory.appendingPathComponent("test.sqlite"))
+        let store = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: directory))
+        try await store.waitUntilLoaded()
+        let a = self.addNote("Кварц", to: store)
+        store.toggleStar(id: a)
+        let b = UUID()
+        store.addEntry(id: b, rawText: "квартира", processedText: "Office", appName: "Редактор", windowTitle: "Résumé")
+        let c = self.addNote("Квас", to: store)
+        XCTAssertEqual(store.search(query: "к", pinnedFirst: true).map(\.id), [a, c, b])
+        XCTAssertEqual(store.search(query: "КВАР", pinnedFirst: true).map(\.id), [a, b])
+        XCTAssertEqual(store.search(query: "кварц", pinnedFirst: true).map(\.id), [a])
+        XCTAssertEqual(store.search(query: "ква", pinnedFirst: true).map(\.id), [a, c, b])
+        XCTAssertEqual(store.search(query: "квар").map(\.id), [b, a])
+        XCTAssertEqual(store.search(query: "квар", starredOnly: true).map(\.id), [a])
+        XCTAssertEqual(store.search(query: "кварт").map(\.id), [b])
+        for key in ["off", "office", "ред", "реда", "RÉ", "Re\u{301}sumé"] {
+            XCTAssertEqual(store.search(query: key).map(\.id), [b], key)
+        }
+        XCTAssertTrue(store.search(query: "missing").isEmpty)
+        let added = self.addNote("missing word", to: store)
+        XCTAssertEqual(store.search(query: "missing w").map(\.id), [added])
+        await store.finishPendingWrites()
+        store.concealPrivateProjections()
+        XCTAssertTrue(store.search(query: "missing wo").isEmpty)
+    }
+
     func testOpeningAndRedrawingThePageScansTheRecordsOnce() async throws {
         let store = TranscriptionHistoryStore.shared
         try await store.waitUntilLoaded()

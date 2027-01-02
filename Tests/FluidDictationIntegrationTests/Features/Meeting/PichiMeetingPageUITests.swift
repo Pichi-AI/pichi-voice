@@ -744,6 +744,41 @@ final class PichiMeetingPageUITests: XCTestCase {
         try XCTUnwrap(fixture.history.sessions.first { $0.id == id })
     }
 
+    func testPendingWordIsVisibleBeforeStorageAndARefusalRestoresItsDraft() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."))
+        let field = try await host.openCorrection(of: "Vika", in: text)
+        try host.type("Vera", into: field)
+        let hold = try await self.holdSaving(fixture)
+        defer { hold.end() }
+        XCTAssertTrue(text.commitInlineEdit())
+        XCTAssertFalse(text.isFieldOpen)
+        XCTAssertTrue(text.string.contains("Vera"))
+        let pending = await host.settle { fixture.history.isSavingCorrections(of: review.id) }
+        XCTAssertTrue(pending)
+        XCTAssertTrue(try self.shown(review.id, in: fixture).transcriptSegments.contains { $0.text.contains("Vera") })
+        let stored = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(stored?.transcriptSegments, review.transcriptSegments)
+
+        let word = try XCTUnwrap(review.transcriptSegments.first { $0.text.contains("Vika") })
+        _ = try await fixture.coordinator.editTranscriptTexts(
+            sessionID: review.id, edits: [.init(segmentID: word.id, text: "Victoria", expectedRevision: word.revision)])
+        hold.end()
+        try await hold.save.value
+        let reason = MeetingDomainError.staleTranscriptEdit.localizedDescription
+        let refused = await host.settle {
+            text.isFieldOpen && AccessibilityTree.texts(under: host.view).contains { $0.contains(reason) }
+        }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(host.correctionField?.stringValue, "Vera")
+        XCTAssertFalse(fixture.history.isSavingEdits)
+        let disk = try await fixture.store.load(id: review.id)
+        XCTAssertTrue(disk?.transcriptSegments.contains { $0.text == "Victoria" } == true)
+    }
+
     /// The owner's rule: what was confirmed is on the page at once and stays there, and nothing waits for the disk.
     func testEveryCorrectionShowsAtOnceAndNoneWaitsForTheLastOneToBeStored() async throws {
         PichiHostedAccessibility.turnOn(for: self)
@@ -1065,6 +1100,8 @@ final class PichiMeetingPageUITests: XCTestCase {
             await host.settle(timeout: 3) { host.transcript(showing: lines[near]) != nil }
             let text = try XCTUnwrap(host.transcript(showing: lines[near]), host.dump())
             let scroll = try XCTUnwrap(text.enclosingScrollView), document = try XCTUnwrap(scroll.documentView)
+            // The page draws its first lines before it adds the others.
+            await host.settle(timeout: 3) { document.frame.height > scroll.documentVisibleRect.height * 1.5 }
             XCTAssertGreaterThan(document.frame.height, scroll.documentVisibleRect.height * 1.5, "The page is longer than its window")
             func isThere() -> Bool {
                 guard let end = host.transcript(showing: lines[far]) else { return false }

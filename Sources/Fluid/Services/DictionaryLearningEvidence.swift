@@ -89,7 +89,20 @@ nonisolated struct DictionaryLearningRecording {
             remainingBytes -= frames.values.count * MemoryLayout<Float>.size
             previousOffset = frames.offset
         }
-        guard features.allSatisfy({ $0.frames.values.allSatisfy(\.isFinite) }) else { return [] }
+        // Finalization can retain millions of values. Avoid a key-path call per
+        // scalar. As in DictionaryStampMatcher, infinity and NaNs have the largest
+        // magnitude bit patterns, including negative and signaling NaNs.
+        for feature in features {
+            let valid = feature.frames.values.withUnsafeBufferPointer { values in
+                var index = 0
+                while index < values.count {
+                    if values[index].magnitude.bitPattern >= Float.infinity.bitPattern { return false }
+                    index += 1
+                }
+                return true
+            }
+            if !valid { return [] }
+        }
         return features
     }
 }

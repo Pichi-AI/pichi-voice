@@ -141,6 +141,8 @@ private struct TranscriptPageEndsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var transcriptEndRequested = false
+
     var transcriptPageEnds: TranscriptPageEnds? {
         get { self[TranscriptPageEndsKey.self] }
         set { self[TranscriptPageEndsKey.self] = newValue }
@@ -161,6 +163,8 @@ private struct LazyPageEnds<Row: Hashable>: ViewModifier {
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             content.scrollPosition(self.$position).environment(\.transcriptPageEnds, self.ends)
+                // Only a page that is laid out whole waits for this. Lazy rows are not built anew while the way to the end is found.
+                .environment(\.transcriptEndRequested, self.lastRow == nil && self.ends.presses > 0 && self.ends.edge == .bottom)
                 .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { self.ends.pageHeight = $1 }
                 .task(id: self.ends.presses) {
                     guard self.ends.presses > 0 else { return }
@@ -240,7 +244,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     /// The character it was made at.
     private var clickedPlace: Int?
     private var inlineEditingEnabled = false
-    private var interactionIdentity = ""
+    private(set) var interactionIdentity = ""
     private var accentColor = NSColor.controlAccentColor
     private var editorBackgroundColor = NSColor.textBackgroundColor
     private var editorTextColor = NSColor.textColor
@@ -272,7 +276,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         }
         self.inlineEditingEnabled = enabled
         self.isSelectable = !enabled
-        if enabled { self.setSelectedRange(NSRange(location: 0, length: 0)) }
+        if enabled || identity != self.interactionIdentity { self.setSelectedRange(NSRange(location: 0, length: 0)) }
         self.interactionIdentity = identity
         self.accentColor = accentColor
         self.editorBackgroundColor = backgroundColor

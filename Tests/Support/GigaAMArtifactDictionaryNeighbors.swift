@@ -11,6 +11,7 @@ import PichiGigaAM
     let automaticDictionaryLearningEnabled = false
 }
 nonisolated enum DictionaryMatcherExperiment {
+    static let didChangeNotification = Notification.Name("ArtifactDictionaryChanged")
     private final class State: @unchecked Sendable {
         let lock = NSLock()
         var enabled = false

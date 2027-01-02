@@ -4,6 +4,19 @@ import XCTest
 @testable import PichiGigaAM
 
 final class GigaAMCoreMLFrontendTests: XCTestCase {
+    func testFrameValidationRejectsNonfiniteValuesOfEitherSignAtEveryBoundary() {
+        let valid: [Float] = [0, -0.0, .leastNonzeroMagnitude, -.leastNormalMagnitude, .greatestFiniteMagnitude]
+        XCTAssertTrue(GigaAMFrontend.allFinite([]))
+        XCTAssertTrue(GigaAMFrontend.allFinite(valid))
+        for value: Float in [.infinity, -.infinity, .nan, -.nan, .signalingNaN, -.signalingNaN] {
+            for index in valid.indices {
+                var frame = valid
+                frame[index] = value
+                XCTAssertFalse(GigaAMFrontend.allFinite(frame))
+            }
+        }
+    }
+
     func testPublishedTablesUseBinMajorLayoutWithoutRegeneratingWeights() throws {
         let root = try self.directory()
         defer { try? FileManager.default.removeItem(at: root) }

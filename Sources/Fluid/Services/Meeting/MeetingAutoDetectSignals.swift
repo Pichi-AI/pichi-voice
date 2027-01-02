@@ -1818,13 +1818,14 @@ nonisolated enum AVCaptureDeviceAuthorization {
 }
 
 nonisolated enum MeetingStorageReadiness {
-    static func hasSufficientFreeSpace() -> Bool {
+    static func hasSufficientFreeSpace(
+        _ freeSpace: (URL) throws -> MeetingPCMStoragePolicy.FreeSpace = { try .init(at: $0) }
+    ) -> Bool {
         guard let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
-              let capacity = try? applicationSupport.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-              .volumeAvailableCapacityForImportantUsage
+              let space = try? freeSpace(applicationSupport)
         else { return false }
         // Auto-detection can arm an online-call capture, so budget for the largest supported
         // topology until the user chooses an explicit in-room mode.
-        return capacity >= MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: 2)
+        return space.holds(MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: 2))
     }
 }

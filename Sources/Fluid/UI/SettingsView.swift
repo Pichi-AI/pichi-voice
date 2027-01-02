@@ -1498,10 +1498,16 @@ private extension SettingsView {
 
 private extension SettingsView {
     func prepareSelectedSection() async {
-        do {
-            try await Task.sleep(nanoseconds: self.accessibilityReduceMotion ? 120_000_000 : 240_000_000)
-        } catch {
-            return
+        if let delay = self.selectedSection.preparationDelay(reduceMotion: self.accessibilityReduceMotion) {
+            do {
+                try await Task.sleep(nanoseconds: delay)
+            } catch {
+                return
+            }
+        } else {
+            // Core Audio still waits on AudioStartupGate. Let the page mount without
+            // adding a second fixed delay to every visit after startup.
+            await Task.yield()
         }
 
         guard !Task.isCancelled else { return }

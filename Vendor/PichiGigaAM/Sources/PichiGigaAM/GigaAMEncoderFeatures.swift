@@ -20,7 +20,7 @@ public struct GigaAMEncoderFeatures: Equatable, Sendable {
         try Task.checkCancellation()
         guard !values.isEmpty, values.count % Self.dimension == 0,
               values.count <= Self.maximumFrames * Self.dimension,
-              values.allSatisfy(\.isFinite) else { throw GigaAMAcousticError.invalidFeatures }
+              GigaAMFrontend.allFinite(values) else { throw GigaAMAcousticError.invalidFeatures }
         var normalized = values
         var hasSignal = false
         for row in 0..<(values.count / Self.dimension) {

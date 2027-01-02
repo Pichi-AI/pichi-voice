@@ -2270,14 +2270,13 @@ struct MeetingTranscriptionView: View {
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first,
-            let capacity = try? applicationSupport.resourceValues(
-                forKeys: [.volumeAvailableCapacityForImportantUsageKey]
-            ).volumeAvailableCapacityForImportantUsage
+            let space = try? MeetingPCMStoragePolicy.FreeSpace(at: applicationSupport),
+            let capacity = [space.reclaimable, space.unused].compactMap({ $0 }).max()
         else {
             return (.unavailable, false)
         }
         let requiredBytes = MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: trackCount)
-        return (.available(bytes: capacity), capacity >= requiredBytes)
+        return (.available(bytes: capacity), space.holds(requiredBytes))
     }
 }
 

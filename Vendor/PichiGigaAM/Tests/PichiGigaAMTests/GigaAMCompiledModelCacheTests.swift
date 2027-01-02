@@ -435,6 +435,40 @@ final class GigaAMCompiledModelCacheTests: XCTestCase {
         XCTAssertNil(none, "without a directory each load compiles privately into the temporary directory")
     }
 
+    #if os(macOS) && arch(arm64)
+    func testPreviewBeforeAndDuringCompilationUsesCanonicalWithoutWaiting() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PICHI_GIGAAM_COMPILE_TEST_MODEL_DIR"] else {
+            throw XCTSkip("Requires the verified Core ML fixture")
+        }
+        let installed = try XCTUnwrap(GigaAMModelCatalog.discover(in: URL(fileURLWithPath: path, isDirectory: true)))
+        let runtime = try GigaAMRuntime()
+        try await runtime.load(descriptor: installed.descriptor, directory: installed.directory)
+        let pcm = [Float](repeating: 0, count: 8_000)
+        let canonical = try await runtime.recognizePreview(pcm, longContext: true)
+        let started = expectation(description: "short compiler entered")
+        let release = DispatchSemaphore(value: 0)
+        var store = GigaAMCompiledModelStore(directory: self.temporary, pid: 100, isProcessAlive: { _ in true })
+        store.compile = { package in
+            started.fulfill()
+            XCTAssertEqual(release.wait(timeout: .now() + 5), .success, "Preview and Stop must finish before compilation")
+            return try MLModel.compileModel(at: package)
+        }
+        await runtime.setCompiledModelStore(store)
+        let before = try await runtime.recognizePreview(pcm, longContext: false)
+        XCTAssertEqual(before, canonical)
+        let preparing = Task { try await runtime.prepareAdaptivePreview() }
+        await fulfillment(of: [started], timeout: 10)
+        let during = try await runtime.recognizePreview(pcm, longContext: false)
+        XCTAssertEqual(during, canonical)
+        let final = try await runtime.transcribe(pcm)
+        XCTAssertEqual(final.text, "")
+        release.signal()
+        let prepared = try await preparing.value
+        XCTAssertTrue(prepared)
+        await runtime.unload()
+    }
+    #endif
+
     /// Opt-in: with the verified public package, a second runtime reuses both compiled graphs.
     func testRealCoreMLLoadReusesCachedGraphsAcrossRuntimes() async throws {
         guard let path = ProcessInfo.processInfo.environment["PICHI_GIGAAM_COMPILE_TEST_MODEL_DIR"] else {

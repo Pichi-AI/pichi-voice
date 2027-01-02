@@ -127,7 +127,9 @@ nonisolated enum GigaAMEncoderDictionary {
             previousOffset = window.offset
             previousOwnershipEnd = window.ownership.upperBound
         }
-        let globallyClaimed = DictionaryAudioSpan.textClaimed(words: source.map(\.text), entries: entries)
+        // Only a proposed acoustic replacement needs to check competing text rules.
+        // Keep the full transcript for phrases spanning two encoder windows.
+        lazy var globallyClaimed = DictionaryAudioSpan.textClaimed(words: source.map(\.text), entries: entries)
         var candidates: [AcceptedSpan] = [], diagnostics: [Diagnostic] = []
         for (index, window) in windows.enumerated() {
             try Task.checkCancellation()
@@ -207,9 +209,12 @@ nonisolated enum GigaAMEncoderDictionary {
     }
 
     private static func output(_ transcript: GigaAMTranscript, accepted: [AcceptedSpan], diagnostics: [Diagnostic]) -> Output {
+        guard !accepted.isEmpty else {
+            return Output(text: transcript.text, accepted: [], diagnostics: diagnostics)
+        }
         let text = DictionaryTranscriptReplacement.apply(to: transcript.text, wordTexts: transcript.words.map(\.text),
             replacements: accepted.map { .init(wordRange: $0.wordRange, label: $0.label) })
-        guard text != transcript.text || accepted.isEmpty else {
+        guard text != transcript.text else {
             return Output(text: transcript.text, accepted: [], diagnostics: diagnostics + [.init(.replacementFailed)])
         }
         return Output(text: text, accepted: accepted, diagnostics: diagnostics)
@@ -356,7 +361,7 @@ nonisolated enum GigaAMEncoderDictionary {
         let source = transcript.words
         let duration = Double(features.frameCount) * GigaAMEncoderFeatures.frameDuration
         guard source.count <= 128, self.isOrdered(source, through: duration + 0.08) else { return raw(.invalidTranscript) }
-        let claimed = DictionaryAudioSpan.textClaimed(words: source.map(\.text), entries: entries)
+        lazy var claimed = DictionaryAudioSpan.textClaimed(words: source.map(\.text), entries: entries)
         let frameSequence = DictionaryMatchFrames(hiddenSize: GigaAMEncoderFeatures.dimension, values: features.values)
         guard let query = DictionaryStampMatcher.prepare(frameSequence) else { return raw(.invalidTranscript) }
         let references = words.map { $0.term.references.map {

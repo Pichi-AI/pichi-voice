@@ -73,6 +73,10 @@ public actor GigaAMRuntime {
     public func recognizePreview(_ samples: [Float], longContext: Bool) throws -> [GigaAMWordTiming] {
         throw GigaAMError.notPrepared
     }
+    public func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                         session: GigaAMWindowReuseSession) throws -> [GigaAMWordTiming] {
+        preconditionFailure("Artifact ownership tests must never perform inference")
+    }
     public func beginAttempt() throws {}
     public func load(descriptor: GigaAMModelDescriptor, directory: URL,
                      executionProvider: GigaAMExecutionProvider = .automatic) async throws {

@@ -788,6 +788,11 @@ extension GigaAMParakeetTransferTests {
             XCTFail("The admitted runtime is already loaded")
         }
         func beginAttempt() {}
+        func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                      session: GigaAMWindowReuseSession) throws -> [GigaAMWordTiming] {
+            XCTFail("Transfer has no streaming preview")
+            throw CancellationError()
+        }
         func discardWindowReuse(for sessionID: UUID) {}
         func unload() { self.isReady = false }
 

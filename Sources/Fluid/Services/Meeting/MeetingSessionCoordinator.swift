@@ -3911,27 +3911,30 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private func checkpointMemoryTranscript(_ batch: MeetingPCMTranscriptBatch, sessionID: UUID, generation: UUID) async throws {
-        var session = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
+        _ = try self.applyMemoryTranscript(batch, sessionID: sessionID, generation: generation)
         await self.persistence.flush()
         guard self.memoryCheckpointGeneration == generation, let latest = self.activeSession,
               latest.id == sessionID else { throw CancellationError() }
         // Capture events can update coverage and state while queued persistence drains.
         // Save and project that latest owned snapshot, not this batch's pre-flush copy.
-        session = latest
-        try await self.store.save(session)
-        guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else {
-            throw CancellationError()
-        }
         // Inference owns a bounded audio/context window. The UI owns the complete
         // protected reading history, so earlier participants do not disappear while
         // recording. Projection is pure and joined off the main actor.
         let revisionBeforeProjection = self.liveTranscript.revision
         let partialsBeforeProjection = self.liveTranscript.partials
         let committingSource: MeetingLiveSpeaker? = batch.sourceTrack.map { $0.kind == .applicationAudio ? .them : .you }
-        var snapshot = try await Self.protectedLiveHistory(
-            session: session, revision: revisionBeforeProjection + 1, preview: committingSource == nil ? self.liveTranscript.partials[.you] : batch.livePreview,
+        // Start the pure projection while the store writes the same immutable snapshot.
+        // The child is joined on every exit. Only a successful save can publish or acknowledge.
+        let preview = committingSource == nil ? partialsBeforeProjection[.you] : batch.livePreview
+        async let projection = Self.protectedLiveHistory(
+            session: latest,
+            revision: revisionBeforeProjection + 1,
+            preview: preview,
             previewSource: committingSource ?? .you,
-            otherPartials: self.liveTranscript.partials)
+            otherPartials: partialsBeforeProjection
+        )
+        try await self.store.save(latest)
+        var snapshot = try await projection
         guard self.memoryCheckpointGeneration == generation, self.activeSession?.id == sessionID else {
             throw CancellationError()
         }

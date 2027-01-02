@@ -464,6 +464,10 @@ struct MeetingResultCanvas: View {
     @StateObject private var correctionUndo = MeetingCorrectionUndoRegistration()
     /// The paragraph with an open field. The field itself holds the draft.
     @State private var editedParagraphID: MeetingTranscriptSegmentID?
+    /// Refused words whose field opened again while another paragraph was being corrected. It is the next one.
+    @State private var reopenedParagraphID: MeetingTranscriptSegmentID?
+    /// A page turn can retire a field before the store answers. Keep its words with their original paragraph.
+    @State private var refusedDrafts: [String: String] = [:]
     @State private var correctionStatus: TranscriptCorrectionStatus?
     @State private var readingProjection: MeetingResultTranscriptProjection?
     @State private var pendingUnknownSegmentIDs: [MeetingTranscriptSegmentID] = []
@@ -541,6 +545,7 @@ struct MeetingResultCanvas: View {
             VStack(alignment: .leading, spacing: self.documentSection == .notes ? self.theme.metrics.spacing.sm : self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
+                        .id("meeting-document-top")
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
                     MeetingDocumentTabs(selection: self.$documentSection) {
                         if self.documentSection == .notes { MeetingNotesCopyButton(notes: self.notes) }
@@ -632,11 +637,13 @@ struct MeetingResultCanvas: View {
                                 .padding(.vertical, self.theme.metrics.spacing.sm)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             } else if let reading {
-                                // Pichi: a page is bounded, so it is laid out whole and its height is exact, not estimated.
-                                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
-                                    ForEach(reading.pages[pageIndex]) { entry in
-                                        self.transcriptParagraph(entry, onPage: pageIndex, of: reading)
-                                    }
+                                MeetingTranscriptPageRows(
+                                    entries: reading.pages[pageIndex],
+                                    spacing: self.theme.metrics.spacing.xxl,
+                                    needsWholePage: pageIndex != 0 || self.playback.activeSegmentID != nil
+                                        || self.transcriptSearch != nil || self.editedParagraphID != nil
+                                ) { entry in
+                                    self.transcriptParagraph(entry, onPage: pageIndex, of: reading)
                                 }
                             }
                         } header: {
@@ -669,7 +676,14 @@ struct MeetingResultCanvas: View {
             }
         }
         let document = VStack(spacing: 0) {
-            scroller.id(pageIndex)
+            ScrollViewReader { proxy in
+                scroller.pageKeysReachItsEnds(lastRow: nil as Int?).onChange(of: pageIndex) { _, _ in
+                    // A playback turn already reveals the spoken line.
+                    if self.playback.activeSegmentID == nil || !self.listening.isFollowing {
+                        proxy.scrollTo("meeting-document-top", anchor: .top)
+                    }
+                }
+            }
             if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers {
                 if let status = self.playback.windowVideo, let player = self.playback.player {
                     if status != .unavailable {
@@ -721,14 +735,16 @@ struct MeetingResultCanvas: View {
                 self.transcriptPage = 0
                 self.playback.stop()
                 self.readingProjection = nil
-                self.editedParagraphID = nil
+                self.refusedDrafts.removeAll()
+                (self.editedParagraphID, self.reopenedParagraphID) = (nil, nil)
                 self.correctionStatus = nil
                 self.refreshUndoRegistration()
             }
             .onChange(of: self.session.profileOwnership) { _, _ in
                 self.transcriptPage = 0
                 self.playback.stop()
-                self.editedParagraphID = nil
+                self.refusedDrafts.removeAll()
+                (self.editedParagraphID, self.reopenedParagraphID) = (nil, nil)
                 self.correctionStatus = nil
                 self.pendingUnknownSegmentIDs = []
                 self.isShowingAssignSpeakers = false
@@ -831,11 +847,19 @@ struct MeetingResultCanvas: View {
         }
     }
 
+    /// The page stays with a paragraph that still holds refused words, so that turning it cannot drop them.
+    private func release(_ id: MeetingTranscriptSegmentID) {
+        if self.reopenedParagraphID == id { self.reopenedParagraphID = nil }
+        guard self.editedParagraphID == id else { return }
+        (self.editedParagraphID, self.reopenedParagraphID) = (self.reopenedParagraphID, nil)
+    }
+
     private func transcriptParagraph(_ entry: MeetingResultTranscriptProjection.Document.Entry, onPage page: Int,
                                      of reading: MeetingResultTranscriptProjection.Document) -> some View {
         let row = reading.rows[entry.rowIndex]
         // An open field keeps its draft while the meeting is briefly busy; only saving waits.
         let isEditing = self.editedParagraphID == row.id
+        let identity = entry.textIdentity(in: self.session, page: page)
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
         let audioExpanded = !self.playback.hasEnded
             && self.playback.activeSegmentID.map(row.memberIDs.contains) == true
@@ -862,7 +886,7 @@ struct MeetingResultCanvas: View {
             isEditingText: isEditing,
             // One field at a time: a word of another paragraph waits highlighted until this one is stored.
             allowsEditing: self.isEditEnabled || self.editedParagraphID != nil,
-            textIdentity: "\(self.session.editableTitleID):\(row.id):\(page)",
+            textIdentity: identity,
             teachesDictionary: self.session.piiRedactionEnabled != true,
             correctionStatus: self.$correctionStatus,
             onBeginEdit: {
@@ -870,18 +894,30 @@ struct MeetingResultCanvas: View {
                 self.editedParagraphID = row.id
                 return true
             },
-            onEndEdit: { if self.editedParagraphID == row.id { self.editedParagraphID = nil } },
-            onLoseDraft: self.onLoseDraft,
+            onEndEdit: { self.release(row.id) },
+            refusedDrafts: self.$refusedDrafts[identity],
+            onReopen: {
+                // A save keeps the closures of its start, so what is corrected now is asked here.
+                if self.editedParagraphID == nil {
+                    self.editedParagraphID = row.id
+                } else if self.editedParagraphID != row.id {
+                    self.reopenedParagraphID = row.id
+                }
+            },
+            onLoseDraft: { message in
+                if self.session.piiRedactionEnabled != true {
+                    let previous = self.refusedDrafts[identity].map { $0 + "\n" } ?? ""
+                    self.refusedDrafts[identity] = previous + message
+                }
+                self.onLoseDraft(message)
+            },
             onSaveText: { edit, replacement in
                 do {
                     let edits = try MeetingTranscriptTextCorrection.edits(
                         in: row.paragraph, at: reading.start(of: entry, onPage: page), for: edit, replacement: replacement)
                     // The words are on the page already, so no other paragraph waits for them to be stored.
-                    if self.editedParagraphID == row.id { self.editedParagraphID = nil }
-                    let error = await self.onEditTranscriptSegments(edits, row.presentation.participantID)
-                    // A refusal opens the field again with its draft.
-                    if error != nil, self.editedParagraphID == nil { self.editedParagraphID = row.id }
-                    return error
+                    self.release(row.id)
+                    return await self.onEditTranscriptSegments(edits, row.presentation.participantID)
                 } catch {
                     return error.localizedDescription
                 }
@@ -1730,6 +1766,8 @@ private struct MeetingTranscriptSegmentRow: View {
     @Binding var correctionStatus: TranscriptCorrectionStatus?
     let onBeginEdit: () -> Bool
     let onEndEdit: () -> Void
+    @Binding var refusedDrafts: String?
+    let onReopen: () -> Void
     let onLoseDraft: (String) -> Void
     let onSaveText: (DictionaryInlineTextEdit, String) async -> String?
 
@@ -1797,15 +1835,31 @@ private struct MeetingTranscriptSegmentRow: View {
                 .frame(height: self.showsSpeakerLabel ? 28 : 0, alignment: self.showsSpeakerLabel ? .center : .bottom)
                 // Pichi: words are corrected where they stand, with the editor of the dictation history.
                 CorrectableTranscriptText(
-                    text: self.displayedText, identity: self.textIdentity,
-                    isEnabled: self.allowsEditing, savingEnabled: self.isQuiescent,
-                    usesOwnerMenu: true, editRequest: self.editRequest, teachesDictionary: self.teachesDictionary,
-                    sound: self.sound, status: self.$correctionStatus, showsOffer: false,
-                    onBegin: self.onBeginEdit, onEnd: self.onEndEdit, onLoseDraft: self.onLoseDraft, save: self.onSaveText
+                    text: self.displayedText,
+                    identity: self.textIdentity,
+                    isEnabled: self.allowsEditing,
+                    savingEnabled: self.isQuiescent,
+                    usesOwnerMenu: true,
+                    editRequest: self.editRequest,
+                    teachesDictionary: self.teachesDictionary,
+                    sound: self.sound,
+                    status: self.$correctionStatus,
+                    showsOffer: false,
+                    onBegin: self.onBeginEdit,
+                    onEnd: self.onEndEdit,
+                    onReopen: self.onReopen,
+                    onLoseDraft: self.onLoseDraft,
+                    save: self.onSaveText
                 )
                 .environment(\.transcriptTextReference, self.words)
                 .background { self.light.behind(self.words) }
                 .padding(.top, self.missingNameInset)
+                if let messages = self.refusedDrafts {
+                    HStack {
+                        FluidWarningLabel(messages).textSelection(.enabled)
+                        Button("Dismiss") { self.refusedDrafts = nil }
+                    }
+                }
                 if self.segment.isEcho {
                     Text("Probable echo").font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 }

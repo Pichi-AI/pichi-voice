@@ -56,6 +56,111 @@ final class GigaAMWindowReuseTests: XCTestCase {
         XCTAssertEqual(a.encoderWindows.map(\.features), b.encoderWindows.map(\.features), file: file, line: line)
     }
 
+    #if os(macOS)
+    func testSealedAdaptiveWindowsUseExactOverlapAndKeepOnlyTheTailForStop() async throws {
+        let runtime = try self.runtime(), baseline = try self.runtime(), session = GigaAMWindowReuseSession()
+        let pcm = Self.pcm(60)
+        let preview = GigaAMAdaptivePreview(completedWindow: { samples, end in
+            try await runtime.recognizeCompletedWindow(samples, endingAt: end, captureEncoderFeatures: true, session: session)
+        }, decode: { _, _ in [] })
+        var start = 0
+        for second in stride(from: 3, through: 60, by: 3) {
+            let end = second * 16_000
+            _ = try await preview.preview(appendingSamples: Array(pcm[start..<end]), totalSampleCount: end)
+            start = end
+        }
+        let result = try await runtime.transcribe(pcm, captureEncoderFeatures: true, reusingWindowsFor: session)
+        let work = await runtime.lastTranscriptionWork
+        XCTAssertEqual(work.reusedWindows, 2)
+        XCTAssertEqual(work.inferredSamples, 21 * 16_000)
+        self.assertEquivalent(result, try await baseline.transcribe(pcm, captureEncoderFeatures: true))
+        session.invalidate()
+        do {
+            _ = try await runtime.recognizeCompletedWindow(Array(pcm.prefix(336_000)), endingAt: 336_000,
+                captureEncoderFeatures: true, session: session)
+            XCTFail("An ended lease must not publish or reopen windows")
+        } catch is CancellationError {}
+        await preview.close()
+    }
+
+    func testReferenceInferenceDoesNotReplaceTheAdmittedRecording() async throws {
+        let runtime = try self.runtime(), session = GigaAMWindowReuseSession()
+        let pcm = Self.pcm(21)
+        _ = try await runtime.recognizeCompletedWindow(pcm, endingAt: pcm.count, captureEncoderFeatures: true, session: session)
+        let reference = try await runtime.transcribe(Self.pcm(1), captureEncoderFeatures: true)
+        XCTAssertEqual(reference.inferenceWork?.reusedWindows, 0)
+        XCTAssertFalse(reference.encoderWindows.isEmpty)
+        let final = try await runtime.transcribe(pcm, captureEncoderFeatures: true, reusingWindowsFor: session)
+        XCTAssertEqual(final.inferenceWork?.reusedWindows, 1)
+        let baseline = try await self.runtime().transcribe(pcm, captureEncoderFeatures: true)
+        self.assertEquivalent(final, baseline)
+    }
+
+    func testOrdinaryLongWindowPastLimitDiscardsFeaturesButPreservesWords() async throws {
+        let runtime = try GigaAMRuntime(windowInferenceForTesting: { samples, capture in
+            XCTAssertEqual(capture, samples.count == 21 * 16_000)
+            return try Self.infer(samples, features: capture)
+        })
+        let session = GigaAMWindowReuseSession(), pcm = Self.pcm(21)
+        _ = try await runtime.recognizeCompletedWindow(pcm, endingAt: pcm.count, captureEncoderFeatures: true, session: session)
+        _ = try await runtime.recognizeCompletedWindow(Self.pcm(22), endingAt: 901 * 16_000, captureEncoderFeatures: true, session: session)
+        let final = try await runtime.transcribe(pcm, reusingWindowsFor: session)
+        XCTAssertEqual(final.inferenceWork?.reusedWindows, 1)
+        XCTAssertFalse(final.words.isEmpty)
+        XCTAssertTrue(final.encoderWindows.isEmpty)
+    }
+
+    func testRevokedBankDropsRetainedArraysAndRejectsLateEvidenceWithoutLosingWords() throws {
+        for revokeByLength in [false, true] {
+            let session = GigaAMWindowReuseSession(), pcm = Self.pcm(1)
+            var cache = GigaAMWindowReuse()
+            cache.prepare(session: session, sampleCount: GigaAMWindowReuseSession.featureSampleLimit)
+            let output = try Self.infer(pcm, features: true)
+            let digest = GigaAMWindowReuse.digest(pcm[...])
+            cache.store(output, coreStart: 0, sampleRange: pcm.indices, digest: digest, capturedFeatures: true)
+            let original = cache.retainedBytes
+            XCTAssertTrue(session.permitsFeatures)
+            XCTAssertNotNil(cache.output(coreStart: 0, sampleRange: pcm.indices, digest: digest, captureFeatures: true))
+            if revokeByLength {
+                cache.prepare(session: session, sampleCount: GigaAMWindowReuseSession.featureSampleLimit + 1)
+            } else {
+                session.revokeFeatures()
+            }
+            XCTAssertLessThan(cache.retainedBytes, original)
+            XCTAssertFalse(session.permitsFeatures)
+            cache.store(output, coreStart: 1, sampleRange: pcm.indices, digest: digest, capturedFeatures: true)
+            for start in [0, 1] {
+                XCTAssertNil(cache.output(coreStart: start, sampleRange: pcm.indices, digest: digest, captureFeatures: true))
+                let words = try XCTUnwrap(cache.output(coreStart: start, sampleRange: pcm.indices, digest: digest, captureFeatures: false))
+                XCTAssertEqual(words.words, output.words)
+                XCTAssertTrue(words.encoderWindows.isEmpty)
+            }
+        }
+    }
+
+    func testPowerPolicyIsResampledAtEachOptionalBoundary() async throws {
+        let first = FirstCall()
+        let preview = GigaAMAdaptivePreview(completedWindow: { _, end in
+            XCTAssertEqual(end, 21 * 16_000)
+            return []
+        }, allowsCompletedWindow: { first.take() }, decode: { _, _ in [] })
+        let firstResult = try await preview.preview(growingSamples: Self.pcm(21))
+        XCTAssertGreaterThan(firstResult.stats.longCalls, 0)
+        _ = try await preview.preview(growingSamples: Self.pcm(41))
+        await preview.close()
+    }
+
+    func testPartialRightContextCannotBeRetainedAsACompletedWindow() async throws {
+        let runtime = try self.runtime(), session = GigaAMWindowReuseSession()
+        for end in [320_000, 336_000, 336_001] {
+            do {
+                _ = try await runtime.recognizeCompletedWindow(Self.pcm(20), endingAt: end, captureEncoderFeatures: false, session: session)
+                XCTFail("A partial window must not displace canonical evidence")
+            } catch GigaAMError.invalidAudio {}
+        }
+    }
+    #endif
+
     func testExactPreviewFinalRunsNoInferenceAndKeepsAllWordAndFeatureEvidence() async throws {
         let runtime = try self.runtime(), baselineRuntime = try self.runtime()
         let pcm = Self.pcm(65), session = GigaAMWindowReuseSession()

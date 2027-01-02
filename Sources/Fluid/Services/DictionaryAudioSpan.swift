@@ -19,14 +19,19 @@ nonisolated enum DictionaryAudioSpan {
 
     /// Indices of transcript words that a saved spelling, or an already correct word, covers.
     static func textClaimed(words: [String], entries: [SettingsStore.CustomDictionaryEntry]) -> Set<Int> {
+        guard !words.isEmpty, !entries.isEmpty else { return [] }
         let tokens = words.map(self.normalized)
+        // Look up possible phrase starts once instead of copying a slice for
+        // every spelling at every position in the transcript.
+        let starts = Dictionary(grouping: tokens.indices, by: { tokens[$0] })
         var claimed = Set<Int>()
         for entry in entries {
             for phrase in entry.triggers + [entry.replacement] {
                 let parts = phrase.split(whereSeparator: \.isWhitespace).map { self.normalized(String($0)) }.filter { !$0.isEmpty }
-                guard !parts.isEmpty, parts.count <= tokens.count else { continue }
-                for start in 0...(tokens.count - parts.count) where Array(tokens[start..<(start + parts.count)]) == parts {
-                    claimed.formUnion(start..<(start + parts.count))
+                guard let first = parts.first, parts.count <= tokens.count, let candidates = starts[first] else { continue }
+                for start in candidates where start <= tokens.count - parts.count {
+                    let range = start..<(start + parts.count)
+                    if tokens[range].elementsEqual(parts) { claimed.formUnion(range) }
                 }
             }
         }

@@ -1615,8 +1615,17 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertTrue(savedBeforeResume?.events.contains(where: { $0.kind == .writerBackpressure }) == true)
         XCTAssertFalse(savedBeforeResume?.events.contains(where: { $0.kind == .captureStoppedUnexpectedly }) == true,
             "This regression observes persistence before a terminal join can repair an older save")
+        XCTAssertEqual(coordinator.liveTranscript.utterances.map(\.id), [first.id])
         await store.releaseDurableLoss()
+        try await store.waitForCheckpointSave()
+        XCTAssertEqual(
+            coordinator.liveTranscript.utterances.map(\.id),
+            [first.id],
+            "Projected text must wait for its own successful save"
+        )
+        await store.releaseCheckpointSave()
         try await checkpoint.value
+        XCTAssertEqual(coordinator.liveTranscript.utterances.map(\.id), [first.id, expectedTail.id])
         let savedAfterResume = try await disk.load(id: session.id)
         XCTAssertEqual(savedAfterResume?.transcriptIsComplete, false)
         XCTAssertTrue(savedAfterResume?.events.contains(where: { $0.kind == .writerBackpressure }) == true)
@@ -12557,6 +12566,7 @@ private actor GatedHealthPersistenceStore: MeetingSessionStoring {
 /// filesystem store has written it. This exposes the post-flush stale-save window.
 private actor GatedCheckpointFlushStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
+    private let checkpointEntered = PermissionPreflightGate(), checkpointReleased = PermissionPreflightGate()
     private var armed = false, queuedHeld = false, lossHeld = false
     private let queuedEntered = PermissionPreflightGate(), queuedReleased = PermissionPreflightGate()
     private let lossDurable = PermissionPreflightGate(), lossReleased = PermissionPreflightGate()
@@ -12565,7 +12575,14 @@ private actor GatedCheckpointFlushStore: MeetingSessionStoring {
     func arm() { armed = true }
     func releaseQueuedSave() async { await queuedReleased.open() }
     func releaseDurableLoss() async { await lossReleased.open() }
-    func releaseAll() async { armed = false; await queuedReleased.open(); await lossReleased.open() }
+    func releaseCheckpointSave() async { await checkpointReleased.open() }
+    func waitForCheckpointSave() async throws { try await waitUntilOpen(checkpointEntered) }
+    func releaseAll() async {
+        armed = false
+        await queuedReleased.open()
+        await lossReleased.open()
+        await checkpointReleased.open()
+    }
     func waitForQueuedSave() async throws { try await waitUntilOpen(queuedEntered) }
     func waitForDurableLoss() async throws { try await waitUntilOpen(lossDurable) }
     private func waitUntilOpen(_ gate: PermissionPreflightGate) async throws {
@@ -12584,6 +12601,10 @@ private actor GatedCheckpointFlushStore: MeetingSessionStoring {
         let holdLoss = armed && !lossHeld && session.transcriptIsComplete == false
             && session.events.contains(where: { $0.kind == .writerBackpressure })
         if holdLoss { lossHeld = true }
+        else if armed, lossHeld, session.transcriptSegments.count == 2 {
+            await checkpointEntered.open()
+            await checkpointReleased.wait()
+        }
         try await inner.save(session)
         savedSnapshots.append(session)
         if holdLoss { await lossDurable.open(); await lossReleased.wait() }

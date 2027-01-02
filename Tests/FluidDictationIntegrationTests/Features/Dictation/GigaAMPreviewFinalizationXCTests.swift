@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PichiGigaAM
 @testable import FluidVoice_Debug
 import XCTest
@@ -73,6 +74,16 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
                 throw CocoaError(.fileReadUnknown)
             }
             return self.output
+        }
+        private(set) var completed: [Int] = []
+        private(set) var completedSession: GigaAMWindowReuseSession?
+        func recognizeCompletedWindow(_ samples: [Float], endingAt end: Int, captureEncoderFeatures: Bool,
+                                      session: GigaAMWindowReuseSession) throws -> [GigaAMWordTiming] {
+            guard session.isOpen else { throw CancellationError() }
+            self.completedSession = session
+            self.completed.append(end)
+            self.calls.append(.init(samples: samples.count, features: captureEncoderFeatures, session: session.id))
+            return self.output.words
         }
         func setFailure() { self.failNext = true }
         func discardWindowReuse(for sessionID: UUID) { self.discarded.append(sessionID) }
@@ -196,6 +207,181 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
             await provider.endAdmittedTranscription(leaseID: lease)
             XCTAssertFalse(provider.usesFixedPreviewCadence)
             XCTAssertNil(provider.incrementalPreviewDeltaStart(totalSampleCount: 32_000))
+        }
+    }
+
+    func testOptionalPreviewWarmupLeavesFinalAvailableAndIsJoinedBeforeUnload() async throws {
+        let output = try self.transcript()
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in
+            let gate = PreparationGate()
+            provider.startPreviewPreparation {
+                await gate.suspend()
+                XCTAssertTrue(Task.isCancelled)
+                let loaded = await native.isReady
+                XCTAssertTrue(loaded)
+            }
+            await gate.waitUntilSuspended()
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let final = try await provider.transcribeFinal([Float](repeating: 0.1, count: 48_000))
+            XCTAssertEqual(final.text, output.text)
+            await provider.endAdmittedTranscription(leaseID: lease)
+            let release = Task { await provider.unloadModel() }
+            while provider.isReady { await Task.yield() }
+            await gate.resume()
+            await release.value
+            let loaded = await native.isReady
+            XCTAssertFalse(loaded)
+        }
+    }
+
+    func testReenabledLearningCannotRecoverFeaturesFromThePreviousGeneration() async throws {
+        let output = try self.transcript()
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in
+            provider.allowsCompletedWindow = { true }
+            provider.setNeuralDecoderForTesting { _, _ in [] }
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let pcm = [Float](repeating: 0.1, count: 21 * 16_000)
+            _ = try await provider.transcribeStreaming(pcm)
+            DictionaryMatcherExperiment.setEnabled(false)
+            DictionaryMatcherExperiment.setEnabled(true)
+            let delta = Array(pcm.prefix(20 * 16_000))
+            _ = try await provider.transcribeStreamingDelta(delta, totalSampleCount: pcm.count + delta.count)
+            let final = try await provider.transcribeFinal(pcm + delta)
+            let calls = await native.calls
+            let session = await native.completedSession
+            XCTAssertEqual(session?.permitsFeatures, false)
+            XCTAssertEqual(calls.map(\.features), [true, false, false])
+            XCTAssertEqual(final.text, output.text)
+            let alignment = try XCTUnwrap(final.dictionaryLearningAlignment)
+            XCTAssertTrue(alignment.featureFrames.isEmpty)
+            XCTAssertNil(alignment.acousticOutput)
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testConsentChangeDuringFinalPreparationSuppressesFeaturePublication() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript(), liveDictation: true) { provider, _, _ in
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            provider.beforeReferencePreparationForTesting = {
+                DictionaryMatcherExperiment.setEnabled(false)
+                DictionaryMatcherExperiment.setEnabled(true)
+            }
+            let final = try await provider.transcribeFinal([Float](repeating: 0.1, count: 16_000))
+            let alignment = try XCTUnwrap(final.dictionaryLearningAlignment)
+            XCTAssertTrue(alignment.featureFrames.isEmpty)
+            XCTAssertNil(alignment.acousticOutput)
+            XCTAssertFalse(alignment.words.isEmpty)
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testCancelDuringShortPreviewDoesNotStartALongWindowAndAllowsNextAdmission() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript(), liveDictation: true) { provider, native, _ in
+            let settings = SettingsStore.shared
+            let previous = settings.selectedSpeechModel
+            settings.selectedSpeechModel = .gigaam
+            defer { settings.selectedSpeechModel = previous }
+            let gate = PreparationGate()
+            provider.allowsCompletedWindow = { true }
+            provider.setNeuralDecoderForTesting { samples, long in
+                if !long && samples.count == 6 * 16_000 && samples.last == 0.25 { await gate.suspend() }
+                return []
+            }
+            let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+            asr.modelProvidersForTesting[.gigaam] = provider
+            asr.isAsrReady = true
+            let lease = try asr.acquireExclusiveActivity(.dictation)
+            asr.configureDictationModeSwitchForTesting(ownedLease: lease)
+            _ = try asr.beginAdmittedTranscription(lease: lease)
+            var pcm = [Float](repeating: 0.1, count: 21 * 16_000)
+            pcm[pcm.count - 1] = 0.25
+            let capture = DirectCoreAudioLifecycleController(
+                packetHandler: asr.recoveryPacketHandlerForTesting,
+                inputFactory: { _, _ in throw CocoaError(.fileReadUnknown) },
+                fingerprintReader: { _ in throw CocoaError(.fileReadUnknown) },
+                installsHardwareListeners: false, deviceSnapshotReader: { _ in throw CocoaError(.fileReadUnknown) },
+                deviceLivenessReader: { _ in nil }, deviceResolver: { _ in throw CocoaError(.fileReadUnknown) },
+                onFormatInvalidated: { _ in })
+            asr.configureAudioRouteRecoveryForTesting(controller: capture, devices: [], initialSamples: pcm)
+            let preview = Task { try await provider.transcribeStreaming(pcm) }
+            await gate.waitUntilSuspended()
+            let cancel = Task { await asr.stopWithoutTranscription() }
+            while asr.isRunning { await Task.yield() }
+            await gate.resume()
+            _ = try? await preview.value
+            await cancel.value
+            let completed = await native.completed
+            XCTAssertTrue(completed.isEmpty)
+            await asr.endAdmittedTranscription(lease: lease)
+            let next = UUID()
+            try provider.beginAdmittedTranscription(leaseID: next)
+            _ = try await provider.transcribeStreaming(Array(pcm.prefix(8_000)))
+            await provider.endAdmittedTranscription(leaseID: next)
+            await asr.shutdownForTermination()
+        }
+    }
+
+    func testContinuousAdaptivePreviewSuppliesCompleteWindowsToTheSameFinalLease() async throws {
+        let output = try self.transcript()
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: output, liveDictation: true) { provider, native, _ in
+            provider.allowsCompletedWindow = { true }
+            provider.setNeuralDecoderForTesting { _, _ in [] }
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let delta = [Float](repeating: 0.1, count: 4 * 16_000)
+            for step in 1...11 {
+                _ = try await provider.transcribeStreamingDelta(delta, totalSampleCount: step * delta.count)
+            }
+            let final = try await provider.transcribeFinal([Float](repeating: 0.1, count: 44 * 16_000))
+            XCTAssertEqual(final.text, output.text)
+            let calls = await native.calls
+            let completed = await native.completed
+            XCTAssertEqual(completed, [336_000, 656_000])
+            XCTAssertEqual(calls.map(\.samples), [336_000, 352_000, 704_000])
+            XCTAssertEqual(calls.map(\.session), [lease, lease, lease])
+            XCTAssertTrue(calls.allSatisfy { $0.features == calls.last?.features })
+            await provider.endAdmittedTranscription(leaseID: lease)
+            let discarded = await native.discarded
+            XCTAssertEqual(discarded, [lease])
+        }
+    }
+
+    func testPowerChangesDuringOneLeaseSuspendAndResumeOptionalWindows() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript(), liveDictation: true) { provider, native, _ in
+            let power = OSAllocatedUnfairLock(initialState: true)
+            provider.allowsCompletedWindow = { power.withLock { $0 } }
+            provider.setNeuralDecoderForTesting { _, _ in [] }
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            var total = 0
+            for (seconds, enabled) in [(21, true), (20, false), (20, true)] {
+                power.withLock { $0 = enabled }
+                let delta = [Float](repeating: 0.1, count: seconds * 16_000)
+                total += delta.count
+                _ = try await provider.transcribeStreamingDelta(delta, totalSampleCount: total)
+            }
+            let completed = await native.completed
+            XCTAssertEqual(completed, [21 * 16_000, 61 * 16_000])
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testModelUnloadRevokesCompletedWindowsEvenBeforeTheAdmissionEnds() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript(), liveDictation: true) { provider, native, _ in
+            provider.allowsCompletedWindow = { true }
+            provider.setNeuralDecoderForTesting { _, _ in [] }
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            let pcm = [Float](repeating: 0.1, count: 21 * 16_000)
+            _ = try await provider.transcribeStreaming(pcm)
+            let session = await native.completedSession
+            XCTAssertTrue(session?.isOpen == true)
+            await provider.unloadModel()
+            XCTAssertFalse(session?.isOpen == true)
+            await provider.endAdmittedTranscription(leaseID: lease)
         }
     }
 

@@ -6,6 +6,10 @@ import Foundation
 public actor GigaAMAdaptivePreview {
     public typealias Decoder = @Sendable ([Float], Bool) async throws -> [GigaAMWordTiming]
 
+    /// A long preview ending at a complete final-model boundary can supply
+    /// both the draft observation and the exact native output for Stop.
+    public typealias CompletedWindow = @Sendable ([Float], Int) async throws -> [GigaAMWordTiming]
+
     public struct Stats: Sendable {
         public fileprivate(set) var shortCalls = 0
         public fileprivate(set) var longCalls = 0
@@ -23,6 +27,8 @@ public actor GigaAMAdaptivePreview {
     private static let longLimit = 22 * rate
     private static let quietFrames = 16 * 320
     private let decode: Decoder
+    private let completedWindow: CompletedWindow?
+    private let allowsCompletedWindow: @Sendable () -> Bool
     private var state = State()
     private var working = false
     private var closed = false
@@ -54,7 +60,13 @@ public actor GigaAMAdaptivePreview {
         }
     }
 
-    public init(decode: @escaping Decoder) { self.decode = decode }
+    public init(completedWindow: CompletedWindow? = nil,
+                allowsCompletedWindow: @escaping @Sendable () -> Bool = { true },
+                decode: @escaping Decoder) {
+        self.allowsCompletedWindow = allowsCompletedWindow
+        self.completedWindow = completedWindow
+        self.decode = decode
+    }
 
     /// Sample i lives at i % longLimit. Only successful requests advance the ring.
     private var retained: [Float] = []
@@ -120,9 +132,12 @@ public actor GigaAMAdaptivePreview {
             // Re-anchor periodically as well: a consistently wrong short draft can agree
             // with itself. During a disputed splice coalesce repairs to one per second.
             let due = end - next.lastLongEnd >= Self.rate
-            if (splice.ambiguous && due) || (isSeal && (!agreed || end - next.lastLongEnd >= 2 * Self.core)) {
+            let eligible = self.completedWindow != nil && isSeal
+                && GigaAMWindowReuse.completedRange(endingAt: end) != nil && self.allowsCompletedWindow()
+            let force = eligible && count <= GigaAMWindowReuseSession.featureSampleLimit
+            if force || (splice.ambiguous && due) || (isSeal && (!agreed || end - next.lastLongEnd >= 2 * Self.core)) {
                 let longStart = max(0, end - Self.longLimit)
-                let extended = try await self.recognize(samples, offset: offset, range: longStart..<end, long: true)
+                let extended = try await self.recognize(samples, offset: offset, range: longStart..<end, long: true, completed: eligible)
                 stats.longCalls += 1
                 next.lastLongEnd = end
                 // Reconcile everything since the previous long-context confirmation.
@@ -249,10 +264,15 @@ public actor GigaAMAdaptivePreview {
         return samples
     }
 
-    private func recognize(_ samples: [Float], offset inputOffset: Int, range: Range<Int>, long: Bool) async throws -> [GigaAMWordTiming] {
+    private func recognize(_ samples: [Float], offset inputOffset: Int, range: Range<Int>, long: Bool, completed: Bool = false) async throws -> [GigaAMWordTiming] {
         try Task.checkCancellation()
         let window = try self.window(range, input: samples, offset: inputOffset)
-        let words = try await self.decode(window, long)
+        let words: [GigaAMWordTiming]
+        if completed, let completedWindow {
+            words = try await completedWindow(window, range.upperBound)
+        } else {
+            words = try await self.decode(window, long)
+        }
         try Task.checkCancellation()
         let offset = Double(range.lowerBound) / Double(Self.rate)
         let duration = Double(range.count) / Double(Self.rate)

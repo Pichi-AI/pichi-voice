@@ -54,6 +54,12 @@ nonisolated struct TranscriptionExecutionStatus: Sendable, Equatable {
     }
 }
 
+/// Synchronously stop admitting optional preview work on explicit discard.
+/// The capture owner still drains the native operation already in flight.
+@MainActor protocol CancellableDictationPreview {
+    func cancelPendingPreview(leaseID: UUID)
+}
+
 /// Thrown by an incremental preview to ask for the full PCM prefix through the same provider and executor.
 enum IncrementalPreviewRequest: Error {
     case needsFullAudio

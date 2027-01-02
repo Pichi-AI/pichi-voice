@@ -10,7 +10,7 @@ import SwiftUI
     private var ledTo: Int?
     /// How good the best words of a longer document are, once it was looked through. Worse ones in sight lead nobody.
     private var best: Int?
-    private var texts: [DictionarySelectableTextView] = []
+    private var texts: [(view: DictionarySelectableTextView, identity: String)] = []
 
     /// A page finds what was typed in its list as a whole.
     init(_ words: String) { self.choices = [[words]] }
@@ -72,11 +72,11 @@ import SwiftUI
         guard self.ledTo == nil else { return }
         // All of them have their places by then.
         if self.texts.isEmpty { DispatchQueue.main.async { self.leadToBest() } }
-        self.texts.append(text)
+        self.texts.append((text, text.interactionIdentity))
     }
 
     private func leadToBest() {
-        let shown = self.texts.filter { $0.window != nil }.map { text in
+        let shown = self.texts.filter { $0.view.window != nil && $0.view.interactionIdentity == $0.identity }.map { text, _ in
             (text: text, choice: self.places(in: text.string)?.choice ?? .max, top: text.convert(text.bounds, to: nil).maxY)
         }
         self.texts = []
@@ -84,8 +84,9 @@ import SwiftUI
         self.ledTo = first.choice
         first.text.scrollToSearchedWords()
         // A page that builds its rows on the way to this one puts it into the middle once more, and it can be longer than the page.
+        let identity = first.text.interactionIdentity
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak text = first.text, choice = first.choice] in
-            if self.ledTo == choice { text?.scrollToSearchedWords() }
+            if self.ledTo == choice, let text, text.interactionIdentity == identity { text.scrollToSearchedWords() }
         }
     }
 }

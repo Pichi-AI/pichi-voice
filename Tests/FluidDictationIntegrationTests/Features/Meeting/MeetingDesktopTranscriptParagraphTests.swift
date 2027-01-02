@@ -85,6 +85,54 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
     }
 
+    func testOnlyDirectAssignmentsCanSkipSpeakerResolution() {
+        var source = self.session()
+        func direct() -> Bool {
+            MeetingTranscriptExporter.hasDirectReadingOwners(source.transcriptSegments, speakers: source.speakers)
+        }
+        XCTAssertTrue(direct())
+        source.speakers[0].generatedParticipantNumber = 1
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers.append(source.speakers[0])
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].identityIsProvisional = true
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].mergedIntoSpeakerID = source.speakers[1].id
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].displayName = " "
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.transcriptSegments[0].speakerID = UUID()
+        XCTAssertFalse(direct())
+        source.transcriptSegments[0].speakerID = nil
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.transcriptSegments[0].attributionState = .unassigned
+        XCTAssertFalse(direct())
+    }
+
+    func testDirectAndUnresolvedWordsUseTheSameReadingAcrossLiveAndSavedViews() async throws {
+        var source = self.session()
+        for unresolved in [false, true] {
+            if unresolved {
+                source.transcriptSegments[2].speakerID = nil
+                source.transcriptSegments[2].attributionState = .unassigned
+            }
+            let projection = try await self.projection(source)
+            let rows = projection.rows(matching: .init(source), includeEchoes: false)
+            let live = try await MeetingSessionCoordinator.protectedLiveHistory(session: source, revision: 1, preview: nil)
+            XCTAssertEqual(rows.flatMap { $0.paragraph.segments }, source.transcriptSegments)
+            XCTAssertEqual(live.utterances.map(\.id), source.transcriptSegments.map(\.id))
+            XCTAssertEqual(live.utterances.map(\.text), source.transcriptSegments.map(\.text))
+            XCTAssertEqual(live.utterances.map { $0.participant?.participantID },
+                           rows.flatMap { row in row.memberIDs.map { _ in row.presentation.participantID } })
+        }
+    }
+
     func testDesktopRowsGroupWordsAndKeepGenuineOneWordReply() async throws {
         let source = self.session()
         let projection = try await self.projection(source)
@@ -214,6 +262,12 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(document.rows.count, 1)
         XCTAssertGreaterThan(document.pages.count, 1)
         let lastPage = try XCTUnwrap(document.pages.last?.last)
+        let firstPage = try XCTUnwrap(document.pages.first?.first)
+        XCTAssertEqual(firstPage.id, lastPage.id)
+        XCTAssertNotEqual(firstPage.textIdentity(in: saved, page: 0),
+                          lastPage.textIdentity(in: saved, page: document.pages.count - 1))
+        XCTAssertNotEqual(firstPage.textIdentity(in: saved, page: 0),
+                          firstPage.textIdentity(in: self.session(), page: 0))
         let turn = document.rows[lastPage.rowIndex]
         XCTAssertEqual(document.pages.flatMap { $0 }.map(\.text).joined(), turn.paragraph.text)
         XCTAssertEqual(turn.memberIDs, members.map(\.id))
@@ -613,6 +667,263 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testLeavingThePageCancelsItsFirstFrame() async throws {
+        var calls = 0
+        let host = PichiMeetingUIHost(FirstDrawObserver { calls += 1 }, size: NSSize(width: 400, height: 300))
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let frame = try XCTUnwrap(host.descendants(FirstDrawObserver.Frame.self).first)
+        frame.draw(.zero)
+        FirstDrawObserver.dismantleNSView(frame, coordinator: ())
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(calls, 0)
+    }
+
+    @MainActor
+    func testEndBeforeTheFirstFrameReachesTheLastParagraph() async throws {
+        let entries = (0..<24).map { MeetingResultTranscriptProjection.Document.Entry(rowIndex: $0, id: UUID(), text: "Line \($0)") }
+        let host = PichiMeetingUIHost(TranscriptPage {
+            MeetingTranscriptPageRows(entries: entries, spacing: 6, needsWholePage: false) { entry in
+                DictionarySelectableTranscript(text: NSAttributedString(string: entry.text), onCorrect: nil)
+                    .frame(width: 330, height: 54)
+            }
+        }.pageKeysReachItsEnds(lastRow: nil as Int?), size: NSSize(width: 400, height: 260))
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let frame = try XCTUnwrap(host.descendants(FirstDrawObserver.Frame.self).first)
+        let draw = frame.action
+        frame.action = nil
+        let initial = host.descendants(DictionarySelectableTextView.self)
+        XCTAssertEqual(initial.count, 8)
+        let editor = try XCTUnwrap(initial.first)
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        let height = document.bounds.height
+        let ends = try XCTUnwrap(editor.pageEnds)
+        // Both End and Command-Down take this path. Hold the ordinary first-draw append back.
+        ends.lead(to: .bottom)
+        let reached = await host.settle(atMost: 2) {
+            host.descendants(DictionarySelectableTextView.self).count == entries.count
+                && abs(scroll.documentVisibleRect.maxY - document.bounds.maxY) < 2
+        }
+        XCTAssertTrue(reached)
+        XCTAssertGreaterThan(document.bounds.height, height * 2)
+        draw?()
+        await host.settle(timeout: 0.1)
+        XCTAssertEqual(scroll.documentVisibleRect.maxY, document.bounds.maxY, accuracy: 2)
+        ends.lead(to: .top)
+        let home = await host.settle(atMost: 2) { scroll.documentVisibleRect.minY < 2 }
+        XCTAssertTrue(home)
+    }
+
+    @MainActor
+    func testDrawingTheRestOfTheSamePageKeepsItsSelectionAndScrollPosition() async throws {
+        let entries = (0..<24).map { MeetingResultTranscriptProjection.Document.Entry(rowIndex: $0, id: UUID(), text: "Line \($0)") }
+        func page(whole: Bool) -> some View {
+            ScrollView {
+                MeetingTranscriptPageRows(entries: entries, spacing: 6, needsWholePage: whole) { entry in
+                    DictionarySelectableTranscript(text: NSAttributedString(string: entry.text), onCorrect: nil)
+                        .frame(width: 330, height: 54)
+                }
+            }
+        }
+        let size = NSSize(width: 400, height: 260)
+        let host = PichiMeetingUIHost(page(whole: false), size: size)
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let initial = host.descendants(DictionarySelectableTextView.self)
+        XCTAssertEqual(initial.count, 8)
+        let editor = try XCTUnwrap(initial.first { $0.string == "Line 3" })
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        let selection = NSRange(location: 1, length: 2)
+        editor.setSelectedRange(selection)
+        scroll.documentView?.scroll(NSPoint(x: 0, y: 90))
+        let offset = scroll.contentView.bounds.minY
+        XCTAssertGreaterThan(offset, 0)
+        let complete = await host.settle { host.descendants(DictionarySelectableTextView.self).count == entries.count }
+        XCTAssertTrue(complete)
+        XCTAssertTrue(host.descendants(DictionarySelectableTextView.self).contains { $0 === editor })
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertEqual(scroll.contentView.bounds.minY, offset, accuracy: 1)
+
+        let following = PichiMeetingUIHost(page(whole: true), size: size)
+        defer { following.close() }
+        following.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(following.descendants(DictionarySelectableTextView.self).count, entries.count)
+    }
+
+    @MainActor
+    func testAReadOnlySelectionAndSearchRevealBelongToOneParagraph() async throws {
+        let search = TranscriptSearch("needle")
+        let value = String(repeating: "some words\n", count: 35) + "needle"
+        let host = PichiMeetingUIHost(ScrollView {
+            DictionarySelectableTranscript(text: NSAttributedString(string: value), interactionIdentity: "first", onCorrect: nil)
+                .frame(width: 300)
+        }, size: NSSize(width: 330, height: 160))
+        defer { host.close() }
+        host.view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(host.descendants(DictionarySelectableTextView.self).first)
+        let scroll = try XCTUnwrap(view.enclosingScrollView)
+        let selected = NSRange(location: 1, length: 3)
+        view.setSelectedRange(selected)
+        view.updateDisplayedText(NSAttributedString(string: value + "."))
+        XCTAssertEqual(view.selectedRange(), selected)
+        view.show(search)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertGreaterThan(scroll.contentView.bounds.minY, 0)
+        view.configureInlineEditing(
+            enabled: false,
+            identity: "next",
+            accentColor: .controlAccentColor,
+            backgroundColor: .textBackgroundColor,
+            textColor: .textColor
+        )
+        view.updateDisplayedText(NSAttributedString(string: value + "!"))
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertFalse(view.searchedRanges.isEmpty)
+        scroll.documentView?.scroll(.zero)
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 1)
+    }
+
+    @MainActor
+    func testTwoPendingCorrectionsOnSuccessivePagesNeverClaimEachOthersField() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let count = MeetingResultTranscriptProjection.Document.maximumRowsPerPage
+        let lines = (0...count).map { "Remark \($0)." }
+        let session = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.session("Review", state: .completed), texts: lines))
+        var saves = [CheckedContinuation<String?, Never>]()
+        var lost = [String]()
+        let page = MeetingResultCanvas(
+            session: session,
+            isQuiescent: true,
+            canUndo: false,
+            notes: MeetingNotesModel { _, _ in throw CancellationError() },
+            onCopyTranscript: { _, _ in true },
+            onExportTranscript: { _, _, _ in },
+            onReassignSegments: { _, _ in },
+            onEditTranscriptSegments: { _, _ in await withCheckedContinuation { saves.append($0) } },
+            onLoseDraft: { lost.append($0) },
+            onNameUnknownSegment: { _, _ in },
+            onUndo: { false },
+            onRenameSession: { _ in },
+            onAssignSpeakers: { _ in nil },
+            onClose: nil
+        )
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 700))
+        defer { saves.forEach { $0.resume(returning: nil) }; host.close() }
+        func editor(_ row: Int) async throws -> DictionarySelectableTextView {
+            await host.settle { host.transcript(showing: lines[row]) != nil }
+            return try XCTUnwrap(host.transcript(showing: lines[row]))
+        }
+        func submit(_ text: DictionarySelectableTextView, _ replacement: String) async throws {
+            let before = saves.count
+            try host.type(replacement, into: try await host.openCorrection(of: "Remark", in: text))
+            XCTAssertTrue(text.commitInlineEdit())
+            let started = await host.settle { saves.count == before + 1 }
+            XCTAssertTrue(started)
+        }
+        func turn(_ direction: String) throws {
+            let button = try XCTUnwrap(AccessibilityTree.element("meeting-transcript-page-" + direction, under: host.view))
+            XCTAssertEqual(TranscriptAccessibility.isEnabled(button), true)
+            AccessibilityTree.press(button)
+        }
+
+        let first = try await editor(0)
+        try await submit(first, "Earlier")
+        try turn("next")
+        let second = try await editor(count)
+        XCTAssertTrue(first === second)
+        try await submit(second, "Later")
+        guard saves.count == 2 else { return XCTFail("Both saves must be outstanding") }
+        saves.removeFirst().resume(returning: "Refused first")
+        await host.settle { !lost.isEmpty }
+        XCTAssertEqual(lost, [AppLocalization.format("“%@” was not saved. %@", "Earlier", "Refused first")])
+        XCTAssertFalse(second.isFieldOpen)
+        XCTAssertTrue(second.string.contains("Later"))
+        saves.removeFirst().resume(returning: nil)
+        await host.settle(timeout: 0.1)
+        try turn("back")
+        let returned = try await editor(0)
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains { $0.contains("Earlier") })
+        XCTAssertTrue(returned.beginInlineEdit(range: NSRange(location: 0, length: 6)))
+        returned.cancelInlineEdit()
+        try turn("next")
+        let next = try await editor(count)
+        XCTAssertTrue(next.beginInlineEdit(range: NSRange(location: 0, length: 6)))
+        next.cancelInlineEdit()
+    }
+
+    @MainActor
+    func testARefusedCorrectionWaitsForTheParagraphCorrectedMeanwhileAndKeepsThePage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let count = MeetingResultTranscriptProjection.Document.maximumRowsPerPage
+        let lines = (0...count).map { "Remark \($0)." }
+        let session = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.session("Review", state: .completed), texts: lines))
+        var saves = [CheckedContinuation<String?, Never>]()
+        var lost = [String]()
+        let page = MeetingResultCanvas(
+            session: session,
+            isQuiescent: true,
+            canUndo: false,
+            notes: MeetingNotesModel { _, _ in throw CancellationError() },
+            onCopyTranscript: { _, _ in true },
+            onExportTranscript: { _, _, _ in },
+            onReassignSegments: { _, _ in },
+            onEditTranscriptSegments: { _, _ in await withCheckedContinuation { saves.append($0) } },
+            onLoseDraft: { lost.append($0) },
+            onNameUnknownSegment: { _, _ in },
+            onUndo: { false },
+            onRenameSession: { _ in },
+            onAssignSpeakers: { _ in nil },
+            onClose: nil
+        )
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 700))
+        defer { saves.forEach { $0.resume(returning: nil) }; host.close() }
+        func editor(_ row: Int) async throws -> DictionarySelectableTextView {
+            await host.settle { host.transcript(showing: lines[row]) != nil }
+            return try XCTUnwrap(host.transcript(showing: lines[row]))
+        }
+        func submit(_ text: DictionarySelectableTextView, _ replacement: String) async throws {
+            let before = saves.count
+            try host.type(replacement, into: try await host.openCorrection(of: "Remark", in: text))
+            XCTAssertTrue(text.commitInlineEdit())
+            let started = await host.settle { saves.count == before + 1 }
+            XCTAssertTrue(started)
+        }
+        func canTurn() -> Bool {
+            AccessibilityTree.element("meeting-transcript-page-next", under: host.view).map(TranscriptAccessibility.isEnabled) == true
+        }
+
+        let first = try await editor(0)
+        try await submit(first, "Earlier")
+        let second = try await editor(1)
+        XCTAssertFalse(first === second)
+        // The first field is still there while its words are stored, so the second one is asked for by its paragraph.
+        host.doubleClick(try host.point(of: "Remark", in: second))
+        await host.settle { second.inlineEditor != nil }
+        try host.type("Later", into: try XCTUnwrap(second.inlineEditor))
+        saves.removeFirst().resume(returning: "Refused first")
+        await host.settle(timeout: 0.2)
+        XCTAssertTrue(first.isFieldOpen)
+        XCTAssertTrue(second.isFieldOpen)
+        XCTAssertTrue(second.commitInlineEdit())
+        await host.settle { saves.count == 1 }
+        guard saves.count == 1 else { return XCTFail("The second correction was not sent") }
+        saves.removeFirst().resume(returning: nil)
+        await host.settle(timeout: 0.2)
+        XCTAssertTrue(first.isFieldOpen, "The refused words are still there to be sent again")
+        XCTAssertEqual(first.inlineEditor?.stringValue, "Earlier")
+        XCTAssertFalse(canTurn(), "A page turn would drop them")
+        first.cancelInlineEdit()
+        let freed = await host.settle { canTurn() }
+        XCTAssertTrue(freed)
+        XCTAssertTrue(lost.isEmpty)
+    }
+
     /// Integration: the hosted result screen lays out one bounded page of a long turn, with an exact
     /// document height, instead of the whole transcript in a lazily estimated stack. Pressing Back and
     /// Next is covered by the navigation unit tests: SwiftUI exposes no native control for them here.
@@ -661,8 +972,8 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         window.contentView = host
-        // An ordered-front window, even off screen, is what makes SwiftUI build its accessibility tree.
-        window.makeKeyAndOrderFront(nil)
+        // Order the host without taking focus from the active application.
+        window.orderBack(nil)
         defer { window.contentView = nil; window.close() }
 
         func descendants() -> [NSView] {
@@ -728,7 +1039,17 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             XCTAssertEqual(renderedText(), page, identifier)
         }
         XCTAssertEqual(control("meeting-transcript-page-back").flatMap(TranscriptAccessibility.isEnabled), false, "The first page has no previous page")
+        let scroll = try XCTUnwrap(descendants().compactMap { $0 as? NSScrollView }.max {
+            ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
+        })
+        let initialOffset = scroll.contentView.bounds.minY
+        scroll.documentView?.scroll(NSPoint(x: 0, y: initialOffset + 250))
+        XCTAssertGreaterThan(scroll.contentView.bounds.minY, initialOffset + 50)
+        let editors = Set(descendants().compactMap { $0 as? DictionarySelectableTextView }.map(ObjectIdentifier.init))
         try await press("meeting-transcript-page-next", expecting: shown(1))
+        let updated = Set(descendants().compactMap { $0 as? DictionarySelectableTextView }.map(ObjectIdentifier.init))
+        XCTAssertFalse(editors.isDisjoint(with: updated), "A page turn updates the mounted text view")
+        XCTAssertEqual(scroll.contentView.bounds.minY, initialOffset, accuracy: FluidPageLayout.inset + 1)
         XCTAssertFalse(renderedText().joined().contains(firstPage[0]), "Next replaces the page instead of appending it")
         try await press("meeting-transcript-page-back", expecting: firstPage)
     }
