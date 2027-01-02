@@ -242,5 +242,66 @@ final class MeetingMicrophoneSubscriptionTests: XCTestCase {
         XCTAssertEqual(hal.adds[.restart], 6)
         XCTAssertEqual(hal.waits, [250, 250, 250, 500, 250])
     }
+
+    func testReleaseRecoversAfterOneBadReadWithoutNeedingAnotherNotification() async throws {
+        let hal = Hardware()
+        hal.active.insert(10)
+        hal.beforeWait = { [weak hal] in hal?.unreadable = [] }
+        let signal = CoreAudioMicActivitySignal(hardware: hal.work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop() }
+        try await self.until { hal.reads[11] == 2 }
+        hal.active = []
+        hal.unreadable.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { edges == [false] }
+        hal.active.insert(10)
+        try hal.fire(.input(10))
+        try await self.until { hal.reads[10, default: 0] >= 4 }
+        XCTAssertEqual(edges, [false, true])
+        XCTAssertEqual(hal.adds[.input(10)], 1)
+        XCTAssertEqual(hal.reads[11], 2)
+        XCTAssertTrue(hal.removes.isEmpty)
+    }
+
+    func testAnOldDeviceCannotPublishDuringEnumerationOfAReusedID() async throws {
+        let hal = Hardware()
+        var work = hal.work
+        let enumerate = work.devices
+        var resume: CheckedContinuation<Void, Never>?
+        var reading = false
+        work.devices = {
+            if reading { await withCheckedContinuation { resume = $0 } }
+            return await enumerate()
+        }
+        let signal = CoreAudioMicActivitySignal(hardware: work)
+        var edges: [Bool] = []
+        signal.onEdge = { edges.append($0.isActive) }
+        signal.start()
+        defer { signal.stop(); resume?.resume() }
+        try await self.until { hal.reads[11] == 2 }
+        let late = try XCTUnwrap(hal.listeners[.input(10)])
+        reading = true
+        try hal.fire(.devices)
+        try await self.until { resume != nil }
+        hal.active.insert(10)
+        var address = AudioObjectPropertyAddress()
+        late(0, &address)
+        // Join callback delivery before allowing the new device list to return.
+        await withCheckedContinuation { continuation in
+            MeetingMicrophoneEventExecution.afterHALCallback {
+                Task { @MainActor in continuation.resume() }
+            }
+        }
+        XCTAssertEqual(hal.reads[10], 2)
+        XCTAssertTrue(edges.isEmpty)
+        resume?.resume()
+        resume = nil
+        try await self.until { hal.reads[11] == 4 }
+        XCTAssertEqual(hal.adds[.input(10)], 2)
+        XCTAssertTrue(edges.isEmpty)
+    }
 }
 #endif
