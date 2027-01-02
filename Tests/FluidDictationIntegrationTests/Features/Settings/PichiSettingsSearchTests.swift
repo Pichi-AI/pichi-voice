@@ -128,10 +128,14 @@ final class PichiSettingsSearchTests: XCTestCase {
         }
     }
 
-    func testMeetingExportUsesOneIntegrationsRowInBothLanguages() {
+    func testIntegrationsUseOneRowAndNameNoExportThatIsNotOffered() {
         for language in [PichiInterfaceLanguage.english, .russian] {
             self.withLanguage(language) {
-                for query in ["Obsidian", "Markdown", AppLocalization.text("Meeting export")] {
+                XCTAssertFalse(MeetingExporter.shared.offersDestinations)
+                for query in ["Obsidian", "Markdown"] {
+                    XCTAssertTrue(SettingsSearchIndex.results(for: query, availability: self.availability()).isEmpty, query)
+                }
+                for query in ["Google Meet", "Chrome Web Store"] {
                     let matches = SettingsSearchIndex.results(for: query, availability: self.availability())
                     XCTAssertEqual(matches.first?.target, .meetingIntegrations, query)
                     let title = SettingsSearchIndex.title(for: .meetingIntegrations)

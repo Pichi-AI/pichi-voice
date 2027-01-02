@@ -7,11 +7,14 @@ import os
 final class MeetingExporter: ObservableObject, MeetingLifecycleHook {
     nonisolated deinit {}
 
-    static let shared = MeetingExporter(destinations: [ObsidianMeetingExportDestination()])
+    /// Pichi: no destination is offered yet, so nothing is exported and the settings do not show the section.
+    /// See docs/development/upstream-sync-802650274.md for what Obsidian still needs.
+    static let shared = MeetingExporter(destinations: [])
 
     @Published private(set) var failures: [String: String] = [:]
     private let store: any MeetingSessionStoring
     private let destinations: [any MeetingExportDestination]
+    var offersDestinations: Bool { !self.destinations.isEmpty }
     private let worker = MeetingExportWorker()
 
     init(store: any MeetingSessionStoring = MeetingSessionStore.shared, destinations: [any MeetingExportDestination]) {

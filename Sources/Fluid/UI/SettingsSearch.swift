@@ -272,8 +272,8 @@ enum SettingsSearchIndex {
             title: "Integrations",
             terms: [
                 "Pichi Voice for Chrome", "Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store",
-                "Check connection", "Obsidian", "Markdown", "Meeting export",
-            ]
+                "Check connection",
+            ] + (MeetingExporter.shared.offersDestinations ? ["Obsidian", "Markdown", "Meeting export"] : [])
         ),
         .init(target: .general, title: "General", terms: ["app settings preferences"]),
         .init(
