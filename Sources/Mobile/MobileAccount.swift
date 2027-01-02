@@ -307,6 +307,45 @@ struct MobileAccountOnboarding: View {
     }
 }
 
+extension View {
+    /// iOS offers to save a password when its field leaves the screen filled, also one that was
+    /// never sent. `onDisappear` comes too late for that.
+    func clearsPasswordBeforeLeaving(_ clear: @escaping () -> Void) -> some View {
+        self.background(MobileBeforeLeaving(clear: clear).accessibilityHidden(true))
+    }
+}
+
+private struct MobileBeforeLeaving: UIViewControllerRepresentable {
+    let clear: () -> Void
+
+    final class Controller: UIViewController {
+        var clear: () -> Void = {}
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            self.clear()
+            // SwiftUI empties the field only with its next update, after the page has gone.
+            var page: UIViewController = self
+            while let parent = page.parent, !(parent is UINavigationController), !(parent is UITabBarController) { page = parent }
+            Self.passwords(in: page.view).forEach { $0.text = "" }
+        }
+
+        private static func passwords(in view: UIView) -> [UITextField] {
+            if let field = view as? UITextField { return field.isSecureTextEntry ? [field] : [] }
+            return view.subviews.flatMap(self.passwords)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.view.isUserInteractionEnabled = false
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.clear = self.clear }
+}
+
 /// Account operations stay separate from optional cloud consent.
 private struct MobileAccountPanel: View {
     @ObservedObject var session: AccountSessionService
@@ -441,6 +480,7 @@ private struct MobileAccountPanel: View {
                     .submitLabel(.done).onSubmit { legacyFocus = nil }
                     .disabled(!interaction.canSignIn)
                     .accessibilityIdentifier("account.legacy.password")
+                    .clearsPasswordBeforeLeaving { legacyPassword = "" }
                 Text(AppLocalization.text("account.legacy.sessionOnly", defaultValue: "Your password is used only to sign in. This device stores your session securely."))
                     .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
