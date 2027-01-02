@@ -200,6 +200,18 @@ public enum PIIRedactor {
         return groups.count < 2 || !groups.allSatisfy { $0.count > 2 && $0.hasSuffix("00") }
     }
 
+    /// "450 550 650 750" are prices, "2023 2024 2025" are years. Groups of a phone or an account do not go like this.
+    private static func isNotAList(_ value: String) -> Bool {
+        guard self.isNotPrices(value) else { return false }
+        let groups = value.split(whereSeparator: { !$0.isNumber }), numbers = groups.compactMap { Int($0) }
+        guard groups.count > 2, numbers.count == groups.count, groups.allSatisfy({ $0.count > 2 && $0.count == groups[0].count }) else { return true }
+        let steps = zip(numbers.dropFirst(), numbers).map { $0 - $1 }
+        return !(steps.allSatisfy { $0 == 1 } || numbers.allSatisfy { $0 % 10 == 0 } && (steps.allSatisfy { $0 > 0 } || steps.allSatisfy { $0 < 0 }))
+    }
+
+    /// The number of goods or of an order comes right after such a word, also where a phone was spoken of before.
+    private static let notAnOrder = #"(?<!(?:артикул[а-я]{0,3}|номер заказа|заказ номер|код товара|sku|order number)[ :№#]{1,3})"#
+
     private static func structured(_ text: String, cards: [PIIDetection], onlyNumbers: Bool = false) throws -> [PIIDetection] {
         // Said numbers have no such clear end as a row of digits. `dictatedFields` knows how long each one is.
         var entities: [PIIDetection] = []
@@ -273,28 +285,32 @@ public enum PIIRedactor {
     private static func dictatedFields(_ matches: Rule) throws {
         // The value ends with one of the spoken groups. The next number can belong to other words: "..., один раз".
         let amount = Self.quantityUnitPattern.replacingOccurrences(of: "^", with: "")
-        func field(_ cue: String, _ gap: Int, _ value: String, _ kind: PIIKind, _ validate: ((String) -> Bool)? = nil) throws {
-            try matches(boundary + "(?:" + cue + ")" + end + #"[^\d.!?]{0,"# + "\(gap)" + "}?(" + value + #")(?!\d)(?!"# + amount + ")", kind, 1, true, validate)
+        // A value of its full length is whole also before an amount: "..., рублей там нет".
+        func field(_ cue: String, _ gap: Int, full: String? = nil, _ value: String, _ kind: PIIKind, _ validate: ((String) -> Bool)? = nil) throws {
+            let whole = full.map { "(?:" + $0 + #")(?!\d)|"# } ?? ""
+            try matches(boundary + "(?:" + cue + ")" + end + #"[^\d.!?]{0,"# + "\(gap)" + "}?" + Self.notAnOrder
+                + "(" + whole + "(?:" + value + #")(?!\d)(?!"# + amount + "))", kind, 1, true, validate)
         }
         func digits(_ count: String) -> String { #"(?<!\d)\d(?:[ -]?\d){"# + count + "}" }
         // A wrongly heard digit breaks the check sum, but not the privacy of the other fifteen.
-        try field(#"карт(?:а|ы|е|у|ой|ам|ах|очк[а-яё]*)|card"#, 30, digits("15") + "|" + digits("12,18"), .card, isNotPrices)
+        try field(#"карт(?:а|ы|е|у|ой|ам|ах|очк[а-яё]*)|card"#, 30, full: digits("15"), digits("12,18"), .card, isNotPrices)
         let phoneCue = #"телефон[а-яё]*|тел|мобильн[а-яё]*|сотов[а-яё]*|(?:по|на|пере)?звони[а-яё]*|набер[а-яё]*|ватсап[а-яё]*|вотсап[а-яё]*|whatsapp|(?:мой|его|её|ее|наш|контактный|личный|рабочий)\s+номер|phone|mobile|cell|call|text|(?:my|his|her|our|contact)\s+number|reach\s+(?:me|him|her|us)"#
-        try field(phoneCue, 30, #"(?:(?:\+|плюс|plus)\s*)?(?<!\d)(?:[178](?:[ ()-]{0,2}\d){10}|[2-9](?:[ ()-]{0,2}\d){9}|\d(?:[ ()-]{0,2}\d){9,14})"#, .phone, isNotPrices)
+        let plus = #"(?:(?:\+|плюс|plus)\s*)?(?<!\d)"#
+        try field(phoneCue, 30, full: plus + #"(?:[178](?:[ ()-]{0,2}\d){10}|[2-9](?:[ ()-]{0,2}\d){9})"#, plus + #"\d(?:[ ()-]{0,2}\d){9,14}"#, .phone, isNotAList)
         try matches(boundary + #"(?:плюс|plus|\+)\s*(?:[17](?:[ ()-]{0,2}\d){10}|\d(?:[ ()-]{0,2}\d){10,14})(?!\d)"#, .phone, 0, true, nil)
-        try field(#"инн|inn"#, 20, digits("11") + "|" + digits("9"), .inn)
+        try field(#"инн|inn"#, 20, full: digits("11") + "|" + digits("9"), digits("9"), .inn)
         // серия 45 08 номер 123456
         let passport = #"(?<!\d)\d(?:[ -]?\d){3}\s*,?\s*(?:номер|№|number|no\.?)\s*\d(?:[ -]?\d){5}"#
-        try field(#"паспорт[а-яё]*|сери[яи]|passport"#, 30, passport + "|" + digits("5,9"), .passport)
+        try field(#"паспорт[а-яё]*|сери[яи]|passport"#, 30, full: passport + "|" + digits("9"), digits("5,9"), .passport)
         try field(#"снилс[а-яё]*|страхово[а-яё]*\s+свидетельств[а-яё]*"#, 30, digits("10"), .snils)
         try field(#"social\s+security(?:\s+number)?|ssn"#, 20, digits("8"), .identifier)
-        try field(#"(?:лицевой|расч[её]тный|банковский)\s+сч[её]т[а-яё]*|номер\s+сч[её]та|(?:bank\s+)?account(?:\s+number)?|routing\s+number"#, 25, digits("7,24"), .account)
-        try field(#"cvv|cvc|пин(?:[- ]?код)?|pin(?:\s+code)?|код\s+из\s+(?:смс|sms|сообщения)|парол[а-яё]*|password|passcode|verification\s+code"#, 15, digits("2,11"), .secret)
+        try field(#"(?:лицевой|расч[её]тный|банковский)\s+сч[её]т[а-яё]*|номер\s+сч[её]та|(?:bank\s+)?account(?:\s+number)?|routing\s+number"#, 25, digits("7,24"), .account, isNotAList)
+        try field(#"cvv|cvc|пин(?:[- ]?код)?|pin(?:\s+code)?(?!\s+(?:the|a|an|this|that|it|them|down|up|to|on)\b)|код\s+из\s+(?:смс|sms|сообщения)|парол[а-яё]*|password|passcode|verification\s+code"#, 15, digits("2,11"), .secret)
         // 15 марта 1985, March 15th, 1985, the fifteenth of March nineteen eighty five.
         let month = #"(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*|(?:jan|febr)uary|march|april|may|june|july|august|(?:septem|octo|novem|decem)ber"#
         let day = #"\d{1,2}(?:\s?(?:st|nd|rd|th|го|е))?"#, year = #"(?:\d{4}|(?:19|20)\s\d{2}|\d{2}(?=\s*(?:года|г\.)))"#
         let birth = #"родил[а-яё]*|рожд[её]н[а-яё]*|(?:дат[а-яё]*|день|год[а-яё]*)\s+рождения|г\.р\.|date\s+of\s+birth|birth(?:day|date)|born"#
-        try field(birth, 25, day + #"\s+(?:of\s+)?(?:"# + month + #")(?:\s*,?\s*"# + year + ")?|(?:" + month + #")\s+(?:the\s+)?"# + day + #"(?:\s*,?\s*"# + year + ")?|" + #"\d{1,2}[ .,/-]+\d{1,2}[ .,/-]+"# + year + "|" + year, .birthDate)
+        try field(birth, 25, day + #"\s+(?:of\s+)?(?:"# + month + #")(?:\s*[,.]?\s*"# + year + ")?|(?:" + month + #")\s+(?:the\s+)?"# + day + #"(?:\s*[,.]?\s*"# + year + ")?|" + #"\d{1,2}[ .,/-]+\d{1,2}[ .,/-]+"# + year + "|" + year, .birthDate)
     }
 
     /// A street with a house is personal when somebody lives there: after a cue, or with the number of a flat.
@@ -309,12 +325,17 @@ public enum PIIRedactor {
         let quantity = Self.quantityUnitPattern.replacingOccurrences(of: "^", with: "")
         // Without the word "дом" a number is a house only where nothing else is counted: "площадь Ленина 5 минут".
         let after = #"(?=\s*(?:$|[.,;:!?)]|(?:корп|стро|стр|подъезд|этаж|кв|комнат|оф|рядом|возле|около|напротив|недалеко)))"#
-        let house = #"\s*,?\s*(?:(?:дом[а-яё]*|д\.?)\s*№?\s*"# + number + "|" + number + after + ")(?!" + quantity + ")"
+        func house(_ bare: String) -> String { #"\s*,?\s*(?:(?:дом[а-яё]*|д\.?)\s*№?\s*"# + number + "|" + number + bare + ")(?!" + quantity + ")" }
+        // Somebody lives there, so only what is plainly counted is no house: "5 минут", "10 новых домов".
+        // A verb before the number is no name of a street: "в проезд входит 2 поездки".
+        let counted = #"(?<!(?:ит|ет|ут|ют)\s{1,3}\d{1,4})(?!\s+(?:(?:минут|секунд|час|дн|день|недел|месяц|год|лет|раз|метр|километр|остановк|человек|люд|сем[ье]|дом|магазин|машин|мест|дет|сосед|процент|тысяч|миллион|штук)[а-яё]*|км|м|[а-яё]+[ыи]х)(?![\p{L}\p{N}]))"#
         let building = #"(?:\s*,?\s*(?:корпус[а-яё]*|корп\.?|к\.|строени[а-яё]*|стр\.?|подъезд[а-яё]*|этаж[а-яё]*)\s*№?\s*"# + number + "){0,3}"
-        let flat = #"\s*,?\s*(?:квартир[а-яё]*|кв\.?|комнат[а-яё]*|офис[а-яё]*|оф\.?)\s*№?\s*"# + number
-        try matches(boundary + cue + end + #"[^.!?\d]{0,60}?(?<![\p{L}\p{N}])("# + street + house + building + "(?:" + flat + ")?)", .address, 1, true, nil)
-        try matches(boundary + street + house + building + flat, .address, 0, true, nil)
-        let english = #"\d{1,5}(?:[ -]\d{1,2}){0,2}\s+(?:[\p{L}\p{N}'.-]{1,40}+\s+){1,4}?(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl|terrace|circle)(?![\p{L}\p{N}])\.?"#
+        let flat = #"\s*[,.]?\s*(?:квартир[а-яё]*|кв\.?|комнат[а-яё]*|офис[а-яё]*|оф\.?)\s*№?\s*"# + number
+        try matches(boundary + cue + end + #"[^.!?\d]{0,60}?(?<![\p{L}\p{N}])("# + street + house(counted) + building + "(?:" + flat + ")?)", .address, 1, true, nil)
+        try matches(boundary + street + house(after) + building + flat, .address, 0, true, nil)
+        // "5 miles up the road", "2 days is the only way"
+        let plain = #"(?!(?:a|an|the|this|that|to|of|in|is|are|and|or|from|up|down|off|over|into|than|ahead|on|at|for|with|by|my|your|his|her|our|their|no|any|some|only|make|minutes?|hours?|days?|weeks?|months?|years?|times?|miles?|blocks?|meters?)\s)"#
+        let english = #"\d{1,5}(?:[ -]\d{1,2}){0,2}\s+(?:"# + plain + #"[\p{L}\p{N}'.-]{1,40}+\s+){1,4}?(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl|terrace|circle)(?![\p{L}\p{N}])\.?"#
         let unit = #"(?:\s*,?\s*(?:apartment|apt|unit|suite|flat|#)\.?\s*[\p{N}][\p{L}\p{N}-]*)"#
         try matches(boundary + #"(?:address|lives?|living|reside[sd]?|residing|moved|deliver(?:ed|y)?|ship)"# + end + #"[^.!?\d]{0,30}?("# + english + unit + "?)", .address, 1, true, nil)
         try matches(boundary + english + unit, .address, 0, true, nil)

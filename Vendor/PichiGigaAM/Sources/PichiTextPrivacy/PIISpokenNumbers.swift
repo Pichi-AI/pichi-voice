@@ -1,17 +1,19 @@
 import Foundation
 
 /// A speech model writes a dictated number as words, as digits, or as both. This gives the same text with
-/// every number in digits, so that one set of rules reads them all, and the way back to the source.
+/// every number in digits and without "э", so that one set of rules reads them all, and the way back to the source.
 struct PIISpokenNumbers {
     /// The text with number words as digits. Digit groups stay as they were said: "сорок пять ноль восемь" is "45 0 8".
     let text: String
     private let pieces: [(written: NSRange, source: NSRange)]
 
-    /// Nil when the text says no number in words: then there is nothing more to read than the rules already have.
+    /// Nil when the text says no number in words and has no "э": then there is nothing more to read than the rules already have.
     init?(_ source: String) {
         let tokens = Self.tokens(in: source)
-        guard tokens.contains(where: { $0.value != nil && $0.word != "and" && $0.word != "oh" }) else { return nil }
         let original = source as NSString
+        let runs = Self.runs(of: tokens, in: original)
+        var sounds = (Self.sound?.matches(in: source, range: NSRange(location: 0, length: original.length)) ?? []).map(\.range)[...]
+        guard !runs.isEmpty || !sounds.isEmpty else { return nil }
         var output = "", length = 0, position = 0
         var pieces: [(written: NSRange, source: NSRange)] = []
         func add(_ part: String, for range: NSRange) {
@@ -22,18 +24,28 @@ struct PIISpokenNumbers {
             length += part.utf16.count
             position = NSMaxRange(range)
         }
-        for run in Self.runs(of: tokens, in: original) {
+        /// The words up to here, without the sounds between them.
+        func copy(to end: Int) {
+            while let sound = sounds.first, NSMaxRange(sound) <= end {
+                sounds.removeFirst()
+                guard sound.location >= position else { continue }
+                add(original.substring(with: .init(location: position, length: sound.location - position)), for: .init(location: position, length: sound.location - position))
+                add(" ", for: sound)
+            }
+            let rest = NSRange(location: position, length: end - position)
+            add(original.substring(with: rest), for: rest)
+        }
+        for run in runs {
             var written: [(String, NSRange)] = []
             for group in Self.groups(of: run) { written.append(group) }
             guard !written.isEmpty else { continue }
             for (index, group) in written.enumerated() {
-                let between = NSRange(location: position, length: group.1.location - position)
-                // Inside a number a comma is only a breath.
-                add(index == 0 ? original.substring(with: between) : " ", for: between)
+                // Inside a number a comma, a full stop or "э" is only a breath.
+                if index == 0 { copy(to: group.1.location) } else { add(" ", for: .init(location: position, length: group.1.location - position)) }
                 add(group.0, for: group.1)
             }
         }
-        add(original.substring(from: position), for: .init(location: position, length: original.length - position))
+        copy(to: original.length)
         self.text = output
         self.pieces = pieces
     }
@@ -72,8 +84,12 @@ struct PIISpokenNumbers {
         var repeats: Int?
         var isOrdinal = false
         var isDigits = false
+        /// "три нуля": the digit that the number before it counts.
+        var counted: Int?
         /// A comma ends a number: "пятьсот, три тысячи" is not 503.
         var followsComma = false
+        /// Words without a meaning came before it: "двенадцать, э, триста".
+        var followsFiller = false
     }
 
     private static let word = try? NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:-[\p{L}]+)*"#)
@@ -85,6 +101,7 @@ struct PIISpokenNumbers {
             if word.allSatisfy(\.isNumber) { return Token(range: match.range, word: word, isDigits: true) }
             if let value = self.cardinals[word] { return Token(range: match.range, word: word, value: value) }
             if let value = self.ordinal(word) { return Token(range: match.range, word: word, value: value, isOrdinal: true) }
+            if let digit = self.countedDigits[word] { return Token(range: match.range, word: word, counted: digit) }
             if let times = ["double": 2, "triple": 3][word] { return Token(range: match.range, word: word, repeats: times) }
             // twenty-five
             let parts = word.split(separator: "-").map(String.init)
@@ -98,47 +115,82 @@ struct PIISpokenNumbers {
         }
     }
 
-    /// Neighbouring numbers with nothing but a space, a comma or a hyphen between them, and a word among them.
+    /// What people say between the groups of one number.
+    private static let filler = try? NSRegularExpression(
+        pattern: #"^[\s,.…-]*+(?:(?:э++|эм++|м++|ну|вот|так|значит|потом|затем|дальше|далее|тире|дефис|ч[её]рточка|u+h++|u+m++|e+r++|h+m++|then|dash|hyphen)(?![\p{L}\p{N}])[\s,.…-]*+){1,3}$"#,
+        options: [.caseInsensitive])
+
+    /// "улица Пушкина, э, дом 36", "двадцать первого декабря, вот, 1995"
+    private static let sound = try? NSRegularExpression(
+        pattern: #"(?:\s|,){0,3}(?<![\p{L}\p{N}])(?:э{1,9}м{0,9}|u{1,9}h{1,9}|u{1,9}m{1,9}|e{1,9}r{1,9})(?![\p{L}\p{N}.-])(?:\s|,){0,3}|\s?,\s?(?:ну|вот|так|значит)\s?,\s?"#,
+        options: [.caseInsensitive])
+
+    private static func isFiller(_ gap: String) -> Bool {
+        gap.utf16.count <= 40 && self.filler?.firstMatch(in: gap, range: NSRange(location: 0, length: gap.utf16.count)) != nil
+    }
+
+    /// Neighbouring numbers with nothing but a breath between them, and a word among or between them.
     private static func runs(of tokens: [Token], in source: NSString) -> [[Token]] {
         var runs: [[Token]] = []
         for token in tokens {
             if let last = runs.last?.last {
                 let end = NSMaxRange(last.range)
                 let gap = source.substring(with: NSRange(location: end, length: token.range.location - end))
-                if gap.utf16.count <= 3, gap.allSatisfy({ $0 == " " || $0 == "," || $0 == "-" || $0 == "\u{a0}" }),
-                   token.word != "and" || last.value.map({ $0 % 100 == 0 }) == true {
+                let isBreath = gap.utf16.count <= 3 && gap.allSatisfy { " ,-\u{a0}".contains($0) }
+                // A dictated group can end like a sentence. A whole number in digits does end there.
+                let isStop = gap == ". " && !(last.isDigits && last.word.utf16.count > 4)
+                let isFiller = !isBreath && !isStop && self.isFiller(gap)
+                if isBreath || isStop || isFiller, token.word != "and" || last.value.map({ $0 % 100 == 0 }) == true {
                     var token = token
-                    token.followsComma = gap.contains(",")
+                    token.followsComma = isBreath && gap.contains(",")
+                    token.followsFiller = isFiller
                     runs[runs.count - 1].append(token)
                     continue
                 }
             }
             if token.word != "and" { runs.append([token]) }
         }
-        return runs.filter { run in run.contains { $0.value != nil && $0.word != "and" && $0.word != "oh" } }
+        return runs.filter { run in
+            run.contains { $0.value != nil && $0.word != "and" && $0.word != "oh" } || run.contains(where: \.followsFiller)
+        }
     }
 
     /// What was said as one number becomes one group of digits.
     private static func groups(of run: [Token]) -> [(String, NSRange)] {
         var result: [(String, NSRange)] = []
         var total = 0, part: Int?, range: NSRange?, isZero = false
+        /// The group without its last word, which can turn out to count the next one.
+        var before: (part: Int?, range: NSRange?) = (nil, nil), last: Token?
         func close() {
             if let range, let part { result.append((String(total + part), range)) } else if let range, total > 0 { result.append((String(total), range)) }
-            total = 0; part = nil; range = nil; isZero = false
+            total = 0; part = nil; range = nil; isZero = false; before = (nil, nil)
         }
         func open(_ value: Int, _ token: Token) { close(); part = value; range = token.range; isZero = value == 0 }
         var times = 1, repeated: NSRange?
-        for token in run {
+        for (index, token) in run.enumerated() {
+            defer { last = token }
+            if let digit = token.counted {
+                guard let count = last?.value, (2...9).contains(count), let counter = last?.range, range != nil, !token.followsComma else { close(); continue }
+                // "двадцать три нуля" is 20 000.
+                (part, range) = before
+                close()
+                result.append((String(repeating: String(digit), count: count), NSUnionRange(counter, token.range)))
+                continue
+            }
             if token.followsComma { close() }
             if let repeats = token.repeats { close(); times = repeats; repeated = token.range; continue }
-            if token.isDigits {
+            // "123 тысячи 456" is one number too.
+            let isThousands = token.isDigits && repeated == nil && !token.word.hasPrefix("0") && token.word.utf16.count <= 3
+                && run.indices.contains(index + 1) && run[index + 1].value == 1_000 && !run[index + 1].followsComma
+            let isRest = token.isDigits && token.word.utf16.count == 3 && total > 0 && part == nil && repeated == nil
+            if token.isDigits, !isThousands, !isRest {
                 close()
                 let whole = repeated.map { NSUnionRange($0, token.range) } ?? token.range
                 result.append((times > 1 && token.word.count == 1 ? String(repeating: token.word, count: times) : token.word, whole))
                 (times, repeated) = (1, nil)
                 continue
             }
-            guard let value = token.value, token.word != "and" else { continue }
+            guard let value = token.value ?? (isThousands || isRest ? Int(token.word) : nil), token.word != "and" else { continue }
             if let start = repeated {
                 close()
                 result.append((String(repeating: String(value), count: value < 10 ? times : 1), NSUnionRange(start, token.range)))
@@ -147,13 +199,14 @@ struct PIISpokenNumbers {
             }
             if value == 1_000 {
                 // две тысячи пятого, nineteen hundred is not said this way
-                if let current = part, total == 0, (1...99).contains(current), let begun = range {
+                if let current = part, total == 0, (1...999).contains(current), let begun = range {
                     total = current * 1_000; part = nil; range = NSUnionRange(begun, token.range)
                 } else { close(); total = 1_000; range = token.range }
             } else if value == 100, token.word == "hundred" {
                 if let current = part, (1...99).contains(current), let begun = range { part = current * 100; range = NSUnionRange(begun, token.range) }
                 else { open(100, token) }
             } else if let begun = range, part == nil || (!isZero && self.fits(value, after: part ?? 0)) {
+                before = (part, total == 0 || part != nil ? begun : nil)
                 part = (part ?? 0) + value
                 range = NSUnionRange(begun, token.range)
             } else { open(value, token) }
@@ -189,6 +242,16 @@ struct PIISpokenNumbers {
             words[stem + "сот"] = value * 100
             if value < 9 { words[stem + "десят"] = value * 10 }
         }
+        return words
+    }()
+
+    private static let countedDigits: [String: Int] = {
+        var words = ["нуля": 0, "ноля": 0, "нулей": 0, "нолей": 0, "нолика": 0, "ноликов": 0, "единицы": 1, "единиц": 1, "zeros": 0, "zeroes": 0, "ones": 1]
+        for (digit, stem) in ["двой", "трой", "четвер", "пятер", "шестер", "семер", "восьмер", "девят"].enumerated() {
+            words[stem + "ки"] = digit + 2
+            words[String(stem.hasSuffix("й") ? String(stem.dropLast()) + "е" : stem + "о") + "к"] = digit + 2
+        }
+        for (digit, word) in ["twos", "threes", "fours", "fives", "sixes", "sevens", "eights", "nines"].enumerated() { words[word] = digit + 2 }
         return words
     }()
 
