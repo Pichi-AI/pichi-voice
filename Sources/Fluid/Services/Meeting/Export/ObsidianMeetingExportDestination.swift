@@ -40,7 +40,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         }
         guard FileManager.default.isReadableFile(atPath: folder.path) else { throw WriteError.folderMissing(folder) }
         guard let previous else { return try self.create(document, in: folder) }
-        guard let url = try Self.locate(previous.location), Self.contains(url, in: folder) else {
+        guard let url = try Self.locate(previous.location), try Self.contains(url, in: folder) else {
             guard FileManager.default.isReadableFile(atPath: folder.path) else { throw WriteError.folderMissing(folder) }
             return previous
         }
@@ -48,7 +48,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         var error: NSError?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { coordinated in
             result = Result {
-                guard Self.contains(coordinated, in: folder) else { return previous }
+                guard try Self.contains(coordinated, in: folder) else { return previous }
                 return try self.update(coordinated, with: document, previous: previous, in: folder)
             }
         }
@@ -57,10 +57,10 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         return try result.get()
     }
 
-    private static func contains(_ note: URL, in folder: URL) -> Bool {
+    private static func contains(_ note: URL, in folder: URL) throws -> Bool {
         var relation = FileManager.URLRelationship.other
-        try? FileManager.default.getRelationship(&relation, ofDirectoryAt: folder.resolvingSymlinksInPath(),
-                                                 toItemAt: note.resolvingSymlinksInPath())
+        try FileManager.default.getRelationship(&relation, ofDirectoryAt: folder.resolvingSymlinksInPath(),
+                                                toItemAt: note.resolvingSymlinksInPath())
         return relation == .contains
     }
 
@@ -123,7 +123,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         if document.title != previous.title {
             let renamed = Self.availableURL(for: document, in: url.deletingLastPathComponent(), current: url)
             if renamed.lastPathComponent != url.lastPathComponent {
-                guard Self.contains(url, in: folder), document.mayWrite() else { throw CancellationError() }
+                guard try Self.contains(url, in: folder), document.mayWrite() else { throw CancellationError() }
                 try FileManager.default.moveItem(at: url, to: renamed)
                 url = renamed
             }
@@ -191,7 +191,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         }
         try Data(text.utf8).write(to: replacement, options: .withoutOverwriting)
         try self.prepareCommit(url)
-        guard Self.contains(url, in: folder) else { throw CancellationError() }
+        guard try Self.contains(url, in: folder) else { throw CancellationError() }
         guard try Data(contentsOf: url) == original else { return false }
         guard document.mayWrite() else { throw CancellationError() }
         _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)

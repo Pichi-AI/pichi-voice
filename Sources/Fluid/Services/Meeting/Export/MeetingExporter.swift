@@ -168,8 +168,10 @@ nonisolated struct MeetingExportRun: Sendable {
         let items = original.intersection(self.preferences.enabledItems)
         guard !items.isEmpty else { return false }
 
-        record.upToDate = false
-        try JSONEncoder().encode(record).write(to: url, options: .atomic)
+        if record.upToDate != false {
+            record.upToDate = false
+            try JSONEncoder().encode(record).write(to: url, options: .atomic)
+        }
         guard self.admitted(), let session = try await self.store.loadTranscript(id: self.id),
               Self.canExport(session, profileID: self.profileID), self.admitted() else { return false }
 

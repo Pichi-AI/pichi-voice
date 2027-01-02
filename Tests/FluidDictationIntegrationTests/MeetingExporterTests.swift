@@ -350,6 +350,29 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertTrue(try self.noteNames().isEmpty)
     }
 
+    func testAnUnreadableBookmarkDoesNotConfirmDeletion() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        let directory = try await self.store.sessionDirectory(for: meeting.id)
+        let url = directory.appendingPathComponent("obsidian-export.json")
+        var saved = try await self.record(meeting)
+        let location = try XCTUnwrap(saved.receipt?.location)
+        saved.receipt?.location = "invalid bookmark"
+        try JSONEncoder().encode(saved).write(to: url, options: .atomic)
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        var failed = try await self.record(meeting)
+        XCTAssertEqual(failed.upToDate, false)
+        XCTAssertEqual(failed.receipt, saved.receipt)
+        XCTAssertNotNil(self.exporter.failures["obsidian"])
+        XCTAssertTrue(try self.text().contains("First"))
+        failed.receipt?.location = location
+        try JSONEncoder().encode(failed).write(to: url, options: .atomic)
+        try await self.edit(meeting)
+        XCTAssertTrue(try self.text().contains("Second"))
+        XCTAssertNil(self.exporter.failures["obsidian"])
+    }
+
     func testChangingSettingsDuringSuspendedStoreReadPreventsWrite() async throws {
         let meeting = try await self.saveMeeting(notes: "Private")
         for changed in [MeetingExportPreferences(), .init(enabledItems: [.notes], target: self.root.path)] {
