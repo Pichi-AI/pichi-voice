@@ -913,10 +913,13 @@ final class AppServices: ObservableObject {
             let stepFinished = await step.value
             finished = finished && stepFinished
         }
+        // Optional export is last. In particular it must never extend the recording.
+        let exported = await self.finishExportsBeforeQuit()
         // The closed services stay: the window still asks for them, and would get new ones.
-        return finished
+        return finished && exported
     }
 
+    private var finishExportsBeforeQuit: @MainActor () async -> Bool = { await MeetingExporter.shared.finishForQuit() }
     private var finishSavesBeforeQuit: @MainActor () async -> Void = PrivateProfileSources.finishSavesBeforeQuit
     private lazy var pasteDelivery = PasteDeliveryCoordinator.shared
     private lazy var agentPlugins = AgentPluginListModel.shared
@@ -926,6 +929,7 @@ final class AppServices: ObservableObject {
     static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
                              files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
                              profiles: PrivateProfileService? = nil, agentPlugins: AgentPluginListModel? = nil,
+                             finishExports: @escaping @MainActor () async -> Bool = { true },
                              finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
         let services = AppServices()
         services._asr = asr
@@ -935,6 +939,7 @@ final class AppServices: ObservableObject {
         if let pasteDelivery { services.pasteDelivery = pasteDelivery }
         if let agentPlugins { services.agentPlugins = agentPlugins }
         services.privateProfiles = profiles ?? PrivateProfileService()
+        services.finishExportsBeforeQuit = finishExports
         services.finishSavesBeforeQuit = finishSaves
         return services
     }

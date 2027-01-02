@@ -281,8 +281,6 @@ final class QuitWithoutWaitingTests: XCTestCase {
     func testARecordingIsSavedWhileAnotherStepIsStuck() async throws {
         let library = try self.library()
         let transport = StuckTransport()
-        let services = try AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
-                                                    account: self.account(transport))
         // Longer than the limit of every other step: a recording has none.
         library.capture.stopDelay = .seconds(4)
         var configuration = MeetingCaptureConfiguration(
@@ -292,10 +290,18 @@ final class QuitWithoutWaitingTests: XCTestCase {
         configuration.languageCode = "en"
         let session = try await library.coordinator.startRecording(configuration: configuration)
 
+        var storedBeforeExport = false
+        let services = try AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
+            account: self.account(transport), finishExports: {
+                let saved = try? await library.store.loadTranscript(id: session.id)
+                storedBeforeExport = library.capture.stopCount == 1 && saved?.state == .interrupted && saved?.endedAt != nil
+                return true
+            })
         let quit = Quit(services)
         let didEnd = await self.waitUntil(12) { quit.result != nil }
 
         XCTAssertTrue(didEnd)
+        XCTAssertTrue(storedBeforeExport)
         XCTAssertEqual(library.capture.stopCount, 1, "The recording is stopped in the ordinary way")
         let stored = try await library.store.load(id: session.id)
         let saved = try XCTUnwrap(stored)

@@ -150,7 +150,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await MeetingScreenRecorder.shared.finishBeforeExit()
             await QuitStep.run("edits", limit: nil) { await MeetingHistorySnapshot.finishSavingEdits() }
             await QuitStep.run("notes", limit: nil) { await AppServices.shared.meetingNotes?.flushAndWait() }
-            await MeetingExporter.shared.finishForQuit()
             await QuitStep.run("updater", limit: nil) { await SimpleUpdater.shared.shutdownForTermination() }
             await QuitStep.run("history", limit: nil) { await TranscriptionHistoryStore.shared.finishPendingWrites() }
             if let error = TranscriptionHistoryStore.shared.persistenceError {
