@@ -131,7 +131,7 @@ nonisolated struct MeetingWindowFrameCheck {
     private var picture: Picture?
     private var previous: CMTime?
     private var allowedFrom: CMTime?
-    private var missingSince: CMTime?
+    private var quietSince: CMTime?
     private var held = false
     private var notified = false
 
@@ -141,15 +141,14 @@ nonisolated struct MeetingWindowFrameCheck {
         guard input.end == nil, isCurrent() else { picture = nil; return }
         let gap = previous.map { (now - $0).seconds } ?? 0
         previous = now
-        // A busy machine can miss a reading while the title never changes.
-        // Discard pictures from the gap. Reopen the stream only if it has no
-        // new picture to replace a lost slide, or the title actually changed.
-        let lostSlide = missingSince.map { (now - $0).seconds >= 0.35 } == true && picture == nil && pixels == nil
         let missed = gap < 0 || gap >= 0.045
+        // A still slide needs another stream only after observed silence. Timing
+        // from the first dropped frame mistakes continuing motion for a lost slide.
+        let lostSlide = !missed && pixels == nil && picture == nil && quietSince.map { (now - $0).seconds >= 0.35 } == true
         // After a real change the stability interval must be fully observed.
         guard allowed, !lostSlide, !(held && missed) else {
             picture = nil
-            missingSince = nil
+            quietSince = nil
             if !held || notified { input.hold(at: now) }
             held = true
             notified = false
@@ -161,17 +160,20 @@ nonisolated struct MeetingWindowFrameCheck {
             notified = true
             return
         }
+        // Matching endpoints cannot rule out a tab switch and return inside
+        // the gap. Keep the last approved picture, never a blind-interval surface.
         if missed { allowedFrom = now }
         if missed || (pixels != nil && allowedFrom.map { pts < $0 } == true) {
-            if picture != nil || pixels != nil {
-                missingSince = missingSince ?? now
-                input.beganCheckingPicture()
+            if picture != nil || pixels != nil || quietSince != nil {
+                quietSince = now
                 picture = nil
+                input.stoppedCheckingPicture()
             }
             return
         }
         if let pixels {
             guard pts.isNumeric else { return }
+            quietSince = nil
             input.beganCheckingPicture()
             picture = Picture(pixels: pixels, pts: pts, arrival: now)
             return
@@ -183,7 +185,6 @@ nonisolated struct MeetingWindowFrameCheck {
             return
         }
         picture = nil
-        missingSince = nil
         input.offer(candidate.pixels, at: candidate.pts, from: source, isCurrent: isCurrent)
     }
 }
@@ -193,7 +194,8 @@ nonisolated struct MeetingWindowFrameCheck {
 final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Status = MeetingWindowMovie.Status
     private let window: MeetingVideoWindow
-    private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .utility)
+    // Title checks have a 45 ms deadline. Keep encoding off this queue.
+    private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .userInitiated)
     // Only the capture task owns the timer. Frame state is confined to queue.
     private var titleTimer: DispatchSourceTimer?
     private var frameCheck = MeetingWindowFrameCheck()
@@ -613,7 +615,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
          now: @escaping @Sendable () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) },
          progress: @escaping Progress) {
         self.input = input
-        self.worker = Task.detached(priority: .utility) {
+        self.worker = Task.detached(priority: .medium) {
             var writer: MeetingWindowMovieWriter?
             var ticker: Task<Void, Never>?
             do {
