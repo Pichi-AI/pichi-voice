@@ -217,6 +217,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
     #endif
+    #if os(macOS)
+    let finalLiveTranscript = PassthroughSubject<(MeetingSessionID, MeetingLiveTranscriptSnapshot), Never>()
+    #endif
     @Published private(set) var liveTranscript: MeetingLiveTranscriptSnapshot = .empty {
         willSet { self.isPublishingLiveText = true }
         didSet {
@@ -5022,6 +5025,12 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.liveTranscriptionTeardownTask = cleanup
         await cleanup.value
         self.liveTranscriptionTeardownTask = nil
+        #if os(macOS)
+        if case let .stopping(id) = self.state, self.activeSession?.id == id,
+           self.activeSession?.isLocalContentConcealed == false {
+            self.finalLiveTranscript.send((id, self.liveTranscript))
+        }
+        #endif
         self.liveTranscript = .empty
     }
 

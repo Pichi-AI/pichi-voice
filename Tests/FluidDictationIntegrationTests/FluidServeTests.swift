@@ -514,13 +514,14 @@ final class FluidServeTests: XCTestCase {
         try await self.withLiveSocket(MeetingLiveEventStream(provider: meeting, interval: .milliseconds(10))) { path in
             let printed = LineLog()
             let result = await self.runLive(["--json"], socketPath: path) { line in
-                if printed.append(line) == 3 { meeting.end() }
+                if printed.append(line) == 3 { meeting.stopWithLastWords("Last words") }
             }
             XCTAssertEqual(result.exitCode, 0)
             let events = try printed.lines.map {
                 try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
             }
-            XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["started", "status", "utterance", "ended"])
+            XCTAssertEqual(events.compactMap { $0["type"] as? String }, ["started", "status", "utterance", "utterance", "ended"])
+            XCTAssertEqual(events[3]["text"] as? String, "Last words")
             XCTAssertEqual(events[2]["text"] as? String, "Line one\nline two")
         }
     }

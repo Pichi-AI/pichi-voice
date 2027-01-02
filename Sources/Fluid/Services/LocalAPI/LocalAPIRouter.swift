@@ -147,13 +147,14 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
     /// Server-Sent Events for one meeting. The response finishes when that meeting ends.
     private static func liveStream(_ stream: MeetingLiveEventStream) async -> Response {
         guard stream.isAllowed() else { return self.makeResponse(self.profileUnavailable()) }
-        let reading = await stream.provider.currentLiveTranscript()
+        let reader = await stream.provider.streamReader()
+        let reading = await reader.read()
         guard stream.isAllowed() else { return self.makeResponse(self.profileUnavailable()) }
         guard let sessionID = reading.sessionID else {
             return self.makeResponse(LocalAPI.error("No meeting is recording.", status: 404))
         }
         let body = ResponseBody { writer in
-            _ = try await stream.run(expectedSessionID: sessionID) { events in
+            _ = try await stream.run(expectedSessionID: sessionID, reader: reader) { events in
                 var buffer = ByteBuffer()
                 if events.isEmpty { buffer.writeString(": keep-alive\n\n") }
                 for event in events {

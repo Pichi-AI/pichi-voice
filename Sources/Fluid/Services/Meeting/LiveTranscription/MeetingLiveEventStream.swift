@@ -112,20 +112,25 @@ nonisolated struct MeetingLiveEventStream {
     var heartbeat: Duration = .seconds(15)
     var isAllowed: @Sendable () -> Bool = { true }
 
-    func run(expectedSessionID: UUID? = nil, send: ([MeetingLiveEvent]) async throws -> Void) async throws -> Outcome {
+    func run(expectedSessionID: UUID? = nil, reader: MeetingLiveStreamReader? = nil, send: ([MeetingLiveEvent]) async throws -> Void) async throws -> Outcome {
         let profile = PrivateProfileStorage.current
         func allowed() -> Bool {
             PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) && self.isAllowed()
         }
+        guard allowed() else { return .notAllowed }
+        let subscription: MeetingLiveStreamReader
+        if let reader { subscription = reader }
+        else { subscription = await self.provider.streamReader() }
         var cursor = MeetingLiveEventCursor()
         let clock = ContinuousClock()
         var lastSent: ContinuousClock.Instant?
         while true {
             try Task.checkCancellation()
             guard allowed() else { return .notAllowed }
-            let reading = await self.provider.currentLiveTranscript()
+            let reading = await subscription.read()
             if lastSent == nil, let expectedSessionID, reading.sessionID != expectedSessionID { return .ended }
-            let events = cursor.advance(to: reading)
+            var events = cursor.advance(to: reading)
+            if reading.endsStream { events += cursor.advance(to: .idle) }
             guard allowed() else { return .notAllowed }
             if events.isEmpty, lastSent == nil { return .noMeeting }
             if !events.isEmpty || lastSent.map({ clock.now - $0 >= self.heartbeat }) == true {

@@ -40,6 +40,14 @@ nonisolated struct MeetingCoordinatorLiveTranscriptProvider: MeetingLiveTranscri
         return services.isMeetingSessionCoordinatorMaterialized ? services.meetingSessionCoordinator : nil
     }
 
+    @MainActor func streamReader() async -> MeetingLiveStreamReader {
+        guard let coordinator = self.source() as? MeetingSessionCoordinator else {
+            return MeetingLiveStreamReader { await self.currentLiveTranscript() }
+        }
+        let subscription = MeetingLiveSubscription(coordinator: coordinator)
+        return MeetingLiveStreamReader { await subscription.read() }
+    }
+
     func currentLiveTranscript() async -> MeetingLiveTranscriptReading {
         // One main-actor hop, so the session ID and the snapshot come from the same moment.
         await MainActor.run { self.source()?.liveTranscriptReading ?? .idle }

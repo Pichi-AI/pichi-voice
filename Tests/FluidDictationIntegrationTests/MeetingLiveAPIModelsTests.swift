@@ -268,6 +268,24 @@ final nonisolated class ScriptedLiveTranscript: MeetingLiveTranscriptProviding, 
         }
     }
 
+    private var finalReading: MeetingLiveTranscriptReading?
+
+    func stopWithLastWords(_ text: String) {
+        self.lock.withLock {
+            var snapshot = self.reading.snapshot.inserting(.init(id: UUID(), speaker: .you, text: text, start: 3, end: 4))
+            snapshot.revision += 1
+            self.finalReading = .init(sessionID: self.sessionID, snapshot: snapshot, endsStream: true)
+            self.reading = .idle
+        }
+    }
+
+    func streamReader() async -> MeetingLiveStreamReader {
+        let active = self.lock.withLock { self.reading.sessionID != nil }
+        return MeetingLiveStreamReader {
+            self.lock.withLock { active ? self.finalReading ?? self.reading : .idle }
+        }
+    }
+
     func end() {
         self.lock.withLock { self.reading = .idle }
     }

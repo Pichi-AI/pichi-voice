@@ -732,12 +732,12 @@ final class MeetingLiveAPIControllerTests: XCTestCase {
             case "status": meeting.say("First", speaker: .them, at: 1)
             case "utterance":
                 try texts.append(XCTUnwrap(object["text"] as? String))
-                if texts.count == 1 { meeting.say("Second", speaker: .you, at: 3) } else { meeting.end() }
+                if texts.count == 1 { meeting.say("Second", speaker: .you, at: 3) } else { meeting.stopWithLastWords("Last words") }
             default: break
             }
         }
-        XCTAssertEqual(events, ["started", "status", "utterance", "utterance", "ended"])
-        XCTAssertEqual(texts, ["First", "Second"])
+        XCTAssertEqual(events, ["started", "status", "utterance", "utterance", "utterance", "ended"])
+        XCTAssertEqual(texts, ["First", "Second", "Last words"])
     }
 
     func test_untrustedRequestRejection_allowsLoopbackHostsWithoutOrigin() {
