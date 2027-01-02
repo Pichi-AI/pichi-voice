@@ -5810,7 +5810,9 @@ final class MeetingRecoveryTests: XCTestCase {
         var dutch = try XCTUnwrap(session.transcriptSegments.first)
         dutch.text = "Nieuwe transcript"
         processing.completedSegments = [dutch]
-        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(), processing: processing, audioArbiter: StubArbiter())
+        let hook = RecordingMeetingHook()
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(), processing: processing,
+                                                    audioArbiter: StubArbiter(), hooks: [hook])
         await coordinator.ensureRestored()
         let retry = Task { try await coordinator.retryProcessing(sessionID: session.id, languageCode: "nl") }
         for _ in 0..<1000 {
@@ -5832,6 +5834,8 @@ final class MeetingRecoveryTests: XCTestCase {
         processing.openGate()
         let result = try await retry.value
         XCTAssertEqual(result.languageCode, "nl")
+        XCTAssertTrue(hook.finished.isEmpty)
+        XCTAssertEqual(hook.edited, [session.id])
         XCTAssertEqual(result.transcriptSegments.map(\.text), ["Nieuwe transcript"])
         XCTAssertNil(result.processingAttempts.last?.retainedTranscriptLanguageCode)
         let saved = try await store.load(id: session.id)

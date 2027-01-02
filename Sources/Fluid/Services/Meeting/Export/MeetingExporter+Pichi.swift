@@ -50,8 +50,8 @@ extension MeetingExporter {
     }
 
     @discardableResult
-    func finishForQuit(limit: Duration = QuitStep.limit) async -> Bool {
-        await QuitStep.run("exports", limit: limit) { await self.finishPending() }
+    func finishForQuit(limit: Duration? = nil) async -> Bool {
+        await QuitStep.run("exports", limit: limit ?? QuitStep.limit) { await self.finishPending() }
     }
 }
 
