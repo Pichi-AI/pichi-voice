@@ -338,15 +338,24 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         let started = window.screenSelection != nil && window.processID > 0 ? Self.processStart(window.processID) : nil
         guard window.matchesSource(currentDisplay: display, startedMicros: started) else { throw Status.windowChanged }
         guard window.screenTarget == nil || window.screenTarget == .window else { return }
+        try verifyWindowRow(currentRow(), requireVisible: requireVisible, log: log)
+    }
+
+    /// The row has already been matched to the selected window ID and process.
+    func verifyWindowRow(_ row: [String: Any]?, requireVisible: Bool, log: MeetingWindowVideoLog?) throws {
         // Never follow a title change, even when recording a silent browser window. The window may show the
         // chosen page again, so this holds the picture and only a closed window ends the video. Another Space
         // or a full-screen app does not change what the window shows.
-        guard let row = currentRow() else { throw Status.windowChanged }
+        guard let row else { throw Status.windowChanged }
         if requireVisible && row[kCGWindowIsOnscreen as String] as? Bool != true {
-            log?.wait(.windowHidden)
-            throw Status.waiting
+            throw hiddenWindow(log)
         }
         guard permitsObservedTitle(row[kCGWindowName as String] as? String, log: log) else { throw Status.waiting }
+    }
+
+    private func hiddenWindow(_ log: MeetingWindowVideoLog?) -> Status {
+        log?.wait(.windowHidden)
+        return .waiting
     }
 
     /// Nil when the chosen window is gone or belongs to another process.
@@ -402,13 +411,15 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         // The list has only windows of the current Space. `verify` tells a hidden window from a closed one.
         guard let selected = content.windows.first(where: { $0.windowID == window.id }),
               let identity = Self.identity(selected, generation: window.generation, screen: window.screenTarget == .window)
-        else {
-            log?.wait(.windowHidden)
-            throw Status.waiting
-        }
+        else { throw hiddenWindow(log) }
+        try verifySelectedWindow(identity, log: log)
+        return (SCContentFilter(desktopIndependentWindow: selected), selected.frame.size)
+    }
+
+    /// The shareable content snapshot can change between the initial row check and selection.
+    func verifySelectedWindow(_ identity: MeetingVideoWindow, log: MeetingWindowVideoLog?) throws {
         guard identity.bundleID == window.bundleID, identity.processID == window.processID else { throw Status.windowChanged }
         guard permitsObservedTitle(identity.title, log: log) else { throw Status.waiting }
-        return (SCContentFilter(desktopIndependentWindow: selected), selected.frame.size)
     }
 
     func configuration(size: CGSize, quality: MeetingVideoQuality) -> (SCStreamConfiguration, MeetingVideoEncoding) {
@@ -518,11 +529,14 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             input.offer(frame, at: sample.presentationTimeStamp, from: self) { self.input(of: stream) === input }
         case .idle, .started: break
         // A minimized or hidden window has no picture for a while. The last one stays until it returns.
-        case .blank, .suspended:
-            if window.displayID != nil { input.stop(.windowChanged) }
-            else { input.log?.wait(.windowHidden) }
+        case .blank, .suspended: handleMissingPicture(input)
         default: input.stop(.windowChanged)
         }
+    }
+
+    func handleMissingPicture(_ input: MeetingWindowVideoInput) {
+        if window.displayID != nil { input.stop(.windowChanged) }
+        else { input.log?.wait(.windowHidden) }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

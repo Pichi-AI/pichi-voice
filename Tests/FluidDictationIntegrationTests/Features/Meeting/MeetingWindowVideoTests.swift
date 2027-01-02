@@ -982,6 +982,123 @@ final class MeetingWindowVideoTests: XCTestCase {
         input.stop(.completed)
     }
 
+    func testWindowRowChecksVisibilityBeforeTitleOnlyAtStartup() {
+        let source = MeetingWindowScreenSource(window: MeetingVideoWindow(
+            id: 1, processID: 33, bundleID: "test.browser", application: "Browser", title: "Call", generation: UUID()
+        ))
+        let visible = kCGWindowIsOnscreen as String, title = kCGWindowName as String
+        func check(_ row: [String: Any]?, starting: Bool = true, error: Status? = nil,
+                   reason: String? = nil, line: UInt = #line) {
+            let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+            let log = MeetingWindowVideoLog(target: .window) { message in lines.withLock { $0.append(message) } }
+            do {
+                try source.verifyWindowRow(row, requireVisible: starting, log: log)
+                XCTAssertNil(error, line: line)
+            } catch let failure {
+                XCTAssertEqual(failure as? Status, error, line: line)
+                XCTAssertNotNil(error, line: line)
+            }
+            let expected = reason.map { ["Meeting window_video target=window reason=" + $0] } ?? []
+            XCTAssertEqual(lines.withLock { $0 }, expected, line: line)
+        }
+        check(nil, error: .windowChanged)
+        check(nil, starting: false, error: .windowChanged)
+        check([title: "Call"], error: .waiting, reason: "windowHidden")
+        check([visible: false, title: "Mail"], error: .waiting, reason: "windowHidden")
+        check([visible: false, title: "Mail"], starting: false, error: .waiting, reason: "titleDiffers")
+        check([visible: false, title: "Call"], starting: false)
+        check([visible: true], error: .waiting, reason: "windowHidden")
+        check([visible: true, title: ""], error: .waiting, reason: "windowHidden")
+        check([visible: true, title: "Call (2)"], error: .waiting, reason: "titleDiffers")
+        source.accept(title: "Call (2)")
+        check([visible: true, title: "Call (2)"])
+        check([visible: true, title: "Call"])
+        check([visible: false, title: "Call (2)"], error: .waiting, reason: "windowHidden")
+    }
+
+    func testShareableWindowSnapshotChecksOwnerBeforeTitle() throws {
+        func window(_ title: String, pid: Int32 = 33, bundle: String = "test.browser") -> MeetingVideoWindow {
+            MeetingVideoWindow(id: 1, processID: pid, bundleID: bundle, application: "Browser", title: title, generation: UUID())
+        }
+        let source = MeetingWindowScreenSource(window: window("Call"))
+        let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let log = MeetingWindowVideoLog(target: .window) { message in lines.withLock { $0.append(message) } }
+        for other in [window("Mail", pid: 34), window("Mail", bundle: "test.other")] {
+            XCTAssertThrowsError(try source.verifySelectedWindow(other, log: log)) {
+                XCTAssertEqual($0 as? Status, .windowChanged)
+            }
+        }
+        try source.verifySelectedWindow(window("Call"), log: log)
+        XCTAssertTrue(lines.withLock { $0.isEmpty })
+        XCTAssertThrowsError(try source.verifySelectedWindow(window("Other"), log: log)) {
+            XCTAssertEqual($0 as? Status, .waiting)
+        }
+        source.accept(title: "Other")
+        try source.verifySelectedWindow(window("Other"), log: log)
+        XCTAssertEqual(lines.withLock { $0 }, ["Meeting window_video target=window reason=titleDiffers"])
+    }
+
+    /// An impossible process identity fails before any window enumeration or capture.
+    func testMissingProcessCannotStartOrVerifyAWindow() async {
+        let source = MeetingWindowScreenSource(window: MeetingVideoWindow(
+            id: .max, processID: -1, bundleID: "invalid.fixture", application: "Fixture", title: "Call",
+            generation: UUID(), screenSelection: .window(startedMicros: 1)
+        ))
+        let input = MeetingWindowVideoInput()
+        defer { input.stop(.completed) }
+        let expected = CGPreflightScreenCaptureAccess() ? Status.windowChanged : .permission
+        XCTAssertThrowsError(try source.verify()) { XCTAssertEqual($0 as? Status, expected) }
+        do {
+            _ = try await source.start(input, quality: .p720)
+            XCTFail("A missing process cannot supply a video stream")
+        } catch {
+            XCTAssertEqual(error as? Status, expected)
+        }
+        XCTAssertEqual(input.holdRevision, 0)
+        XCTAssertNil(input.end)
+    }
+
+    func testMissingWindowPictureWaitsWithoutEndingTheStream() {
+        // Exercise the decision without a title timer that could independently log the same reason.
+        let window = MeetingVideoWindow(
+            id: 1, processID: 33, bundleID: "test.browser", application: "Browser", title: "Call",
+            generation: UUID(), screenSelection: .window(startedMicros: 1)
+        )
+        let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let log = MeetingWindowVideoLog(target: .window) { message in lines.withLock { $0.append(message) } }
+        let input = MeetingWindowVideoInput(log: log)
+        defer { input.stop(.completed) }
+        MeetingWindowScreenSource(window: window).handleMissingPicture(input)
+        XCTAssertNil(input.end)
+        XCTAssertFalse(input.hasPendingPicture)
+        XCTAssertEqual(lines.withLock { $0 }, ["Meeting window_video target=window reason=windowHidden"])
+    }
+
+    func testBlankAndSuspendedSamplesEndDisplayCapture() async throws {
+        let display = MeetingVideoWindow.Display(
+            id: 9, bounds: .init(rect: CGRect(x: 0, y: 0, width: 1280, height: 720)), rotation: 0, serial: 1
+        )
+        let window = MeetingVideoWindow(
+            id: .max, processID: -1, bundleID: "", application: "", title: "",
+            generation: UUID(), screenSelection: .display(display)
+        )
+        for status in [SCFrameStatus.blank, .suspended] {
+            let sample = try VideoTestSystem.sample(nil, at: origin)
+            let attachments = try XCTUnwrap(CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true)) as NSArray
+            let info = try XCTUnwrap(attachments.firstObject as? NSMutableDictionary)
+            info[SCStreamFrameInfo.status.rawValue] = status.rawValue
+            let source = MeetingWindowScreenSource(window: window)
+            let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: source)
+            let input = MeetingWindowVideoInput()
+            addTeardownBlock { await source.stop() }
+            try source.attach(stream, to: input)
+            source.stream(stream, didOutputSampleBuffer: sample, of: .screen)
+            XCTAssertEqual(input.end?.0, .windowChanged)
+            XCTAssertFalse(input.hasPendingPicture)
+            await source.stop()
+        }
+    }
+
     func testAcceptedTitleCountsOnlyForExactlyThatPage() {
         let source = MeetingWindowScreenSource(window: MeetingVideoWindow(
             id: 1, processID: 33, bundleID: "test.browser", application: "Test", title: "Call", generation: UUID(),
