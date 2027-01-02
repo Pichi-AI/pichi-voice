@@ -231,14 +231,8 @@ public actor GigaAMRuntime {
         self.preparingShort = true
         defer { self.preparingShort = false }
         do {
-            let short = try Self.compileDerivedGraph(
-                from: package,
-                fingerprint: descriptor.fingerprint,
-                short: true,
-                frameCount: GigaAMShortGraph.frameCount,
-                store: self.compiledModelStore
-            )
-            let prepared = try await Self.loadPreview(short)
+            let prepared = try await Self.loadPreview(from: package, fingerprint: descriptor.fingerprint,
+                                                      store: self.compiledModelStore)
             try Task.checkCancellation()
             guard self.coreML === canonical, self.executionStatus?.backend == .neuralEngine else { return false }
             self.shortCoreML = prepared
@@ -252,7 +246,12 @@ public actor GigaAMRuntime {
     // Specializing a graph for a new device can take seconds. Hand off the
     // unpublished instance exclusively so the runtime remains free for Stop.
     @concurrent
-    private static func loadPreview(_ short: sending GigaAMCoreMLInference) async throws -> sending GigaAMCoreMLInference {
+    private static func loadPreview(from package: URL, fingerprint: String,
+                                    store: GigaAMCompiledModelStore) async throws -> sending GigaAMCoreMLInference {
+        try Task.checkCancellation()
+        let short = try Self.compileDerivedGraph(from: package, fingerprint: fingerprint, short: true,
+                                                frameCount: GigaAMShortGraph.frameCount, store: store)
+        try Task.checkCancellation()
         try short.load(computeUnits: .cpuAndNeuralEngine)
         return short
     }
@@ -260,12 +259,10 @@ public actor GigaAMRuntime {
     public func recognizePreview(_ samples: [Float], longContext: Bool) async throws -> [GigaAMWordTiming] {
         try Task.checkCancellation()
         try GigaAMNeuralPreviewEngine.validate(samples, longContext: longContext)
-        let useCanonical = longContext || self.preparingShort
-        if !useCanonical && self.shortCoreML == nil {
-            guard try await self.prepareAdaptivePreview() else { throw GigaAMError.notPrepared }
-        }
+        // A short request can arrive even before the utility task enters this actor.
+        // Only the owner prepares the specialization. No request waits for it.
         guard self.executionStatus?.backend == .neuralEngine,
-              let backend = useCanonical ? self.coreML : self.shortCoreML,
+              let backend = longContext ? self.coreML : (self.shortCoreML ?? self.coreML),
               let vocabulary = self.vocabulary else { throw GigaAMError.notPrepared }
         return try autoreleasepool {
             let features = self.frontend.features(samples)

@@ -13,25 +13,25 @@ import Darwin
 /// With a `cacheDirectory`, derived graphs are also kept there under a stable name, as
 /// FluidAudio does for its Cohere and LS-EEND packages, so later loads and launches reuse
 /// the compiled graph and Core ML's device specialization instead of compiling again.
-struct GigaAMCompiledModelStore {
+struct GigaAMCompiledModelStore: Sendable {
     static let prefix = "pichi-gigaam-"
     static let packageExtension = "mlpackage"
     static let compiledExtension = "mlmodelc"
 
     var directory: URL
     var pid: Int32
-    var isProcessAlive: (Int32) -> Bool
+    var isProcessAlive: @Sendable (Int32) -> Bool
     /// Persistent compiled graphs. Nil keeps every compiled graph private to one load.
     var cacheDirectory: URL?
     /// Core ML compilation; the substitution boundary for tests.
-    var compile: (URL) throws -> URL = { try MLModel.compileModel(at: $0) }
+    var compile: @Sendable (URL) throws -> URL = { try MLModel.compileModel(at: $0) }
 
     /// The process temporary directory and the real process table.
     static var process: GigaAMCompiledModelStore {
         GigaAMCompiledModelStore(
             directory: FileManager.default.temporaryDirectory,
             pid: ProcessInfo.processInfo.processIdentifier,
-            isProcessAlive: GigaAMCompiledModelStore.systemProcessIsAlive
+            isProcessAlive: { GigaAMCompiledModelStore.systemProcessIsAlive($0) }
         )
     }
 
