@@ -105,6 +105,8 @@ projection = projection.replace("// GIGAAM_STORE_FIELDS", """
 # Keep its production handle and an inert native-runtime boundary in this probe.
 window_reuse = (repo / "Vendor/PichiGigaAM/Sources/PichiGigaAM/GigaAMWindowReuse.swift").read_text()
 projection += "\nnonisolated " + method(window_reuse, "public final class GigaAMWindowReuseSession") + "\n"
+# The session also keeps encoder windows, which the capture hooks only drop.
+projection += "\nstruct GigaAMEncoderWindow: Sendable {}\nenum GigaAMFrontend { static let sampleRate = 16_000 }\n"
 projection += "\nnonisolated final class CaptureGigaAMRuntime { func discardWindowReuse(for sessionID: UUID) async {} }\n"
 # This fixture exercises the real capture/authorization hooks. Accelerator preparation
 # and decoding have their own hosted tests, so keep those external side effects inert.
