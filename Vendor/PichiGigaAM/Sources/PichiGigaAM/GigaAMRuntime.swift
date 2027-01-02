@@ -39,15 +39,21 @@ public actor GigaAMRuntime {
     /// The time on screen in which the GPU failed. It gets its next chance when the app comes back.
     private var refusedScreen: Int?
     private var isScreenPass = false
+    /// Whether the GPU of this device was faster than its processor; nil until both heard the same sound.
+    private var screenGPUPays: Bool?
+    private var slowComparisons = 0
     #if DEBUG
     private var windowInferenceForTesting: (@Sendable ([Float], Bool) throws -> GigaAMTranscript)?
     private var screenInferenceForTesting: (@Sendable ([Float]) throws -> GigaAMTranscript)?
+    private var duringScreenGPULoadForTesting: (@Sendable () -> Void)?
+    func setDuringScreenGPULoadForTesting(_ action: (@Sendable () -> Void)?) { self.duringScreenGPULoadForTesting = action }
 
     init(resources: @escaping @Sendable () -> GigaAMResourcePolicy = { .current }, screen: (@Sendable () -> Int?)? = nil,
-         screenInferenceForTesting: (@Sendable ([Float]) throws -> GigaAMTranscript)? = nil,
+         screenGPUPays: Bool? = true, screenInferenceForTesting: (@Sendable ([Float]) throws -> GigaAMTranscript)? = nil,
          windowInferenceForTesting: @escaping @Sendable ([Float], Bool) throws -> GigaAMTranscript) throws {
         self.resources = resources
         self.screen = screen
+        self.screenGPUPays = screenGPUPays
         self.screenInferenceForTesting = screenInferenceForTesting
         self.frontend = try GigaAMFrontend()
         self.compiledModelStore = .process
@@ -462,18 +468,34 @@ public actor GigaAMRuntime {
         guard let screen = self.screen else { return nil }
         self.reportProcessor()
         // One window only: a long input must not mix the words of both engines.
-        guard let time = screen(), time != self.refusedScreen, self.executionStatus?.fallbackReason != .explicitCPU,
+        guard let time = screen(), time != self.refusedScreen, self.screenGPUPays != false,
+              self.executionStatus?.fallbackReason != .explicitCPU,
               !samples.isEmpty, samples.count <= 20 * GigaAMFrontend.sampleRate,
               self.windowReuse.session == nil, samples.allSatisfy(\.isFinite) else { return nil }
         do {
-            guard try self.prepareScreenGPU() else { return nil }
+            // A shorter piece says little about the speed.
+            guard self.screenGPUPays == true || samples.count >= 2 * GigaAMFrontend.sampleRate,
+                  try self.prepareScreenGPU() else { return nil }
+            // Loading takes a moment, in which the app may have left the screen.
+            guard screen() == time else { self.releaseScreenGPU(); return nil }
             self.isScreenPass = true
             defer { self.isScreenPass = false }
-            let result = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+            var result = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+            if self.screenGPUPays == nil {
+                // The first pass also prepares the GPU, so the second one counts.
+                result = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+            }
             guard screen() == time else {
                 self.releaseScreenGPU()
                 self.lastTranscriptionWork = GigaAMTranscriptionWork()
                 return nil
+            }
+            if self.screenGPUPays == nil {
+                self.isScreenPass = false
+                self.lastTranscriptionWork = GigaAMTranscriptionWork()
+                let processor = try self.transcribeAttempt(samples, cancellation: cancellation, captureEncoderFeatures: captureEncoderFeatures)
+                self.compareScreenGPU(result.processingDuration, with: processor.processingDuration)
+                return processor
             }
             self.executionStatus = .init(backend: .gpu)
             return result
@@ -487,9 +509,22 @@ public actor GigaAMRuntime {
         }
     }
 
+    /// The generation of a GPU says that it can be worth using, this says that it is, on this very device.
+    /// One slow pass can come from other work on the screen, three in a row cannot.
+    private func compareScreenGPU(_ gpu: TimeInterval, with processor: TimeInterval) {
+        if gpu * 1.5 <= processor { self.screenGPUPays = true; return }
+        self.slowComparisons += 1
+        guard self.slowComparisons >= 3 else { return }
+        self.screenGPUPays = false
+        self.releaseScreenGPU()
+    }
+
     private func prepareScreenGPU() throws -> Bool {
         #if DEBUG
-        if self.screenInferenceForTesting != nil { return self.resources().admitsScreenGPU }
+        if self.screenInferenceForTesting != nil {
+            self.duringScreenGPULoadForTesting?()
+            return self.resources().admitsScreenGPU
+        }
         #endif
         if self.screenGPU?.isLoaded == true { return true }
         guard let loadedURL = self.loadedURL, let descriptor = self.descriptor, self.gguf?.isLoaded == true,

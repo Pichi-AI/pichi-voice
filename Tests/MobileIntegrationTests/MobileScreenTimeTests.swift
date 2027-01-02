@@ -40,4 +40,14 @@ final class MobileScreenTimeTests: XCTestCase {
         for _ in 0..<4 { self.post(UIApplication.didEnterBackgroundNotification) }
         XCTAssertEqual(runs.withLock { $0 }, 2)
     }
+
+    func testAShortageOfMemoryGivesItBackOnScreenToo() async throws {
+        let time = PichiScreenTime(center: self.center, isActive: { false })
+        let runs = OSAllocatedUnfairLock(initialState: 0)
+        time.atEnd { runs.withLock { $0 += 1 }; return true }
+        self.post(UIApplication.didBecomeActiveNotification)
+        self.post(UIApplication.didReceiveMemoryWarningNotification)
+        XCTAssertEqual(runs.withLock { $0 }, 1)
+        XCTAssertNotNil(time.current)
+    }
 }

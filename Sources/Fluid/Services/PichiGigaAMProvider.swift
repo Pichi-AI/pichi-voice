@@ -504,7 +504,10 @@ nonisolated final class PichiScreenTime: Sendable {
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
             self?.state.withLock { $0.isOn = false }
-            self?.actions.withLock { $0 = $0.filter { $0() } }
+            self?.giveBack()
+        }
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.giveBack()
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.begin() }
         Task { @MainActor [weak self] in if isActive() { self?.begin() } }
@@ -513,8 +516,11 @@ nonisolated final class PichiScreenTime: Sendable {
     /// Nil while the app is not in use: in the background, behind Control Center, during a call.
     var current: Int? { self.state.withLock { $0.isOn ? $0.count : nil } }
 
-    /// Runs each time the app goes to the background, until the action says that it has nothing left to do.
+    /// Runs each time the app goes to the background or iOS runs short of memory, until the action
+    /// says that it has nothing left to do.
     func atEnd(_ action: @escaping @Sendable () -> Bool) { self.actions.withLock { $0.append(action) } }
+
+    private func giveBack() { self.actions.withLock { $0 = $0.filter { $0() } } }
 
     private func begin() {
         self.state.withLock { if !$0.isOn { $0 = ($0.count + 1, true) } }
