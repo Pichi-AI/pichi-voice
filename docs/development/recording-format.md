@@ -157,8 +157,9 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 `MeetingAudioCompaction` still makes them compact and has nothing to do for new ones.
 
 Export Audio of a recording with one voice copies the compressed packets into an M4A of their own
-(`MeetingRecordingCopy`), without the marks. It encodes only when voices have to be mixed, when a chunk lies more
-than 20 ms from its place on the clock, or when the file holds a part that the recording no longer lists.
+(`MeetingRecordingCopy`), without the marks. It encodes when voices have to be mixed, when a chunk lies more than
+20 ms from its place on the clock, or when the file holds a part that the recording no longer lists. A Mac recording
+of the microphone alone is encoded as well: its clock starts before the first sound, and that silence is kept.
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 

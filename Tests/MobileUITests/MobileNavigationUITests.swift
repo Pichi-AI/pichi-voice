@@ -2425,7 +2425,7 @@ final class MobileNavigationUITests: XCTestCase {
     /// the navigation at once, while its sheet took up to 13 s on a busy machine.
     private func assertNoOfferToSaveAPassword() {
         let offer = app.sheets.matching(NSPredicate(format: "label IN %@", ["Save Password?", "Сохранить пароль?"])).firstMatch
-        XCTAssertFalse(offer.waitForExistence(timeout: 15), "A password that was never sent must not be offered for saving")
+        XCTAssertFalse(offer.waitForExistence(timeout: 20), "A password that was never sent must not be offered for saving")
     }
 
     private func openNavigation(_ identifier: String, title: String, captureStep: Bool = true) {

@@ -19,6 +19,7 @@ nonisolated enum MeetingRecordingCopy {
         let (file, contents) = try MeetingRecordingLibrary.open(source)
         defer { close(file) }
         guard var track = contents.tracks.first(where: { $0.number == first.track }), let runs = contents.runs[track.number],
+              first.frames.lowerBound >= -track.leadIn,
               let end = self.end(of: chunks, in: track, from: first.frames.lowerBound, origin: origin),
               contents.lastFrame(of: track.number) >= end else { return false }
         // Sound that the recording no longer knows must not come back with the copy.
@@ -72,12 +73,13 @@ nonisolated enum MeetingRecordingCopy {
         var end = first
         for chunk in chunks {
             guard let place = chunk.storedSound.place, place.track == track.number, place.frames.lowerBound >= end else { return nil }
-            var moments = [(place.frames.lowerBound, chunk.presentationStart.seconds), (place.frames.upperBound, chunk.presentationEnd.seconds)]
+            let start = Double(place.frames.lowerBound)
+            var moments = [(start, chunk.presentationStart.seconds), (Double(place.frames.upperBound), chunk.presentationEnd.seconds)]
             for span in chunk.clockMapping?.spans ?? [] {
-                moments.append((place.frames.lowerBound + Int64(span.frameStart), span.hostStart.seconds))
-                moments.append((place.frames.lowerBound + Int64(span.frameEnd), span.hostEnd.seconds))
+                moments.append((start + Double(span.frameStart), span.hostStart.seconds))
+                moments.append((start + Double(span.frameEnd), span.hostEnd.seconds))
             }
-            guard moments.allSatisfy({ abs($0.1 - origin - Double($0.0 - first) / track.sampleRate) < self.tolerance }) else { return nil }
+            guard moments.allSatisfy({ abs($0.1 - origin - ($0.0 - Double(first)) / track.sampleRate) < self.tolerance }) else { return nil }
             end = place.frames.upperBound
         }
         return end
