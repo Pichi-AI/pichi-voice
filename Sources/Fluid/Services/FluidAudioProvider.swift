@@ -393,7 +393,70 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     #endif
     private var edgeReferenceCache: [UUID: PronunciationEmbedding] = [:]
     private var incrementalSharedFeatures = false
-    private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
+
+    /// Chunk-relative word times change as the recognizer revises the tail. Keep the
+    /// encoder interval used by the matcher until it accepts a final span of words.
+    struct IncrementalPronunciationEvidence {
+        private var chunks: [Int: [DictionaryAcousticEvidence]] = [:]
+
+        mutating func replace(sampleOffset: Int, frameCount: Int, evidence: [DictionaryAcousticEvidence]) {
+            guard sampleOffset >= 0 else { return }
+            let offset = sampleOffset / ASRConstants.samplesPerEncoderFrame
+            // ParakeetChunkLayout applies the same offset to PronunciationWindowMatch.
+            // Rounding out to the start and end of whole words can lose the correct
+            // match or attach its audio to a different occurrence of the same entry.
+            self.chunks[sampleOffset] = evidence.compactMap { item in
+                guard let local = item.matchFrameRange, !local.isEmpty,
+                      local.lowerBound >= 0, local.upperBound <= frameCount,
+                      local.upperBound <= Int.max - offset, item.frames.count == local.count
+                else { return nil }
+                var global = item
+                global.matchFrameRange = (local.lowerBound + offset)..<(local.upperBound + offset)
+                return global
+            }
+            if self.chunks.count > 8, let first = self.chunks.keys.min() {
+                self.chunks.removeValue(forKey: first)
+            }
+        }
+
+        var candidates: [DictionaryAcousticEvidence] {
+            self.chunks.keys.sorted().flatMap { self.chunks[$0] ?? [] }
+        }
+
+        /// The recognizer keeps all finalized hits, but we keep only eight chunks of audio.
+        /// A duplicate in an evicted chunk must still disqualify the surviving sample.
+        func candidates(for matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile]) -> [DictionaryAcousticEvidence] {
+            guard !matches.isEmpty else { return [] }
+            let items = self.candidates
+            guard !items.isEmpty else { return [] }
+
+            struct Window: Hashable {
+                let id: UUID
+                let frames: Range<Int>
+            }
+            // Limit the index to retained audio even for a long recording.
+            var counts: [Window: Int] = [:]
+            for item in items {
+                if let frames = item.matchFrameRange {
+                    counts[Window(id: item.entryID, frames: frames)] = 0
+                }
+            }
+            for match in matches where profiles.indices.contains(match.prototypeIndex) {
+                let id = profiles[match.prototypeIndex].dictionaryEntryID
+                counts[Window(id: id, frames: match.frameRange)]? += 1
+            }
+            return items.filter { item in
+                guard let frames = item.matchFrameRange else { return false }
+                return counts[Window(id: item.entryID, frames: frames)] == 1
+            }
+        }
+
+        mutating func removeAll() {
+            self.chunks.removeAll()
+        }
+    }
+
+    private var incrementalSharedEvidence = IncrementalPronunciationEvidence()
     private var temporalModels: AsrModels?
     private final class TemporalReferenceCaches {
         var values: [String: TemporalReferenceCache] = [:]
@@ -1250,6 +1313,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     func transcribeFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         let generation = self.recordingGeneration
         try await self.refreshAutomaticPronunciationProfiles(warmReferences: false)
+        try self.requireCurrentRecording(generation)
         defer { self.scheduleTemporalWarmup() }
         defer {
             let resetStartedAt = ProcessInfo.processInfo.systemUptime
@@ -1296,29 +1360,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
         }
 
-        // If the boosted final manager fails, fall back to the unboosted streaming
-        // manager so the user still gets a transcription (just without CTC rescoring).
-        do {
-            let startedAt = Date().timeIntervalSince1970
-            let outcome = try await self.transcribeFinalResult(samples, manager: manager, leadIn: self.meetingOptions == nil)
-            try self.requireCurrentRecording(generation)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: false)
-            return outcome.result
-        } catch {
-            try self.requireCurrentRecording(generation)
-            guard let fallback = self.streamingAsrManager, fallback !== manager else {
-                throw error
-            }
-            DebugLogger.shared.warning(
-                "FluidAudioProvider: Boosted final transcription failed (\(error.localizedDescription)), retrying without vocab boost",
-                source: "FluidAudioProvider"
-            )
-            let startedAt = Date().timeIntervalSince1970
-            let outcome = try await self.transcribeFinalResult(samples, manager: fallback, leadIn: self.meetingOptions == nil)
-            try self.requireCurrentRecording(generation)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: true)
-            return outcome.result
+        let leadIn = self.meetingOptions == nil
+        let outcome = try await self.runFinalRecognition(samples, manager: manager, fallback: self.streamingAsrManager, source: "full") {
+            try await self.transcribeFinalResult(samples, manager: $0, leadIn: leadIn)
         }
+        return outcome.result
     }
 
     private func transcribeIncrementalPreview(
@@ -1375,52 +1421,24 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         ).map(\.dictionaryEntryID))
         eligibleIDs.formUnion(self.pronunciationTransfers.map(\.source.dictionaryEntryID))
         var acousticEvidence: [DictionaryAcousticEvidence] = []
-        var acceptedEvidence: [DictionaryAcousticEvidence] = []
         var temporalMatches: Set<TemporalMatchKey> = []
         if self.incrementalSharedFeatures {
             if !self.sharedFeaturesEnabled { matches.removeAll() }
-            let words = WordAudioChunkExtractor.words(from: result.tokenTimings ?? [])
-            let wordIndex = WordAudioOverlapIndex(words: words)
             matches = matches.filter { match in
                 guard profiles.indices.contains(match.prototypeIndex) else { return false }
-                guard self.sharedFeaturesEnabled else { return false }
                 temporalMatches.insert(TemporalMatchKey(prototypeIndex: match.prototypeIndex, frameRange: match.frameRange))
                 return true
             }
-            for (_, items) in self.incrementalSharedEvidence {
-                for (frames, item) in items {
-                    let indices = wordIndex.substantiallyOverlappingWordIndices(startTime: Double(frames.lowerBound) * 0.08, endTime: Double(frames.upperBound) * 0.08, minimumOverlapRatio: 0)
-                    guard let first = indices.first, let last = indices.last else { continue }
-                    acousticEvidence.append(DictionaryAcousticEvidence(
-                        id: item.id,
-                        entryID: item.entryID,
-                        label: item.label,
-                        profileKey: item.profileKey,
-                        modelKey: item.modelKey,
-                        sourceWordRange: first..<(last + 1),
-                        frames: item.frames,
-                        matchFrameRange: frames
-                    ))
-                }
-            }
+            acousticEvidence = self.incrementalSharedEvidence.candidates(for: matches, profiles: profiles)
         } else if let manager = self.finalAsrManager ?? self.streamingAsrManager, originalText == result.text {
             matches = try await self.refineEdgeMatches(matches, profiles: profiles, samples: samples, manager: manager, transcript: result.text, timings: result.tokenTimings ?? [], evidence: &acousticEvidence, temporalMatches: &temporalMatches)
         }
         try self.requireCurrentRecording(generation)
-        var voiceSpellings: [DictionaryVoiceSpelling] = []
-        let text = self.effectivePronunciationMatchingEnabled && originalText == result.text
-            ? Self.applyPronunciationMatches(
-                result: result,
-                matches: matches,
-                profiles: profiles,
-                labels: Self.dictionaryLabels(from: self.effectiveCustomDictionaryEntries).filter { eligibleIDs.contains($0.key) },
-                temporalMatches: temporalMatches,
-                entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries,
-                onAccepted: { id, label, range, frames in
-                    acceptedEvidence += Self.acceptedAcousticEvidence(acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames)
-                },
-                onReplaced: { voiceSpellings.append($0) }
-            ) : result.text
+        let canCorrect = self.effectivePronunciationMatchingEnabled && originalText == result.text
+        let final = self.finalizingPronunciation(
+            for: result, matches: canCorrect ? matches : [], profiles: profiles, eligibleIDs: eligibleIDs,
+            temporalMatches: temporalMatches, acousticEvidence: acousticEvidence
+        )
         let finishFinishedAt = ProcessInfo.processInfo.systemUptime
         DebugLogger.shared.debug(
             "ASR_BENCH incremental_final_split acceptedBefore=\(acceptedBeforeFinal) " +
@@ -1429,17 +1447,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 "finishMs=\(Self.milliseconds(from: appendFinishedAt, to: finishFinishedAt))",
             source: "ASRBenchmark"
         )
-        var alignment = self.learningAlignment(for: result)
-        alignment?.acousticOutput = text
-        alignment?.acousticEvidence = acceptedEvidence
-        alignment?.voiceSpellings = voiceSpellings
-        return ASRTranscriptionResult(
-            text: text,
-            confidence: result.confidence,
-            parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-            dictionaryLearningAlignment: alignment,
-            wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
-        )
+        return final
     }
 
     private static func parakeetProcessingMilliseconds(for result: ASRResult) -> Int {
@@ -1553,22 +1561,14 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             sharedChunk: true
         )
         try self.requireCurrentRecording(generation)
-        // Replacing a provisional tail must replace, not accumulate, its learning evidence.
-        let offset = chunk.sampleOffset / 1280
-        let words = WordAudioChunkExtractor.words(from: result.tokenTimings ?? [])
-        self.incrementalSharedEvidence[chunk.sampleOffset] = evidence.compactMap { item in
-            guard let first = item.sourceWordRange.first, let last = item.sourceWordRange.last, words.indices.contains(first), words.indices.contains(last) else { return nil }
-            let start = Int(floor(words[first].startTime / 0.08)) + offset
-            let end = Int(ceil(words[last].endTime / 0.08)) + offset
-            return (start..<end, item)
-        }
-        // Evidence is optional; bound it independently of recording length.
-        if self.incrementalSharedEvidence.count > 8, let first = self.incrementalSharedEvidence.keys.min() { self.incrementalSharedEvidence.removeValue(forKey: first) }
+        self.incrementalSharedEvidence.replace(sampleOffset: chunk.sampleOffset, frameCount: chunk.features.frameCount, evidence: evidence)
         return refined
     }
 
     func transcribeWithWordTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
+        let generation = self.recordingGeneration
         try await self.refreshAutomaticPronunciationProfiles(warmReferences: false)
+        try self.requireCurrentRecording(generation)
         defer { self.scheduleTemporalWarmup() }
         guard let manager = self.finalAsrManager ?? self.streamingAsrManager else {
             throw NSError(
@@ -1578,30 +1578,22 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             )
         }
 
-        let outcome: (result: ASRTranscriptionResult, tokenTimings: [TokenTiming]?, textMayBeCorrected: Bool) // swiftlint:disable:this discouraged_optional_collection
-        do {
-            let startedAt = Date().timeIntervalSince1970
-            outcome = try await self.transcribeFinalResult(samples, manager: manager)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: false, source: "meeting")
-        } catch {
-            guard let fallback = self.streamingAsrManager, fallback !== manager else {
-                throw error
-            }
-            let startedAt = Date().timeIntervalSince1970
-            outcome = try await self.transcribeFinalResult(samples, manager: fallback)
-            self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: true, source: "meeting")
+        let outcome = try await self.runFinalRecognition(samples, manager: manager, fallback: self.streamingAsrManager, source: "meeting") {
+            try await self.transcribeFinalResult(samples, manager: $0)
         }
-
-        guard !outcome.textMayBeCorrected, let tokenTimings = outcome.tokenTimings else {
-            return (outcome.result, [])
-        }
-        let words = Self.makeWordTimings(from: tokenTimings)
-        let duration = Double(samples.count) / 16_000
-        guard words.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6 }) else {
-            // Incomplete timing evidence never truncates otherwise valid wording.
-            return (outcome.result, [])
-        }
+        let words = Self.meetingWords(for: outcome.result, textMayBeCorrected: outcome.textMayBeCorrected, sampleCount: samples.count)
         return (outcome.result, words)
+    }
+
+    /// The provider always keeps the original times for audio lookup. A meeting
+    /// may use them as its transcript only when the words are still the same.
+    static func meetingWords(for result: ASRTranscriptionResult, textMayBeCorrected: Bool, sampleCount: Int) -> [ASRWordTiming] {
+        guard !textMayBeCorrected else { return [] }
+        let duration = Double(sampleCount) / 16_000
+        guard result.wordTimings.allSatisfy({
+            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= duration + 1e-6
+        }) else { return [] }
+        return result.wordTimings
     }
 
     static func makeWordTimings(from tokenTimings: [TokenTiming]) -> [ASRWordTiming] {
@@ -1722,16 +1714,108 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
-    private func learningAlignment(for result: ASRResult) -> DictionaryLearningAlignment? {
-        guard self.sharedFeaturesEnabled, !self.isWordBoostingActive,
-              let timings = result.tokenTimings, !timings.isEmpty
-        else { return nil }
-        return DictionaryLearningAlignment(modelKey: self.pronunciationModelKey, words: Self.makeWordTimings(from: timings), originalText: result.text)
+    private var learningModelKey: String? {
+        self.sharedFeaturesEnabled && !self.isWordBoostingActive ? self.pronunciationModelKey : nil
+    }
+
+    /// Shared by single-pass and incremental recognition. Only replacements that survive
+    /// the dictionary checks can attach a spelling or its exact audio window to the result.
+    func finalizingPronunciation(
+        for result: ASRResult, matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile],
+        eligibleIDs: Set<UUID>? = nil, temporalMatches: Set<TemporalMatchKey> = [],
+        acousticEvidence: [DictionaryAcousticEvidence] = []
+    ) -> ASRTranscriptionResult {
+        guard !matches.isEmpty else {
+            return Self.finalResult(for: result, learningModelKey: self.learningModelKey, acousticOutput: result.text)
+        }
+        let entries = self.effectiveCustomDictionaryEntries
+        var labels = Self.dictionaryLabels(from: entries)
+        if let eligibleIDs {
+            labels = labels.filter { eligibleIDs.contains($0.key) }
+        }
+        var acceptedEvidence: [DictionaryAcousticEvidence] = []
+        var voiceSpellings: [DictionaryVoiceSpelling] = []
+        let corrected = Self.applyPronunciationMatches(
+            result: result,
+            matches: matches,
+            profiles: profiles,
+            labels: labels,
+            temporalMatches: temporalMatches,
+            entries: entries + BuiltInDictionary.entries,
+            onAccepted: { id, label, range, frames in
+                acceptedEvidence += Self.acceptedAcousticEvidence(
+                    acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames
+                )
+            },
+            onReplaced: { voiceSpellings.append($0) }
+        )
+        return Self.finalResult(
+            for: result, learningModelKey: self.learningModelKey, acousticOutput: corrected,
+            acousticEvidence: acceptedEvidence, voiceSpellings: voiceSpellings
+        )
+    }
+
+    /// Group tokens once. Audio lookup and dictionary learning both refer to
+    /// what was heard, even when pronunciation matching changes the output.
+    static func finalResult(
+        for result: ASRResult, learningModelKey: String?, acousticOutput: String? = nil,
+        acousticEvidence: [DictionaryAcousticEvidence] = [], voiceSpellings: [DictionaryVoiceSpelling] = []
+    ) -> ASRTranscriptionResult {
+        let timings = result.tokenTimings ?? []
+        let words = Self.makeWordTimings(from: timings)
+        let alignment: DictionaryLearningAlignment?
+        if let learningModelKey, !timings.isEmpty {
+            alignment = DictionaryLearningAlignment(
+                modelKey: learningModelKey, words: words, originalText: result.text,
+                acousticOutput: acousticOutput, acousticEvidence: acousticEvidence, voiceSpellings: voiceSpellings
+            )
+        } else {
+            alignment = nil
+        }
+        return ASRTranscriptionResult(
+            text: acousticOutput ?? result.text,
+            confidence: result.confidence,
+            parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
+            dictionaryLearningAlignment: alignment,
+            wordTimings: words
+        )
+    }
+
+    typealias FinalRecognition = (result: ASRTranscriptionResult, textMayBeCorrected: Bool)
+
+    /// Dictation and meeting alignment may retry an actual inference failure once
+    /// with the unboosted manager. Neither may revive a cancelled or replaced recording.
+    func runFinalRecognition(
+        _ samples: [Float], manager: AsrManager, fallback: AsrManager?, source: String,
+        recognize: (AsrManager) async throws -> FinalRecognition
+    ) async throws -> FinalRecognition {
+        let generation = self.recordingGeneration
+        try Task.checkCancellation()
+        var startedAt = Date().timeIntervalSince1970
+        let outcome: FinalRecognition
+        let usedFallback: Bool
+        do {
+            outcome = try await recognize(manager)
+            usedFallback = false
+        } catch {
+            try self.requireCurrentRecording(generation)
+            guard !(error is CancellationError), let fallback, fallback !== manager else { throw error }
+            DebugLogger.shared.warning(
+                "FluidAudioProvider: Final transcription failed (\(error.localizedDescription)), retrying without vocab boost",
+                source: "FluidAudioProvider"
+            )
+            startedAt = Date().timeIntervalSince1970
+            outcome = try await recognize(fallback)
+            usedFallback = true
+        }
+        try self.requireCurrentRecording(generation)
+        self.logFinalBenchmark(samples: samples, text: outcome.result.text, startedAt: startedAt, usedFallback: usedFallback, source: source)
+        return outcome
     }
 
     private func transcribeFinalResult(
         _ samples: [Float], manager: AsrManager, leadIn: Bool = false
-    ) async throws -> (result: ASRTranscriptionResult, tokenTimings: [TokenTiming]?, textMayBeCorrected: Bool) { // swiftlint:disable:this discouraged_optional_collection
+    ) async throws -> FinalRecognition {
         let generation = self.recordingGeneration
         let profiles = self.effectivePronunciationMatchingEnabled ? Self.preparedEdgeProfiles(await self.pronunciationProfiles(), cache: self.edgeReferenceCache, enabled: self.sharedFeaturesEnabled) : []
         try self.requireCurrentRecording(generation)
@@ -1739,7 +1823,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         if hasProfiles, samples.count > Self.incrementalChunkingThresholdSamples {
             self.resetIncrementalSession()
             try await self.startIncrementalSession(manager: manager)
-            return try (await self.transcribeIncrementalFinal(samples), nil, true)
+            return try (await self.transcribeIncrementalFinal(samples), true)
         }
         // Rewritten text leaves timings on the old tokens; realigning would revert corrections.
         let textMayBeCorrected = self.isWordBoostingActive || hasProfiles
@@ -1754,17 +1838,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
             guard self.sharedFeaturesEnabled, let features, hasProfiles else {
-                return (
-                    ASRTranscriptionResult(
-                        text: result.text,
-                        confidence: result.confidence,
-                        parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                        dictionaryLearningAlignment: self.learningAlignment(for: result),
-                        wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
-                    ),
-                    result.tokenTimings,
-                    textMayBeCorrected
-                )
+                return (Self.finalResult(for: result, learningModelKey: self.learningModelKey), textMayBeCorrected)
             }
             let references = try await self.matchingReferences(profiles, hiddenSize: features.hiddenSize)
             try self.requireCurrentRecording(generation)
@@ -1782,7 +1856,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 hits.map { PronunciationWindowMatch(prototypeIndex: index, score: $0.score, frameRange: $0.frameRange) }
             }
             var acousticEvidence: [DictionaryAcousticEvidence] = []
-            var acceptedEvidence: [DictionaryAcousticEvidence] = []
             var temporalMatches: Set<TemporalMatchKey> = []
             let refined = try await self.refineEdgeMatches(
                 matches,
@@ -1795,34 +1868,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 temporalMatches: &temporalMatches,
                 features: features
             )
-            var voiceSpellings: [DictionaryVoiceSpelling] = []
-            let corrected = Self.applyPronunciationMatches(
-                result: result,
-                matches: self.sharedFeaturesEnabled ? refined : [],
-                profiles: references.map(\.profile),
-                labels: Self.dictionaryLabels(from: self.effectiveCustomDictionaryEntries),
-                temporalMatches: temporalMatches,
-                entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries,
-                onAccepted: { id, label, range, frames in
-                    acceptedEvidence += Self.acceptedAcousticEvidence(acousticEvidence, entryID: id, label: label, wordRange: range, frameRange: frames)
-                },
-                onReplaced: { voiceSpellings.append($0) }
+            let final = self.finalizingPronunciation(
+                for: result, matches: self.sharedFeaturesEnabled ? refined : [], profiles: references.map(\.profile),
+                temporalMatches: temporalMatches, acousticEvidence: acousticEvidence
             )
-            var alignment = self.learningAlignment(for: result)
-            alignment?.acousticOutput = corrected
-            alignment?.acousticEvidence = acceptedEvidence
-            alignment?.voiceSpellings = voiceSpellings
-            return (
-                ASRTranscriptionResult(
-                    text: corrected,
-                    confidence: result.confidence,
-                    parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                    dictionaryLearningAlignment: alignment,
-                    wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
-                ),
-                result.tokenTimings,
-                textMayBeCorrected
-            )
+            return (final, textMayBeCorrected)
         } catch {
             _ = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
@@ -2194,8 +2244,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     static func acceptedAcousticEvidence(
         _ evidence: [DictionaryAcousticEvidence], entryID: UUID, label: String, wordRange: Range<Int>, frameRange: Range<Int>
     ) -> [DictionaryAcousticEvidence] {
-        evidence.filter { $0.entryID == entryID && $0.matchFrameRange == frameRange }
-            .map { $0.aligned(to: wordRange, label: label) }
+        // Overlapping chunks may find the same word at the same absolute frames.
+        // Keep the text but never feed back an arbitrary chunk's feature vector.
+        var selected: DictionaryAcousticEvidence?
+        for item in evidence where item.entryID == entryID && item.matchFrameRange == frameRange {
+            guard selected == nil else { return [] }
+            selected = item
+        }
+        guard let selected else { return [] }
+        return [selected.aligned(to: wordRange, label: label)]
     }
 
     static func applyPronunciationMatches(
