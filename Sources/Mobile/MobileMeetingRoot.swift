@@ -362,7 +362,6 @@ struct MobileMeetingRoot: View {
             guard isEnabled, !answersLink else { return }
             await coordinator.ensureRestored()
             await refreshHistory(onEntry: true)
-            await refreshMicrophones()
             await openRestoredRecovery()
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: capturingSession?.id)
@@ -443,14 +442,9 @@ struct MobileMeetingRoot: View {
             if previous.last == .account, selected.last != .account {
                 accountInteraction.cancelOwnedSignInOnDisappear()
             }
-            if Self.listsMicrophones(selected.last), coordinator.isQuiescent { Task { await refreshMicrophones() } }
         }
-        // A headset connected or removed while its list is open. The list itself changes the category,
-        // so only a device change counts.
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { note in
-            guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
-            Task { await refreshMicrophones() }
-        }
+        .modifier(MobileMicrophoneDiscovery(page: microphonePage, microphones: microphones,
+                                            snapshot: $microphoneSnapshot, report: report))
         .onChange(of: historyPath) { _, path in
             if !path.isEmpty { privatePresentation.offeredRecovery = true }
             leavePage()
@@ -1623,7 +1617,6 @@ struct MobileMeetingRoot: View {
             // The previous completed meeting stays in the list. A recovery offer is not resolved
             // here: the start resolves it once capture runs and restores it if the start fails.
             if case .completed = coordinator.state, coordinator.isQuiescent { try coordinator.resetForNewMeeting() }
-            await refreshMicrophones()
             // Both surfaces use the same preparation, while retaining their original
             // profile admission across every suspension before capture.
             try await MobileMeetingRecordingActions.start(coordinator: coordinator,
@@ -1755,8 +1748,12 @@ struct MobileMeetingRoot: View {
         return reason == .newDeviceAvailable || reason == .oldDeviceUnavailable
     }
 
-    private func refreshMicrophones() async {
-        do { microphoneSnapshot = try await microphones() } catch { report(error) }
+    // The settings path survives a switch to Recordings. Starting a recording resolves the
+    // preferred input independently, so only the visible settings page needs this snapshot.
+    private var microphonePage: MobileSettingsDestination? {
+        guard destination == .settings, !isStarting, coordinator.isQuiescent,
+              privateProfile.isPrivateDataVisible, !privateProfile.isTransitioning else { return nil }
+        return settingsPath.last
     }
 
     /// The recording as its page shows it. A corrected word stands there before it is saved, and nobody sends out
@@ -1989,6 +1986,51 @@ private struct MeetingTranscriptParagraphs<Paragraph: View>: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.sm) { ForEach(words.paragraphs) { paragraph($0) } }
+    }
+}
+
+/// Input discovery can temporarily change AVAudioSession's category. Tie it to the lifetime
+/// of the visible picker and cancel obsolete reads when a link, screen or route replaces it.
+struct MobileMicrophoneDiscovery: ViewModifier {
+    let page: MobileSettingsDestination?
+    let microphones: @Sendable () async throws -> MeetingMicrophoneCatalogSnapshot
+    @Binding var snapshot: MeetingMicrophoneCatalogSnapshot
+    let report: (Error) -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.mobileLinkAnswering) private var answersLink
+    @State private var routeRevision: UInt = 0
+
+    private struct Request: Equatable {
+        let page: MobileSettingsDestination
+        let routeRevision: UInt
+    }
+
+    private var request: Request? {
+        guard isEnabled, !answersLink, scenePhase == .active,
+              let page, MobileMeetingRoot.listsMicrophones(page) else { return nil }
+        return Request(page: page, routeRevision: routeRevision)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: DispatchQueue.main)) { note in
+                // Ignore the category change caused by discovery itself.
+                guard request != nil, MobileMeetingRoot.changesMicrophones(note) else { return }
+                routeRevision &+= 1
+            }
+            .task(id: request) { [request] in
+                guard let request, !Task.isCancelled else { return }
+                do {
+                    let inputs = try await microphones()
+                    guard !Task.isCancelled, routeRevision == request.routeRevision else { return }
+                    snapshot = inputs
+                } catch {
+                    guard !Task.isCancelled, routeRevision == request.routeRevision else { return }
+                    report(error)
+                }
+            }
     }
 }
 

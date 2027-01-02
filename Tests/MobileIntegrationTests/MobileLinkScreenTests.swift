@@ -313,6 +313,96 @@ final class MobileLinkScreenTests: XCTestCase {
         #endif
     }
 
+    #if targetEnvironment(simulator)
+    func testMicrophonePickerFollowsTheVisiblePageAndLatestDevice() async throws {
+        let picker = PickerModel()
+        let window = try Window(PickerPage(model: picker))
+        defer { picker.finishFirst(); window.close() }
+        try await until("The recording page requests its inputs") { picker.reads == 1 && picker.waiting != nil }
+        picker.post(.categoryChange)
+        picker.post(.newDeviceAvailable)
+        try await until("The headset arrives before the original request returns") { picker.uid == "input-2" }
+        picker.finishFirst()
+        try await until("The outdated request returns") { picker.finishedFirst }
+        XCTAssertEqual(picker.uid, "input-2")
+        picker.post(.oldDeviceUnavailable)
+        try await until("Unplugging the headset refreshes the picker") { picker.uid == "input-3" }
+        picker.covered = true
+        try await until("The link covers the page") { picker.shownCover }
+        picker.post(.newDeviceAvailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 3)
+        picker.covered = false
+        try await until("The link returns to the same settings page") { picker.uid == "input-4" }
+        picker.page = nil
+        try await until("Recordings hides the saved settings path") { picker.shownPage == nil }
+        picker.post(.oldDeviceUnavailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 4)
+        picker.page = .participants
+        try await until("Voice enrollment receives a fresh snapshot") { picker.uid == "input-5" }
+        picker.phase = .background
+        try await until("The scene is in the background") { picker.shownPhase == .background }
+        picker.post(.newDeviceAvailable)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(picker.reads, 5)
+        picker.phase = .active
+        try await until("Returning to Settings refreshes the inputs") { picker.uid == "input-6" }
+        XCTAssertEqual(picker.reads, 6)
+    }
+
+    @MainActor private final class PickerModel: ObservableObject {
+        @Published var page: MobileSettingsDestination? = .recording
+        @Published var covered = false
+        @Published var phase = ScenePhase.active
+        @Published var snapshot = MeetingMicrophoneCatalogSnapshot(identities: [], defaultCoreAudioUID: nil)
+        var shownPage: MobileSettingsDestination?
+        var shownCover = false
+        var shownPhase = ScenePhase.active
+        var reads = 0
+        var finishedFirst = false
+        var waiting: CheckedContinuation<Void, Never>?
+        var uid: String? { snapshot.identities.first?.captureDeviceID }
+
+        func read() async -> MeetingMicrophoneCatalogSnapshot {
+            reads += 1
+            let id = "input-\(reads)"
+            if reads == 1 {
+                // Input enumeration can ignore cancellation and deliver an old snapshot.
+                await withCheckedContinuation { waiting = $0 }
+                finishedFirst = true
+            }
+            let input = MeetingMicrophoneIdentity(captureDeviceID: id, coreAudioUID: id, displayName: id)
+            return .init(identities: [input], defaultCoreAudioUID: id)
+        }
+
+        func finishFirst() {
+            waiting?.resume()
+            waiting = nil
+        }
+
+        func post(_ reason: AVAudioSession.RouteChangeReason) {
+            NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil,
+                                            userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+    }
+
+    private struct PickerPage: View {
+        @ObservedObject var model: PickerModel
+
+        var body: some View {
+            let _ = model.shownPage = model.page
+            let _ = model.shownCover = model.covered
+            let _ = model.shownPhase = model.phase
+            MobileRecordingSettings(microphones: model.snapshot.identities)
+                .modifier(MobileMicrophoneDiscovery(page: model.page, microphones: { [model] in await model.read() },
+                                                    snapshot: $model.snapshot, report: { XCTFail(String(describing: $0)) }))
+                .environment(\.mobileLinkAnswering, model.covered)
+                .environment(\.scenePhase, model.phase)
+        }
+    }
+    #endif
+
     private func until(_ what: String, _ condition: () async -> Bool) async throws {
         // The offer of an unfinished recording alone may wait 15 seconds for the launch.
         let deadline = ContinuousClock.now.advanced(by: .seconds(40))
