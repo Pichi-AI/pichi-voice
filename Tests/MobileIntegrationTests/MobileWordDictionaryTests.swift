@@ -637,22 +637,56 @@ final class MobileWordDictionaryTests: XCTestCase {
     /// The spelling checker of iOS accepts any word with a capital inside, so "GigaAM" was once taken for an ordinary word and
     /// nothing was saved. The mishearings are those of GigaAM v3 in synthetic speech.
     func testANameWithACapitalInsideIsLearnedWithTheRealSpellingChecker() async throws {
-        for heard in ["ГИГМ", "GIGM", "GигM", "ГигM", "GGM", "ГГМ", "ГигаM"] {
+        for heard in Self.spellings {
             self.settings.customDictionaryEntries = []
-            let dictionary = self.dictionary(), lesson = await self.learn(heard, "GigaAM", in: dictionary)
-            XCTAssertEqual(lesson?.words, ["GigaAM"])
-            XCTAssertEqual(self.dictionary().words.map(\.triggers), [[heard]], "Kept for the next launch")
-            XCTAssertEqual(try self.corrected("Сегодня \(heard) пишет текст", by: dictionary), "Сегодня GigaAM пишет текст")
-            dictionary.undo(try XCTUnwrap(lesson))
-            XCTAssertTrue(dictionary.words.isEmpty)
+            let dictionary = self.dictionary(), learned = await self.learn(heard, "GigaAM", in: dictionary)
+            // The installed English dictionaries can accept either short Latin spelling. Check the result
+            // of this correction against the saved data without asking the system a second time.
+            let savedNameOnly = ["GIGM", "GGM"].contains(heard) && learned?.outcome == .savedWithout(heard: heard)
+            try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: !savedNameOnly)
         }
+    }
+
+    private static let spellings = ["ГИГМ", "GIGM", "GигM", "ГигM", "GGM", "ГГМ", "ГигаM"]
+
+    func testOnlyUnknownSpellingsBecomeExplicitRulesForACoinedName() async throws {
+        for ordinary in [false, true] {
+            for heard in Self.spellings {
+                self.settings.customDictionaryEntries = []
+                var checked = false
+                let dictionary = MobileWordDictionary(folder: self.root.appendingPathComponent("Dictionaries"), settings: self.settings) { word, language in
+                    if word == heard.lowercased(), language == "ru" { checked = true }
+                    return ordinary || word == heard
+                }
+                let learned = await self.learn(heard, "GigaAM", in: dictionary)
+                let latin = ["GIGM", "GGM"].contains(heard)
+                if latin { XCTAssertTrue(checked, heard) }
+                try self.checkSavedName(heard, in: dictionary, lesson: learned, keepSpelling: !ordinary || !latin)
+            }
+        }
+    }
+
+    private func checkSavedName(
+        _ heard: String, in dictionary: MobileWordDictionary, lesson: MobileWordDictionary.Lesson?, keepSpelling: Bool
+    ) throws {
+        let lesson = try XCTUnwrap(lesson, heard)
+        XCTAssertEqual(lesson.words, ["GigaAM"], heard)
+        XCTAssertEqual(lesson.outcome, keepSpelling ? .saved : .savedWithout(heard: heard), heard)
+        let reopened = self.dictionary()
+        XCTAssertEqual(reopened.words, dictionary.words, heard)
+        XCTAssertEqual(reopened.words.map(\.triggers), [keepSpelling ? [heard] : []], heard)
+        XCTAssertEqual(try self.corrected("Сегодня \(heard) пишет текст", by: reopened), "Сегодня GigaAM пишет текст", heard)
+        let speech = "В МГУ и ГМК считают гигабайты, а Гагик купил гамак"
+        XCTAssertEqual(try self.corrected(speech, by: reopened), speech, heard)
+        dictionary.undo(lesson)
+        XCTAssertTrue(self.dictionary().words.isEmpty, heard)
     }
 
     func testANameAddedByHandIsWrittenRightInTheTextAndWhileItIsBeingSaid() async throws {
         let dictionary = self.dictionary()
         try dictionary.add("GigaAM")
         let live = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "ru"))).value
-        for heard in ["ГИГМ", "GIGM", "GигM", "ГигM", "GGM", "ГГМ", "ГигаM"] {
+        for heard in Self.spellings {
             XCTAssertEqual(try self.corrected("Сегодня \(heard) пишет текст", by: dictionary), "Сегодня GigaAM пишет текст")
             XCTAssertEqual(live("Сегодня \(heard) пишет", [], false), "Сегодня GigaAM пишет")
         }
