@@ -26,6 +26,8 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "reach me at «415 555 0123» please",
             "her cell is «plus one four one five five five five zero one nine nine» today",
             "my number is «four four two zero seven nine four six zero nine five eight» thanks",
+            "my number is «415 555 oh 123» thanks",
+            "my number is «415 555 123 oh» thanks",
             "наберите «девять один шесть один два три четыре пять шесть семь» двадцать пять минут",
             "мой телефон «9161234567» 25 числа",
             "мой телефон «восемь девятьсот двенадцать триста сорок пять шестьдесят семь восемьдесят девять» рублей там нет",
@@ -85,6 +87,8 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "cvv «один два три» никому не говорите",
             "пароль «один два три четыре пять шесть» никому не говорите",
             "the pin is «four eight one five» okay",
+            "my pin is «double 5 double 1» okay",
+            "my pin is «1234» okay, oh, 5 people came",
         ]),
         (.birthDate, [
             "родился «пятнадцатого марта тысяча девятьсот восемьдесят пятого» года в Твери",

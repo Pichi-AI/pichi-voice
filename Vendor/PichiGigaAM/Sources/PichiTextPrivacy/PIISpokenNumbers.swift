@@ -158,7 +158,16 @@ struct PIISpokenNumbers {
             if token.word != "and" { runs.append([token]) }
         }
         return runs.filter { run in
-            run.contains { $0.value != nil && $0.word != "and" && $0.word != "oh" } || run.contains(where: \.followsFiller)
+            run.contains { $0.value != nil && $0.word != "and" && $0.word != "oh" } || run.contains(where: \.followsFiller) || self.isMixed(run)
+        }
+    }
+
+    /// "415 555 oh 123", "double 5 double 1": digits are written as digits, and the word beside them belongs to them.
+    /// In "oh, 5 people" a comma keeps them apart.
+    private static func isMixed(_ run: [Token]) -> Bool {
+        zip(run, run.dropFirst()).contains { first, second in
+            guard !second.followsComma else { return false }
+            return (first.word == "oh" || first.repeats != nil) && second.isDigits || first.isDigits && second.word == "oh"
         }
     }
 
