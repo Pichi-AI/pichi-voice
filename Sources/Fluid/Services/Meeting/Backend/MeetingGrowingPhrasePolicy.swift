@@ -13,7 +13,7 @@ nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
 
     /// Every three seconds the whole phrase again.
     static let wholePhrase = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: false)
-    /// An iPhone or iPad that is hot, or whose model has not shown yet that it keeps up with speech.
+    /// An iPhone or iPad that is hot or saves its battery, or whose model has not shown yet that it keeps up with speech.
     static let calm = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
     /// Text for the screen of an iPhone or iPad. A pass every half second kept the processor of an
     /// older iPad busy for 80 percent of a recording. At this pace it is a little over 40 percent, the
@@ -23,11 +23,12 @@ nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
     /// Another app acts on single words, so each word is needed soon after it was spoken.
     static let reader = Self(wait: 0.75...3, rest: 2, hearsOnlyTheEnd: true)
 
-    /// A hot device recognizes less often: the recording is worth more than quick text.
-    static func forDevice(isRead: Bool, keepsUp: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
+    /// A hot device recognizes less often: the recording is worth more than quick text. So does one in
+    /// Low Power Mode, unless another app waits for the words.
+    static func forDevice(isRead: Bool, keepsUp: Bool, savesPower: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
         guard thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return .calm }
         if isRead { return .reader }
-        return keepsUp ? .screen : .calm
+        return keepsUp && !savesPower ? .screen : .calm
     }
 
     /// Whether an early pass over the whole phrase may stand in when the last one hears nothing.

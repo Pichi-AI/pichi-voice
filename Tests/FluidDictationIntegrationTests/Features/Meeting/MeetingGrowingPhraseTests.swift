@@ -28,17 +28,20 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), 48_000, "A slow device never waits longer than before")
     }
 
-    func testAHotDeviceOrAnUnprovenModelStopsHurrying() {
-        for state in [ProcessInfo.ThermalState.nominal, .fair] {
-            for keepsUp in [true, false] {
-                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: keepsUp, thermalState: state), .reader)
+    func testAHotDeviceAnUnprovenModelOrLowPowerModeStopsHurrying() {
+        for savesPower in [true, false] {
+            for state in [ProcessInfo.ThermalState.nominal, .fair] {
+                for keepsUp in [true, false] {
+                    XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: keepsUp, savesPower: savesPower, thermalState: state), .reader)
+                }
+                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: true, savesPower: savesPower, thermalState: state),
+                               savesPower ? .calm : .screen)
+                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: false, savesPower: savesPower, thermalState: state), .calm)
             }
-            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: true, thermalState: state), .screen)
-            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, keepsUp: false, thermalState: state), .calm)
-        }
-        for state in [ProcessInfo.ThermalState.serious, .critical] {
-            for isRead in [true, false] {
-                XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: isRead, keepsUp: true, thermalState: state), .calm)
+            for state in [ProcessInfo.ThermalState.serious, .critical] {
+                for isRead in [true, false] {
+                    XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: isRead, keepsUp: true, savesPower: savesPower, thermalState: state), .calm)
+                }
             }
         }
     }
@@ -116,7 +119,7 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         var phrase = MeetingGrowingPhrase()
         _ = try await script.pass(over: 3, of: &phrase, policy: .calm)
         for state in [ProcessInfo.ThermalState.serious, .critical] {
-            let policy = MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: true, thermalState: state)
+            let policy = MeetingGrowingPhrasePolicy.forDevice(isRead: true, keepsUp: true, savesPower: false, thermalState: state)
             audience.isReading(now: 100)
             XCTAssertTrue(phrase.allowsDraft(policy, endingRecording: false, isRead: audience.isPresent(now: 101)))
             XCTAssertTrue(phrase.allowsDraft(policy, endingRecording: true, isRead: audience.isPresent(now: 129)))

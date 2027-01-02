@@ -494,6 +494,7 @@ private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession
         #if os(iOS)
         .forDevice(isRead: MeetingLiveTextAudience.shared.isPresent(),
                    keepsUp: MeetingRecognizerSpeed.shared.speed(of: self.modelID) == .quick,
+                   savesPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                    thermalState: ProcessInfo.processInfo.thermalState)
         #else
         .wholePhrase
