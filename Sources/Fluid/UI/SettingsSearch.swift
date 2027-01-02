@@ -270,10 +270,11 @@ enum SettingsSearchIndex {
         .init(
             target: .meetingIntegrations,
             title: "Pichi Voice for Chrome",
-            terms: ["Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store", "Check connection"]
+            terms: [
+                "Install in Chrome", "Browser", "Browser extension", "Google Meet", "Yandex Telemost", "Chrome Web Store",
+                "Check connection", "Obsidian", "Markdown", "Meeting export",
+            ]
         ),
-        .init(target: .meetingIntegrations, title: AppLocalization.text("Meeting export"),
-              terms: ["Obsidian", "Markdown", "Meeting export", AppLocalization.text("Meeting export")]),
         .init(target: .general, title: "General", terms: ["app settings preferences"]),
         .init(
             target: .launchAtStartup,

@@ -128,6 +128,18 @@ final class PichiSettingsSearchTests: XCTestCase {
         }
     }
 
+    func testMeetingExportUsesOneIntegrationsRowInBothLanguages() {
+        for language in [PichiInterfaceLanguage.english, .russian] {
+            self.withLanguage(language) {
+                for query in ["Obsidian", "Markdown", AppLocalization.text("Meeting export")] {
+                    let matches = SettingsSearchIndex.results(for: query, availability: self.availability())
+                    XCTAssertEqual(matches.first?.target, .meetingIntegrations, query)
+                    XCTAssertEqual(matches.filter { $0.target == .meetingIntegrations }.count, 1, query)
+                }
+            }
+        }
+    }
+
     func testRussianSynonymsFindRowsNamedDifferently() {
         self.withLanguage(.russian) {
             XCTAssertEqual(self.first("порт"), .localAPI)
