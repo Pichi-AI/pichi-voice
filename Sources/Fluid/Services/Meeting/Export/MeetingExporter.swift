@@ -143,7 +143,7 @@ nonisolated enum MeetingExportRun {
         destination: any MeetingExportDestination,
         store: any MeetingSessionStoring,
         profileID: String,
-        admitted: @Sendable () -> Bool
+        admitted: @escaping @Sendable () -> Bool
     ) async throws -> Bool {
         guard admitted(), let session = try await store.loadTranscript(id: sessionID),
               self.canExport(session, profileID: profileID), admitted(),
@@ -178,9 +178,14 @@ nonisolated enum MeetingExportRun {
         // An edit without sections can still rename the note.
         guard !sections.isEmpty || (isEdit && record.receipt != nil) else { return false }
 
-        let document = MeetingExportDocument(
+        var document = MeetingExportDocument(
             title: "[FluidMeet] \(session.displayTitle)", startedAt: session.startedAt, sections: sections, newSectionKeys: newSectionKeys
         )
+        if case .meetingEdited = trigger {
+            let managed = items.subtracting([.summary]).map(\.rawValue)
+            document.removedSectionKeys = Set(managed).subtracting(sections.map(\.key))
+        }
+        document.mayWrite = admitted
         guard admitted() else { return false }
         record.receipt = try await destination.write(document, to: target, previous: record.receipt, isEdit: isEdit)
         try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)

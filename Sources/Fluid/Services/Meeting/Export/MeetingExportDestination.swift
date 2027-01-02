@@ -39,6 +39,8 @@ nonisolated struct MeetingExportDocument {
     let sections: [MeetingExportSection]
     /// Sections the user just asked for. These are added even beside a copy they changed.
     var newSectionKeys: Set<String> = []
+    var removedSectionKeys: Set<String> = []
+    var mayWrite: @Sendable () -> Bool = { true }
 }
 
 /// The note as a destination last wrote it, so the next export can update it in place.

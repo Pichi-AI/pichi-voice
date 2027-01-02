@@ -7,6 +7,7 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
 
     let id = Self.destinationID
     let name = "Obsidian"
+    var prepareCommit: @Sendable (URL) throws -> Void = { _ in }
     var readPreferences: @MainActor @Sendable () -> MeetingExportPreferences = {
         SettingsStore.shared.meetingExportPreferences[Self.destinationID] ?? .init()
     }
@@ -31,59 +32,95 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
         previous: MeetingExportReceipt?,
         isEdit: Bool
     ) throws -> MeetingExportReceipt {
-        guard let previous, let url = Self.locate(previous.location) else {
-            if let previous, isEdit { return previous }
-            return try Self.create(document, in: URL(fileURLWithPath: target, isDirectory: true))
+        let folder = URL(fileURLWithPath: target, isDirectory: true)
+        guard let previous else { return try self.create(document, in: folder) }
+        guard let url = Self.locate(previous.location), Self.contains(url, in: folder) else { return previous }
+        var result: Result<MeetingExportReceipt, Error>?
+        var error: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &error) { coordinated in
+            result = Result {
+                guard Self.contains(coordinated, in: folder) else { return previous }
+                return try self.update(coordinated, with: document, previous: previous, in: folder)
+            }
         }
-        return try Self.update(url, with: document, previous: previous)
+        if let error { throw error }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        return try result.get()
     }
 
-    private static func create(_ document: MeetingExportDocument, in folder: URL) throws -> MeetingExportReceipt {
+    private static func contains(_ note: URL, in folder: URL) -> Bool {
+        var relation = FileManager.URLRelationship.other
+        try? FileManager.default.getRelationship(&relation, ofDirectoryAt: folder.resolvingSymlinksInPath(),
+                                                 toItemAt: note.resolvingSymlinksInPath())
+        return relation == .contains
+    }
+
+    private func create(_ document: MeetingExportDocument, in folder: URL) throws -> MeetingExportReceipt {
         // Never recreate a missing folder: a vault on a disconnected drive would gain a stray copy.
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw WriteError.folderMissing(folder)
         }
-        let date = self.format(document.startedAt, "yyyy-MM-dd'T'HH:mm:ss")
+        let date = Self.format(document.startedAt, "yyyy-MM-dd'T'HH:mm:ss")
         let sections = document.sections.sorted { $0.order < $1.order }
         let text = (["---\ndate: \(date)\n---"] + sections.map(\.markdown)).joined(separator: "\n\n") + "\n"
-        let url = self.availableURL(for: document, in: folder, current: nil)
-        try Data(text.utf8).write(to: url, options: .atomic)
-        return try .init(location: self.location(of: url), title: document.title, sections: sections)
+        for _ in 0..<8 {
+            let url = Self.availableURL(for: document, in: folder, current: nil)
+            try self.prepareCommit(url)
+            guard document.mayWrite() else { throw CancellationError() }
+            do {
+                try Data(text.utf8).write(to: url, options: .withoutOverwriting)
+                return try .init(location: Self.location(of: url), title: document.title, sections: sections)
+            } catch CocoaError.fileWriteFileExists { continue }
+        }
+        throw CocoaError(.fileWriteFileExists)
     }
 
-    private static func update(
+    private func update(
         _ original: URL,
         with document: MeetingExportDocument,
-        previous: MeetingExportReceipt
+        previous: MeetingExportReceipt,
+        in folder: URL,
+        retries: Int = 2
     ) throws -> MeetingExportReceipt {
         var url = original
-        let stored = try String(contentsOf: url, encoding: .utf8)
+        let bytes = try Data(contentsOf: url)
+        guard let stored = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         var text = stored
         var sections = previous.sections
+        for key in document.removedSectionKeys {
+            guard let index = sections.firstIndex(where: { $0.key == key }),
+                  let range = Self.range(of: sections[index].markdown, in: text) else { continue }
+            text.removeSubrange(range)
+            sections.remove(at: index)
+        }
         for section in document.sections.sorted(by: { $0.order < $1.order }) {
             let index = sections.firstIndex { $0.key == section.key }
-            if let index, let range = self.range(of: sections[index].markdown, in: text) {
+            if let index, let range = Self.range(of: sections[index].markdown, in: text) {
                 text.replaceSubrange(range, with: section.markdown)
                 sections[index] = section
             } else if index == nil || document.newSectionKeys.contains(section.key) {
                 sections.removeAll { $0.key == section.key }
-                self.insert(section, into: &text, beside: sections)
+                Self.insert(section, into: &text, beside: sections)
                 sections.append(section)
             }
             // Otherwise the user changed or removed this section in Obsidian, so it stays as they left it.
         }
-        if text != stored { try self.replaceContents(of: url, with: text) }
+        if text != stored, try !self.replaceContents(of: url, with: text, matching: bytes, in: folder, document: document) {
+            guard retries > 0 else { throw CocoaError(.fileWriteUnknown) }
+            return try self.update(url, with: document, previous: previous, in: folder, retries: retries - 1)
+        }
 
         // Only a new title renames the file, so a name the user chose in Obsidian stays.
         if document.title != previous.title {
-            let renamed = self.availableURL(for: document, in: url.deletingLastPathComponent(), current: url)
+            let renamed = Self.availableURL(for: document, in: url.deletingLastPathComponent(), current: url)
             if renamed.lastPathComponent != url.lastPathComponent {
+                guard Self.contains(url, in: folder), document.mayWrite() else { throw CancellationError() }
                 try FileManager.default.moveItem(at: url, to: renamed)
                 url = renamed
             }
         }
-        return try .init(location: self.location(of: url), title: document.title, sections: sections)
+        return try .init(location: Self.location(of: url), title: document.title, sections: sections)
     }
 
     // MARK: - Sections
@@ -128,7 +165,8 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
     }
 
     /// Unlike an atomic write, this keeps the file's creation date, which Obsidian sorts by.
-    private static func replaceContents(of url: URL, with text: String) throws {
+    private func replaceContents(of url: URL, with text: String, matching original: Data, in folder: URL,
+                                 document: MeetingExportDocument) throws -> Bool {
         let directory = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
         let replacement = directory.appendingPathComponent(UUID().uuidString)
         defer {
@@ -136,7 +174,12 @@ nonisolated struct ObsidianMeetingExportDestination: MeetingExportDestination {
             _ = Darwin.rmdir(directory.path)
         }
         try Data(text.utf8).write(to: replacement, options: .withoutOverwriting)
+        try self.prepareCommit(url)
+        guard Self.contains(url, in: folder) else { throw CancellationError() }
+        guard try Data(contentsOf: url) == original else { return false }
+        guard document.mayWrite() else { throw CancellationError() }
         _ = try FileManager.default.replaceItemAt(url, withItemAt: replacement)
+        return true
     }
 
     /// The meeting's title. Obsidian shows the file name as the note's title, so a date is added only

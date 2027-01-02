@@ -256,6 +256,64 @@ final class MeetingExporterTests: XCTestCase {
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: self.root.path).contains { $0.hasSuffix(".md") })
     }
 
+    func testBookmarkMovedOutsideVaultIsNeverUpdated() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        let moved = self.root.appendingPathComponent("Outside.md")
+        try FileManager.default.moveItem(at: self.note(), to: moved)
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        try await self.summarize("Confidential", meeting)
+        let text = try String(contentsOf: moved, encoding: .utf8)
+        XCTAssertTrue(text.contains("First"))
+        XCTAssertFalse(text.contains("Second"))
+        XCTAssertFalse(text.contains("Confidential"))
+        XCTAssertTrue(try self.noteNames().isEmpty)
+    }
+
+    func testCreationCollisionAndConcurrentExternalSaveArePreserved() async throws {
+        var destination = self.obsidian
+        destination.prepareCommit = { url in
+            if url.lastPathComponent == "[FluidMeet] Weekly sync.md" {
+                try Data("Other note".utf8).write(to: url, options: .withoutOverwriting)
+            }
+        }
+        self.exporter = MeetingExporter(store: self.store, destinations: [destination])
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        let collision = self.vault.appendingPathComponent("[FluidMeet] Weekly sync.md")
+        XCTAssertEqual(try String(contentsOf: collision, encoding: .utf8), "Other note")
+        XCTAssertEqual(try self.noteNames().count, 2)
+        try FileManager.default.removeItem(at: collision)
+        destination.prepareCommit = { url in
+            let text = try String(contentsOf: url, encoding: .utf8)
+            if !text.hasPrefix("External") {
+                try ("External\n" + text).write(to: url, atomically: false, encoding: .utf8)
+            }
+        }
+        self.exporter = MeetingExporter(store: self.store, destinations: [destination])
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        XCTAssertTrue(try self.text().hasPrefix("External"))
+        XCTAssertTrue(try self.text().contains("Second"))
+    }
+
+    func testClearingNotesRemovesOnlyAnUnchangedExport() async throws {
+        var meeting = try await self.saveMeeting(notes: "First")
+        await self.finish(meeting)
+        meeting.notes = nil
+        try await self.edit(meeting)
+        XCTAssertFalse(try self.text().contains("## Notes"))
+        XCTAssertFalse(try self.text().contains("First"))
+        meeting.notes = "Second"
+        try await self.edit(meeting)
+        try self.text().replacingOccurrences(of: "Second", with: "Mine").write(to: self.note(), atomically: true, encoding: .utf8)
+        meeting.notes = nil
+        try await self.edit(meeting)
+        XCTAssertTrue(try self.text().contains("Mine"))
+        XCTAssertTrue(try self.text().contains("Ship Friday"))
+    }
+
     // MARK: - Fixtures
 
     func testNoFileProtectedUnfinishedAndForeignSessionsCannotExport() async throws {
