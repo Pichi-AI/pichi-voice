@@ -13,15 +13,14 @@ final nonisolated class MeetingRecordingStreamSink: MeetingAudioChunkSink, @unch
 
     private let stream: MeetingRecordingStream
     private let source: MeetingRecordingStream.Source
-    private let voiceMask: MeetingVoiceMask?
     private var contract: MeetingPCMFormatContract?
     private var intent: MeetingAudioChunkLedgerIntent?
     private var stored: MeetingRecordingStream.Appended?
     private var isEnded = false
     private(set) var isUnusable = false
 
-    init(stream: MeetingRecordingStream, kind: MeetingAudioTrackKind, voiceMask: MeetingVoiceMask? = nil) {
-        self.stream = stream; self.source = .init(kind); self.voiceMask = voiceMask
+    init(stream: MeetingRecordingStream, kind: MeetingAudioTrackKind) {
+        self.stream = stream; self.source = .init(kind)
     }
 
     var partialRelativeFilePath: String? { Self.relativePath }
@@ -29,10 +28,6 @@ final nonisolated class MeetingRecordingStreamSink: MeetingAudioChunkSink, @unch
     func begin(relativeFilePath: String, format: AVAudioFormat, contract: MeetingPCMFormatContract) throws {
         guard self.contract == nil else { throw MeetingPCMSinkError.alreadyBegun }
         guard relativeFilePath == Self.relativePath else { throw MeetingPCMSinkError.invalidRelativePath(relativeFilePath) }
-        let asbd = format.streamDescription.pointee
-        if self.voiceMask != nil, asbd.mSampleRate != 16_000 || asbd.mChannelsPerFrame != 1 {
-            throw MeetingPCMSinkError.unsupportedClientFormat("Voice masking requires 16 kHz mono PCM.")
-        }
         self.contract = contract
     }
 
@@ -56,10 +51,8 @@ final nonisolated class MeetingRecordingStreamSink: MeetingAudioChunkSink, @unch
         guard incoming == contract else { throw MeetingPCMSinkError.formatMismatch(expected: contract.description, actual: incoming.description) }
         let frames = CMSampleBufferGetNumSamples(sampleBuffer), channels = Int(asbd.mChannelsPerFrame)
         guard frames > 0 else { throw MeetingPCMSinkError.invalidSampleBuffer("zero frames") }
-        var packed = try MeetingAudioFilePCMChunkSink.AudioList(sampleBuffer: sampleBuffer)
+        let packed = try MeetingAudioFilePCMChunkSink.AudioList(sampleBuffer: sampleBuffer)
             .interleavedFloat32(frames: frames, channels: channels, inputASBD: asbd)
-        // Only this copy is changed, before anything of it is stored. Live recognition has its own.
-        if let voiceMask { packed.withUnsafeMutableBytes { voiceMask.process($0.bindMemory(to: Float.self)) } }
         do {
             let added = try self.stream.append(packed, sampleRate: asbd.mSampleRate, channelCount: channels, source: self.source,
                                                startingPartAt: self.stored == nil ? pts.seconds : nil)
