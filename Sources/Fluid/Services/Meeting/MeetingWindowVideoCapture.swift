@@ -27,6 +27,9 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
         let admission: Admission
     }
     private let lock = NSLock()
+    let log: MeetingWindowVideoLog?
+    init(log: MeetingWindowVideoLog? = nil) { self.log = log }
+
     private var terminal: (Status, CMTime)?
     private var pending: Frame?
     private var checkingPicture = false
@@ -63,6 +66,7 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
             }
         }
         guard isCurrent() else { return }
+        if admission == .allowed { log?.resumed() }
         self.enqueue(pixels, at: time, admission: admission)
     }
 
@@ -131,7 +135,7 @@ nonisolated struct MeetingWindowFrameCheck {
     private var picture: Picture?
     private var previous: CMTime?
     private var allowedFrom: CMTime?
-    private var missingSince: CMTime?
+    private var quietSince: CMTime?
     private var held = false
     private var notified = false
 
@@ -141,16 +145,18 @@ nonisolated struct MeetingWindowFrameCheck {
         guard input.end == nil, isCurrent() else { picture = nil; return }
         let gap = previous.map { (now - $0).seconds } ?? 0
         previous = now
-        // A busy machine can miss a reading while the title never changes.
-        // Discard pictures from the gap. Reopen the stream only if it has no
-        // new picture to replace a lost slide, or the title actually changed.
-        let lostSlide = missingSince.map { (now - $0).seconds >= 0.35 } == true && picture == nil && pixels == nil
         let missed = gap < 0 || gap >= 0.045
+        // A still slide needs another stream only after observed silence. Timing
+        // from the first dropped frame mistakes continuing motion for a lost slide.
+        let lostSlide = !missed && pixels == nil && picture == nil && quietSince.map { (now - $0).seconds >= 0.35 } == true
         // After a real change the stability interval must be fully observed.
         guard allowed, !lostSlide, !(held && missed) else {
             picture = nil
-            missingSince = nil
-            if !held || notified { input.hold(at: now) }
+            quietSince = nil
+            if !held || notified {
+                if allowed { input.log?.wait(.readingsLate) }
+                input.hold(at: now)
+            }
             held = true
             notified = false
             return
@@ -161,17 +167,22 @@ nonisolated struct MeetingWindowFrameCheck {
             notified = true
             return
         }
+        // Matching endpoints cannot rule out a tab switch and return inside
+        // the gap. Keep the last approved picture, never a blind-interval surface.
         if missed { allowedFrom = now }
         if missed || (pixels != nil && allowedFrom.map { pts < $0 } == true) {
-            if picture != nil || pixels != nil {
-                missingSince = missingSince ?? now
-                input.beganCheckingPicture()
+            if picture != nil || pixels != nil || quietSince != nil {
+                if picture != nil { input.log?.missedPicture() }
+                if pixels != nil { input.log?.missedPicture() }
+                quietSince = now
                 picture = nil
+                input.stoppedCheckingPicture()
             }
             return
         }
         if let pixels {
             guard pts.isNumeric else { return }
+            quietSince = nil
             input.beganCheckingPicture()
             picture = Picture(pixels: pixels, pts: pts, arrival: now)
             return
@@ -183,7 +194,6 @@ nonisolated struct MeetingWindowFrameCheck {
             return
         }
         picture = nil
-        missingSince = nil
         input.offer(candidate.pixels, at: candidate.pts, from: source, isCurrent: isCurrent)
     }
 }
@@ -193,7 +203,8 @@ nonisolated struct MeetingWindowFrameCheck {
 final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     typealias Status = MeetingWindowMovie.Status
     private let window: MeetingVideoWindow
-    private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .utility)
+    // Title checks have a 45 ms deadline. Keep encoding off this queue.
+    private let queue = DispatchQueue(label: "MeetingWindowScreenSource", qos: .userInitiated)
     // Only the capture task owns the timer. Frame state is confined to queue.
     private var titleTimer: DispatchSourceTimer?
     private var frameCheck = MeetingWindowFrameCheck()
@@ -318,16 +329,33 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
     }
 
     func verify() throws {
+        try verify(log: lock.withLock { input?.log })
+    }
+
+    private func verify(log: MeetingWindowVideoLog?, requireVisible: Bool = false) throws {
         guard CGPreflightScreenCaptureAccess() else { throw Status.permission }
         let display = window.displayID.flatMap(Self.currentDisplay)
         let started = window.screenSelection != nil && window.processID > 0 ? Self.processStart(window.processID) : nil
         guard window.matchesSource(currentDisplay: display, startedMicros: started) else { throw Status.windowChanged }
         guard window.screenTarget == nil || window.screenTarget == .window else { return }
+        try verifyWindowRow(currentRow(), requireVisible: requireVisible, log: log)
+    }
+
+    /// The row has already been matched to the selected window ID and process.
+    func verifyWindowRow(_ row: [String: Any]?, requireVisible: Bool, log: MeetingWindowVideoLog?) throws {
         // Never follow a title change, even when recording a silent browser window. The window may show the
         // chosen page again, so this holds the picture and only a closed window ends the video. Another Space
         // or a full-screen app does not change what the window shows.
-        guard let title = currentTitle() else { throw Status.windowChanged }
-        guard permits(title: title) else { throw Status.waiting }
+        guard let row else { throw Status.windowChanged }
+        if requireVisible && row[kCGWindowIsOnscreen as String] as? Bool != true {
+            throw hiddenWindow(log)
+        }
+        guard permitsObservedTitle(row[kCGWindowName as String] as? String, log: log) else { throw Status.waiting }
+    }
+
+    private func hiddenWindow(_ log: MeetingWindowVideoLog?) -> Status {
+        log?.wait(.windowHidden)
+        return .waiting
     }
 
     /// Nil when the chosen window is gone or belongs to another process.
@@ -339,8 +367,16 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         return row
     }
 
-    private func currentTitle() -> String? {
-        currentRow().map { $0[kCGWindowName as String] as? String ?? "" }
+    func permitsObservedTitle(_ title: String?, log: MeetingWindowVideoLog?) -> Bool {
+        guard let title, !title.isEmpty else {
+            log?.wait(.windowHidden)
+            return false
+        }
+        guard permits(title: title) else {
+            log?.wait(.titleDiffers)
+            return false
+        }
+        return true
     }
 
     func permits(title: String) -> Bool {
@@ -358,7 +394,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         lock.withLock { acceptedTitle = title }
     }
 
-    private func selection(in content: SCShareableContent) throws -> (filter: SCContentFilter, size: CGSize) {
+    private func selection(in content: SCShareableContent, log: MeetingWindowVideoLog?) throws -> (filter: SCContentFilter, size: CGSize) {
         if let target = window.display {
             guard let display = content.displays.first(where: { $0.displayID == target.id && $0.frame == target.frame })
             else { throw Status.windowChanged }
@@ -375,10 +411,15 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         // The list has only windows of the current Space. `verify` tells a hidden window from a closed one.
         guard let selected = content.windows.first(where: { $0.windowID == window.id }),
               let identity = Self.identity(selected, generation: window.generation, screen: window.screenTarget == .window)
-        else { throw Status.waiting }
-        guard identity.bundleID == window.bundleID, identity.processID == window.processID else { throw Status.windowChanged }
-        guard permits(title: identity.title) else { throw Status.waiting }
+        else { throw hiddenWindow(log) }
+        try verifySelectedWindow(identity, log: log)
         return (SCContentFilter(desktopIndependentWindow: selected), selected.frame.size)
+    }
+
+    /// The shareable content snapshot can change between the initial row check and selection.
+    func verifySelectedWindow(_ identity: MeetingVideoWindow, log: MeetingWindowVideoLog?) throws {
+        guard identity.bundleID == window.bundleID, identity.processID == window.processID else { throw Status.windowChanged }
+        guard permitsObservedTitle(identity.title, log: log) else { throw Status.waiting }
     }
 
     func configuration(size: CGSize, quality: MeetingVideoQuality) -> (SCStreamConfiguration, MeetingVideoEncoding) {
@@ -400,13 +441,10 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
     }
 
     func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
-        try verify()
-        // The full list below is expensive and has no hidden windows, so do not ask for it in vain.
-        if window.screenTarget == nil || window.screenTarget == .window {
-            guard currentRow()?[kCGWindowIsOnscreen as String] as? Bool == true else { throw Status.waiting }
-        }
-        let selection = try await selection(in: Self.visibleContent())
-        try verify()
+        // Check visibility and title in one WindowServer snapshot before fetching the full list.
+        try verify(log: input.log, requireVisible: true)
+        let selection = try await selection(in: Self.visibleContent(), log: input.log)
+        try verify(log: input.log)
         guard input.end == nil, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.current.generation == window.generation else { throw Status.profile }
         let (config, encoding) = configuration(size: selection.size, quality: quality)
@@ -466,7 +504,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
 
     private func checkWindow(of stream: SCStream, pixels: CVPixelBuffer? = nil, pts: CMTime = .invalid) {
         guard let input = input(of: stream), input.end == nil else { return }
-        let allowed = currentTitle().map(permits(title:)) == true
+        let allowed = permitsObservedTitle(currentRow()?[kCGWindowName as String] as? String, log: input.log)
         frameCheck.observe(
             allowed: allowed,
             at: CMClockGetTime(CMClockGetHostTimeClock()),
@@ -491,10 +529,14 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
             input.offer(frame, at: sample.presentationTimeStamp, from: self) { self.input(of: stream) === input }
         case .idle, .started: break
         // A minimized or hidden window has no picture for a while. The last one stays until it returns.
-        case .blank, .suspended:
-            if window.displayID != nil { input.stop(.windowChanged) }
+        case .blank, .suspended: handleMissingPicture(input)
         default: input.stop(.windowChanged)
         }
+    }
+
+    func handleMissingPicture(_ input: MeetingWindowVideoInput) {
+        if window.displayID != nil { input.stop(.windowChanged) }
+        else { input.log?.wait(.windowHidden) }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -525,7 +567,27 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
 final nonisolated class MeetingWindowVideoLog: Sendable {
     private let target: String
     private let write: @Sendable (String) -> Void
+    enum Wait: String { case titleDiffers, readingsLate, windowHidden }
     private let last = OSAllocatedUnfairLock<MeetingWindowMovie.Status?>(initialState: nil)
+    private let reason = OSAllocatedUnfairLock<Wait?>(initialState: nil)
+    private let late = OSAllocatedUnfairLock(initialState: 0)
+
+    func wait(_ cause: Wait) {
+        let changed = reason.withLock { previous in
+            defer { previous = cause }
+            return previous != cause
+        }
+        if changed { write("Meeting window_video target=\(target) reason=\(cause.rawValue)") }
+    }
+
+    func resumed() { reason.withLock { $0 = nil } }
+    func missedPicture() { late.withLock { $0 += 1 } }
+
+    func finish(_ writer: MeetingWindowMovieWriter?) {
+        let count = writer?.frameCount ?? 0
+        let gap = (writer?.longestGap ?? .zero).convertScale(1000, method: .roundHalfAwayFromZero).value
+        write("Meeting window_video target=\(target) frames=\(count) longestGapMs=\(gap) latePictures=\(late.withLock { $0 })")
+    }
 
     init(target: MeetingScreenTarget?,
          write: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingWindowVideoCapture") }) {
@@ -578,7 +640,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             }
             return nil
         }
-        let input = MeetingWindowVideoInput()
+        let input = MeetingWindowVideoInput(log: log)
         let callWindow = window == nil ? callVideo.source(for: session) : nil
         guard let source: any MeetingWindowVideoSource = window.map(MeetingWindowScreenSource.init) ?? callWindow else { return nil }
         return MeetingWindowVideoCapture(
@@ -613,7 +675,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
          now: @escaping @Sendable () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) },
          progress: @escaping Progress) {
         self.input = input
-        self.worker = Task.detached(priority: .utility) {
+        self.worker = Task.detached(priority: .medium) {
             var writer: MeetingWindowMovieWriter?
             var ticker: Task<Void, Never>?
             do {
@@ -728,6 +790,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             async let stopped: Void = source.stop()
             let final = await writer?.finish(at: end, reason: reason) ?? (reason == .completed ? .unavailable : reason)
             await stopped
+            input.log?.finish(writer)
             await progress(final, false)
             return final
         }

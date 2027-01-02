@@ -151,6 +151,11 @@ final class MeetingScreenRecordingFlowTests: XCTestCase {
     // MARK: - Recording
 
     func testAPictureWithoutSoundBecomesOneSavedMovieAndLeavesNoWorkingFiles() async throws {
+        let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
+        DebugLogger.setTestLogObserver { message, _, source, _ in
+            if source == "MeetingWindowVideoCapture" { lines.withLock { $0.append(message) } }
+        }
+        defer { DebugLogger.setTestLogObserver(nil) }
         let screen = Screen(), arbiter = Arbiter()
         let store = MeetingSessionStore(rootDirectory: self.root.appendingPathComponent("Meetings"))
         let recorder = MeetingScreenRecorder(parts: self.parts(screen, arbiter: arbiter, store: store))
@@ -175,6 +180,9 @@ final class MeetingScreenRecordingFlowTests: XCTestCase {
         XCTAssertEqual(arbiter.held, 0)
         XCTAssertEqual(screen.stops, 1)
         XCTAssertEqual(saved.count, 1)
+        let events = lines.withLock { $0 }
+        XCTAssertTrue(events.contains("Meeting window_video target=display state=recording"))
+        XCTAssertEqual(events.filter { $0.hasPrefix("Meeting window_video target=display frames=") }.count, 1)
         XCTAssertEqual(saved.first?.isScreenRecording, true)
         let history = try await store.loadHistoryList()
         XCTAssertEqual(history.map(\.id), saved.map(\.id))

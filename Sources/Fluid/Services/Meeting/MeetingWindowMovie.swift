@@ -123,6 +123,8 @@ final nonisolated class MeetingWindowMovieWriter {
     private var last: CMTime?
     private var latest: (time: CMTime, pixels: CVPixelBuffer)?
     private var blockedAt: CMTime?
+    private(set) var frameCount = 0
+    private(set) var longestGap = CMTime.zero
 
     init(directory: URL, origin: CMTime, encoding: MeetingVideoEncoding) throws {
         self.directory = directory
@@ -187,6 +189,8 @@ final nonisolated class MeetingWindowMovieWriter {
         }
         guard adaptor.append(latest.pixels, withPresentationTime: time - first) else { throw self.failure }
         blockedAt = nil
+        if let last { longestGap = max(longestGap, time - last) }
+        frameCount += 1
         last = time
     }
 
