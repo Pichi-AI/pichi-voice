@@ -149,6 +149,37 @@ final class ParakeetDictionaryTimingTests: XCTestCase {
         XCTAssertEqual(chosen.map(\.id), [first.id])
     }
 
+    func testEvictionCannotTurnTwoMatchingWindowsIntoOneLearningSample() {
+        let id = UUID()
+        let profiles = [id, UUID()].map { entry in
+            PronunciationDictionaryProfile(
+                dictionaryEntryID: entry, label: "Target", modelKey: "fixture", hiddenSize: 1, enrollments: []
+            )
+        }
+        let first = self.chunkEvidence(entryID: id, range: 12..<14)
+        let next = self.chunkEvidence(entryID: id, range: 2..<4)
+        var cache = FluidAudioProvider.IncrementalPronunciationEvidence()
+        let stride = ASRConstants.samplesPerEncoderFrame * 10
+        let hit = PronunciationWindowMatch(prototypeIndex: 0, score: 0.91, frameRange: 12..<14)
+        let duplicate = PronunciationWindowMatch(prototypeIndex: 0, score: 0.99, frameRange: 12..<14)
+        let other = PronunciationWindowMatch(prototypeIndex: 1, score: 0.95, frameRange: 12..<14)
+        XCTAssertTrue(cache.candidates(for: [hit], profiles: profiles).isEmpty)
+        cache.replace(sampleOffset: 0, frameCount: 16, evidence: [first])
+        cache.replace(sampleOffset: stride, frameCount: 16, evidence: [next])
+        XCTAssertTrue(cache.candidates(for: [hit, duplicate], profiles: profiles).isEmpty)
+        for index in 2...8 {
+            cache.replace(sampleOffset: index * stride, frameCount: 16, evidence: [])
+        }
+        XCTAssertEqual(cache.candidates.map(\.id), [next.id])
+        XCTAssertTrue(cache.candidates(for: [duplicate, hit], profiles: profiles).isEmpty)
+        XCTAssertTrue(cache.candidates(for: [other], profiles: profiles).isEmpty)
+        XCTAssertTrue(cache.candidates(for: [], profiles: profiles).isEmpty)
+        XCTAssertTrue(cache.candidates(for: [hit], profiles: []).isEmpty)
+        XCTAssertEqual(cache.candidates(for: [hit, other], profiles: profiles).map(\.id), [next.id])
+        cache.replace(sampleOffset: 9 * stride, frameCount: 16, evidence: [])
+        XCTAssertTrue(cache.candidates(for: [duplicate, hit], profiles: profiles).isEmpty)
+    }
+
     @MainActor
     func testOnlyAnInferenceFailureMayUseAnotherFinalManager() async throws {
         let provider = FluidAudioProvider(configureWordBoosting: false)
@@ -316,7 +347,8 @@ final class ParakeetDictionaryTimingTests: XCTestCase {
         let hit = PronunciationWindowMatch(prototypeIndex: 0, score: 0.99, frameRange: 12..<14)
         let output = provider.finalizingPronunciation(
             for: input, matches: [hit], profiles: [profile], eligibleIDs: [entry.id],
-            temporalMatches: [.init(prototypeIndex: 0, frameRange: hit.frameRange)], acousticEvidence: cache.candidates
+            temporalMatches: [.init(prototypeIndex: 0, frameRange: hit.frameRange)],
+            acousticEvidence: cache.candidates(for: [hit], profiles: [profile])
         )
         let alignment = try XCTUnwrap(output.dictionaryLearningAlignment)
         XCTAssertEqual(output.text, "say Target")

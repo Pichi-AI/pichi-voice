@@ -393,6 +393,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     #endif
     private var edgeReferenceCache: [UUID: PronunciationEmbedding] = [:]
     private var incrementalSharedFeatures = false
+
     /// Chunk-relative word times change as the recognizer revises the tail. Keep the
     /// encoder interval used by the matcher until it accepts a final span of words.
     struct IncrementalPronunciationEvidence {
@@ -420,6 +421,34 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
 
         var candidates: [DictionaryAcousticEvidence] {
             self.chunks.keys.sorted().flatMap { self.chunks[$0] ?? [] }
+        }
+
+        /// The recognizer keeps all finalized hits, but we keep only eight chunks of audio.
+        /// A duplicate in an evicted chunk must still disqualify the surviving sample.
+        func candidates(for matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile]) -> [DictionaryAcousticEvidence] {
+            guard !matches.isEmpty else { return [] }
+            let items = self.candidates
+            guard !items.isEmpty else { return [] }
+
+            struct Window: Hashable {
+                let id: UUID
+                let frames: Range<Int>
+            }
+            // Limit the index to retained audio even for a long recording.
+            var counts: [Window: Int] = [:]
+            for item in items {
+                if let frames = item.matchFrameRange {
+                    counts[Window(id: item.entryID, frames: frames)] = 0
+                }
+            }
+            for match in matches where profiles.indices.contains(match.prototypeIndex) {
+                let id = profiles[match.prototypeIndex].dictionaryEntryID
+                counts[Window(id: id, frames: match.frameRange)]? += 1
+            }
+            return items.filter { item in
+                guard let frames = item.matchFrameRange else { return false }
+                return counts[Window(id: item.entryID, frames: frames)] == 1
+            }
         }
 
         mutating func removeAll() {
@@ -1400,7 +1429,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 temporalMatches.insert(TemporalMatchKey(prototypeIndex: match.prototypeIndex, frameRange: match.frameRange))
                 return true
             }
-            if !matches.isEmpty { acousticEvidence = self.incrementalSharedEvidence.candidates }
+            acousticEvidence = self.incrementalSharedEvidence.candidates(for: matches, profiles: profiles)
         } else if let manager = self.finalAsrManager ?? self.streamingAsrManager, originalText == result.text {
             matches = try await self.refineEdgeMatches(matches, profiles: profiles, samples: samples, manager: manager, transcript: result.text, timings: result.tokenTimings ?? [], evidence: &acousticEvidence, temporalMatches: &temporalMatches)
         }
