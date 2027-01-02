@@ -1,0 +1,49 @@
+# FluidVoice integration through 802650274
+
+The integration branch starts at Pichi `38ef430ec`. Merge `a99424285` has that first parent and FluidVoice `802650274` as its second parent. The previous common ancestor was `77561b8ab`. This batch integrates 22 upstream commits. The follow-up merge `dee67b25c` brings in Pichi `d3216bf09`. This development sync leaves the release version unchanged.
+
+## Conflict decisions
+
+Each row groups files touched by the same upstream change and Pichi extension.
+
+| Paths | Resolution |
+| --- | --- |
+| `README.md` | Keep Pichi setup, product identity and support guidance across the upstream documentation changes. |
+| `Sources/Fluid/Analytics/AnalyticsIdentityStore.swift`<br>`Sources/Fluid/UI/AnalyticsPrivacyView.swift` | Apply the purge completion fix outside the lock. Retain both profile-specific reports and their separate controls and disclosures. |
+| `Sources/Fluid/AppDelegate.swift`<br>`Sources/Fluid/Services/AppServices.swift` | Register the upstream socket and export hooks once. Flush exports on quit and retire work when the private profile changes. Keep existing capture shutdown. |
+| `Sources/Fluid/Persistence/SettingsStore.swift`<br>`Sources/Fluid/UI/MeetingRecordingSettings.swift`<br>`Sources/Fluid/UI/SettingsSearch.swift`<br>`Sources/Fluid/UI/SettingsView.swift` | Route the new export controls and search terms through localized meeting settings. Store the opt-in and folder in profile defaults. |
+| `Sources/Fluid/Persistence/TranscriptionHistoryDatabase.swift`<br>`Sources/Fluid/Persistence/TranscriptionHistoryStore.swift`<br>`Sources/Fluid/UI/TranscriptionHistoryView.swift` | Stream SQLite history and load audio references together. Keep migration, pending writes, correction recovery and the Pichi history actions. Use the loading placeholder. |
+| `Sources/Fluid/Services/FluidServe/FluidServeCommand.swift`<br>`Sources/Fluid/Services/FluidServe/FluidServeSkill.swift`<br>`Sources/FluidVoiceCLI/main.swift`<br>`Tests/FluidDictationIntegrationTests/FluidServeTests.swift` | Add live output to the bundled helper. Keep the app identity, guest access checks, skill installation, JSON and agent-facing operations. Test refusal and private socket ownership. |
+| `Sources/Fluid/Services/LocalAPI/LocalAPIRouter.swift` | Expose server-sent events alongside the snapshot route using the same provider. Keep host checks and profile admission. |
+| `Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift`<br>`Sources/Fluid/Services/Meeting/MeetingSummaryController.swift`<br>`Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift`<br>`Tests/FluidDictationIntegrationTests/MeetingRecoveryTests.swift` | Use the parent lifecycle events for edits and finished meetings. Preserve Pichi audio recovery, saved-copy handoff, notes, title edits, summary admission and test fixtures. |
+| `Sources/Fluid/Services/MenuBarManager.swift`<br>`Sources/Fluid/UI/MeetingRecordingPill.swift` | Adopt pill minimization and restore from the menu. Preserve pause, concealment, level-meter suspension and display changes. |
+| `Sources/Fluid/Services/RewriteModeService.swift`<br>`Sources/Fluid/Views/CommandShimmerText.swift`<br>`Sources/Fluid/Views/RewriteModeView.swift` | Keep the supported Rewrite feature and its command animation. Use the upstream shimmer separately for meeting processing. |
+| `Sources/Fluid/Theme/Components/EditableTitle.swift`<br>`Sources/Fluid/Theme/Components/FluidManagementSheet.swift`<br>`Sources/Fluid/Theme/Components/FluidPageLayout.swift`<br>`Sources/Fluid/UI/AppNavigationState.swift` | Save title changes on outside clicks. Retain Pichi focus handling, page and popup navigation and draft recovery. |
+| `Sources/Fluid/UI/AISettings/AddProviderSheet.swift`<br>`Sources/Fluid/UI/AISettingsView+AIConfiguration.swift`<br>`Sources/Fluid/UI/SearchableProviderPicker.swift` | Retain localized provider configuration and searchable selection with downstream providers. Reuse the parent shared controls where compatible. |
+| `Sources/Fluid/UI/CustomDictionaryView.swift`<br>`Sources/Fluid/UI/DashboardView.swift`<br>`Sources/Fluid/UI/FileTranscriptionHomeList.swift`<br>`Sources/Fluid/UI/MeetingHomeList.swift` | Retain dictionary training, localized dashboard and file and meeting history actions. Keep the existing video and manifest projections. |
+| `Sources/Fluid/UI/MeetingSessionCanvases.swift`<br>`Sources/Fluid/UI/MeetingTranscriptionView.swift`<br>`Sources/Fluid/UI/MeetingWorkspaceComponents.swift` | Adopt the processing steps, notes layout and trailing copy actions. Guard disabled prewarm. Preserve title and location editing, paged media and the private projection. |
+| `Sources/Fluid/UI/ReleaseFeaturePreview.swift`<br>`Sources/Fluid/UI/StatsActivityView.swift`<br>`Sources/Fluid/UI/StatsHighlightsView.swift`<br>`Sources/Fluid/UI/StatsTodayHero.swift`<br>`Sources/Fluid/UI/StatsView.swift` | Keep the Pichi feature preview and localized profile statistics while integrating shared typography. |
+
+## Boundaries and independent review
+
+The review of the 45 conflict resolutions and initial follow-ups found 13 issues. The fixes keep the existing meeting store, lifecycle hooks and profile settings. No parallel transcription or meeting history pipeline was added.
+
+- **Export scope (1, 2, 4, 9).** The destination receipt records the sections selected at the first completion and the original target. An edit, retry or summary cannot extend those permissions. A moved bookmark must still be inside the vault. Saved summaries with sources use the same artifact validation and citation Markdown as the app. Template summaries keep their own sections. Both routes require a completed file-backed meeting owned by the current profile and exclude encrypted recordings.
+- **Delivery and quit (3, 11).** Settings changes invalidate queued work, including a write delayed by filesystem coordination. The active profile keeps pending job identifiers and options without meeting text. Launch retries eligible unfinished work. Quit gives optional exports three seconds. Capturing and saving audio never await the vault.
+- **Note ownership (5, 6).** Creation is exclusive and retries name collisions. Updates use file coordination and compare bytes again before replacement. A changed version is read and merged again, with a bounded retry count. Clearing a section removes only the unchanged exported text. File coordination cannot serialize an uncooperative external writer in the interval between the final comparison and replacement.
+- **Live access (8, 10).** Existing subscribers alone receive the last privacy-filtered publication during Stop. Both transports enforce profile admission through delivery. The private CLI socket also requires guest sharing consent. The CLI tracks the last 256 finalized turns to suppress repeated words after revisions. The HTTP snapshot and agent tool remain unchanged. Busy transcription returns HTTP 503.
+- **Interface (7, 12, 13).** A concealed meeting can restore the compact controls without opening captions. Search shows the localized Integrations title. Hosted tests exercise both title editors, including click-away, cancellation and page replacement.
+
+The sync keeps the provider and backend registries, recognition configuration, model artifacts, branding, signing and updater configuration. The generated mobile list includes the shared lifecycle contract. The downstream workflow guards, private-data ignores and contributor instructions are unchanged.
+
+## Verification
+
+- The first focused run exposed a meter that stayed active during dismissal. The overlay rerun passed after the fix.
+- The macOS XCTest run at `b6ccb53cf` passed 7,902 of 7,983 tests, with 78 skipped and three failures. The model test step passed all six tests. The Russian settings search failure was a downstream integration regression. The fix and the dictionary panel rerun passed at `3f2cad538`.
+- The shown-window listing assertion also failed on unmodified Pichi `1b84031b0` with the display awake. The test window appeared in the ordinary on-screen list but disappeared with desktop elements excluded. This remains a local validation gap. No new upstream failure was isolated by that control.
+- At `dee67b25c`, regeneration, mobile project verification, duplicate build-setting checks, macOS build-for-testing, portable checks, changed-file lint and the unsigned iOS simulator build passed.
+- No signed interactive acceptance, physical device run, real recording, live vault, model quality comparison or performance measurement was part of this sync.
+- After the independent review at `3f2cad538`, the focused run at `410268e98` passed 458 of 467 tests. Eight optional model tests skipped and one cancellation test failed. The ordinary SwiftUI editor listened for a key press, so the native field editor's cancel command left the draft open. Switching to the exit command fixed cancellation. The rerun passed all 38 title and export tests.
+- All 44 affected standalone probes passed after repairing two test harnesses. The panel harness now checks synchronous animation cancellation and caption dismissal, and the command harness includes the admission lease and exercises both busy responses.
+- A CI timeout in the draft publication fixture did not recur in five local runs of its 13 tests. The fixture waits up to 12 seconds before it calls its own publication service directly. It bypasses the changed app shutdown handler. The timeout's cause is unknown.
+- At `0ebe669a3`, the affected macOS suite with coverage passed 464 tests and skipped eight optional tests, with no failures. The repository's changed-line check against `d3216bf09` measured 427 of 495 executable lines (86.3%, threshold 80%). The measurement excludes merged history. It covers the selected local classes. A new full CI result is still pending.
