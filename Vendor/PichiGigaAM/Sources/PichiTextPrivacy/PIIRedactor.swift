@@ -178,7 +178,7 @@ public enum PIIRedactor {
     /// ordinary quantity, unless it is long enough and right for a payment card.
     private static func spokenFields(in text: String) throws -> [PIIDetection] {
         guard let numbers = PIISpokenNumbers(text) else { return [] }
-        var found = try self.structured(numbers.text, cards: [], onlyNumbers: true)
+        var found = try self.structured(numbers.text, cards: [], onlyNumbers: true, pauses: numbers.pauses)
         // A card named as one has its exact end. Numbers around it can make another valid row by chance.
         let named = found.filter { $0.kind == .card }.map(\.range)
         found += try self.paymentCards(in: numbers.text).detections.filter { card in
@@ -212,7 +212,8 @@ public enum PIIRedactor {
     /// The number of goods or of an order comes right after such a word, also where a phone was spoken of before.
     private static let notAnOrder = #"(?<!(?:артикул[а-я]{0,3}|номер заказа|заказ номер|код товара|sku|order number)[ :№#]{1,3})"#
 
-    private static func structured(_ text: String, cards: [PIIDetection], onlyNumbers: Bool = false) throws -> [PIIDetection] {
+    private static func structured(_ text: String, cards: [PIIDetection], onlyNumbers: Bool = false,
+                                   pauses: Set<Int> = []) throws -> [PIIDetection] {
         // Said numbers have no such clear end as a row of digits. `dictatedFields` knows how long each one is.
         var entities: [PIIDetection] = []
         func matches(_ pattern: String, _ kind: PIIKind, capture: Int = 0, contextual: Bool = false,
@@ -251,6 +252,9 @@ public enum PIIRedactor {
         entities += cards
         let rule: Rule = { try matches($0, $1, capture: $2, contextual: $3, validate: $4) }
         try dictatedFields(rule)
+        for index in entities.indices where entities[index].contextual {
+            entities[index].range = try Self.wholeNumber(entities[index], in: text, pauses: pauses)
+        }
         // A card with a right check sum already has its exact end. What follows it can be an amount.
         entities.removeAll { found in
             found.kind == .card && found.contextual && cards.contains { NSIntersectionRange($0.range, found.range).length > 0 }
@@ -277,6 +281,35 @@ public enum PIIRedactor {
         try matches(addressCue + "(" + city + street + addressWord + #"(?:\s+"# + addressWord + #"){0,5}?"# + house + building + unit + ")",
                     .address, capture: 1, contextual: true)
         return entities
+    }
+
+    /// Sixteen digits can be the start of a card of nineteen, and ten the start of a phone from abroad.
+    /// The digits that go on without a pause belong to it, unless they are an amount or too many.
+    private static func wholeNumber(_ found: PIIDetection, in text: String, pauses: Set<Int>) throws -> NSRange {
+        let source = text as NSString
+        let known = Self.digits(source.substring(with: found.range))
+        let limit: Int
+        switch found.kind {
+        case .card where known.count == 16: limit = 19
+        case .phone where known.count == 10: limit = 15
+        default: return found.range
+        }
+        var end = NSMaxRange(found.range), count = known.count, hasPause = false
+        let next = try Self.expression(#"\G[ ()-]{0,2}\d+"#)
+        while let group = next.firstMatch(in: text, range: .init(location: end, length: source.length - end))?.range {
+            hasPause = hasPause || pauses.contains(group.location)
+            if hasPause, found.kind == .phone { break }
+            end = NSMaxRange(group)
+            count += Self.digits(source.substring(with: group)).count
+            guard count <= limit else { return found.range }
+        }
+        let whole = NSRange(location: found.range.location, length: end - found.range.location)
+        // After a pause, or when sixteen digits are a right card already, only the check sum tells that it went on.
+        if found.kind == .card, hasPause || Self.luhnValid(known), !Self.luhnValid(Self.digits(source.substring(with: whole))) { return found.range }
+        // "..., 500 рублей", "..., 25 числа": the last number counts something.
+        let counted = Self.quantityUnitPattern + #"|^\s*(?:тысяч|миллион|числ|раз|час|минут|секунд|дн|день|недел|месяц|год|лет|процент|человек|штук|days?|hours?|minutes?|times?|years?|people|percent|thousand|million)"#
+        let rest = source.substring(from: end)
+        return try Self.expression(counted).firstMatch(in: rest, range: .init(location: 0, length: rest.utf16.count)) == nil ? whole : found.range
     }
 
     private typealias Rule = (_ pattern: String, _ kind: PIIKind, _ capture: Int, _ contextual: Bool, _ validate: ((String) -> Bool)?) throws -> Void

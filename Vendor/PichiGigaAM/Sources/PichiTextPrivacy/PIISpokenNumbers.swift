@@ -5,6 +5,8 @@ import Foundation
 struct PIISpokenNumbers {
     /// The text with number words as digits. Digit groups stay as they were said: "сорок пять ноль восемь" is "45 0 8".
     let text: String
+    /// Where a comma or a full stop was between two groups of digits that now have a space between them.
+    let pauses: Set<Int>
     private let pieces: [(written: NSRange, source: NSRange)]
 
     /// Nil when the text says no number in words and has no "э": then there is nothing more to read than the rules already have.
@@ -14,7 +16,7 @@ struct PIISpokenNumbers {
         let runs = Self.runs(of: tokens, in: original)
         var sounds = (Self.sound?.matches(in: source, range: NSRange(location: 0, length: original.length)) ?? []).map(\.range)[...]
         guard !runs.isEmpty || !sounds.isEmpty else { return nil }
-        var output = "", length = 0, position = 0
+        var output = "", length = 0, position = 0, pauses = Set<Int>()
         var pieces: [(written: NSRange, source: NSRange)] = []
         func add(_ part: String, for range: NSRange) {
             if part as NSString != original.substring(with: range) as NSString {
@@ -41,13 +43,18 @@ struct PIISpokenNumbers {
             guard !written.isEmpty else { continue }
             for (index, group) in written.enumerated() {
                 // Inside a number a comma, a full stop or "э" is only a breath.
-                if index == 0 { copy(to: group.1.location) } else { add(" ", for: .init(location: position, length: group.1.location - position)) }
+                if index == 0 { copy(to: group.1.location) } else {
+                    let gap = NSRange(location: position, length: group.1.location - position)
+                    if original.substring(with: gap).contains(where: { ",.".contains($0) }) { pauses.insert(length) }
+                    add(" ", for: gap)
+                }
                 add(group.0, for: group.1)
             }
         }
         copy(to: original.length)
         self.text = output
         self.pieces = pieces
+        self.pauses = pauses
     }
 
     /// The source words of a range of the written text, never a part of a number word.
