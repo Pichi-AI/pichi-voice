@@ -2,10 +2,21 @@ import AppKit
 import SwiftUI
 
 struct MeetingObsidianSettings: View {
-    @ObservedObject private var settings = SettingsStore.shared
-    @ObservedObject private var exporter = MeetingExporter.shared
+    @ObservedObject private var settings: SettingsStore
+    @ObservedObject private var exporter: MeetingExporter
+    private let present: (NSOpenPanel) -> URL?
     @Environment(\.theme) private var theme
     @State private var isExpanded = false
+
+    init() {
+        self.init(settings: .shared, exporter: .shared) { $0.runModal() == .OK ? $0.url : nil }
+    }
+
+    init(settings: SettingsStore, exporter: MeetingExporter, present: @escaping (NSOpenPanel) -> URL?) {
+        self.settings = settings
+        self.exporter = exporter
+        self.present = present
+    }
 
     private var preferences: MeetingExportPreferences {
         get { self.settings.meetingExportPreferences[ObsidianMeetingExportDestination.destinationID] ?? .init() }
@@ -133,7 +144,7 @@ struct MeetingObsidianSettings: View {
         if let folder = self.preferences.target {
             panel.directoryURL = URL(fileURLWithPath: folder)
         }
-        guard panel.runModal() == .OK, PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile), let url = panel.url else { return false }
+        guard let url = self.present(panel), PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return false }
         self.preferences.target = url.path
         return true
     }
