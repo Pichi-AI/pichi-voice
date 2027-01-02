@@ -50,7 +50,7 @@ final class PichiSettingsPageTests: XCTestCase {
 
     private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme, width: CGFloat = 900,
                               accessibilityEnabled: Bool = true, output: AudioDevice.Device? = nil,
-                              language: String? = nil) -> (NSWindow, NSView)
+                              language: String? = nil, refreshDevices: (() -> Void)? = nil) -> (NSWindow, NSView)
     {
         let settings = SettingsStore.shared
         let page = SettingsView(
@@ -82,7 +82,7 @@ final class PichiSettingsPageTests: XCTestCase {
             hotkeyManager: nil,
             menuBarManager: MenuBarManager(),
             startRecording: {},
-            refreshDevices: {},
+            refreshDevices: refreshDevices ?? {},
             openAccessibilitySettings: {},
             restartApp: {},
             revealAppInFinder: {},
@@ -98,8 +98,16 @@ final class PichiSettingsPageTests: XCTestCase {
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
+        if refreshDevices == nil { window.makeKeyAndOrderFront(nil) } else { window.orderBack(nil) }
         return (window, host)
+    }
+
+    func testAudioPageRequestsItsDevicesOnceAfterStartup() async throws {
+        var requests = 0
+        let (window, host) = self.settingsPage(.audio, dictationKeys: [], theme: .light, refreshDevices: { requests += 1 })
+        defer { self.close(window) }
+        try await self.settle(host, timeout: 6) { requests > 0 }
+        XCTAssertEqual(requests, 1)
     }
 
     private func close(_ window: NSWindow) {
