@@ -169,6 +169,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         MeetingRecordingPillController.shared.$pillVisibility
             .map(\.isDismissed)
             .removeDuplicates()
+            .receive(on: RunLoop.main)
             .dropFirst()
             .sink { [weak self] _ in
                 self?.updateMeetingMenuItemsText()

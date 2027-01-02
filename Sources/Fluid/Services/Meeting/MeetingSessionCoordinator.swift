@@ -3724,7 +3724,6 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.applyPipelineTitleEdit(to: &session)
         self.carryLiveNotes(into: &session)
         self.activeSession = session
-        self.send(.process(session.id, .saving))
         self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
         await self.savePipelineCopy(&session, logging: "stop_processing")
         let liveDeferred = session.audioStorageMode != .memoryOnly
@@ -3738,7 +3737,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         let recoverSavedPCM = shedSavedPCM || (joinedDeferredPCM && liveDeferred && session.hasRetryableAudio)
         // The microphone is closed and the audio saved, so the next recording may start already while this
         // one's audio is prepared, long before the pipeline reports its first stage.
-        self.state = .processing(session.id, .pending)
+        self.send(.process(session.id, .saving))
         let processed = try await self.process(
             session,
             generation: generation,

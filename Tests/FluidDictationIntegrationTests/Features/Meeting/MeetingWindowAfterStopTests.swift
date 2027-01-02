@@ -1285,7 +1285,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         try await self.writeFinalizedChunkFiles(of: first, in: store)
         let stop = Task { try await coordinator.stopAndTranscribe() }
         try await self.waitUntil("Processing must be preparing") { processing.didStart }
-        XCTAssertEqual(coordinator.state, .processing(first.id, .pending))
+        XCTAssertEqual(coordinator.state, .processing(first.id, .saving))
         XCTAssertTrue(coordinator.canStartNewRecording)
 
         let second = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
