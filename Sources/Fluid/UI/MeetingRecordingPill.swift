@@ -153,7 +153,7 @@ final class MeetingRecordingPillController: ObservableObject {
     func restorePill() {
         guard SettingsStore.shared.fluidMeetEnabled else { return }
         guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
-        guard let coordinator, coordinator.activeSession?.isLocalContentConcealed != true,
+        guard let coordinator, coordinator.isRecording, self.reducer.sessionID == coordinator.activeSession?.id,
               self.reducer.isPillDismissed else { return }
         self.reducer.apply(.pillRestored)
         guard !self.reducer.isPillDismissed else { return }
@@ -233,6 +233,7 @@ final class MeetingRecordingPillController: ObservableObject {
         guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
         // Keep Stop and the level meter, but an encrypted recording never opens captions.
         if coordinator.activeSession?.isLocalContentConcealed == true {
+            self.reducer.apply(.contentConcealed)
             self.presentation = .pill
             MeetingFloatingCaptionsController.shared.deactivate()
         }

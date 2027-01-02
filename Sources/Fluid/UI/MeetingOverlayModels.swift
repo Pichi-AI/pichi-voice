@@ -500,6 +500,7 @@ enum MeetingOverlayPresentationEvent: Equatable {
     case toggleRequested
     case pillDismissed
     case pillRestored
+    case contentConcealed
 }
 
 struct MeetingOverlayPresentationReducer: Equatable {
@@ -535,6 +536,8 @@ struct MeetingOverlayPresentationReducer: Equatable {
             guard self.sessionID != nil, let presentation else { return }
             self.presentation = presentation.toggled
             self.isPillDismissed = false
+        case .contentConcealed:
+            if self.sessionID != nil { self.presentation = .pill }
         case .pillDismissed:
             guard self.sessionID != nil, self.presentation == .pill else { return }
             self.isPillDismissed = true

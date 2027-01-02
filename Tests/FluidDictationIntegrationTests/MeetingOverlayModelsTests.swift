@@ -699,6 +699,21 @@ final class MeetingOverlayPresentationReducerTests: XCTestCase {
         XCTAssertEqual(reducer.presentation, .pill)
     }
 
+    func testConcealedRecordingCanRestoreThePillWithEitherPreference() {
+        for preference in [MeetingOverlayPreference.pill, .captions] {
+            var reducer = MeetingOverlayPresentationReducer(preference: preference)
+            reducer.apply(.recordingStarted(sessionID: UUID()))
+            reducer.apply(.contentConcealed)
+            reducer.apply(.pillDismissed)
+            reducer.apply(.contentConcealed)
+            XCTAssertTrue(reducer.isPillDismissed)
+            reducer.apply(.pillRestored)
+            XCTAssertEqual(reducer.presentation, .pill)
+            XCTAssertFalse(reducer.isPillDismissed)
+            XCTAssertEqual(reducer.preference, preference)
+        }
+    }
+
     func testDismissedPillStaysHiddenThroughDegradeAndResetsForNextMeeting() {
         var reducer = MeetingOverlayPresentationReducer(preference: .pill)
         let session = UUID()
