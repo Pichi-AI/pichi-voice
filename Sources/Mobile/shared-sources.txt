@@ -167,6 +167,7 @@ Sources/Fluid/Services/Meeting/MeetingSpokenWords.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift
+Sources/Fluid/Services/Meeting/MeetingHistoryManifest.swift
 Sources/Fluid/Services/Meeting/MeetingRecordingCipher.swift
 Sources/Fluid/Services/Meeting/MeetingRecordingKeychainStore.swift
 Sources/Fluid/Persistence/ProtectedDataAccessError.swift
