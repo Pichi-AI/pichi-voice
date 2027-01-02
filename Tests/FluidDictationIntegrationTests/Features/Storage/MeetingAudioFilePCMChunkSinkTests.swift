@@ -111,45 +111,104 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
         XCTAssertEqual(actual, (first + last).withUnsafeBytes { Data($0) })
     }
 
-    func testSavedVoiceMaskSurvivesPacketSplitsAndResetsWithoutChangingTheLiveInput() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
-        let mask = MeetingVoiceMask(seed: 127)
-        let sink = MeetingAudioFilePCMChunkSink(sessionDirectory: directory, voiceMask: mask)
-        try sink.begin(relativeFilePath: "masked.caf", format: format)
-        let original = (0..<1024).map { sin(Float($0) * 0.1) * 0.45 }
-        var expected = original
-        let reference = MeetingVoiceMask(seed: 127)
-        expected.withUnsafeMutableBufferPointer { reference.process($0) }
-        XCTAssertNotEqual(expected, original)
-        var frame: Int64 = 0
-        for offsets in [[0, 1, 342, 1024], [0, 480, 1024]] {
-            mask.reset()
+    func testMaskedPacketsKeepTheirTimeEverySampleAndTheLiveInput() throws {
+        let original = (0..<3_000).map { sin(Float($0) * 0.1) * 0.45 }
+        let changed = self.masked(original)
+        XCTAssertNotEqual(changed, original)
+        let packets = MeetingMaskedPackets(mask: MeetingVoiceMask(seed: 127))
+        // The same sound twice, with a hole between: the second time starts as if nothing had been before.
+        for (start, offsets) in [(0, [0, 1, 342, 1_024, 3_000]), (3_100, [0, 480, 3_000])] {
+            var given: [CMSampleBuffer] = [], finished: [MeetingMaskedPackets.Packet] = []
             for (first, end) in zip(offsets, offsets.dropFirst()) {
-                let input = Array(original[first..<end])
-                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(input.count)))
-                buffer.frameLength = buffer.frameCapacity
-                let samples = try XCTUnwrap(buffer.floatChannelData)[0]
-                for index in input.indices { samples[index] = input[index] }
-                let block = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: frame, timescale: 16_000))
-                let receipt = try sink.append(block)
-                let live = try AudioList(sampleBuffer: block)
-                    .interleavedFloat32(frames: input.count, channels: 1, inputASBD: format.streamDescription.pointee)
-                XCTAssertEqual(live, input.withUnsafeBytes { Data($0) })
-                XCTAssertEqual(receipt.framesWritten, Int64(input.count))
-                frame += receipt.framesWritten
+                let block = try self.packet(Array(original[first..<end]), at: start + first)
+                let answer = packets.push(.init(sample: block, producerEpoch: 1, isPaused: false))
+                XCTAssertTrue(answer.failures.isEmpty)
+                XCTAssertEqual(try self.samples(block), Array(original[first..<end]), "Live recognition hears the original")
+                given.append(block)
+                finished += answer.finished
             }
+            XCTAssertLessThan(finished.count, given.count, "The last packet waits for its sound")
+            finished += packets.finish().finished
+            XCTAssertEqual(finished.map { CMSampleBufferGetPresentationTimeStamp($0.sample) }, given.map(CMSampleBufferGetPresentationTimeStamp))
+            XCTAssertEqual(finished.map { CMSampleBufferGetNumSamples($0.sample) }, given.map(CMSampleBufferGetNumSamples))
+            XCTAssertEqual(try finished.flatMap { try self.samples($0.sample) }, changed)
         }
-        let result = try sink.finalize().get()
-        XCTAssertEqual(result.frameCount, frame)
-        let file = try AVAudioFile(forReading: directory.appendingPathComponent(result.relativeFilePath))
-        let saved = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frame)))
+        XCTAssertTrue(packets.finish().finished.isEmpty)
+    }
+
+    func testMaskedSoundIsNotCarriedAcrossACut() throws {
+        let speech = (0..<1_600).map { sin(Float($0) * 0.1) * 0.45 }, silence = [Float](repeating: 0, count: 1_600)
+        // A pause, lost input, time that runs backwards and another producer.
+        for (next, epoch, isPaused) in [(1_600, UInt64(1), true), (1_601, 1, false), (1_599, 1, false), (1_600, 2, false)] {
+            let packets = MeetingMaskedPackets(mask: MeetingVoiceMask(seed: 127))
+            XCTAssertTrue(packets.push(.init(sample: try self.packet(speech, at: 0), producerEpoch: 1, isPaused: false)).finished.isEmpty)
+            let atTheCut = packets.push(.init(sample: try self.packet(silence, at: next), producerEpoch: epoch, isPaused: isPaused)).finished
+            XCTAssertEqual(try atTheCut.map { try self.samples($0.sample) }, [self.masked(speech)], "The sound before the cut is whole")
+            let after = packets.finish().finished
+            XCTAssertEqual(try after.map { try self.samples($0.sample) }, [silence])
+            XCTAssertEqual(after.map(\.producerEpoch), [epoch])
+            XCTAssertEqual(after.map(\.isPaused), [isPaused])
+        }
+    }
+
+    func testAPacketThatCannotBeMaskedIsRefusedAndLosesNothingElse() throws {
+        let speech = (0..<1_600).map { sin(Float($0) * 0.1) * 0.45 }
+        for (values, rate) in [(speech, 48_000.0), ([0.1, .nan, 0.1], 16_000)] {
+            let packets = MeetingMaskedPackets(mask: MeetingVoiceMask(seed: 127))
+            XCTAssertTrue(packets.push(.init(sample: try self.packet(speech, at: 0), producerEpoch: 1, isPaused: false)).finished.isEmpty)
+            let refused = packets.push(.init(sample: try self.packet(values, at: 1_600, rate: rate), producerEpoch: 1, isPaused: false))
+            XCTAssertEqual(refused.failures.count, 1)
+            XCTAssertEqual(try refused.finished.map { try self.samples($0.sample) }, [self.masked(speech)])
+            XCTAssertTrue(packets.finish().finished.isEmpty)
+        }
+    }
+
+    /// The last syllable before Stop is shorter than the delay of the mask.
+    func testAMaskedRecordingKeepsItsLastSoundInItsPlace() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let track = MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "fixture", sourceDisplayName: "Fixture", format: nil,
+                                      timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+                                      health: .waiting, chunks: [])
+        let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+            try .init(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in }, maskSavedVoices: true)
+        }
+        let frames = 8_000, syllable = 480
+        let sound = (0..<frames).map { $0 < frames - syllable ? 0 : sin(Float($0) * 0.1) * 0.45 }
+        for start in stride(from: 0, to: frames, by: 160) {
+            XCTAssertTrue(writer.enqueue(try self.packet(Array(sound[start..<start + 160]), at: start)))
+        }
+        let stopped = await writer.stop()
+        XCTAssertEqual(stopped.health.droppedSampleCount, 0)
+        let chunk = try XCTUnwrap(stopped.chunks.first)
+        XCTAssertEqual(stopped.chunks.count, 1)
+        XCTAssertEqual(chunk.presentationEnd.seconds - chunk.presentationStart.seconds, 0.5, accuracy: 0.000_1)
+        let file = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+        let saved = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: saved)
-        XCTAssertEqual(Int64(saved.frameLength), frame)
-        let channel = try XCTUnwrap(saved.floatChannelData)[0]
-        XCTAssertEqual((0..<Int(saved.frameLength)).map { channel[$0].bitPattern }, (expected + expected).map(\.bitPattern))
+        XCTAssertEqual(Int(saved.frameLength), frames)
+        let samples = try Array(UnsafeBufferPointer(start: XCTUnwrap(saved.floatChannelData)[0], count: Int(saved.frameLength)))
+        XCTAssertTrue(samples.prefix(frames - syllable - MeetingVoiceMask.delay).allSatisfy { $0 == 0 })
+        XCTAssertGreaterThan(samples.suffix(syllable).map(abs).max() ?? 0, 0.05)
+    }
+
+    /// What one uncut sound becomes, at its own time.
+    private func masked(_ input: [Float]) -> [Float] {
+        var output = input + [Float](repeating: 0, count: MeetingVoiceMask.delay)
+        output.withUnsafeMutableBufferPointer { MeetingVoiceMask(seed: 127).process($0) }
+        return Array(output.dropFirst(MeetingVoiceMask.delay))
+    }
+
+    private func packet(_ samples: [Float], at frame: Int, rate: Double = 16_000) throws -> CMSampleBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+        return try self.buffer(samples, format: format, start: Int64(frame), rate: CMTimeScale(rate))
+    }
+
+    private func samples(_ sample: CMSampleBuffer) throws -> [Float] {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        return try AudioList(sampleBuffer: sample)
+            .interleavedFloat32(frames: CMSampleBufferGetNumSamples(sample), channels: 1, inputASBD: format.streamDescription.pointee)
+            .withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
 
     private func format(_ channels: Int, interleaved: Bool) throws -> AVAudioFormat {
@@ -163,7 +222,7 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
         return AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: interleaved, channelLayout: layout)
     }
 
-    private func buffer(_ samples: [Float], format: AVAudioFormat, start: Int64 = 0) throws -> CMSampleBuffer {
+    private func buffer(_ samples: [Float], format: AVAudioFormat, start: Int64 = 0, rate: CMTimeScale = 48_000) throws -> CMSampleBuffer {
         let channels = Int(format.channelCount)
         let frames = samples.count / channels
         let input = format.isInterleaved ? samples : (0..<channels).flatMap { channel in
@@ -172,8 +231,8 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
         let block = try CMBlockBuffer(length: input.count * MemoryLayout<Float>.size)
         try input.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
         let timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: 48_000),
-            presentationTimeStamp: CMTime(value: start, timescale: 48_000),
+            duration: CMTime(value: 1, timescale: rate),
+            presentationTimeStamp: CMTime(value: start, timescale: rate),
             decodeTimeStamp: .invalid
         )
         return try CMSampleBuffer(dataBuffer: block, formatDescription: format.formatDescription, numSamples: frames, sampleTimings: [timing], sampleSizes: [])

@@ -88,7 +88,16 @@ The products themselves are not bit-identical: single precision weights and
 activations replace activations rounded to eight bits, so a word can change in
 either direction. Compare the text as well as the time after every change.
 
-`scripts/build-ios-slice.py` clones the pinned source, applies this patch and
+`Patches/gpu-failure-v1.patch` makes the GPU safe to use on an iPhone or iPad. iOS
+ends the GPU work of an app that leaves the screen. ggml calls such a graph
+computed and reports the failure only with the next one, so the engine read what
+the pass before had left in memory: old words under a new time. The GigaAM passes
+now ask the Metal backend after each graph whether all of its work has finished,
+and return `TRANSCRIBE_ERR_BACKEND` if not. A backend that failed once stays
+failed; load the model again to use the GPU. `tests/metal_failure_unit.mm` lets
+every command buffer say that it failed, as iOS does.
+
+`scripts/build-ios-slice.py` clones the pinned source, applies these patches and
 `ctc-scores-v1.patch`, runs the tests on the Mac with the instruction set of the
 device slice (as a newer and as an older processor, and with Metal), builds the
 device library, checks that it exports what the replaced slice did plus the CTC

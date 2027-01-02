@@ -31,6 +31,8 @@ nonisolated protocol PrivateProfileRecordingObserver: AnyObject, Sendable {
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy
     func sourceDidPersist(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
     func captureAdmissionCancelled(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
+    /// The recording is gone from this device. Nothing of it that still waits to be sent may leave.
+    func sourceWasDeleted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async
 }
 
 extension PrivateProfileRecordingObserver {
@@ -43,6 +45,7 @@ extension PrivateProfileRecordingObserver {
         throw CocoaError(.featureUnsupported)
     }
     nonisolated func captureAdmissionCancelled(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
+    nonisolated func sourceWasDeleted(id: MeetingSessionID, admission: MeetingPrivateProfileAdmission) async {}
 }
 
 /// Guest recordings belong to the device and remain visible alongside the selected account.
@@ -377,12 +380,35 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
                 validating: @Sendable (MeetingSession) throws -> Void) async throws {
         let reader = try readableProfile()
         let profile = try await deletionProfile(id: id, expectedOwnership: expectedOwnership, reader: reader)
-        try await store(for: profile).delete(id: id, expectedOwnership: expectedOwnership, validating: { session in
-            guard self.permits(session, in: profile) else { throw AccountError.staleOperation }
-            try validating(session)
-        })
+        let store = try store(for: profile)
+        do {
+            try await store.delete(id: id, expectedOwnership: expectedOwnership, validating: { session in
+                guard self.permits(session, in: profile) else { throw AccountError.staleOperation }
+                try validating(session)
+            })
+        } catch {
+            // The index can fail after the files are gone. Their text must not wait in the queue for a retry.
+            if let isThere = try? await store.existingSessionDirectory(for: id) != nil, !isThere {
+                await self.reportDeletion(of: id, in: profile)
+            }
+            throw error
+        }
+        // The files are gone, whatever happens to the reader meanwhile.
+        await self.reportDeletion(of: id, in: profile)
         try checkReadable(reader)
         admissions.removeValue(forKey: id)
+    }
+
+    private func reportDeletion(of id: MeetingSessionID, in profile: PrivateProfileSnapshot) async {
+        if !profile.isGuest { await recordingObserver?.sourceWasDeleted(id: id, admission: .init(profile: profile)) }
+    }
+
+    /// Only asks whether the folder of the recording is there, also while its text cannot be read.
+    func hasSource(id: MeetingSessionID, in profile: PrivateProfileSnapshot) async throws -> Bool {
+        try checkReadable(profile)
+        let directory = try await store(for: profile).existingSessionDirectory(for: id)
+        try checkReadable(profile)
+        return directory != nil
     }
 
     func deleteAudioFiles(for id: MeetingSessionID) async throws {

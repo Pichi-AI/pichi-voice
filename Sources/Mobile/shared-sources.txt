@@ -318,6 +318,7 @@ Sources/Fluid/Persistence/DictionaryCorrectionArchive.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordedSound.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCodec.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordingContainer.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCopy.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordingReader.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStream.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStreamSink.swift

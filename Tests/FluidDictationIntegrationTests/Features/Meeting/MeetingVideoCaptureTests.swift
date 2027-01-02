@@ -525,7 +525,7 @@ final nonisolated class VideoTestSystem: @unchecked Sendable {
         return picture
     }
 
-    private static func sample(_ picture: CVPixelBuffer?, at time: CMTime) throws -> CMSampleBuffer {
+    static func sample(_ picture: CVPixelBuffer?, at time: CMTime) throws -> CMSampleBuffer {
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         if let picture {

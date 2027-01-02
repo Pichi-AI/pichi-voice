@@ -443,6 +443,40 @@
         }
       }
     },
+    "10m ago": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10m ago"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 мин назад"
+          }
+        }
+      }
+    },
+    "The words of a dictation usually fill more than one line of this list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The words of a dictation usually fill more than one line of this list."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обычно текст диктовки занимает в этом списке больше одной строки."
+          }
+        }
+      }
+    },
     "Loading history": {
       "extractionState": "manual",
       "localizations": {
@@ -27775,6 +27809,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Всё готово. Можно добавить эту замену."
+          }
+        }
+      }
+    },
+    "Low Power Mode is on, so the text appears after each phrase.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Power Mode is on, so the text appears after each phrase."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включён режим энергосбережения, поэтому текст появляется после каждой фразы."
           }
         }
       }

@@ -87,6 +87,10 @@ class ShippedSDKCheckTests(unittest.TestCase):
             with (package / "Patches/ctc-scores-v1.patch").open("a") as patch:
                 patch.write("\n")
 
+        def edit_gpu_patch(package):
+            with (package / "Patches/gpu-failure-v1.patch").open("a") as patch:
+                patch.write("\n")
+
         def expect_another_export(package):
             path = package / "Artifacts/manifest.json"
             manifest = json.loads(path.read_text())
@@ -94,6 +98,7 @@ class ShippedSDKCheckTests(unittest.TestCase):
             path.write_text(json.dumps(manifest))
 
         for change, message in ((edit_patch, "ctc-scores-v1.patch changed"),
+                                (edit_gpu_patch, "gpu-failure-v1.patch changed"),
                                 (expect_another_export, "transcribe_missing_export")):
             result = self.run_check(change)
             self.assertNotEqual(result.returncode, 0)

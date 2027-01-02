@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 
 /// How a phrase is recognized while it is still being spoken.
 nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
@@ -13,21 +14,22 @@ nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
 
     /// Every three seconds the whole phrase again.
     static let wholePhrase = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: false)
-    /// An iPhone or iPad that is hot, or whose model has not shown yet that it keeps up with speech.
+    /// An iPhone or iPad that is hot or saves its battery, or whose model has not shown yet that it keeps up with speech.
     static let calm = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
-    /// Text for the screen of an iPhone or iPad. The app is in front, where the system leaves it
-    /// more processor time than in the background, so the device rests as long as it works.
-    /// Passes this close together would settle a sentence with hardly any speech after it: in
-    /// replays 72 of 2809 words then differed from a whole pass, with five seconds 43, at the calm pace 39.
-    static let screen = Self(wait: 0.5...3, rest: 1, hearsOnlyTheEnd: true, heardAfter: 5)
+    /// Text for the screen of an iPhone or iPad. A pass every half second kept the processor of an
+    /// older iPad busy for 80 percent of a recording. At this pace it is a little over 40 percent, the
+    /// words come 0.7 seconds later, and in replays of 2001 words 22 instead of 34 differed from a whole pass.
+    /// A sentence settled with less speech after it changed more words and none of them sooner.
+    static let screen = Self(wait: 1.5...3, rest: 2, hearsOnlyTheEnd: true, heardAfter: 5)
     /// Another app acts on single words, so each word is needed soon after it was spoken.
     static let reader = Self(wait: 0.75...3, rest: 2, hearsOnlyTheEnd: true)
 
-    /// A hot device recognizes less often: the recording is worth more than quick text.
-    static func forDevice(isRead: Bool, keepsUp: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
+    /// A hot device recognizes less often: the recording is worth more than quick text. So does one in
+    /// Low Power Mode, unless another app waits for the words.
+    static func forDevice(isRead: Bool, keepsUp: Bool, savesPower: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
         guard thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return .calm }
         if isRead { return .reader }
-        return keepsUp ? .screen : .calm
+        return keepsUp && !savesPower ? .screen : .calm
     }
 
     /// Whether an early pass over the whole phrase may stand in when the last one hears nothing.
@@ -58,10 +60,24 @@ final nonisolated class MeetingLiveTextAudience: @unchecked Sendable {
     }
 
     /// Drafts are recognized for somebody who gets them: the reader, or this app on the screen.
-    func wantsDrafts(now: TimeInterval = ProcessInfo.processInfo.systemUptime, isOnScreen: () async -> Bool) async -> Bool {
+    func wantsDrafts(now: TimeInterval = ProcessInfo.processInfo.systemUptime, savesPower: Bool = false,
+                     isOnScreen: () async -> Bool) async -> Bool {
         if self.isPresent(now: now) { return true }
+        if self.waitsForPhrases(now: now, savesPower: savesPower) { return false }
         return await isOnScreen()
     }
+
+    /// In Low Power Mode an older device recognizes every phrase once, when it is over. On an iPad of 2017
+    /// 110 s of speech take 180 s of processor time, 158 s at the calm pace and 112 s without drafts.
+    /// Another app that reads the text still gets them.
+    func waitsForPhrases(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                         savesPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         isOlderDevice: Bool = MeetingLiveTextAudience.isOlderDevice) -> Bool {
+        savesPower && isOlderDevice && !self.isPresent(now: now)
+    }
+
+    /// Before the A14 and the M1. The same line separates the chips whose GPU is worth using for speech.
+    static let isOlderDevice = MTLCreateSystemDefaultDevice()?.supportsFamily(.apple7) != true
 }
 
 /// Whether a speech model keeps up with speech on this device. Its own passes tell, not a list of

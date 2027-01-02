@@ -63,8 +63,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private let sessionDirectory: URL
     private let trackDirectory: URL
     private let chunkDuration: TimeInterval
-    // The writer queue owns the filter across ordinary file rotations.
-    private let voiceMask: MeetingVoiceMask?
+    // The writer queue owns the filter across ordinary file rotations. Nothing is stored before it.
+    private let voiceMask: MeetingMaskedPackets?
     private let maximumClockSpans: Int
     private let eventHandler: EventHandler
     private let pauseGate: MeetingCapturePauseGate?
@@ -123,7 +123,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         maximumClockSpans: Int = MeetingAudioClockMapping.maximumSpans,
         maskSavedVoices: Bool = false
     ) throws {
-        self.voiceMask = maskSavedVoices ? MeetingVoiceMask() : nil
+        self.voiceMask = maskSavedVoices ? MeetingMaskedPackets(mask: MeetingVoiceMask()) : nil
         self.clockContext = clockContext
         self.trackID = track.id
         self.track = track
@@ -354,6 +354,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.lifecycle = .stopping
                 self.stopWaiters.append(continuation)
                 self.queue.async { [self] in
+                    self.storeRestOfMaskedSound()
                     self.scheduleActiveChunkFinalization()
                     do { try self.finishRecording() }
                     catch { self.reportWriterFailure(detail: "The end of the recording could not be written: \(error)") }
@@ -446,11 +447,11 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                     continuation.resume(returning: self.track.chunks.last?.presentationEnd)
                     return
                 }
+                self.storeRestOfMaskedSound()
                 guard let activeChunk = self.activeChunk else {
                     continuation.resume(returning: self.track.chunks.last?.presentationEnd)
                     return
                 }
-                self.voiceMask?.reset()
                 let boundary = Self.mediaTime(activeChunk.end)
                 self.scheduleActiveChunkFinalization()
                 continuation.resume(returning: boundary)
@@ -488,6 +489,28 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             self.recordDroppedSample(detail: "Capture delivered an invalid audio sample.")
             return
         }
+        guard let voiceMask else {
+            self.store(sourceSampleBuffer, producerEpoch: producerEpoch, isPaused: isPaused)
+            return
+        }
+        // Live recognition has its own copy of the sound and hears the original.
+        self.store(voiceMask.push(.init(sample: sourceSampleBuffer, producerEpoch: producerEpoch, isPaused: isPaused)))
+    }
+
+    /// The last sound waits in the mask for what follows it. Before an end or a cut, nothing follows.
+    private func storeRestOfMaskedSound() {
+        if let voiceMask { self.store(voiceMask.finish()) }
+    }
+
+    private func store(_ masked: (finished: [MeetingMaskedPackets.Packet], failures: [Error])) {
+        masked.finished.forEach { self.store($0.sample, producerEpoch: $0.producerEpoch, isPaused: $0.isPaused) }
+        for failure in masked.failures {
+            self.track.health.droppedSampleCount += 1
+            self.reportWriterFailure(detail: failure.localizedDescription)
+        }
+    }
+
+    private func store(_ sourceSampleBuffer: CMSampleBuffer, producerEpoch: UInt64, isPaused: Bool) {
         let clockPacket = MeetingCaptureClockMetadata.read(from: sourceSampleBuffer)
         if let clockContext {
             guard let clockPacket, clockContext.accepts(clockPacket) else {
@@ -575,13 +598,6 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             sampleBuffer = sourceSampleBuffer
         }
 
-        if let voiceMask, let previousEnd,
-           epochChanged || backwardReset || hostMapping?.spans.first?.discontinuityBefore == true
-            || presentationTime - previousEnd > CMTime(value: 1, timescale: 1_000_000) {
-            // Never carry the previous speech envelope across missing input or a new producer.
-            voiceMask.reset()
-        }
-
         if let activeChunk = self.activeChunk {
             let elapsed = CMTimeGetSeconds(presentationTime - activeChunk.start)
             let gap = CMTimeGetSeconds(presentationTime - activeChunk.end)
@@ -644,7 +660,6 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             catch where activeChunk.sink.isUnusable && self.recording != nil {
                 // The one file can take no more of this source. The recording goes on in files of its own, with this sound first.
                 self.reportWriterFailure(detail: "The recording goes on in separate files: \(error.localizedDescription)")
-                self.voiceMask?.reset()
                 self.scheduleActiveChunkFinalization()
                 try? self.recording?.finish(source: .init(self.track.kind))
                 self.leaveRecording()
@@ -693,7 +708,6 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             if !isBehind { self.track.health.detail = nil }
             self.emitHealthIfNeeded(force: recoveredFromWriterFailure)
         } catch {
-            self.voiceMask?.reset()
             self.track.health.droppedSampleCount += 1
             // A sink failure poisons the current container. Retire it immediately so the next
             // callback can establish a fresh chunk. Chunk-start failures have no sink to retire,
@@ -748,8 +762,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             channelCount: channelCount,
             bitRate: nil
         )
-        let sink: MeetingAudioChunkSink = self.recording.map { MeetingRecordingStreamSink(stream: $0, kind: self.track.kind, voiceMask: self.voiceMask) }
-            ?? MeetingAudioFilePCMChunkSink(sessionDirectory: self.sessionDirectory, voiceMask: self.voiceMask)
+        let sink: MeetingAudioChunkSink = self.recording.map { MeetingRecordingStreamSink(stream: $0, kind: self.track.kind) }
+            ?? MeetingAudioFilePCMChunkSink(sessionDirectory: self.sessionDirectory)
         let relativePath = self.recording == nil ? "tracks/\(self.track.kind.rawValue)/\(stem).caf" : MeetingRecordingStreamSink.relativePath
         // Temporary, metadata-only diagnostics for the remote capture crash. This runs on
         // the writer queue once per chunk, never on the capture callback or UI thread.
