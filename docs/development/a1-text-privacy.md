@@ -41,6 +41,21 @@ CVV/PIN to `SECRET`, and driver license to `NUMBER`. Other author heads are
 preserved so the existing policy can admit explicit supported types and avoid
 blindly masking generic cities, regions, countries or dates.
 
+## Dictated numbers and addresses
+
+A speech model writes a dictated number as words, as digits or as both. `PIISpokenNumbers`
+gives the text with Russian and English number words as digits and keeps the way back to the
+source words, so one set of rules reads every form. A number said in words is masked only
+after a field cue ("my card", "снилс") or when it is a complete payment card with a valid
+check digit. Ordinary quantities, doses, dates of meetings and part numbers stay.
+
+Checked on 2027-01-01 with 780 generated lines: 13 kinds of fields, random invented values,
+Russian and English. With the A1 model and the earlier rules 670 values were not masked whole,
+508 of them not at all. With these rules every value is masked whole, and the number of lines
+where a word outside the value is masked stayed at 21, all from the model. The phrases were
+written by hand, so this compares the rules. It does not measure real conversations. On about
+29,500 words of transcribed speech, with repetitions, the new rules masked nothing that the earlier ones left.
+
 ## Verification scope
 
 `PIIIndependentBIOTests` covers UTF-16 offsets including emoji and Ё, decomposed

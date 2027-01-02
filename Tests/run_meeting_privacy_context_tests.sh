@@ -24,6 +24,7 @@ PY
         Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIIModelDescriptor.swift \
         Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIIWordPieceTokenizer.swift \
         Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIIRussianNameHeuristics.swift \
+        Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIISpokenNumbers.swift \
         Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIIRedactor.swift \
         Vendor/PichiGigaAM/Sources/PichiTextPrivacy/PIIProvisionalPreview.swift \
         "$task_test_dir/NERSpan.swift" -o "$task_test_dir/libPichiTextPrivacy.dylib"

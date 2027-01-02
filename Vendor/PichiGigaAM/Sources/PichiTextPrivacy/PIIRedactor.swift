@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Stable identifiers and placeholders, carried over from Pichi Transcribe.
 /// General dates, organizations, locations, drug names and ordinary numbers are
@@ -62,7 +63,7 @@ struct PIIDetection: Sendable {
     let kind: PIIKind
     let contextual: Bool
     var resolvedContextRange: NSRange? = nil
-    var priority: Int { kind.priority + (contextual && [.passport, .snils].contains(kind) ? 2 : 0) }
+    var priority: Int { kind.priority + (contextual ? [.passport: 2, .snils: 2, .account: 1][kind] ?? 0 : 0) }
 }
 
 public enum PIIRedactor {
@@ -115,7 +116,7 @@ public enum PIIRedactor {
     public static func redact(_ text: String, ner: [PIINERSpan]) throws -> PIIRedactionResult {
         guard text.utf16.count <= PIIWordPieceTokenizer.maximumInputUTF16 else { throw TextPrivacyError.inputTooLong }
         let cards = try paymentCards(in: text)
-        var entities = try structured(text, cards: cards.detections) + PIIRussianNameHeuristics.detect(text)
+        var entities = try structured(text, cards: cards.detections) + spokenFields(in: text) + PIIRussianNameHeuristics.detect(text)
         let medicationWords = try Self.medicationQualifiedWords(in: text,
             personRanges: entities.filter { $0.kind == .person }.map(\.range))
         let utf16 = Array(text.utf16)
@@ -164,11 +165,34 @@ public enum PIIRedactor {
         })
     }
 
+    /// The patterns are fixed and every piece of live text asks for all of them: each is compiled once.
+    private static let expressions = OSAllocatedUnfairLock(initialState: [String: NSRegularExpression]())
+    private static func expression(_ pattern: String) throws -> NSRegularExpression {
+        if let known = self.expressions.withLock({ $0[pattern] }) { return known }
+        let made = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        self.expressions.withLock { $0[pattern] = made }
+        return made
+    }
+
+    /// The same rules over the numbers that were said in words. Without a field cue such a number is an
+    /// ordinary quantity, unless it is long enough and right for a payment card.
+    private static func spokenFields(in text: String) throws -> [PIIDetection] {
+        guard let numbers = PIISpokenNumbers(text) else { return [] }
+        let cards = try paymentCards(in: numbers.text).detections.filter { Self.digits((numbers.text as NSString).substring(with: $0.range)).count >= 15 }
+        return try structured(numbers.text, cards: cards).compactMap { found in
+            guard numbers.isSpoken(found.range), found.contextual || found.kind == .card else { return nil }
+            var entity = found
+            entity.range = numbers.source(of: found.range)
+            entity.resolvedContextRange = found.resolvedContextRange.map(numbers.source)
+            return entity
+        }
+    }
+
     private static func structured(_ text: String, cards: [PIIDetection]) throws -> [PIIDetection] {
         var entities: [PIIDetection] = []
         func matches(_ pattern: String, _ kind: PIIKind, capture: Int = 0, contextual: Bool = false,
                      validate: ((String) -> Bool)? = nil) throws {
-            let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            let regex = try Self.expression(pattern)
             let source = text as NSString
             for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
                 let range = match.range(at: capture)
@@ -197,12 +221,19 @@ public enum PIIRedactor {
         try matches(boundary + #"(?:\d{12}|\d{10})"# + end, .inn, validate: { innValid(digits($0)) })
         try matches(#"(?:родил[а-яё]*|дата рождения|день рождения|года рождения|г\.р\.|date of birth|born)[^.]{0,25}?(\d{1,2}[. /-]\d{1,2}[. /-]\d{2,4}|\d{1,2}\s+[а-яё]+\s+\d{4}|\d{4})(?!\d)"#, .birthDate, capture: 1, contextual: true)
         entities += cards
+        let rule: Rule = { try matches($0, $1, capture: $2, contextual: $3, validate: $4) }
+        try dictatedFields(rule)
+        // A card with a right check sum already has its exact end. What follows it can be an amount.
+        entities.removeAll { found in
+            found.kind == .card && found.contextual && cards.contains { NSIntersectionRange($0.range, found.range).length > 0 }
+        }
         try matches(boundary + #"[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}"# + end, .account)
         try matches(#"(?:лицевой сч[её]т|номер сч[её]та|account number|р/с)\D{0,15}?((?<!\d)\d(?:[ -]?\d){9,24}(?![ -]?\d))"#, .account, capture: 1, contextual: true)
         // Context is required: blindly masking every 6-digit number destroys
         // dosages, study counts and product codes in this pharma scenario.
         try matches(#"(?:номер договора|номер полиса|номер документа|идентификатор|policy number|document id)\D{0,15}?([A-Z0-9][A-Z0-9 -]{5,30})"#, .identifier, capture: 1, contextual: true)
         entities += try credentials(in: text)
+        try addresses(rule)
         // ASR word units have no reliable sentence boundary. A free-form tail
         // after an address cue would absorb the next drug/dose phrase. Match
         // explicitly marked address fields and stop at the last numbered field.
@@ -218,6 +249,55 @@ public enum PIIRedactor {
         try matches(addressCue + "(" + city + street + addressWord + #"(?:\s+"# + addressWord + #"){0,5}?"# + house + building + unit + ")",
                     .address, capture: 1, contextual: true)
         return entities
+    }
+
+    private typealias Rule = (_ pattern: String, _ kind: PIIKind, _ capture: Int, _ contextual: Bool, _ validate: ((String) -> Bool)?) throws -> Void
+
+    /// Numbers as people dictate them: in groups, with breaths, and with words between the cue and the value.
+    private static func dictatedFields(_ matches: Rule) throws {
+        func field(_ cue: String, _ gap: Int, _ value: String, _ kind: PIIKind) throws {
+            try matches(boundary + "(?:" + cue + ")" + end + #"[^\d.!?]{0,"# + "\(gap)" + "}?(" + value + ")" + #"(?![ -]?\d)"#, kind, 1, true, nil)
+        }
+        func digits(_ count: String) -> String { #"(?<!\d)\d(?:[ -]?\d){"# + count + "}" }
+        // A wrongly heard digit breaks the check sum, but not the privacy of the other fifteen.
+        try field(#"карт[а-яё]*|card"#, 30, digits("12,18"), .card)
+        let phoneCue = #"телефон[а-яё]*|тел|мобильн[а-яё]*|сотов[а-яё]*|(?:по|на|пере)?звони[а-яё]*|набер[а-яё]*|ватсап[а-яё]*|вотсап[а-яё]*|whatsapp|(?:мой|его|её|ее|наш|контактный|личный|рабочий)\s+номер|phone|mobile|cell|call|text|(?:my|his|her|our|contact)\s+number|reach\s+(?:me|him|her|us)"#
+        try field(phoneCue, 30, #"(?:(?:\+|плюс|plus)\s*)?(?<!\d)\d(?:[ ()-]{0,2}\d){9,14}"#, .phone)
+        try matches(boundary + #"(?:плюс|plus|\+)\s*\d(?:[ ()-]{0,2}\d){10,14}(?![ -]?\d)"#, .phone, 0, true, nil)
+        try field(#"инн|inn"#, 20, digits("11") + "|" + digits("9"), .inn)
+        // серия 45 08 номер 123456
+        let passport = #"(?<!\d)\d(?:[ -]?\d){3}\s*,?\s*(?:номер|№|number|no\.?)\s*\d(?:[ -]?\d){5}"#
+        try field(#"паспорт[а-яё]*|сери[яи]|passport"#, 30, passport + "|" + digits("5,9"), .passport)
+        try field(#"снилс[а-яё]*|страхово[а-яё]*\s+свидетельств[а-яё]*"#, 30, digits("10"), .snils)
+        try field(#"social\s+security(?:\s+number)?|ssn"#, 20, digits("8"), .identifier)
+        try field(#"(?:лицевой|расч[её]тный|банковский)\s+сч[её]т[а-яё]*|номер\s+сч[её]та|(?:bank\s+)?account(?:\s+number)?|routing\s+number"#, 25, digits("7,24"), .account)
+        try field(#"cvv|cvc|пин(?:[- ]?код)?|pin(?:\s+code)?|код\s+из\s+(?:смс|sms|сообщения)|парол[а-яё]*|password|passcode|verification\s+code"#, 15, digits("2,11"), .secret)
+        // 15 марта 1985, March 15th, 1985, the fifteenth of March nineteen eighty five.
+        let month = #"(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*|(?:jan|febr)uary|march|april|may|june|july|august|(?:septem|octo|novem|decem)ber"#
+        let day = #"\d{1,2}(?:\s?(?:st|nd|rd|th|го|е))?"#, year = #"(?:\d{4}|(?:19|20)\s\d{2}|\d{2}(?=\s*(?:года|г\.)))"#
+        let birth = #"родил[а-яё]*|рожд[её]н[а-яё]*|(?:дат[а-яё]*|день|год[а-яё]*)\s+рождения|г\.р\.|date\s+of\s+birth|birth(?:day|date)|born"#
+        try field(birth, 25, day + #"\s+(?:of\s+)?(?:"# + month + #")(?:\s*,?\s*"# + year + ")?|(?:" + month + #")\s+(?:the\s+)?"# + day + #"(?:\s*,?\s*"# + year + ")?|" + #"\d{1,2}[ .,/-]+\d{1,2}[ .,/-]+"# + year + "|" + year, .birthDate)
+    }
+
+    /// A street with a house is personal when somebody lives there: after a cue, or with the number of a flat.
+    private static func addresses(_ matches: Rule) throws {
+        let cue = #"(?:адрес[а-яё]*|прожива[а-яё]*|прописан[а-яё]*|зарегистрирован[а-яё]*|жив(?:у|[её]т|[её]м|[её]шь|ут)|переехал[а-яё]*|доставк[а-яё]*|доставьте|привезите)"#
+        // "8 Марта", and no other number inside a name.
+        let word = #"(?:\d{1,3}(?:-?[а-яё]{1,3})?\s+)?\p{L}[\p{L}.'-]*"#, words = word + #"(?:\s+\p{L}[\p{L}.'-]*){0,2}?"#
+        let kind = #"(?:улиц[а-яё]*|ул\.?|проспект[а-яё]*|пр-кт|переул[а-яё]*|пер\.?|проезд[а-яё]*|шоссе|бульвар[а-яё]*|б-р|набережн[а-яё]*|наб\.?|площад[а-яё]*|пл\.?)"#
+        // "дом 5 а", but "квартира 5 с детства".
+        let number = #"\d{1,4}(?:(?:[а-яa-z]|\s[абгд])(?![\p{L}\p{N}]))?(?:[/\-]\d{1,4})?(?![\p{L}\p{N}])"#
+        let street = "(?:" + kind + #"\s+"# + words + "|" + word + #"\s+"# + kind + ")"
+        let quantity = Self.quantityUnitPattern.replacingOccurrences(of: "^", with: "")
+        let house = #"\s*,?\s*(?:(?:дом[а-яё]*|д\.?)\s*№?\s*)?"# + number + "(?!" + quantity + ")"
+        let building = #"(?:\s*,?\s*(?:корпус[а-яё]*|корп\.?|к\.|строени[а-яё]*|стр\.?|подъезд[а-яё]*|этаж[а-яё]*)\s*№?\s*"# + number + "){0,3}"
+        let flat = #"\s*,?\s*(?:квартир[а-яё]*|кв\.?|комнат[а-яё]*|офис[а-яё]*|оф\.?)\s*№?\s*"# + number
+        try matches(boundary + cue + end + #"[^.!?\d]{0,60}?(?<![\p{L}\p{N}])("# + street + house + building + "(?:" + flat + ")?)", .address, 1, true, nil)
+        try matches(boundary + street + house + building + flat, .address, 0, true, nil)
+        let english = #"\d{1,5}(?:[ -]\d{1,2}){0,2}\s+(?:[\p{L}\p{N}'.-]+\s+){1,4}?(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl|terrace|circle)(?![\p{L}\p{N}])\.?"#
+        let unit = #"(?:\s*,?\s*(?:apartment|apt|unit|suite|flat|#)\.?\s*[\p{N}][\p{L}\p{N}-]*)"#
+        try matches(boundary + #"(?:address|lives?|living|reside[sd]?|residing|moved|deliver(?:ed|y)?|ship)"# + end + #"[^.!?\d]{0,30}?("# + english + unit + "?)", .address, 1, true, nil)
+        try matches(boundary + english + unit, .address, 0, true, nil)
     }
 
     /// Inference adapters supply canonical policy kinds, never a blanket grant

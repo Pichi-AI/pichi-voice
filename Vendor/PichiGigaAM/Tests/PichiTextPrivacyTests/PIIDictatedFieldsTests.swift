@@ -1,0 +1,135 @@
+import Foundation
+import XCTest
+@testable import PichiTextPrivacy
+
+/// Invented values, written the way a speech model writes them: words, digits, or both.
+final class PIIDictatedFieldsTests: XCTestCase {
+    /// The part of each line between the marks is personal and has to go whole. The rest has to stay.
+    private static let fields: [(PIIKind, [String])] = [
+        (.phone, [
+            "запишите мой номер «восемь девятьсот двенадцать триста сорок пять шестьдесят семь восемьдесят девять» и до встречи",
+            "позвоните мне «восемь девятьсот пять сто одиннадцать двадцать два тридцать три» после обеда",
+            "наберите «плюс семь девятьсот три, двести двадцать, десять, сорок пять» вечером",
+            "его телефон такой «восемь 903 двести двадцать 10 45» запомните",
+            "ватсап у неё «девять один пять ноль ноль ноль один один два два» всё",
+            "телефон «8 915 000 11 22» рабочий",
+            "my number is «four one five five five five zero one two three» thanks",
+            "call me at «four one five, five five five, oh one two three» tomorrow",
+            "reach me at «415 555 0123» please",
+            "her cell is «plus one four one five five five five zero one nine nine» today",
+        ]),
+        (.card, [
+            "номер карты «четыре тысячи сто одиннадцать тысяча сто одиннадцать тысяча сто одиннадцать тысяча сто одиннадцать» спасибо",
+            "карта «сорок один одиннадцать одиннадцать одиннадцать одиннадцать одиннадцать одиннадцать одиннадцать» спасибо",
+            "карта «4111 1111 1111 1112» хотя одна цифра услышана неверно",
+            "оплатите с карты «четыре один один один, один один один один, один один один один, один один один один» сегодня",
+            "the card number is «four one one one one one one one one one one one one one one one» okay",
+            "my card is «5555 5555 5555 4440» okay",
+        ]),
+        (.passport, [
+            "паспорт серия «сорок пять ноль восемь номер сто двадцать три четыреста пятьдесят шесть» выдан давно",
+            "паспорт «45 08 номер 123456» выдан давно",
+            "паспорт «сорок пять ноль восемь, сто двадцать три, четыреста пятьдесят шесть» выдан давно",
+            "серия «4508 № 123456» записали",
+            "my passport number is «five three one two three four five six seven» okay",
+        ]),
+        (.snils, [
+            "снилс «сто двенадцать двести тридцать три четыреста сорок пять девяносто пять» записали",
+            "мой снилс «112 233 445 95» записали",
+        ]),
+        (.inn, [
+            "инн «семьдесят семь ноль семь ноль восемь тридцать восемь девяносто три» проверили",
+            "инн компании «77 07 08 38 93» проверили",
+            "инн «пятьсот сто семьсот тридцать два двести пятьдесят девять» проверили",
+        ]),
+        (.identifier, ["social security number is «one two three four five six seven eight nine» okay", "ssn «123-45-6789» okay"]),
+        (.account, [
+            "расчётный счёт «40702 810 9 0000 0001234» в банке",
+            "номер счёта «сорок семь ноль два восемьсот десять девять ноль ноль ноль один два три четыре» в банке",
+            "account number «one two three four five six seven eight nine» thanks",
+        ]),
+        (.secret, [
+            "пин-код «четыре восемь один пять» никому не говорите",
+            "код из смс «сорок восемь пятнадцать» никому не говорите",
+            "cvv «один два три» никому не говорите",
+            "пароль «один два три четыре пять шесть» никому не говорите",
+            "the pin is «four eight one five» okay",
+        ]),
+        (.birthDate, [
+            "родился «пятнадцатого марта тысяча девятьсот восемьдесят пятого» года в Твери",
+            "дата рождения «третье мая две тысячи первого» года",
+            "дата рождения «пятнадцать ноль три тысяча девятьсот восемьдесят пять» верно",
+            "она родилась «двадцать первого июня двухтысячного» года",
+            "день рождения «двадцать пятого декабря» отметим",
+            "родилась «21 июня 1990» года",
+            "I was born on «March fifteenth nineteen eighty five» in Ohio",
+            "born «March 15, 1985» in Ohio",
+            "date of birth «the fifteenth of May two thousand one» okay".replacingOccurrences(of: "«the ", with: "the «"),
+            "my birthday is «June 21st» okay",
+        ]),
+        (.address, [
+            "живу по адресу «улица Ленина дом десять квартира пять» рядом с парком",
+            "мой адрес город Тверь «улица Мира, дом двадцать пять, корпус два, квартира сто три» рядом с парком",
+            "я живу на «улице Гагарина дом 14» рядом с парком",
+            "он прописан на «Тверской улице, дом 7, квартира 12» рядом с парком",
+            "он прописан «улица Кирова дом 139 квартира восемьдесят шесть» с детства",
+            "доставка на «проспект Мира, 101, квартира 15» завтра",
+            "встретимся «улица Садовая дом 3 квартира 8» завтра",
+            "my home address is «1600 Maple Street, apartment 12» near the park",
+            "she lives at «twenty five Oak Avenue» near the park",
+            "deliver it to «742 Evergreen Terrace» near the park",
+        ]),
+    ]
+
+    func testDictatedFieldsGoWholeAndTheRestStays() throws {
+        for (kind, lines) in Self.fields {
+            for line in lines {
+                let (text, value) = try self.read(line)
+                let result = try PIIRedactor.redact(text, ner: [])
+                let expected = text.replacingOccurrences(of: value, with: kind.placeholder)
+                XCTAssertEqual(result.text, expected, line)
+            }
+        }
+    }
+
+    func testOrdinaryNumbersStay() throws {
+        for text in [
+            "встреча пятнадцатого марта в десять тридцать", "купили двадцать пять стульев по три тысячи пятьсот рублей",
+            "назначили сто двадцать пять миллиграммов два раза в день", "в двух тысячах случаев из десяти тысяч",
+            "партия семь девятьсот шестнадцать сто двадцать три сорок пять шестьдесят семь",
+            "серия из пяти встреч и ещё десять звонков", "первый, второй и третий пункты плана",
+            "раз, два, три, четыре, пять, шесть, семь, восемь, девять, десять", "набрали двенадцать человек за три недели",
+            "карта проекта на две тысячи двадцать седьмой год", "счёт был три два в нашу пользу",
+            "магазин на улице Ленина дом 5 закрыт", "адрес сайта найдите сами", "счёт на пятьсот тысяч рублей",
+            "we met on March fifteenth at ten thirty", "twenty five people came and one hundred stayed",
+            "version two point five ships in may", "one of the three cards on the board", "call me in twenty minutes",
+            "the company was founded in nineteen eighty five", "on the one hand it works",
+            "room 101 is on the first floor", "please address the two issues first",
+        ] { XCTAssertEqual(try PIIRedactor.redact(text, ner: []).text, text, text) }
+    }
+
+    func testTheSourceWordsOfAMaskAreExact() throws {
+        let value = "плюс семь девятьсот двенадцать, триста сорок пять, шестьдесят семь, восемьдесят девять"
+        let text = "🙂 Телефон Ёлкиной: " + value + ". Двадцать вопросов на потом."
+        let result = try PIIRedactor.redact(text, ner: [])
+        XCTAssertEqual(result.spans.map(\.range).last, (text as NSString).range(of: value))
+        XCTAssertTrue(result.text.hasSuffix("[ТЕЛЕФОН]. Двадцать вопросов на потом."), result.text)
+        XCTAssertEqual(try PIIRedactor.redact(result.text, ner: []).text, result.text)
+    }
+
+    func testNumberWordsBecomeTheDigitsThatWereSaid() throws {
+        for (said, written) in [
+            ("сорок пять ноль восемь", "45 0 8"), ("тысяча девятьсот восемьдесят пятого", "1985"), ("две тысячи первый", "2001"),
+            ("двухтысячного", "2000"), ("сто двадцать три четыреста пятьдесят шесть", "123 456"), ("двадцать двадцать", "20 20"),
+            ("три пять", "3 5"), ("сто пять", "105"), ("nineteen eighty-five", "19 85"), ("double five triple oh one", "55 000 1"),
+            ("one hundred and twenty three", "123"), ("восемь 903 двести двадцать 10", "8 903 220 10"), ("пятнадцатого третьего", "15 3"),
+        ] { XCTAssertEqual(try XCTUnwrap(PIISpokenNumbers(said)).text, written, said) }
+        XCTAssertNil(PIISpokenNumbers("встреча 15 марта and more"))
+    }
+
+    private func read(_ line: String) throws -> (String, String) {
+        let parts = line.components(separatedBy: CharacterSet(charactersIn: "«»"))
+        XCTAssertEqual(parts.count, 3, line)
+        return (parts.joined(), parts[1])
+    }
+}
