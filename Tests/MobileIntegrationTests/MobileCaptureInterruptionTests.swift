@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import CoreMedia
+import os
 import XCTest
 @testable import PichiVoiceMobile
 
@@ -598,6 +599,61 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         let result = try await capture.stop(sessionID: session.id)
         XCTAssertEqual(result.tracks.first?.chunks.count, 1)
         XCTAssertEqual(input.calls, ["prepare", "start", "suspend", "shutdown"])
+    }
+
+    /// A phone with 21 GB free once refused a recording, because the system's answer about the space it
+    /// could make free was too low at that moment.
+    func testARecordingStartsWhenEitherAnswerAboutFreeSpaceIsEnough() async throws {
+        let required = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture()
+        let cases: [(MeetingPCMStoragePolicy.FreeSpace, Bool)] = [
+            (.init(reclaimable: required, unused: 0), true), (.init(reclaimable: 0, unused: required), true),
+            (.init(reclaimable: nil, unused: required), true), (.init(reclaimable: required - 1, unused: required - 1), false),
+            (.init(reclaimable: nil, unused: nil), false),
+        ]
+        for (answer, starts) in cases {
+            for isPrepared in [false, true] {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let input = FakeAudioInput()
+                let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter(), freeSpace: { _ in answer })
+                let (session, configuration) = Self.visit()
+                if isPrepared { await capture.prepareInput(sessionID: session.id, configuration: configuration) }
+                do {
+                    _ = try await capture.start(session: session, configuration: configuration,
+                        sessionDirectory: directory, eventHandler: { _ in })
+                    XCTAssertTrue(starts, "\(answer)")
+                    input.deliver(at: 1_000)
+                    let result = try await capture.stop(sessionID: session.id)
+                    XCTAssertEqual(result.tracks.first?.chunks.count, 1, "\(answer)")
+                } catch MeetingCaptureError.insufficientDiskSpace {
+                    XCTAssertFalse(starts, "\(answer)")
+                    await capture.discardPreparedInput(sessionID: session.id)
+                }
+            }
+        }
+        let real = try MeetingPCMStoragePolicy.FreeSpace(at: FileManager.default.temporaryDirectory)
+        XCTAssertGreaterThan(try XCTUnwrap(real.unused), 0)
+    }
+
+    func testOnlyAPreparedYesAboutFreeSpaceIsNotAskedAgain() async throws {
+        let required = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture()
+        for (first, questions) in [(Int64(0), 2), (required, 1)] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let asked = OSAllocatedUnfairLock(initialState: 0)
+            let capture = IOSMeetingCaptureEngine(audioInput: FakeAudioInput(), notifications: NotificationCenter(), freeSpace: { _ in
+                let count = asked.withLock { $0 += 1; return $0 }
+                return .init(reclaimable: count == 1 ? first : required, unused: 0)
+            })
+            let (session, configuration) = Self.visit()
+            await capture.prepareInput(sessionID: session.id, configuration: configuration)
+            _ = try await capture.start(session: session, configuration: configuration,
+                sessionDirectory: directory, eventHandler: { _ in })
+            XCTAssertEqual(asked.withLock { $0 }, questions)
+            _ = try await capture.stop(sessionID: session.id)
+        }
     }
 
     func testAPreparedMicrophoneThatIsNotUsedIsGivenBack() async throws {
