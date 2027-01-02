@@ -27,6 +27,11 @@ final class PIIDictatedFieldsTests: XCTestCase {
             "her cell is «plus one four one five five five five zero one nine nine» today",
             "my number is «four four two zero seven nine four six zero nine five eight» thanks",
             "my number is «415 555 oh 123» thanks",
+            "my number is «415 555 2 zeros one two» thanks",
+            "my number is «415 555 2 zeros 12» thanks",
+            "my number is «415 5 hundred fifty five 0123» thanks",
+            "my number is «4 hundred fifteen 555 0123» thanks",
+            "мой телефон «916 123 3 нуля 7» запишите",
             "my number is «415 555 123 oh» thanks",
             "наберите «девять один шесть один два три четыре пять шесть семь» двадцать пять минут",
             "мой телефон «9161234567» 25 числа",
@@ -129,6 +134,22 @@ final class PIIDictatedFieldsTests: XCTestCase {
                 let result = try PIIRedactor.redact(text, ner: [])
                 let expected = text.replacingOccurrences(of: value, with: kind.placeholder)
                 XCTAssertEqual(result.text, expected, line)
+            }
+        }
+    }
+
+    /// The speech model chooses for each word whether it writes a digit, so every choice has to hide the whole number.
+    func testAPhoneIsHiddenInEveryMixOfWordsAndDigits() throws {
+        let digits = ["four": "4", "one": "1", "five": "5", "two": "2", "seven": "7",
+                      "девять": "9", "шесть": "6", "два": "2", "три": "3", "семь": "7"]
+        for (cue, spoken, rest) in [("my number is ", "four one five double five two zeros oh one seven", " thanks"),
+                                    ("мой телефон ", "девять один шесть два три нуля семь семь два", " запишите")] {
+            let words = spoken.split(separator: " ").map(String.init), places = words.indices.filter { digits[words[$0]] != nil }
+            for choice in 0..<(1 << places.count) {
+                var written = words
+                for (bit, place) in places.enumerated() where choice & (1 << bit) != 0 { written[place] = digits[words[place]] ?? "" }
+                let text = cue + written.joined(separator: " ") + rest
+                XCTAssertEqual(try PIIRedactor.redact(text, ner: []).text, cue + PIIKind.phone.placeholder + rest, text)
             }
         }
     }
