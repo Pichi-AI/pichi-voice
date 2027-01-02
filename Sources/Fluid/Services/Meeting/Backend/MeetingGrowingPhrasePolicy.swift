@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 
 /// How a phrase is recognized while it is still being spoken.
 nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
@@ -59,10 +60,24 @@ final nonisolated class MeetingLiveTextAudience: @unchecked Sendable {
     }
 
     /// Drafts are recognized for somebody who gets them: the reader, or this app on the screen.
-    func wantsDrafts(now: TimeInterval = ProcessInfo.processInfo.systemUptime, isOnScreen: () async -> Bool) async -> Bool {
+    func wantsDrafts(now: TimeInterval = ProcessInfo.processInfo.systemUptime, savesPower: Bool = false,
+                     isOnScreen: () async -> Bool) async -> Bool {
         if self.isPresent(now: now) { return true }
+        if self.waitsForPhrases(now: now, savesPower: savesPower) { return false }
         return await isOnScreen()
     }
+
+    /// In Low Power Mode an older device recognizes every phrase once, when it is over. On an iPad of 2017
+    /// 110 s of speech take 180 s of processor time, 158 s at the calm pace and 112 s without drafts.
+    /// Another app that reads the text still gets them.
+    func waitsForPhrases(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                         savesPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         isOlderDevice: Bool = MeetingLiveTextAudience.isOlderDevice) -> Bool {
+        savesPower && isOlderDevice && !self.isPresent(now: now)
+    }
+
+    /// Before the A14 and the M1. The same line separates the chips whose GPU is worth using for speech.
+    static let isOlderDevice = MTLCreateSystemDefaultDevice()?.supportsFamily(.apple7) != true
 }
 
 /// Whether a speech model keeps up with speech on this device. Its own passes tell, not a list of

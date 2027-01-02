@@ -770,6 +770,7 @@ struct MobileMeetingRoot: View {
             availability: coordinator.liveTranscript.availability,
             hasText: showsLiveText,
             quickerModel: MobileSpeechModelAdvice.quickerModel(settings: .shared, available: asr.availableMeetingModels)?.displayName,
+            waitsForPhrases: MeetingLiveTextAudience.shared.waitsForPhrases(),
             speakerLabels: session.speakerLabelsEnabled == false ? nil : session.effectiveSpeakerProcessingMode,
             isCompactHeight: compactHeight, showsContent: canPresent(session)) {
         case .paused:
@@ -787,6 +788,11 @@ struct MobileMeetingRoot: View {
                 .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("meeting.recording.slowModel")
+        case .waitsForPhrases:
+            Text(AppLocalization.text("Low Power Mode is on, so the text appears after each phrase."))
+                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.recording.waitsForPhrases")
         case let .speakerLabels(whileRecording):
             Text(AppLocalization.text(whileRecording ? "Speaker labels appear after enough speech has been collected."
                 : "Speaker labels are added after recording."))

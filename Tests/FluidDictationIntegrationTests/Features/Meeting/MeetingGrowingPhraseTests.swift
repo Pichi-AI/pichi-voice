@@ -227,6 +227,20 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertFalse(afterReader)
     }
 
+    func testAnOlderDeviceInLowPowerModeWaitsForThePhraseUnlessAnotherAppReads() async {
+        let audience = MeetingLiveTextAudience()
+        XCTAssertTrue(audience.waitsForPhrases(now: 100, savesPower: true, isOlderDevice: true))
+        XCTAssertFalse(audience.waitsForPhrases(now: 100, savesPower: false, isOlderDevice: true))
+        XCTAssertFalse(audience.waitsForPhrases(now: 100, savesPower: true, isOlderDevice: false), "A newer chip has cheap drafts")
+        let onScreen = await audience.wantsDrafts(now: 100, savesPower: true) { true }
+        XCTAssertEqual(onScreen, !MeetingLiveTextAudience.isOlderDevice)
+        audience.isReading(now: 100)
+        XCTAssertFalse(audience.waitsForPhrases(now: 101, savesPower: true, isOlderDevice: true))
+        let read = await audience.wantsDrafts(now: 101, savesPower: true) { false }
+        XCTAssertTrue(read)
+        XCTAssertTrue(audience.waitsForPhrases(now: 130, savesPower: true, isOlderDevice: true), "The reader has gone")
+    }
+
     // MARK: - What a draft hears
 
     func testAQuickDeviceAlwaysHearsTheWholePhrase() async throws {

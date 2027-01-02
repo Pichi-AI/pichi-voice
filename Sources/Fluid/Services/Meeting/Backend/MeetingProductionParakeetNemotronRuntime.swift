@@ -482,7 +482,7 @@ private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession
         // Background audio capture still requires canonical recognition. Avoid decoding
         // speculative prefixes for an interface that cannot display their updates, unless
         // another app reads them.
-        await MeetingLiveTextAudience.shared.wantsDrafts {
+        await MeetingLiveTextAudience.shared.wantsDrafts(savesPower: ProcessInfo.processInfo.isLowPowerModeEnabled) {
             await MainActor.run { UIApplication.shared.applicationState != .background }
         }
         #else
