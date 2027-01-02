@@ -1115,20 +1115,33 @@ final class TranscriptionHistoryStore: ObservableObject {
         #if DEBUG
         self.searchScansForTesting += 1
         #endif
-        let entries = starredOnly ? self.entries.filter(\.isStarred) : self.entries
+        // A longer literal can only narrow an earlier result. Compare the folded
+        // queries, since adding a character can change the preceding letter's case.
+        // Visible mutations and concealment already invalidate lastSearch.
+        let lowercased = query.lowercased()
+        let entries: [TranscriptionHistoryEntry]
+        let alreadyOrdered: Bool
+        if let last = self.lastSearch, last.starredOnly == starredOnly, last.pinnedFirst == pinnedFirst,
+           !last.query.isEmpty, lowercased.hasPrefix(last.query.lowercased()) {
+            entries = last.entries
+            alreadyOrdered = true
+        } else {
+            entries = starredOnly ? self.entries.filter(\.isStarred) : self.entries
+            alreadyOrdered = false
+        }
         let matches: [TranscriptionHistoryEntry]
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             matches = entries
         } else {
-            let lowercased = query.lowercased()
             matches = entries.filter { entry in
                 entry.sourceTranscriptText.lowercased().contains(lowercased) ||
-                    entry.processedText.lowercased().contains(lowercased) ||
+                    (!entry.processedText.utf8.elementsEqual(entry.sourceTranscriptText.utf8) &&
+                        entry.processedText.lowercased().contains(lowercased)) ||
                     entry.appName.lowercased().contains(lowercased) ||
                     entry.windowTitle.lowercased().contains(lowercased)
             }
         }
-        guard pinnedFirst, !starredOnly, matches.contains(where: \.isStarred) else { return matches }
+        guard pinnedFirst, !starredOnly, !alreadyOrdered, matches.contains(where: \.isStarred) else { return matches }
         // Stable, linear partition for History's display; stored chronology and other readers stay unchanged.
         var ordered: [TranscriptionHistoryEntry] = []
         ordered.reserveCapacity(matches.count)
