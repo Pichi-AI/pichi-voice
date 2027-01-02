@@ -85,6 +85,54 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertNil(projection.document(matching: Input(changed), includeEchoes: false))
     }
 
+    func testOnlyDirectAssignmentsCanSkipSpeakerResolution() {
+        var source = self.session()
+        func direct() -> Bool {
+            MeetingTranscriptExporter.hasDirectReadingOwners(source.transcriptSegments, speakers: source.speakers)
+        }
+        XCTAssertTrue(direct())
+        source.speakers[0].generatedParticipantNumber = 1
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers.append(source.speakers[0])
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].identityIsProvisional = true
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].mergedIntoSpeakerID = source.speakers[1].id
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.speakers[0].displayName = " "
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.transcriptSegments[0].speakerID = UUID()
+        XCTAssertFalse(direct())
+        source.transcriptSegments[0].speakerID = nil
+        XCTAssertFalse(direct())
+        source = self.session()
+        source.transcriptSegments[0].attributionState = .unassigned
+        XCTAssertFalse(direct())
+    }
+
+    func testDirectAndUnresolvedWordsUseTheSameReadingAcrossLiveAndSavedViews() async throws {
+        var source = self.session()
+        for unresolved in [false, true] {
+            if unresolved {
+                source.transcriptSegments[2].speakerID = nil
+                source.transcriptSegments[2].attributionState = .unassigned
+            }
+            let projection = try await self.projection(source)
+            let rows = projection.rows(matching: .init(source), includeEchoes: false)
+            let live = try await MeetingSessionCoordinator.protectedLiveHistory(session: source, revision: 1, preview: nil)
+            XCTAssertEqual(rows.flatMap { $0.paragraph.segments }, source.transcriptSegments)
+            XCTAssertEqual(live.utterances.map(\.id), source.transcriptSegments.map(\.id))
+            XCTAssertEqual(live.utterances.map(\.text), source.transcriptSegments.map(\.text))
+            XCTAssertEqual(live.utterances.map { $0.participant?.participantID },
+                           rows.flatMap { row in row.memberIDs.map { _ in row.presentation.participantID } })
+        }
+    }
+
     func testDesktopRowsGroupWordsAndKeepGenuineOneWordReply() async throws {
         let source = self.session()
         let projection = try await self.projection(source)

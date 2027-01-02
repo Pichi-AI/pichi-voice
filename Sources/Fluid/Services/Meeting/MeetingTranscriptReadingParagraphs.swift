@@ -172,9 +172,6 @@ nonisolated extension MeetingTranscriptExporter {
         recoveredOwners: [MeetingTranscriptSegmentID: SessionSpeakerID] = [:]
     ) -> [MeetingTranscriptSegmentID: SessionSpeakerID] {
         guard segments.count >= 3 else { return [:] }
-        guard self.hasValidTiming(session),
-              let (positions, blocked) = self.timeline(of: session, usesNativeTiming: false) else { return [:] }
-        let active = Set(session.activeSpeakers.map(\.id))
         func safe(_ value: MeetingTranscriptSegment) -> Bool {
             let automaticRevision = value.nativePrecision == .word && value.nativeUnitID != nil
                 && value.speakerAttribution.map { $0.unitID == value.nativeUnitID
@@ -191,6 +188,12 @@ nonisolated extension MeetingTranscriptExporter {
                 || value.speakerAttribution?.relation == .simultaneous
         }
         let interruptions = segments.map { safe($0) && isInterruption($0) }
+        // A continuation run must contain an interruption. Avoid building a complete
+        // timeline and anchor index for ordinary uninterrupted conversations.
+        guard interruptions.contains(true) else { return [:] }
+        guard self.hasValidTiming(session),
+              let (positions, blocked) = self.timeline(of: session, usesNativeTiming: false) else { return [:] }
+        let active = Set(session.activeSpeakers.map(\.id))
         let anchors: [SessionSpeakerID?] = segments.enumerated().map { index, value in
             guard safe(value), value.hasReadableContent, value.speakerAttributionInference == nil else { return nil }
             // Older continuation policies could override a clean native reply. Its exact
@@ -245,6 +248,8 @@ nonisolated extension MeetingTranscriptExporter {
     private static func unmappedCanonicalReadingOwners(
         for segments: [MeetingTranscriptSegment], in session: MeetingSession
     ) -> [MeetingTranscriptSegmentID: SessionSpeakerID] {
+        // Both the native repair and neighbor passes require native evidence.
+        guard segments.contains(where: { $0.nativeSpeakerAssignment != nil }) else { return [:] }
         let active = Set(session.activeSpeakers.map(\.id))
         func safeNative(_ segment: MeetingTranscriptSegment) -> Bool {
             guard segment.status == .final, segment.completeness == .complete, !segment.isEcho,
@@ -341,6 +346,7 @@ nonisolated extension MeetingTranscriptExporter {
             }
             return segment.revision == 0 && segment.nativeSpeakerAssignment == .unassigned
         }
+        guard eligible.contains(true) else { return owners }
         let candidateTokens = segments.map { segment in
             Set((segment.nativeSpeakerAssignment?.tokens ?? [])
                 + (segment.speakerAttribution?.candidates.map(\.token) ?? [])
@@ -430,7 +436,9 @@ nonisolated extension MeetingTranscriptExporter {
         for segments: [MeetingTranscriptSegment], in session: MeetingSession,
         existingOwners: [MeetingTranscriptSegmentID: SessionSpeakerID]
     ) -> [MeetingTranscriptSegmentID: SessionSpeakerID] {
-        guard segments.count >= 2 else { return [:] }
+        guard segments.count >= 2, segments.contains(where: {
+            $0.speakerID == nil && $0.attributionState == .unassigned && $0.nativeSpeakerAssignment == .unassigned
+        }) else { return [:] }
         let policy = MeetingSpeakerAttributionPolicy.standard
         guard self.hasValidTiming(session),
               let (positions, blocked) = self.timeline(of: session, usesNativeTiming: true) else { return [:] }
@@ -575,6 +583,23 @@ nonisolated extension MeetingTranscriptExporter {
         return bridges
     }
 
+    /// The resolver leaves direct assignments to active, named participants alone.
+    /// Aliases, provisional participants and contextual choices still need the full pass.
+    static func hasDirectReadingOwners(_ source: [MeetingTranscriptSegment], speakers: [MeetingSessionSpeaker]) -> Bool {
+        // Even unused records can participate in placeholder retirement and
+        // numbering. Keep those and ambiguous legacy IDs on the regular path.
+        var direct = Set<SessionSpeakerID>()
+        for speaker in speakers {
+            guard speaker.mergedIntoSpeakerID == nil, speaker.identityIsProvisional != true,
+                  speaker.generatedParticipantNumber == nil, direct.insert(speaker.id).inserted,
+                  !speaker.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        }
+        return source.allSatisfy { word in
+            guard word.attributionState == .assigned, let id = word.speakerID else { return false }
+            return direct.contains(id) && word.speakerAttribution?.rule != .readingParticipantContext
+        }
+    }
+
     /// Input order is retained. Callers supply chronological, non-echo segments.
     /// Unresolved fragments retain their uncertainty on canonical members. Readable captions
     /// omit an unsupported participant name instead of exposing an unknown/source label.
@@ -594,8 +619,9 @@ nonisolated extension MeetingTranscriptExporter {
         var readingOwners = contextualOwners.merging(self.boundaryReadingOwners(
             for: segments, in: session, existingOwners: contextualOwners)) { contextual, _ in contextual }
         var readingSpeakers = session.speakers
-        if session.speakerLabelsEnabled != false {
-            let source = session.transcriptSegments.isEmpty ? segments : session.transcriptSegments
+        let source = session.transcriptSegments.isEmpty ? segments : session.transcriptSegments
+        if session.speakerLabelsEnabled != false,
+           !readingOwners.isEmpty || !self.hasDirectReadingOwners(source, speakers: session.speakers) {
             let projected = source.map { original -> MeetingTranscriptSegment in
                 guard let id = readingOwners[original.id], original.isUserSpeakerAssigned != true else { return original }
                 var value = original
